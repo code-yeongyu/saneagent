@@ -8,7 +8,7 @@ export const CLIENT_ADMISSION_ENTRY = "rpc_client_message_admission";
 /** Prefix of a `clientMessageId` the host minted for an id-less queued input; never shown to a client as its own. */
 export const HOST_MINTED_ID_PREFIX = "host:";
 
-function isHostMintedId(id: string | undefined): boolean {
+export function isHostMintedId(id: string | undefined): boolean {
 	return id?.startsWith(HOST_MINTED_ID_PREFIX) === true;
 }
 

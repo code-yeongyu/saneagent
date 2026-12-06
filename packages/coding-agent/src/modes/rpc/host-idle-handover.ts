@@ -26,6 +26,7 @@
  * unless the operation is blocked.
  */
 import { type EngineBuildIdentity, olderEngineDetail } from "../../core/engine-build-identity.ts";
+import type { HandoverLimitDecision } from "./host-handover-limit-rule.ts";
 import { installGoneReplaces } from "./host-install-rule.ts";
 import {
 	HandoverDrainLimit,
@@ -149,9 +150,14 @@ export class HostIdleHandover {
 		});
 	}
 
-	/** False for a new turn once a handed-over host passed its limit. */
-	admits(commandType: string): boolean {
-		return this.drain.admits(commandType);
+	/** Whether the handed-over host has passed its drain limit. */
+	isLimitClosed(): boolean {
+		return this.drain.isClosed();
+	}
+
+	/** Handover-limit decision for a command: always `"admit"` before the limit, exhaustive table past it. */
+	limitDecision(command: unknown): HandoverLimitDecision {
+		return this.drain.decision(command);
 	}
 
 	/** The operation this host holds, for `get_protocol_info` and therefore `host status`. */

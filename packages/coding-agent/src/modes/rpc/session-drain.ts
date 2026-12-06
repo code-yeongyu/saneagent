@@ -35,11 +35,45 @@ export function selectDrainVerdicts(
 	return { park, gone };
 }
 
-/** Whether any open session is busy by the drain's own judgement: a turn, queued input, bash or compaction. */
-export function holdsRunningWork(registry: Pick<RpcSessionRegistry, "list" | "peek">): boolean {
+export type SessionWorkState = "running" | "idle" | "unreadable";
+
+/**
+ * Whether one open session is running work right now, or cannot be read (omo#10091 R3).
+ * Unlike `selectDrainVerdicts` (which parks an unreadable session so it never strands others),
+ * callers deciding whether to end the host or admit input past the handover limit treat an
+ * unreadable snapshot explicitly: the stuck cap keeps the host, and the gate refuses input.
+ */
+export function sessionWork(
+	registry: Pick<RpcSessionRegistry, "peek">,
+	sessionId: string | undefined,
+	onUnreadable: (sessionId: string, cause: unknown) => void = (id, cause) => {
+		process.stderr.write(`senpi rpc handover activity of ${id} unreadable: ${String(cause)}\n`);
+	},
+): SessionWorkState {
+	if (sessionId === undefined) return "idle";
+	const entry = registry.peek(sessionId);
+	if (entry === undefined) return "idle";
+	try {
+		const snapshot = entry.runtime?.session.activitySnapshot;
+		const running = entry.worker?.handoffBusy === true || (snapshot !== undefined && isHandoffBusy(snapshot));
+		return running ? "running" : "idle";
+	} catch (cause) {
+		onUnreadable(sessionId, cause);
+		return "unreadable";
+	}
+}
+
+/** Whether any open session is running work, or has unreadable activity (omo#10091 R3: fail safe, keep host). */
+export function holdsRunningWork(
+	registry: Pick<RpcSessionRegistry, "list" | "peek">,
+	onUnreadable: (sessionId: string, cause: unknown) => void = (sessionId, cause) => {
+		process.stderr.write(`senpi rpc handover activity of ${sessionId} unreadable, keeping host: ${String(cause)}\n`);
+	},
+): boolean {
 	return registry.list().some(({ sessionId, status }) => {
-		const entry = status === "open" ? registry.peek(sessionId) : undefined;
-		return entry !== undefined && handoffBusy(entry, sessionId, () => {});
+		if (status !== "open") return false;
+		const state = sessionWork(registry, sessionId, onUnreadable);
+		return state === "running" || state === "unreadable";
 	});
 }
 

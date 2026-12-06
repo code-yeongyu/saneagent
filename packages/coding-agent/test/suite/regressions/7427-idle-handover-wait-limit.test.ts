@@ -71,14 +71,17 @@ describe("senpi#7427: a handed-over host is bounded without ending live work", (
 			view: { state: "handover_completed", drainLimitMs: IDLE_HANDOVER_WAIT_LIMIT_MS },
 		});
 		await vi.advanceTimersByTimeAsync(IDLE_HANDOVER_WAIT_LIMIT_MS - 1);
-		expect(handover.admits("prompt")).toBe(true);
+		expect(handover.limitDecision({ type: "prompt" })).toBe("admit");
 		expect(limits).toEqual([]);
 
 		await vi.advanceTimersByTimeAsync(1);
 		expect(limits).toEqual([IDLE_HANDOVER_WAIT_LIMIT_MS]);
-		for (const type of ["prompt", "steer", "follow_up", "wake", "bash"]) expect(handover.admits(type)).toBe(false);
+		for (const type of ["bash", "compact", "resume_session", "resume_for_run", "reload"])
+			expect(handover.limitDecision({ type })).toBe("refuse");
+		for (const type of ["prompt", "steer", "follow_up", "wake", "send_custom_message", "admit_external_message"])
+			expect(handover.limitDecision({ type })).toBe("running_session");
 		for (const type of ["abort", "get_state", "get_messages", "list_sessions"])
-			expect(handover.admits(type)).toBe(true);
+			expect(handover.limitDecision({ type })).toBe("admit");
 		handover.dispose();
 	});
 
@@ -123,7 +126,7 @@ describe("senpi#7427: a handed-over host is bounded without ending live work", (
 		await vi.advanceTimersByTimeAsync(IDLE_HANDOVER_WAIT_LIMIT_MS + 10 * DRAIN_STUCK_CHECK_MS);
 		expect(limits).toEqual([]);
 		expect(stuck()).toBe(0);
-		expect(handover.admits("prompt")).toBe(true);
+		expect(handover.limitDecision({ type: "prompt" })).toBe("admit");
 		expect(await handover.begin({ ...REQUEST, operationId: "op-7427-again" })).toMatchObject({
 			view: { operationId: "op-7427-again", state: "handover_blocked" },
 		});

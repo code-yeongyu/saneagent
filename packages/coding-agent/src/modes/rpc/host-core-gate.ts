@@ -5,7 +5,9 @@
  * command exactly as before.
  */
 
+import { randomUUID } from "node:crypto";
 import { agentDirMismatch } from "./host-handoff-agent-dir.ts";
+import { HOST_MINTED_ID_PREFIX } from "./client-admission-record.ts";
 import {
 	BEGIN_HANDOVER_COMMAND,
 	beginHandoverResponse,
@@ -18,6 +20,7 @@ import { type HostInstall, readHostInstall } from "./host-install.ts";
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 import type { ConditionalDrainDecision } from "./host-conditional-drain.ts";
 import { hostInstanceId } from "./protocol-identity.ts";
+import type { SessionWorkState } from "./session-drain.ts";
 
 export interface HostCoreHooks {
 	/** Synchronous child transaction; installed by createHostCore, never a client-side census. */
@@ -47,6 +50,10 @@ export interface HostCoreHooks {
 	readonly machineWork?: MachineWorkGate;
 	/** Whether any session runs a turn, queued input, bash or compaction: a handed-over host is never ended under it. */
 	readonly runningWork?: () => boolean;
+	/** Per-session running state for R1/R3: only `"running"` admits input into an active turn past the limit. */
+	readonly sessionWork?: (sessionId: string | undefined) => SessionWorkState;
+	/** Called synchronously at the handover limit BEFORE `onDrainLimit` announces it, so sessions hold follow-ups first. */
+	readonly holdFollowUpsForHandover?: () => void;
 }
 
 export interface MachineWorkGate {
@@ -83,6 +90,12 @@ export class HostCoreGate {
 						liveWork: () => (hooks.machineWork?.busy() ?? false) || (hooks.runningWork?.() ?? false),
 						holdNewWork: () => hooks.machineWork?.hold(),
 						releaseNewWork: () => hooks.machineWork?.release(),
+						onDrainLimit: (limitMs) => {
+							// Hold follow-ups on every open session BEFORE announcing `host_handover_limit`,
+							// so any follow-up queued right after the announcement cannot start on the predecessor.
+							hooks.holdFollowUpsForHandover?.();
+							handover.onDrainLimit?.(limitMs);
+						},
 					});
 	}
 
@@ -153,17 +166,42 @@ export class HostCoreGate {
 	}
 
 	async dispatch(command: RpcCommand): Promise<object | undefined> {
-		if (this.handover?.admits(command.type) === false) return handoverLimitRefusal(command);
+		let routedCommand: RpcCommand = command;
+		const decision = this.handover?.limitDecision(command) ?? "admit";
+		if (decision === "refuse") return handoverLimitRefusal(command);
+		if (decision === "running_session") {
+			const sessionId =
+				"sessionId" in command && typeof command.sessionId === "string" ? command.sessionId : undefined;
+			const work = this.sessionWorkNow(sessionId);
+			if (work !== "running") return handoverLimitRefusal(command);
+			// Ensure follow-ups and queued prompts admitted past the limit carry an id so the pending-input
+			// journal and admission ledger preserve them across the park into the successor (omo#10091 R1).
+			if ((command.type === "follow_up" || command.type === "prompt") && command.clientMessageId === undefined) {
+				routedCommand = {
+					...command,
+					clientMessageId: `${HOST_MINTED_ID_PREFIX}handover:${randomUUID()}`,
+				};
+			}
+		}
 		this.inFlight++;
 		let response: RpcResponse | undefined;
 		try {
-			response = await this.route(command);
+			response = await this.route(routedCommand);
 		} finally {
 			this.inFlight--;
 		}
 		if (response === undefined) return undefined;
 		const install = response.command === "get_protocol_info" ? await this.currentInstall() : undefined;
 		return withHostIdentity(response, this.runtimeBuildId, this.handover?.view(), install);
+	}
+
+	private sessionWorkNow(sessionId: string | undefined): SessionWorkState {
+		if (this.hooks.sessionWork === undefined) return "unreadable";
+		try {
+			return this.hooks.sessionWork(sessionId);
+		} catch {
+			return "unreadable";
+		}
 	}
 
 	private currentInstall(): Promise<HostInstall | undefined> {

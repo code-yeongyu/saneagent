@@ -2273,13 +2273,19 @@ owns the operation:
    terminal: a drained host waits for both, and its terminals keep answering `write_stdin`,
    `wait_for_command` and `kill_terminal`. What it bounds is new work: after the limit, 10 minutes by default
    (senpi#7427; `SENPI_RPC_IDLE_HANDOVER_LIMIT_MS` in the host's environment, a positive integer, clamped to 24
-   hours, any other value ignored), the predecessor sends every connection `host_handover_limit` and answers
-   `prompt`, `steer`, `follow_up`, `send_custom_message`, `continue_from_leaf`, `resume_session`,
-   `append_user_message`, `bash`, `compact`, `wake`, `admit_external_message` and the two message edits with
-   `success: false`, `error: "host_draining"`, `errorData: { reason: "handover_limit" }`; `abort` and reads still
-   pass. Each session then parks once its running turn and already-queued input end, and its client reopens it
-   on the successor. Only a predecessor stuck with nothing running is ended: past the limit, two checks 30
-   seconds apart that find no running turn and no live machine work end it through its ordinary shutdown.
+   hours, any other value ignored), the predecessor holds journaled follow-ups on every open session for its
+   successor, sends every connection `host_handover_limit`, and enforces an exhaustive decision table over every
+   RPC method (`HANDOVER_LIMIT_RULE`): `prompt`, `steer`, `follow_up`, `send_custom_message`, `wake` and
+   `admit_external_message` still pass for a session with a running turn (steering runs on the predecessor;
+   follow-ups and queued prompts receive a host-minted `clientMessageId` when absent so they stay journaled and
+   run on the successor after parking), and are refused on an idle or unreadable session; `resume_for_run`,
+   `resume_session`, `continue_from_leaf`, `extension_request`, `reload`, `bash`, `compact`, `switch_session`,
+   `import_jsonl`, and summarizing `navigate_tree` / message edits are answered `success: false`,
+   `error: "host_draining"`, `errorData: { reason: "handover_limit" }`; `abort` and reads still pass. Each
+   session then parks once its running turn ends, and the successor reopens retained sessions and runs their
+   restored queued follow-ups. Only a predecessor stuck with nothing running (with unreadable session activity
+   counted as running) is ended: past the limit, two checks 30 seconds apart that find no running turn and no
+   live machine work end it through its ordinary shutdown.
 
 The answer is exit 0 `{ action: "handover_completed", operationId, handover, ... }` once the successor serves (a
 host before omo#10091 may still answer `handover_pending` while it waits for its idle point), and a request whose

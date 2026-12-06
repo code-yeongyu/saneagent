@@ -88,8 +88,14 @@ export async function heldTurn(
 	held: HeldAnthropicModel,
 	cwd: string,
 	key: string,
+	options?: { readonly retainOnDisconnect?: boolean },
 ): Promise<HeldSession> {
-	const opened = await peer.request({ id: `open-${key}`, type: "open_session", cwd });
+	const opened = await peer.request({
+		id: `open-${key}`,
+		type: "open_session",
+		cwd,
+		...(options?.retainOnDisconnect ? { retain_on_disconnect: true } : {}),
+	});
 	const sessionId = openedSessionId(opened);
 	const started = peer.waitFor((record) => record.type === "agent_start" && record.sessionId === sessionId);
 	const arrived = held.arrived(key);

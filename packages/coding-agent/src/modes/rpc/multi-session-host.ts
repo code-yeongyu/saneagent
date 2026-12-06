@@ -66,7 +66,7 @@ import { type RpcBindingFactory, SessionCommandRouter } from "./session-command-
 import { SessionEventWriter } from "./session-event-writer.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
 import { outsideThisMachine } from "./session-path-on-this-machine.ts";
-import { holdsRunningWork } from "./session-drain.ts";
+import { holdsRunningWork, sessionWork } from "./session-drain.ts";
 import { RpcSessionRegistry, RpcSessionRegistryError } from "./session-registry.ts";
 import {
 	PUBLIC_SOCKET_IDENTITY_FILE,
@@ -259,6 +259,13 @@ export function createHostCore(
 		...hooks,
 		machineWork: machineOps,
 		runningWork: () => holdsRunningWork(registry),
+		sessionWork: (sessionId) => sessionWork(registry, sessionId),
+		holdFollowUpsForHandover: () => {
+			for (const { sessionId, status } of registry.list()) {
+				if (status !== "open") continue;
+				registry.peek(sessionId)?.runtime?.session.holdFollowUpsForHandover?.();
+			}
+		},
 		conditionalDrain: (instanceId) => {
 			const decision = router.closeIdleDrainAdmission(instanceId);
 			switch (decision.action) {

@@ -8998,7 +8998,7 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
-		"packages/coding-agent/src/modes/rpc/host-handover-drain-limit.ts#NEW_TURN_COMMANDS": {
+		"packages/coding-agent/src/modes/rpc/host-handover-limit-rule.ts#HANDOVER_LIMIT_RULE": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},

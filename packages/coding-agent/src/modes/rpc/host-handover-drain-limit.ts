@@ -6,6 +6,7 @@
  * exits after its last session through the drain. The only forced end is for a host stuck with nothing running: past
  * the limit, two looks in a row that find no running turn and no machine work end it (`onStuck`).
  */
+import { classifyHandoverLimit, type HandoverLimitDecision } from "./host-handover-limit-rule.ts";
 import { parseIdleExitMs } from "./host-lifecycle-policy.ts";
 
 /** senpi#7427, omo#10091: how long a handed-over host takes new turns before it closes them. */
@@ -21,23 +22,6 @@ export function idleHandoverLimitMs(env: Readonly<Record<string, string | undefi
 	const parsed = parseIdleExitMs(env[IDLE_HANDOVER_LIMIT_MS_ENV]);
 	return parsed === undefined ? IDLE_HANDOVER_WAIT_LIMIT_MS : Math.min(parsed, IDLE_HANDOVER_LIMIT_MAX_MS);
 }
-
-/** Input that would start or extend a turn. Steering too: it extends a running turn. `abort` and reads stay. */
-const NEW_TURN_COMMANDS: ReadonlySet<string> = new Set([
-	"prompt",
-	"steer",
-	"follow_up",
-	"send_custom_message",
-	"continue_from_leaf",
-	"resume_session",
-	"append_user_message",
-	"bash",
-	"compact",
-	"wake",
-	"admit_external_message",
-	"edit_assistant_message",
-	"edit_user_message",
-]);
 
 export interface HandoverDrainLimitOptions {
 	readonly limitMs: number;
@@ -69,8 +53,13 @@ export class HandoverDrainLimit {
 		this.timer.unref?.();
 	}
 
-	admits(commandType: string): boolean {
-		return !this.closed || !NEW_TURN_COMMANDS.has(commandType);
+	isClosed(): boolean {
+		return this.closed;
+	}
+
+	/** Decision for an inbound command: always `"admit"` before the limit, exhaustive table once closed. */
+	decision(command: unknown): HandoverLimitDecision {
+		return this.closed ? classifyHandoverLimit(command) : "admit";
 	}
 
 	dispose(): void {
