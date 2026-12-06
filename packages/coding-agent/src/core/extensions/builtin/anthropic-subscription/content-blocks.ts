@@ -16,8 +16,9 @@ export function neutralizeToolResultText(blocks: ContentBlockParam[], from: numb
 		if (block?.type === "text" && block.text.length > 0) {
 			blocks[index] = {
 				...block,
-				// A line imitating the `User message:` label of the resident delta (session-sync.ts) is marked too.
-				text: `${TOOL_OUTPUT_MARKER}${block.text.replace(/^(?=[^\n\p{L}\p{N}]*user\s+message\s*:)/gimu, TOOL_OUTPUT_MARKER)}`,
+				// A later line imitating the `User message:` label of the resident delta (session-sync.ts) is marked too;
+				// the first line already carries the marker.
+				text: `${TOOL_OUTPUT_MARKER}${block.text.replace(/(?<=\n)(?=[^\n\p{L}\p{N}]*user\s+message\s*:)/giu, TOOL_OUTPUT_MARKER)}`,
 			};
 		}
 	}
