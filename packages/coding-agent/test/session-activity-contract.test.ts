@@ -102,6 +102,22 @@ describe("session activity contract", () => {
 		expect(tracker.activeCounts).toEqual({ children: 0, background: 1 });
 		expect(tracker.hasActive).toBe(true);
 	});
+
+	// senpi#4335: the background set reads named items through `itemsOf`, so the tracker itself must prefer a
+	// producer's `items` over its legacy `monitors` list, and fall back to `monitors` only when `items` is absent.
+	test("keeps a source's items in preference to its legacy monitors list", () => {
+		const tracker = new WakeSourceTracker();
+		tracker.observe({
+			source: "terminal-monitors",
+			activeCount: 1,
+			items: [{ id: "mon_new" }],
+			monitors: [{ id: "mon_legacy" }],
+		});
+		tracker.observe({ source: "legacy-monitors", activeCount: 1, monitors: [{ id: "mon_only" }] });
+
+		expect(tracker.itemsOf("terminal-monitors")?.items).toEqual([{ id: "mon_new" }]);
+		expect(tracker.itemsOf("legacy-monitors")?.items).toEqual([{ id: "mon_only" }]);
+	});
 });
 
 describe("supervised host exit classification", () => {
