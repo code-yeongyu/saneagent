@@ -2964,6 +2964,11 @@ export class AgentSession {
 		active: () => !this._disposed && (this._extensionMode === "print" || this._extensionMode === "json" || this._extensionMode === "rpc"),
 		progress: () => this._agentEventQueue,
 		extensions: () => this._extensionRunner,
+		reportWriteFailure: (role, error) => {
+			const errorMessage = error instanceof Error ? error.message : String(error);
+			this._sessionLogger.warn("transcript_write_failed", { role, error: errorMessage });
+			this._emit({ type: "transcript_write_failed", role, errorMessage });
+		},
 	});
 
 	/**
@@ -15017,6 +15022,7 @@ export class AgentSession {
 		// Only an answer can be continued; a prompt left as the leaf (an edited one) is retried, not continued.
 		const leaf = this.agent.state.messages[this.agent.state.messages.length - 1];
 		if (leaf?.role !== "assistant") throw new ContinueFromLeafError("leaf_not_assistant");
+		if (this._mistralSettlement.replaySuppressedTerminal(leaf) !== undefined) return;
 		const turnClaim = new DeferredTurnClaim();
 		const admission = trackTurnAdmission({
 			disposition: turnClaim.disposition,

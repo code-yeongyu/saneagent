@@ -86,10 +86,11 @@ function fakeVibeAcp(
 	mode: string,
 	script?: string,
 	closeReceipt?: string,
-): { bin: string; envLog: string; spawnLog: string } {
+): { bin: string; envLog: string; spawnLog: string; promptLog: string } {
 	const dir = tempDir("mistral-sub-vibe-");
 	const envLog = join(dir, "env.txt");
 	const spawnLog = join(dir, "spawns.txt");
+	const promptLog = join(dir, "prompts.txt");
 	const bin = join(dir, "vibe-acp.mjs");
 	writeExecutable(
 		bin,
@@ -99,6 +100,7 @@ function fakeVibeAcp(
 			`appendFileSync(${JSON.stringify(spawnLog)}, "spawn\\n");`,
 			`appendFileSync(${JSON.stringify(envLog)}, (process.env.VIBE_HOME ?? "-") + "\\n" + (process.env.MISTRAL_API_KEY ?? "-") + "\\n");`,
 			`process.env.FAKE_ACP_MODE = ${JSON.stringify(mode)};`,
+			`process.env.FAKE_ACP_PROMPT_LOG = ${JSON.stringify(promptLog)};`,
 			...(script === undefined ? [] : [`process.env.FAKE_ACP_SCRIPT = ${JSON.stringify(script)};`]),
 			...(closeReceipt === undefined
 				? []
@@ -107,7 +109,7 @@ function fakeVibeAcp(
 			"",
 		].join("\n"),
 	);
-	return { bin, envLog, spawnLog };
+	return { bin, envLog, spawnLog, promptLog };
 }
 
 function exact(replies: readonly object[], closeReceipt?: string) {
@@ -639,6 +641,145 @@ describe("mistral-sub headless lifecycle (#8195)", () => {
 		if (!Array.isArray(fresh.messages)) throw new Error("RPC did not return the fresh conversation");
 		expect(fresh.messages.filter((message) => message.role !== "custom")).toEqual([]);
 		expect(spawnCount(peer.spawnLog)).toBe(2);
+	});
+
+	it("keeps a memory RPC batch failure settled through leaf re-entry, then admits fresh user work", async () => {
+		const peer = exact([
+			{ when: "user: Fresh work.", text: FINAL + "fresh" },
+			{ text: ACTIONS + "TOOL_CALL read {}" },
+		]);
+		stubLane(peer);
+		await using host = await contextHost();
+		const connection = "mistral-memory-reentry";
+		const opened = responseData(await host.send(connection, {
+			type: "open_session",
+			cwd: host.cwd,
+			persistence: "none",
+			provider: "mistral-sub",
+			modelId: MODEL_ID,
+		}));
+		const sessionId = String(opened.sessionId);
+		const history = async () => {
+			const { messages } = responseData(await host.send(connection, { type: "get_messages", sessionId }));
+			if (!Array.isArray(messages)) throw new Error("RPC did not return the conversation");
+			return messages.filter((message) => message.role !== "custom");
+		};
+		const entries = async () => {
+			const reply = responseData(await host.send(connection, { type: "get_entries", sessionId }));
+			if (!Array.isArray(reply.entries)) throw new Error("RPC did not return the session entries");
+			return { entries: reply.entries, leafId: reply.leafId };
+		};
+		const peerPrompts = () => readFileSync(peer.promptLog, "utf8").trim().split("\n").map(Number);
+		await host.prompt(connection, sessionId, "Read notes.md.");
+		const failed = await history();
+		expect(failed).toMatchObject([
+			{ role: "user" },
+			{ role: "assistant", stopReason: "toolUse" },
+			{ role: "toolResult", toolName: "read", isError: true },
+			{ role: "assistant", stopReason: "toolUse" },
+			{ role: "toolResult", toolName: "read", isError: true },
+			{
+				role: "assistant",
+				stopReason: "error",
+				failureSource: "local",
+				errorMessage: "senpi:no-turn-retry:MISTRAL_SUB_SETTLEMENT/host_error_loop",
+				content: [],
+			},
+		]);
+		const ids = [1, 3].map((i) => failed[i].content.find((block: { type: string }) => block.type === "toolCall").id);
+		expect(new Set(ids).size).toBe(2);
+		expect([failed[2].toolCallId, failed[4].toolCallId]).toEqual(ids);
+		expect(peerPrompts()).toHaveLength(2);
+		expect(spawnCount(peer.spawnLog)).toBe(2);
+		const committedFailure = await entries();
+
+		for (let wake = 0; wake < 2; wake++) {
+			const replay = await host.send(connection, { type: "continue_from_leaf", sessionId });
+			expect(replay, JSON.stringify(replay)).toMatchObject({ success: true });
+			expect(await history()).toEqual(failed);
+			expect(await entries()).toEqual(committedFailure);
+		}
+		expect(peerPrompts()).toHaveLength(2);
+		expect(spawnCount(peer.spawnLog)).toBe(2);
+
+		const priorEvents = new Set(host.inbox(connection));
+		const freshIdle = host.waitFor(
+			(record) => record.type === "agent_idle" && record.sessionId === sessionId && !priorEvents.has(record),
+			5_000,
+		);
+		const [direct] = await Promise.all([
+			host.send(connection, { type: "prompt", sessionId, message: "Fresh work." }),
+			freshIdle,
+		]);
+		const admission = direct ?? host.inbox(connection).find(
+			(record) => record.type === "response" && record.command === "prompt" && !priorEvents.has(record),
+		);
+		expect(admission).toMatchObject({ success: true });
+		const continued = await history();
+		expect(continued.slice(0, -2)).toEqual(failed);
+		const committed = (await entries()).entries;
+		const terminals = committed.flatMap((entry) =>
+			entry.type === "message" && entry.message.errorMessage === failed[5].errorMessage ? [entry.message] : [],
+		);
+		expect(terminals).toEqual([failed[5]]);
+		expect(continued.slice(-2)).toMatchObject([
+			{ role: "user" },
+			{ role: "assistant", stopReason: "stop", content: [{ type: "thinking" }, { type: "text", text: "fresh" }] },
+		]);
+		expect(peerPrompts()).toHaveLength(3);
+		expect(spawnCount(peer.spawnLog)).toBe(3);
+	});
+
+	it.each([
+		{ disposition: "answer", first: FINAL + "protected reply", stopReason: "stop" },
+		{ disposition: "action", first: ACTIONS + 'TOOL_CALL read {"path":"notes.md"}', stopReason: "toolUse" },
+	])("reports an admitted RPC $disposition append refusal before idle", async ({ first, stopReason }) => {
+		const peer = exact([{ when: "tool result for read:", text: FINAL + "unexpected continuation" }, { text: first }]);
+		stubLane(peer);
+		await using host = await contextHost();
+		const append = SessionManager.prototype.appendOwnedMessage;
+		const seen: string[] = [];
+		const error = new Error("fixture refused the selected live memory append");
+		const refusal = vi.spyOn(SessionManager.prototype, "appendOwnedMessage").mockImplementation(function (
+			this: SessionManager,
+			message,
+			options,
+		) {
+			if (this.getCwd() === host.cwd && message.role === "assistant" && message.stopReason === stopReason) {
+				seen.push(this.settlementBackend());
+				throw error;
+			}
+			return append.call(this, message, options);
+		});
+		try {
+			writeFileSync(join(host.cwd, "notes.md"), "unexpected tool value");
+			const connection = "mistral-rpc-refusal";
+			const opened = responseData(await host.send(connection, {
+				type: "open_session",
+				cwd: host.cwd,
+				persistence: "none",
+				provider: "mistral-sub",
+				modelId: MODEL_ID,
+			}));
+			const sessionId = String(opened.sessionId);
+			await host.prompt(connection, sessionId, "Read notes.md.");
+			expect(seen).toEqual(["memory"]);
+			expect(spawnCount(peer.spawnLog)).toBe(1);
+			expect(readFileSync(peer.promptLog, "utf8").trim().split("\n").map(Number)).toHaveLength(1);
+			const { messages } = responseData(await host.send(connection, { type: "get_messages", sessionId }));
+			if (!Array.isArray(messages)) throw new Error("RPC did not return the conversation");
+			expect(messages.filter((message) => message.role !== "custom")).toMatchObject([{ role: "user" }]);
+			const events = host.inbox(connection);
+			expect(events.filter((event) => event.type === "tool_execution_start" || event.type === "tool_execution_end")).toEqual([]);
+			const failure = events.filter((event) => event.type === "transcript_write_failed");
+			expect(failure).toMatchObject([{ role: "assistant", errorMessage: error.message }]);
+			expect(events.findIndex((event) => event.type === "transcript_write_failed")).toBeLessThan(
+				events.findIndex((event) => event.type === "agent_idle"),
+			);
+			expect(responseData(await host.send(connection, { type: "get_state", sessionId })).sessionFile).toBeUndefined();
+		} finally {
+			refusal.mockRestore();
+		}
 	});
 
 	it.each([

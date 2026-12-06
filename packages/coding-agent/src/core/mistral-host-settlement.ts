@@ -15,6 +15,7 @@ interface Binding {
 	readonly active: () => boolean;
 	readonly progress: () => Promise<void>;
 	readonly extensions: () => ExtensionRunner;
+	readonly reportWriteFailure: (role: "assistant" | "toolResult", error: unknown) => void;
 }
 
 export type MistralEpisodeCompletion =
@@ -184,6 +185,23 @@ export class MistralHostSettlement {
 		return this.#committed.get(message);
 	}
 
+	replaySuppressedTerminal(leaf: AssistantMessage): SettlementEntryReceipt | undefined {
+		if (!this.#binding.active() || this.#episode.terminal !== leaf) return undefined;
+		if (leaf.stopReason !== "aborted" && !leaf.errorMessage?.startsWith("senpi:no-turn-retry:")) return undefined;
+		const receipt = this.#committed.get(leaf);
+		const manager = this.#binding.manager();
+		if (
+			receipt?.manager !== manager ||
+			receipt.sessionId !== manager.getSessionId() ||
+			receipt.kind !== manager.settlementBackend() ||
+			!manager.isSettlementEntryOnActiveBranch(receipt.entryId, receipt.order) ||
+			!isDeepStrictEqual(receipt.message, leaf)
+		) {
+			throw new Error("Mistral terminal does not have a matching transcript receipt");
+		}
+		return receipt;
+	}
+
 	observeFallback(message: AssistantMessage): void {
 		if (this.#episode.participated && message.provider !== "mistral-sub" && message.stopReason === "stop") {
 			this.#episode.terminal = message;
@@ -199,6 +217,7 @@ export class MistralHostSettlement {
 			return await this.#append(message);
 		} catch (cause) {
 			this.#refusedResults.set(message, { cause });
+			this.#binding.reportWriteFailure(message.role, cause);
 			throw cause;
 		}
 	}
@@ -241,7 +260,12 @@ export class MistralHostSettlement {
 			}
 		}
 		if (signal?.aborted) final = failure(message, "cancelled");
-		await this.#append(final);
+		try {
+			await this.#append(final);
+		} catch (error) {
+			this.#binding.reportWriteFailure(final.role, error);
+			throw error;
+		}
 		if (final.stopReason === "toolUse") episode.action = final;
 		else {
 			episode.action = undefined;
