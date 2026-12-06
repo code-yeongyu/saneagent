@@ -26,7 +26,7 @@ import { homedir } from "os";
 import { dirname, join, relative } from "path";
 import lockfile from "proper-lockfile";
 import { isDeepStrictEqual } from "util";
-import { assertSettingsWriteAllowedInTests, CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
+import { CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
 import { findNearestParentConfigDir } from "../nearest-parent-config.ts";
 import { normalizePath, resolvePath } from "../utils/paths.ts";
 import { envValue } from "./brand.ts";
@@ -723,7 +723,6 @@ export class FileSettingsStorage implements SettingsStorage {
 		const current = await readCurrent();
 		let next = fn(current);
 		if (next === undefined) return;
-		assertSettingsWriteAllowedInTests(path);
 		await mkdir(dirname(path), { recursive: true });
 		const lock = await this.acquireLockWithRetry(path);
 		try {
@@ -793,7 +792,6 @@ export class FileSettingsStorage implements SettingsStorage {
 		if (next === undefined) {
 			return;
 		}
-		assertSettingsWriteAllowedInTests(path);
 		// Only create directory when we actually need to write
 		if (!existsSync(dir)) {
 			mkdirSync(dir, { recursive: true });

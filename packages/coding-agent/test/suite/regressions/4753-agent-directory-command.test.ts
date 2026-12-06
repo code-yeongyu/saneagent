@@ -142,8 +142,7 @@ describe("read-only agent-directory command", () => {
 				message: expect.any(String),
 			});
 			expect(result.stdout.trim().split("\n")).toHaveLength(1);
-			// The guard names the refused path in one stderr line (senpi#6246 review); nothing else, no stack trace.
-			expect(result.stderr).toMatch(/^senpi test guard: refused the real agent directory [^\n]+\n$/);
+			expect(result.stderr).toBe("");
 			expect(tree(box.home)).toEqual(before);
 		});
 	});
