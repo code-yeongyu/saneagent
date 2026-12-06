@@ -1019,6 +1019,11 @@ export interface AgentSessionConfig {
 	 * tools newly added to the setting. Tools removed from it stay active.
 	 */
 	usesDefaultTools?: boolean;
+	/**
+	 * Started with `--no-builtin-tools`: a `respectDefaultTools` activation (one no person asked for, such as the GPT
+	 * edit-tool swap restore or the lazy apply_patch activation) may not enable a built-in tool (senpi#3838 review).
+	 */
+	noBuiltinTools?: boolean;
 	/** Tool names that remain executable only through the registered eval tool. */
 	evalOnlyToolNames?: string[];
 	/** Optional allowlist of tool names. When provided, only these tool names are exposed. */
@@ -1965,6 +1970,7 @@ export class AgentSession {
 	private _initialActiveToolNames?: string[];
 	private _defaultToolNames?: Set<string>;
 	private _usesDefaultTools = false;
+	private _noBuiltinTools = false;
 	private _evalOnlyToolNames?: ReadonlySet<string>;
 	/** Explicit config override; when supplied it wins over the fixed and declared policy across reloads. */
 	private readonly _evalOnlyToolNamesOverride?: ReadonlySet<string>;
@@ -2279,6 +2285,7 @@ export class AgentSession {
 		this._initialActiveToolNames = config.initialActiveToolNames;
 		this._defaultToolNames = config.defaultToolNames ? new Set(config.defaultToolNames) : undefined;
 		this._usesDefaultTools = config.usesDefaultTools ?? false;
+		this._noBuiltinTools = config.noBuiltinTools ?? false;
 		this._evalOnlyToolNamesOverride = config.evalOnlyToolNames ? new Set(config.evalOnlyToolNames) : undefined;
 		this._evalOnlyToolNames = this._resolveEvalOnlyToolNames();
 		this._allowedToolNames = config.allowedToolNames ? new Set(config.allowedToolNames) : undefined;
@@ -4797,15 +4804,13 @@ export class AgentSession {
 					// A completed exempt response continues with the input parked behind it (#4036). After a provider error
 					// that input starts its own turn (#6868), decided while the exemption still holds: once it is released
 					// below, the threshold it covered reads as a required compaction again. An abort or a local failure
-					// never continues.
+					// never continues. Input parked behind this exemption was already released when the exemption was consumed
+					// (`_releasePostCompactionDeferral`), so no flush is needed here (#4068).
 					allowsPostCompactionUsageExemptContinuation =
 						this._postCompactionUsageExemptAssistants.has(msg) &&
 						(msg.stopReason === "error"
 							? endedInProviderError && this._agentEndAllowsQueuedContinuation(event.messages)
 							: msg.stopReason !== "aborted");
-					if (allowsPostCompactionUsageExemptContinuation) {
-						this._flushPostCompactionDeferredMessages();
-					}
 					// Released before the admission re-sample below, which would otherwise still read the armed
 					// exemption's "threshold" placeholder and fail the prompt with a false RequiredCompactionError.
 					if (this._releaseSpentPostCompactionExemption(msg)) {
@@ -6024,12 +6029,30 @@ export class AgentSession {
 		);
 	}
 
-	setActiveToolsByName(requestedToolNames: string[]): void {
+	setActiveToolsByName(requestedToolNames: string[], options?: { respectDefaultTools?: boolean }): void {
 		const toolNames = withinToolCeiling(requestedToolNames, this._allowedToolNames, this._excludedToolNames);
 		const armed = armedEvalOnlyToolNames(this._evalOnlyToolNames, this._toolRegistry);
 		this._publishEvalOnlyToolHints();
+		// Under --no-builtin-tools the default list an unasked activation respects is empty: only tools already active
+		// and non-builtin tools pass, so no built-in tool is enabled without a person's explicit request.
+		const defaultToolNames = !options?.respectDefaultTools
+			? undefined
+			: this._noBuiltinTools
+				? []
+				: this._usesDefaultTools
+					? this.settingsManager.getDefaultTools()
+					: undefined;
+		const previousToolNames = new Set(this.getActiveToolNames());
+		const requested = defaultToolNames
+			? toolNames.filter(
+					(name) =>
+						previousToolNames.has(name) ||
+						defaultToolNames.includes(name) ||
+						this._isNonBuiltinTool(name),
+				)
+			: toolNames;
 		const { active: validToolNames, withheld } = directActiveToolNames(
-			toolNames,
+			requested,
 			{ definitions: this._toolDefinitions, toolRegistry: this._toolRegistry },
 			armed,
 		);
@@ -6039,12 +6062,11 @@ export class AgentSession {
 			this._withheldEvalOnlyToolNames.clear();
 		}
 		// Remember the unfiltered request so a later disarm can restore withheld eval-only tools.
-		this._requestedActiveToolNames = [...new Set([...toolNames, ...this._withheldEvalOnlyToolNames])];
+		this._requestedActiveToolNames = [...new Set([...requested, ...this._withheldEvalOnlyToolNames])];
 		const tools = validToolNames.flatMap((name) => this._toolRegistry.get(name) ?? []);
 		const activeToolNamesChanged =
 			validToolNames.length !== this.agent.state.tools.length ||
 			validToolNames.some((name, index) => name !== this.agent.state.tools[index]?.name);
-		const previousToolNames = new Set(this.agent.state.tools.map((tool) => tool.name));
 		this.agent.state.tools = tools;
 		for (const name of validToolNames) {
 			if (!this._declaredToolNames.includes(name)) this._declaredToolNames.push(name);
@@ -7728,13 +7750,12 @@ export class AgentSession {
 		const orderOf = (message: AgentMessage): number => enqueueOrderOf.get(message) ?? Number.POSITIVE_INFINITY;
 		const oldestParked = Math.min(...parked.map(orderOf));
 		const parkedSet = new Set(parked);
-		const newer = this._queuedInputOrder
+		const candidates = this._queuedInputOrder
 			.filter((input) => input.mode === mode && input.enqueueOrder > oldestParked)
 			.map((input) => this._queuedMessages.get(input.queuedId))
-			.filter(
-				(message): message is AgentMessage =>
-					message !== undefined && !parkedSet.has(message) && this.agent.removeQueuedMessage(message),
-			);
+			.filter((message): message is AgentMessage => message !== undefined && !parkedSet.has(message));
+		// Remove only from the queue of this mode, so a message can never move between queues (#4068).
+		const newer = candidates.filter((message) => this.agent.removeQueuedMessage(message, mode));
 		for (const message of [...parked, ...newer].sort((a, b) => orderOf(a) - orderOf(b))) {
 			if (mode === "steer") this.agent.steer(message);
 			else this.agent.followUp(message);
@@ -10853,14 +10874,20 @@ export class AgentSession {
 		}
 		const previousTier = this._currentServiceTier;
 		const previousFastMode = this.isFastModeActive();
-		this._currentServiceTier = this._resolveServiceTier(next.model, next.serviceTier);
-
-		// Apply thinking level and provenance from the favorite projection or remembered preference.
-		this._setThinkingLevel(thinking.level, false, thinking.selection, cycle.origin);
-		if (modelIdentityChanged) this.agent.state.reasoningBaseline = undefined;
-		this._thinkingLevelSource = thinking.source;
-
+		const previousThinkingLevel = this.agent.state.thinkingLevel;
+		const previousThinkingSelection = this.agent.state.thinkingSelection;
+		const previousThinkingLevelSource = this._thinkingLevelSource;
 		const previousSystemPrompt = this.agent.state.systemPrompt;
+		this._currentServiceTier = this._resolveServiceTier(next.model, next.serviceTier);
+		const rollback = () => {
+			this.agent.state.model = currentModel;
+			this.agent.state.systemPrompt = previousSystemPrompt;
+			this.agent.state.thinkingLevel = previousThinkingLevel;
+			this.agent.state.thinkingSelection = previousThinkingSelection;
+			this._thinkingLevelSource = previousThinkingLevelSource;
+			this.agent.state.reasoningBaseline = previousReasoningBaseline;
+			this._currentServiceTier = previousTier;
+		};
 		try {
 			const systemPromptChange = await this._emitModelSelect(next.model, currentModel, "cycle");
 			// #1526: the `model_select` hook may have grown the system prompt, so the
@@ -10872,10 +10899,7 @@ export class AgentSession {
 			// in-memory selection rolls back exactly as the catch below would.
 			const postHookDeferral = this._projectSwitchDeferral(next.model, liveContextTokens);
 			if (postHookDeferral !== undefined) {
-				if (currentModel) this.agent.state.model = currentModel;
-				this.agent.state.systemPrompt = previousSystemPrompt;
-				this.agent.state.reasoningBaseline = previousReasoningBaseline;
-				this._currentServiceTier = previousTier;
+				rollback();
 				this._admitSwitchCompactionRequired(next.model, postHookDeferral, cycle.persistDefault, cycle.origin);
 				return {
 					model: currentModel,
@@ -10885,6 +10909,10 @@ export class AgentSession {
 				};
 			}
 			this._assertModelUsableForSwitch(next.model, liveContextTokens);
+			// The setter writes to the session journal, so only apply thinking after admission.
+			this._setThinkingLevel(thinking.level, false, thinking.selection, cycle.origin);
+			if (modelIdentityChanged) this.agent.state.reasoningBaseline = undefined;
+			this._thinkingLevelSource = thinking.source;
 			const duringTurn = this.isStreaming;
 			this.sessionManager.appendModelChange(
 				next.model.provider,
@@ -10933,11 +10961,7 @@ export class AgentSession {
 			}
 			return cycleResult;
 		} catch (error) {
-			if (currentModel) this.agent.state.model = currentModel;
-			else delete (this.agent.state as { model?: Model<Api> }).model;
-			this.agent.state.systemPrompt = previousSystemPrompt;
-			this.agent.state.reasoningBaseline = previousReasoningBaseline;
-			this._currentServiceTier = previousTier;
+			rollback();
 			throw error;
 		}
 	}
@@ -13380,7 +13404,7 @@ export class AgentSession {
 				getActiveTools: () => this.getActiveToolNames(),
 				getAllTools: () => this.getAllTools(),
 				getSettings: () => this.settingsManager.getSettings(),
-				setActiveTools: (toolNames) => this.setActiveToolsByName(toolNames),
+				setActiveTools: (toolNames, options) => this.setActiveToolsByName(toolNames, options),
 				refreshTools: () => this._refreshToolRegistry(),
 				registerRemovedToolHint: (name, hint) => {
 					this.agent.removedToolHints[name] = hint;
@@ -13703,19 +13727,20 @@ export class AgentSession {
 		return isBuiltinExtensionPath(path);
 	}
 
+	private _isNonBuiltinTool(name: string): boolean {
+		const entry = this._toolDefinitions.get(name);
+		return (
+			entry !== undefined &&
+			!this._isBuiltinExtensionPath(entry.sourceInfo.path) &&
+			entry.sourceInfo.source !== "builtin"
+		);
+	}
+
 	private _enforceConfiguredDefaultTools(): void {
 		const defaultToolNames = this._defaultToolNames;
 		if (defaultToolNames === undefined) return;
 		this.setActiveToolsByName(
-			this.getActiveToolNames().filter((name) => {
-				if (defaultToolNames.has(name)) return true;
-				const entry = this._toolDefinitions.get(name);
-				return (
-					entry !== undefined &&
-					!this._isBuiltinExtensionPath(entry.sourceInfo.path) &&
-					entry.sourceInfo.source !== "builtin"
-				);
-			}),
+			this.getActiveToolNames().filter((name) => defaultToolNames.has(name) || this._isNonBuiltinTool(name)),
 		);
 	}
 
@@ -13823,6 +13848,7 @@ export class AgentSession {
 			extensionsResult,
 			modelRegistry: this._modelRegistry,
 			sessionManager: this.sessionManager,
+			skills: () => this._resourceLoader.getSkills().skills,
 			toolDispatcher: this._toolDispatcher,
 			...(this._baseToolsOverride ? { baseToolsOverride: this._baseToolsOverride } : {}),
 			...(options.flagValues ? { flagValues: options.flagValues } : {}),

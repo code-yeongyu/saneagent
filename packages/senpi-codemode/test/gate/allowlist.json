@@ -8252,6 +8252,132 @@
 			],
 			"reason": "senpi#8106 (refs #8072 K2): adds src/kernels/js/js-globals-lifecycle.ts (wired into JavaScriptKernel; imports only existing kernel-globals-ledger.ts and kernel-death.ts, no external dependencies and no extension/session-manager.ts edits), raises NAMED_LOST_GLOBALS to 50 with total count, populates EvalToolDetails.kernel, and adds 8 regression contracts in test/js-kernel-globals-ledger.test.ts. No prompt or input-schema changes.",
 			"changes": []
+		},
+		"senpi#8110": {
+			"additions": [
+				"imports/extension/packages/senpi-codemode/src/extension/lazy-bridge.ts",
+				"imports/extension/packages/senpi-codemode/src/interpreters/probe-cache.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/extension/lazy-bridge.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/interpreters/probe-cache.ts",
+				"legacyContracts/test/interpreter-lazy-probe.test.ts/L10 lazy and (path, mtime)-cached interpreter detection (senpi#8072) does not cache transient probe failures or rejections and isolates detect() from detectExplicit()",
+				"legacyContracts/test/interpreter-lazy-probe.test.ts/L10 lazy and (path, mtime)-cached interpreter detection (senpi#8072) probes at most once per (path, mtime) across sessions and child sessions, and re-probes on mtime change",
+				"legacyContracts/test/interpreter-lazy-probe.test.ts/L10 lazy and (path, mtime)-cached interpreter detection (senpi#8072) refreshes runtime.runtimes.py and resolves PythonEnvironments lazily past failing stubs",
+				"legacyContracts/test/interpreter-lazy-probe.test.ts/L10 lazy and (path, mtime)-cached interpreter detection (senpi#8072) spawns zero interpreter probe processes during createRuntime / session_start",
+				"legacyContracts/test/session-manager-lazy-bridge.test.ts/L11 lazy bridge HTTP server (senpi#8072) opens zero listening bridge sockets during a JS-only session",
+				"legacyContracts/test/session-manager-lazy-bridge.test.ts/L11 lazy bridge HTTP server (senpi#8072) propagates handle.close() rejection when close() races an in-flight ensure()",
+				"legacyContracts/test/session-manager-lazy-bridge.test.ts/L11 lazy bridge HTTP server (senpi#8072) starts the bridge HTTP server lazily once when ensureBridgeEndpoint is requested"
+			],
+			"reason": "senpi#8110 (refs #8072 Wave 2D L10/L11/L12): adds interpreters/probe-cache.ts (host-process (path, mtime) probe cache, per-copy-safe in realm-census.json) and extension/lazy-bridge.ts (deferred bridge HTTP server) plus 7 unit contracts. Only Node builtins and existing bridge/http-server.ts enter either import scope; no prompt cell or schema changes.",
+			"changes": []
+		},
+		"senpi#8132": {
+			"additions": [
+				"legacyContracts/test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) offers idle retirement after 10 minutes for Python by default while keeping 30 minutes for JS",
+				"legacyContracts/test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) retires an idle Python subprocess with 0 user globals and nothing live after 10 minutes, leaving no process behind",
+				"legacyContracts/test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) keeps a Python subprocess alive when user globals exist, and retires once those globals are deleted",
+				"legacyContracts/test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) declines Python retirement while a live background thread exists even with 0 user globals",
+				"legacyContracts/test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) runs GC and malloc_trim before emitting a Python memory notice so reclaimable garbage suppresses false notices",
+				"legacyContracts/test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) runs trim_idle (GC) when a retire-offer is declined due to user globals, and declines on asyncio tasks, child processes, and @tool",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) treats exit(0) before stdout drains closed as accepted retirement without crash respawn",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) rejects offerRetire cleanly when hardKill fails after accepted closed frame without hanging",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) settles cells queued during an accepted retireIfIdle and coordinates concurrent close cleanly",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) handles a late closed frame after retireOfferTimeoutMs as clean retirement without crash and respawns on next cell",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) re-queues an active cell when late closed arrives right after retireOfferTimeoutMs and transport.run()",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) waits for #finishLateRetire cleanup before spawning replacement when a cell arrives mid-cleanup"
+			],
+			"reason": "senpi#8132 (refs #8072 K1, #7770): adds Python retire-offer / retireIfIdle with 10-minute default idle retirement when zero user globals and no live background work remain (trimming with GC + malloc_trim when declining), preserving JS 30-minute retirement and adding 5 regression contracts in test/py-kernel-idle-retirement.test.ts. No new src modules, no prompt or input-schema changes, and no extension/session-manager.ts edits.",
+			"changes": []
+		},
+		"senpi#8167": {
+			"additions": [
+				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) caps remembered %load paths at the 12 most recent in recency order, ignoring failed loads and ordinary cells",
+				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) records succeeded %load paths through eval tool and names them once on restart, reload, and reset",
+				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) names loaded %load paths even when 0 user globals were defined on forced JS restart and idle-park restart",
+				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) names succeeded %load paths when a Python ReplaceableKernel dies and restarts",
+				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) clears IdleParkingKernel loaded paths when an inner kernel restarts on its own before the next idle park",
+				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) discards stale shared-ledger loadedPaths across IdleParkingKernel park/restart for subprocess kernels",
+				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) clears persisted loadedPaths on disk when takeInherited() runs after an observe() without globalNames"
+			],
+			"reason": "senpi#8167 (refs #8072 K3): records up to the 12 most recent succeeded %load paths per kernel generation in KernelGlobalsLedger (persisted alongside globals in <artifacts>/kernels/<lang>-globals.json) and lists them once in restart/reload/idle-park loss notices, cleared on reset(). Adds 4 regression contracts in test/kernel-load-path-memory.test.ts. No new src modules, no prompt or input-schema changes, and no extension/session-manager.ts edits.",
+			"changes": []
+		},
+		"senpi#7471": {
+			"additions": [
+				"imports/extension/node:stream",
+				"imports/firstKernel/node:stream",
+				"legacyContracts/test/py-kernel.test.ts/PythonKernel live gives a cell's child process EOF on stdin instead of the control pipe (#2980)"
+			],
+			"reason": "senpi#7471 (fixes senpi#2980): the Python kernel's control pipe is private by the spawn contract. process.ts now spawns the interpreter with stdin on the null device and host frames on fd 3, and checks that fd 3 is a Writable with a value import of node:stream, a Node builtin, so node:stream enters the extension and first-kernel import scopes through kernels/py/process.ts; no host runtime module enters either scope. The contract row is the new live regression test: a cell's child process reads EOF on stdin instead of inheriting the control pipe, which on Windows hung the child at startup (RED 10/10 on windows-latest before the fix, GREEN 10/10 after). No prompt cell moves.",
+			"changes": []
+		},
+		"senpi#6574-enforcement-runtime": {
+			"reason": "senpi#6574 / senpi#8174: KernelPermissionHost.admit() and every queued start (JavaScriptKernel #startNext, sandbox host entries included) refuse, while a session enforces, a JavaScript kernel that cannot enforce: worker or inline on a Bun host, and process isolation (no permission core in that mode, senpi#6433). New module src/kernels/js/enforcement-runtime.ts (imported by permission-host.ts in both graphs) and contract file test/js-kernel-permission-runtime-refusal.test.ts. js-kernel-permission-bootstrap-engine.test.ts moves from Bun to Node unchanged in name. No prompt or input-schema changes.",
+			"additions": [
+				"imports/extension/packages/senpi-codemode/src/kernels/js/enforcement-runtime.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/kernels/js/enforcement-runtime.ts",
+				"legacyContracts/test/js-kernel-permission-runtime-refusal.test.ts/JS kernel enforcement runtime denies the read in worker and inline kernels on Node, and runs it with no active rules",
+				"legacyContracts/test/js-kernel-permission-runtime-refusal.test.ts/JS kernel enforcement runtime refuses a process-isolated kernel and its sandbox cells while enforcing (node)",
+				"legacyContracts/test/js-kernel-permission-runtime-refusal.test.ts/JS kernel enforcement runtime refuses a cell queued before the rules turned on, without a host revocation (node, process)",
+				"legacyContracts/test/js-kernel-permission-runtime-refusal.test.ts/JS kernel enforcement runtime refuses Bun-runtime kernels and their sandbox cells in every isolation while enforcing (bun)"
+			],
+			"changes": [
+				{
+					"key": "legacyContracts/test/js-kernel-permission-boundaries.test.ts/enforces resource grants, capability refusals and relative module reads",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-permission-module-surface.test.ts/hands a cell the engine's own worker_threads module unless the decision refuses it",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-permission-operations.test.ts/decides every filesystem, process, Bun and SQLite operation in worker and inline modes",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-permission-sink-mutations.test.ts/refuses every file sink, and reopens each one when its own decision is removed",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-permissions-bun.test.ts/enforces Bun spawn, static imports and pre-enforcement Workers through real eval",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-worker-transparency.test.ts/preserves Worker lifetime through real Bun eval",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-worker-transparency.test.ts/preserves Worker frames through real Bun eval",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-worker-transparency.test.ts/preserves Worker transfer through real Bun eval",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-worker-transparency.test.ts/preserves Worker worker-data through real Bun eval",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-worker-transparency.test.ts/preserves Worker error through real Bun eval",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-worker-transparency.test.ts/preserves Worker close through real Bun eval",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-permission-module-chain.test.ts/decides nested imports and module bodies under the importing cell's authority",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-permission-native-loader.test.ts/retains spawn and write enforcement through native plugin and eval routes",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel-permission-path-identity.test.ts/decides path rules by file identity across spellings and reports written plus executed paths",
+					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
+				}
+			]
 		}
 	}
 }
