@@ -175,6 +175,7 @@ export function buildDeltaPromptBlocks(
 	customToolNameToSdk?: ReadonlyMap<string, string>,
 ): ContentBlockParam[] {
 	const blocks: ContentBlockParam[] = [];
+	const hasToolOutput = messages.some((message) => message.role === "toolResult");
 	for (const [index, message] of messages.entries()) {
 		if (index > 0) blocks.push({ type: "text", text: "\n\n" });
 		if (message.role === "toolResult") {
@@ -182,9 +183,10 @@ export function buildDeltaPromptBlocks(
 				type: "text",
 				text: `Tool result (${mapPiToolNameToSdk(message.toolName, customToolNameToSdk)}, id=${message.toolCallId}):\n`,
 			});
-		} else if (messages.length > 1) {
+		} else if (hasToolOutput) {
 			// A message the user sent mid-turn rides in the same SDK user message as tool output; unlabeled, the model
-			// reads it as the end of that output and refuses it as untrusted text. A lone prompt keeps its bare shape.
+			// reads it as the end of that output and refuses it as untrusted text. neutralizeToolResultText keeps tool
+			// output from forging this label.
 			blocks.push({ type: "text", text: "User message:\n" });
 		}
 		const contentStart = blocks.length;

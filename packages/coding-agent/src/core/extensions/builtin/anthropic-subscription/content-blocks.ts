@@ -7,13 +7,18 @@ const TOOL_OUTPUT_MARKER = "[tool output] ";
 /**
  * Claude Code runs a user text block that starts with `/` as one of its own slash commands. Tool output is
  * untrusted text, so every non-empty text block appended from `from` on gets a marker first, whatever its first
- * character is (invisible characters such as a zero-width space or a BOM included).
+ * character is (invisible characters such as a zero-width space or a BOM included). A line inside it that
+ * imitates the user-message label gets the marker too, so tool output cannot pass as the user speaking.
  */
 export function neutralizeToolResultText(blocks: ContentBlockParam[], from: number): void {
 	for (let index = from; index < blocks.length; index++) {
 		const block = blocks[index];
 		if (block?.type === "text" && block.text.length > 0) {
-			blocks[index] = { ...block, text: `${TOOL_OUTPUT_MARKER}${block.text}` };
+			blocks[index] = {
+				...block,
+				// A line imitating the `User message:` label of the resident delta (session-sync.ts) is marked too.
+				text: `${TOOL_OUTPUT_MARKER}${block.text.replace(/^(?=[^\n\p{L}\p{N}]*user\s+message\s*:)/gimu, TOOL_OUTPUT_MARKER)}`,
+			};
 		}
 	}
 }
