@@ -219,24 +219,28 @@ async function driveReplyRegressions({ evidenceSlug }) {
 		{ name: "two-promises", prompt: "Check the file and run the tests.", reply: "Let me check the file. Then I will run the tests.", error: true, starts: 5 },
 		{ name: "event-json", prompt: "Return an event object as JSON data.", reply: '{"event":"TOOL_CALL","ok":true}' },
 		{ name: "marker-identifier", prompt: "Show the example identifier without calling a tool.", reply: 'The example identifier is NOT_A_TOOL_CALL{"type":"read","path":"notes.md"}' },
+		{ name: "empty-no-tools", prompt: "Answer without tools.", reply: "", noTools: true, error: true, errorDetail: "empty reply with tools disabled" },
+		{ name: "answer-no-tools", prompt: "Answer without tools.", reply: "The result is 42.", noTools: true },
 	];
-	for (const { name, prompt, reply, error = false, starts = 1 } of cases) {
+	for (const { name, prompt, reply, error = false, starts = 1, noTools = false, errorDetail } of cases) {
 		const box = makeSandbox(`mistral-sub-${name}`);
 		try {
 			const script = join(box.dir, "reply.txt");
 			writeFileSync(script, `@reply\n${reply}\n`);
 			const fake = writeFakeVibeAcp(box.dir, script);
 			const env = { ...hermeticEnv(box.env), MISTRAL_VIBE_ACP_BIN: fake.bin, VIBE_HOME: join(box.dir, "vibe-home") };
-			const result = await runCli([...LANE_ARGS, prompt], { env, cwd: box.cwd, timeoutMs: CLI_TIMEOUT_MS });
+			const args = [...LANE_ARGS, ...(noTools ? ["--no-tools"] : []), prompt];
+			const result = await runCli(args, { env, cwd: box.cwd, timeoutMs: CLI_TIMEOUT_MS });
 			const message = laneAssistantMessage(box.sessionDir);
 			const blocks = message?.content.filter((block) => block.type !== "thinking");
 			const kinds = blocks?.map((block) => block.type);
 			const text = blocks?.filter((block) => block.type === "text").map((block) => block.text);
 			// The wrapper appends a two-line record once per actual child start.
 			const spawns = existsSync(fake.envLog) ? readFileSync(fake.envLog, "utf8").trimEnd().split("\n").length / 2 : 0;
-			const observed = { code: result.code, timedOut: result.timedOut, reason: message?.stopReason, kinds, text, spawns };
+			const observed = { code: result.code, timedOut: result.timedOut, reason: message?.stopReason, kinds, text, spawns, error: message?.errorMessage };
 			checks.ok(name, !result.timedOut && result.code === (error ? 1 : 0)
 				&& message?.stopReason === (error ? "error" : "stop") && spawns === starts
+				&& (errorDetail === undefined || message?.errorMessage?.includes(errorDetail) === true)
 				&& (error ? kinds?.length === 0 : kinds?.length === 1 && kinds[0] === "text" && text?.[0] === reply),
 			JSON.stringify(observed));
 			saveEvidence(evidenceSlug, name, result, { observed });

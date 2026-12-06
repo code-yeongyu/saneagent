@@ -184,7 +184,7 @@ const FINISHED_REPLY =
 
 /** What the reply classifier needs to know about the turn a reply ends. */
 export interface WastedReplyContext {
-	/** The tools the host declared for this request; with none, every reply is the answer. */
+	/** The tools the host declared for this request; with none, nonempty text settles as the answer. */
 	readonly tools: readonly Tool[];
 	/** Role of the last non-system message; `toolResult` means the turn continues from tool results. */
 	readonly lastRole: string;
@@ -199,11 +199,11 @@ export interface WastedReplyContext {
  * parsed call is never wasted, whatever else it says.
  */
 export function isWastedReply(parsed: ParsedToolReply, context: WastedReplyContext): boolean {
-	if (context.tools.length === 0 || parsed.calls.length > 0) return false;
+	if (parsed.calls.length > 0) return false;
 	const reply = parsed.text;
+	if (reply.length === 0) return true;
+	if (context.tools.length === 0) return false;
 	return (
-		// An empty reply is a lost turn on first turns and after tool results alike.
-		reply.length === 0 ||
 		// The agent reached for its disabled built-ins instead of writing TOOL_CALL lines; its
 		// narration of that is not a final answer unless the reply still carries one.
 		(context.agentToolCalls > 0 && !FINISHED_REPLY.test(reply)) ||

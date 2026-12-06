@@ -208,7 +208,7 @@ export function streamMistralSub(
 			const wasted = (): boolean =>
 				isWastedReply(parsed, { tools, lastRole: rendered.lastRole, agentToolCalls: view.agentToolCalls });
 			let corrections = 0;
-			for (const correction of TOOL_PROTOCOL_CORRECTIONS) {
+			for (const correction of tools.length === 0 ? [] : TOOL_PROTOCOL_CORRECTIONS) {
 				if (!wasted()) break;
 				if (turnBudgetLeft() < budget.minAttemptMs) break;
 				// The first correction names the defect the reply had; the rest escalate generically.
@@ -221,6 +221,8 @@ export function streamMistralSub(
 			// Still nothing the host can act on after every correction: end the turn loudly
 			// instead of settling an empty or unparsable reply.
 			if (wasted()) {
+				if (tools.length === 0)
+					throw new Error("mistral-sub: the model returned an empty reply with tools disabled");
 				throw new Error(
 					`mistral-sub: the model replied ${String(corrections + 1)} times without a usable TOOL_CALL line or an answer (last reply: ${JSON.stringify(view.mask(result.text).trim().slice(0, 200))})`,
 				);
