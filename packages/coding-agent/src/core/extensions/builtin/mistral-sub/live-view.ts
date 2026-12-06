@@ -33,7 +33,8 @@ export function createLiveView(
 	};
 	const show = (piece: string): void => emit(masker.push(piece));
 	return {
-		mask: (text: string): string => masker.mask(text),
+		mask: masker.mask,
+		maskArguments: masker.maskArguments,
 		/** Agent tool calls attempted since the last `beginAttempt`, all refused: the turn went to its disabled built-ins. */
 		get agentToolCalls(): number {
 			return agentToolCalls;

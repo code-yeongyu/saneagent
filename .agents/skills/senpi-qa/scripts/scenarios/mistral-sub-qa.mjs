@@ -31,7 +31,7 @@ function flagValue(argv, flag) {
 	return index === -1 ? undefined : argv[index + 1];
 }
 
-/** A `vibe-acp` stand-in: records the home and key it was spawned with, then runs the fixture in `config` mode. */
+/** A `vibe-acp` stand-in: records the home and whether a key was forwarded, then runs the fixture. */
 function writeFakeVibeAcp(dir, script) {
 	const fixture = join(repoRoot(), "packages", "coding-agent", "test", "fixtures", "fake-acp-agent.mjs");
 	const bin = join(dir, "vibe-acp.mjs");
@@ -41,7 +41,7 @@ function writeFakeVibeAcp(dir, script) {
 		[
 			`#!${process.execPath}`,
 			'import { appendFileSync } from "node:fs";',
-			`appendFileSync(${JSON.stringify(envLog)}, (process.env.VIBE_HOME ?? "-") + "\\n" + (process.env.MISTRAL_API_KEY ?? "-") + "\\n");`,
+			`appendFileSync(${JSON.stringify(envLog)}, (process.env.VIBE_HOME ?? "-") + "\\n" + (process.env.MISTRAL_API_KEY === undefined ? "-" : "present") + "\\n");`,
 			`process.env.FAKE_ACP_MODE = ${JSON.stringify(script === undefined ? "config" : "scripted")};`,
 			...(script === undefined ? [] : [`process.env.FAKE_ACP_SCRIPT = ${JSON.stringify(script)};`]),
 			`await import(${JSON.stringify(pathToFileURL(fixture).href)});`,
@@ -156,9 +156,9 @@ async function driveCredentialEchoTurn({ evidenceSlug }) {
 	const guard = guardRealAuth();
 	const box = makeSandbox("mistral-sub-qa-canary");
 	try {
-		const marker = "synthetic-mistral-qa-canary-916037";
+		const marker = "qa-canary-qa";
 		const script = join(box.dir, "reply.txt");
-		writeFileSync(script, ["@reply", "@thought prefix " + marker.slice(0, 13), "@thought " + marker.slice(13) + " suffix", "Ready. " + marker].join("\n"));
+		writeFileSync(script, ["@reply", "@thought prefix " + marker.slice(0, 5), "@thought " + marker.slice(5), "@thought  suffix", "Ready. " + marker].join("\n"));
 		const fake = writeFakeVibeAcp(box.dir, script);
 		const env = { ...hermeticEnv(box.env), MISTRAL_VIBE_ACP_BIN: fake.bin, MISTRAL_API_KEY: marker, VIBE_HOME: join(box.dir, "vibe-home") };
 		const result = await runCli([...LANE_ARGS, "Reply ready."], { env, cwd: box.cwd, timeoutMs: CLI_TIMEOUT_MS });

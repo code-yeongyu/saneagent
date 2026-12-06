@@ -84,6 +84,7 @@ function adaptCall(name: string, args: JsonObject, toolNames: ReadonlySet<string
 export function parseToolReply(
 	text: string,
 	tools: readonly Tool[],
+	maskArguments?: (args: JsonObject) => JsonObject,
 ): { calls: ParsedToolCall[]; text: string; malformed: boolean } {
 	const toolNames = new Set(tools.map((tool) => tool.name));
 	const calls: ParsedToolCall[] = [];
@@ -104,14 +105,14 @@ export function parseToolReply(
 			continue;
 		}
 		let call: ParsedToolCall | undefined;
-		if (candidate[1] !== undefined) call = adaptCall(candidate[1], args, toolNames);
+		if (candidate[1] !== undefined) call = adaptCall(candidate[1], maskArguments?.(args) ?? args, toolNames);
 		else {
 			for (const field of NAME_FIELDS) {
 				const name = args[field];
 				if (typeof name !== "string") continue;
 				const rest = { ...args };
 				delete rest[field];
-				call = adaptCall(name, rest, toolNames);
+				call = adaptCall(name, maskArguments?.(rest) ?? rest, toolNames);
 				if (call !== undefined) break;
 			}
 		}

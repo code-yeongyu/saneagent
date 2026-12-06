@@ -577,13 +577,14 @@ describe("mistral-sub TOOL_CALL protocol", () => {
 
 describe("mistral-sub turn", () => {
 	it("redacts an echoed credential before progress or final content leaves the stream", async () => {
-		const marker = "synthetic-mistral-canary-916037";
+		const marker = "qa-canary-qa";
 		const fake = fakeVibeAcp(
 			"scripted",
 			scriptFile([
 				"@reply",
-				"@thought prefix " + marker.slice(0, 13),
-				"@thought " + marker.slice(13) + " suffix",
+				"@thought prefix " + marker.slice(0, 5),
+				"@thought " + marker.slice(5),
+				"@thought " + marker.slice(2) + " suffix",
 				"Ready. " + marker,
 			]),
 		);
@@ -594,6 +595,27 @@ describe("mistral-sub turn", () => {
 		expect(JSON.stringify(events)).not.toContain(marker);
 		expect(thinkingOf(events)).toContain("prefix [REDACTED] suffix");
 		expect(message?.content).toContainEqual({ type: "text", text: "Ready. [REDACTED]" });
+	});
+
+	it("redacts decoded credential echoes in host tool arguments before emitting them", async () => {
+		const marker = "qa-canary-qa";
+		const fake = fakeVibeAcp(
+			"scripted",
+			scriptFile([
+				"@reply",
+				'TOOL_CALL read {"path":"\\u0071a-canary-qa","nested":[{"\\u0071a-canary-qa":"\\u0071a-canary-qa"}]}',
+			]),
+		);
+		stubLane(fake);
+		vi.stubEnv("MISTRAL_API_KEY", marker);
+		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+		expect(message?.stopReason).toBe("toolUse");
+		expect(JSON.stringify(events)).not.toContain(marker);
+		expect(message?.content?.at(-1)).toMatchObject({
+			type: "toolCall",
+			name: "read",
+			arguments: { path: "[REDACTED]", nested: [{ "[REDACTED]": "[REDACTED]" }] },
+		});
 	});
 
 	it("pins the model and the turn cap before the prompt, under the model's home, with the key forwarded", async () => {

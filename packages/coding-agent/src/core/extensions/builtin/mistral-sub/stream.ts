@@ -143,13 +143,16 @@ export function streamMistralSub(
 			stopReason: "pending",
 			timestamp: Date.now(),
 		};
+		const credential = process.env.MISTRAL_API_KEY;
 		const view = createLiveView(stream, output, {
-			credential: process.env.MISTRAL_API_KEY,
+			credential,
 			onTransportActivity: options?.onTransportActivity,
 		});
 		try {
 			stream.push({ type: "start", partial: output });
-			const { server } = await resolveMistralSubAgent(model.id);
+			const { server } = await resolveMistralSubAgent(model.id, (name) =>
+				name === "MISTRAL_API_KEY" ? credential : process.env[name],
+			);
 			const servers = [server];
 			const tools = activeTools(context);
 			const rendered = renderConversation(context.messages);
@@ -190,7 +193,7 @@ export function streamMistralSub(
 							undefined,
 							view.onUpdate,
 						);
-						return { ...result, text: view.mask(result.text) };
+						return result;
 					} catch (error) {
 						const timedOut = error instanceof AcpError && ATTEMPT_TIMEOUT_ERROR.test(error.message);
 						if (attempt > 0 || !timedOut || options?.signal?.aborted === true) throw error;
@@ -216,12 +219,13 @@ export function streamMistralSub(
 			// instead of settling an empty or unparsable reply.
 			if (wasted(result.text)) {
 				throw new Error(
-					`mistral-sub: the model replied ${String(corrections + 1)} times without a usable TOOL_CALL line or an answer (last reply: ${JSON.stringify(result.text.trim().slice(0, 200))})`,
+					`mistral-sub: the model replied ${String(corrections + 1)} times without a usable TOOL_CALL line or an answer (last reply: ${JSON.stringify(view.mask(result.text).trim().slice(0, 200))})`,
 				);
 			}
 
 			view.close();
-			const { calls: toolCalls, text } = parseToolReply(result.text, tools);
+			const { calls: toolCalls, text: prose } = parseToolReply(result.text, tools, view.maskArguments);
+			const text = view.mask(prose);
 			if (text.length > 0) {
 				output.content.push({ type: "text", text });
 				const contentIndex = output.content.length - 1;
