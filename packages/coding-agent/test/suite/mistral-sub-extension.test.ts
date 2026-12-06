@@ -10,7 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import "@earendil-works/pi-ai/compat";
 import {
@@ -22,7 +22,7 @@ import {
 	type Tool,
 	normalizeContext,
 } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAgentDir } from "../../src/config.ts";
 import { AuthStorage } from "../../src/core/auth-storage.ts";
 import {
@@ -38,9 +38,8 @@ import {
 	isWastedReply,
 	EMPTY_REPLY_CORRECTION,
 	MALFORMED_ARGUMENTS_CORRECTION,
-	mentionsToolCall,
 	parseToolCalls,
-	stripToolCallLines,
+	parseToolReply,
 	TOOL_PROTOCOL_CORRECTIONS,
 } from "../../src/core/extensions/builtin/mistral-sub/protocol.ts";
 import {
@@ -54,7 +53,6 @@ import {
 	isExecutableFile,
 	resolveVibeAcp,
 	VibeAcpNotInstalledError,
-	VibeLoginMissingError,
 	vibeConfigToml,
 	vibeCredentialStore,
 	vibeHomeFor,
@@ -199,6 +197,10 @@ function capturedRegistration(): { providerId: string; config: ProviderConfigInp
 	return registration;
 }
 
+beforeEach(() => {
+	vi.stubEnv("SENPI_CODING_AGENT_DIR", tempDir("mistral-sub-agent-test-"));
+});
+
 afterEach(() => {
 	vi.unstubAllEnvs();
 	for (const dir of tempDirs.splice(0)) {
@@ -235,7 +237,7 @@ describe("mistral-sub locator and homes", () => {
 		expect(vibeConfigToml('weird "model"')).toBe('active_model = "weird \\"model\\""\ndisabled_tools = ["*"]\n');
 	});
 
-	it("creates a home with its pin and a login link, rewriting only what differs and leaving an existing login entry alone", () => {
+	it("creates a home with its pin and a login link, rewriting only what differs and refusing an unrelated login entry", () => {
 		const agentDir = tempDir("mistral-sub-agent-");
 		const store = join(tempDir("mistral-sub-store-"), ".env");
 		writeFileSync(store, "MISTRAL_API_KEY=from-the-store\n");
@@ -253,12 +255,29 @@ describe("mistral-sub locator and homes", () => {
 		const stale = vibeHomeFor(agentDir, "stale");
 		mkdirSync(stale, { recursive: true });
 		symlinkSync("/nowhere/at/all", join(stale, ".env"));
-		ensureVibeHome(stale, vibeConfigToml("stale"), store);
+		expect(() => ensureVibeHome(stale, vibeConfigToml("stale"), store)).toThrow(/different Vibe login/);
 		expect(readlinkSync(join(stale, ".env"))).toBe("/nowhere/at/all");
 
 		const keyOnly = vibeHomeFor(agentDir, "key-only");
 		ensureVibeHome(keyOnly, vibeConfigToml("key-only"), undefined);
 		expect(existsSync(join(keyOnly, ".env"))).toBe(false);
+	});
+
+	it("refuses a different login store for an existing model home", () => {
+		const home = vibeHomeFor(tempDir("mistral-sub-profile-"), MODEL_ID);
+		const first = join(tempDir("mistral-sub-a-"), ".env");
+		const second = join(tempDir("mistral-sub-b-"), ".env");
+		writeFileSync(first, "");
+		writeFileSync(second, "");
+		ensureVibeHome(home, vibeConfigToml(MODEL_ID), first);
+		expect(() => ensureVibeHome(home, vibeConfigToml(MODEL_ID), second)).toThrow(/different Vibe login/);
+		expect(readlinkSync(join(home, ".env"))).toBe(first);
+	});
+
+	it("resolves a relative VIBE_HOME before linking its credential store", () => {
+		expect(vibeCredentialStore((name) => (name === "VIBE_HOME" ? "profile" : undefined))).toBe(
+			resolve("profile", ".env"),
+		);
 	});
 
 	it("reads the login store from VIBE_HOME, else ~/.vibe", () => {
@@ -285,7 +304,7 @@ describe("mistral-sub locator and homes", () => {
 		expect(vibeServer({ bin: "/bin/vibe-acp", home: "/h", modelId: "m" }).env).toEqual({ VIBE_HOME: "/h" });
 	});
 
-	it("fails before creating a home or spawning when the binary or any login is missing", async () => {
+	it("fails before creating a home when the binary is missing and forwards an environment key", async () => {
 		const env: Record<string, string | undefined> = { PATH: tempDir("mistral-sub-empty-") };
 		const agentDir = tempDir("mistral-sub-agent-");
 		await expect(resolveMistralSubAgent(MODEL_ID, (name) => env[name], agentDir)).rejects.toBeInstanceOf(
@@ -295,15 +314,9 @@ describe("mistral-sub locator and homes", () => {
 			/MISTRAL_VIBE_ACP_BIN/,
 		);
 
+		expect(existsSync(join(agentDir, "mistral-sub"))).toBe(false);
 		env.MISTRAL_VIBE_ACP_BIN = fakeVibeAcp("happy").bin;
 		env.VIBE_HOME = tempDir("mistral-sub-vibe-home-");
-		await expect(resolveMistralSubAgent(MODEL_ID, (name) => env[name], agentDir)).rejects.toBeInstanceOf(
-			VibeLoginMissingError,
-		);
-		env.MISTRAL_API_KEY = "  ";
-		await expect(resolveMistralSubAgent(MODEL_ID, (name) => env[name], agentDir)).rejects.toThrow(/no Vibe login/);
-		expect(existsSync(join(agentDir, "mistral-sub"))).toBe(false);
-
 		env.MISTRAL_API_KEY = "test-key-not-real";
 		const agent = await resolveMistralSubAgent(MODEL_ID, (name) => env[name], agentDir);
 		expect(agent.home).toBe(vibeHomeFor(agentDir, MODEL_ID));
@@ -510,13 +523,23 @@ describe("mistral-sub TOOL_CALL protocol", () => {
 		expect(hasMalformedToolCall('TOOL_CALL read {"path":"a.py"}')).toBe(false);
 	});
 
+	it("preserves bare JSON prose that names no active tool", () => {
+		expect(parseToolReply('return {"ok":true}', TOOLS).text).toBe('return {"ok":true}');
+	});
+
+	it("classifies an introduced but truncated tool argument as malformed JSON", () => {
+		expect(hasMalformedToolCall('TOOL_CALL read {"path":')).toBe(true);
+		expect(firstCorrection('TOOL_CALL read {"path":')).toBe(MALFORMED_ARGUMENTS_CORRECTION);
+	});
+
 	it("strips call lines of every shape from the visible text and keeps the prose", () => {
 		expect(
-			stripToolCallLines(
+			parseToolReply(
 				'Looking at it.\nTOOL_CALL read {"path":"a.py"}\nread {"path":"b.py"}\nTOOL_CALL {"type": "read", "path": "c.py"}',
-			),
+				TOOLS,
+			).text,
 		).toBe("Looking at it.");
-		expect(stripToolCallLines("Just prose.")).toBe("Just prose.");
+		expect(parseToolReply("Just prose.", TOOLS).text).toBe("Just prose.");
 	});
 
 	it("classifies a reply as wasted only when the host can act on nothing in it", () => {
@@ -541,8 +564,6 @@ describe("mistral-sub TOOL_CALL protocol", () => {
 		expect(judge("settings.net holds the value: following the import.", "user")).toBe(false);
 		expect(judge("The timeout is 4500 ms.", "toolResult", 1)).toBe(false);
 		expect(judge("I'll read the file now.", "user", 0, [])).toBe(false);
-		expect(mentionsToolCall("no call here")).toBe(false);
-		expect(mentionsToolCall("TOOL_CALL somewhere")).toBe(true);
 	});
 
 	it("names the defect the wasted reply had in the first correction", () => {
@@ -555,6 +576,26 @@ describe("mistral-sub TOOL_CALL protocol", () => {
 });
 
 describe("mistral-sub turn", () => {
+	it("redacts an echoed credential before progress or final content leaves the stream", async () => {
+		const marker = "synthetic-mistral-canary-916037";
+		const fake = fakeVibeAcp(
+			"scripted",
+			scriptFile([
+				"@reply",
+				"@thought prefix " + marker.slice(0, 13),
+				"@thought " + marker.slice(13) + " suffix",
+				"Ready. " + marker,
+			]),
+		);
+		stubLane(fake);
+		vi.stubEnv("MISTRAL_API_KEY", marker);
+		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+		expect(message?.stopReason).toBe("stop");
+		expect(JSON.stringify(events)).not.toContain(marker);
+		expect(thinkingOf(events)).toContain("prefix [REDACTED] suffix");
+		expect(message?.content).toContainEqual({ type: "text", text: "Ready. [REDACTED]" });
+	});
+
 	it("pins the model and the turn cap before the prompt, under the model's home, with the key forwarded", async () => {
 		const fake = fakeVibeAcp("config");
 		stubLane(fake);
@@ -593,6 +634,29 @@ describe("mistral-sub turn", () => {
 		expect(message?.errorMessage).toContain("Unknown model: vendor/unknown-model");
 		expect(spawnCount(fake.spawnLog)).toBe(1);
 		expect(thinkingOf(events)).toBe("");
+	});
+
+	it("reports Vibe's authentication refusal instead of guessing from local files", async () => {
+		const fake = fakeVibeAcp("auth-refuse");
+		stubLane(fake);
+		vi.stubEnv("MISTRAL_API_KEY", undefined);
+		const { message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+		expect(message?.stopReason).toBe("error");
+		expect(message?.errorMessage).toContain("Vibe authentication required: run vibe --setup");
+		expect(spawnCount(fake.spawnLog)).toBe(1);
+	});
+
+	it("lets Vibe resolve its login when neither an environment key nor dotenv file exists", async () => {
+		const fake = fakeVibeAcp("config");
+		stubLane(fake);
+		vi.stubEnv("MISTRAL_API_KEY", undefined);
+		const { message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+		expect(message?.stopReason).toBe("stop");
+		expect(spawnCount(fake.spawnLog)).toBe(1);
+		expect(message?.content).toContainEqual({
+			type: "text",
+			text: "CONFIG model=mistral-large-4-0 type=-\nCONFIG max_turns=8 type=-",
+		});
 	});
 
 	it("links the Vibe login store into the home when there is one and no key in the environment", async () => {
@@ -659,6 +723,15 @@ describe("mistral-sub turn", () => {
 		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
 		expect(events.at(-1)?.type).toBe("error");
 		expect(message?.errorMessage).toMatch(/^mistral-sub: the model replied 5 times without a usable TOOL_CALL line/);
+		expect(spawnCount(fake.spawnLog)).toBe(5);
+	});
+
+	it("fails when every correction still returns only a tool denial", async () => {
+		const fake = fakeVibeAcp("scripted", scriptFile(["@reply", "Tool execution denied by approval policy."]));
+		stubLane(fake);
+		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+		expect(events.at(-1)?.type).toBe("error");
+		expect(message?.stopReason).toBe("error");
 		expect(spawnCount(fake.spawnLog)).toBe(5);
 	});
 

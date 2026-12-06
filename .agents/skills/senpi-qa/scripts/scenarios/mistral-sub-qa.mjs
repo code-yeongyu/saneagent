@@ -32,7 +32,7 @@ function flagValue(argv, flag) {
 }
 
 /** A `vibe-acp` stand-in: records the home and key it was spawned with, then runs the fixture in `config` mode. */
-function writeFakeVibeAcp(dir) {
+function writeFakeVibeAcp(dir, script) {
 	const fixture = join(repoRoot(), "packages", "coding-agent", "test", "fixtures", "fake-acp-agent.mjs");
 	const bin = join(dir, "vibe-acp.mjs");
 	const envLog = join(dir, "vibe-env.txt");
@@ -42,7 +42,8 @@ function writeFakeVibeAcp(dir) {
 			`#!${process.execPath}`,
 			'import { appendFileSync } from "node:fs";',
 			`appendFileSync(${JSON.stringify(envLog)}, (process.env.VIBE_HOME ?? "-") + "\\n" + (process.env.MISTRAL_API_KEY ?? "-") + "\\n");`,
-			'process.env.FAKE_ACP_MODE = "config";',
+			`process.env.FAKE_ACP_MODE = ${JSON.stringify(script === undefined ? "config" : "scripted")};`,
+			...(script === undefined ? [] : [`process.env.FAKE_ACP_SCRIPT = ${JSON.stringify(script)};`]),
 			`await import(${JSON.stringify(pathToFileURL(fixture).href)});`,
 			"",
 		].join("\n"),
@@ -150,6 +151,40 @@ async function driveLaneTurn({ evidenceSlug }) {
 	}
 }
 
+async function driveCredentialEchoTurn({ evidenceSlug }) {
+	const checks = createChecks("mistral-sub-qa.mjs --self-test (credential echo)");
+	const guard = guardRealAuth();
+	const box = makeSandbox("mistral-sub-qa-canary");
+	try {
+		const marker = "synthetic-mistral-qa-canary-916037";
+		const script = join(box.dir, "reply.txt");
+		writeFileSync(script, ["@reply", "@thought prefix " + marker.slice(0, 13), "@thought " + marker.slice(13) + " suffix", "Ready. " + marker].join("\n"));
+		const fake = writeFakeVibeAcp(box.dir, script);
+		const env = { ...hermeticEnv(box.env), MISTRAL_VIBE_ACP_BIN: fake.bin, MISTRAL_API_KEY: marker, VIBE_HOME: join(box.dir, "vibe-home") };
+		const result = await runCli([...LANE_ARGS, "Reply ready."], { env, cwd: box.cwd, timeoutMs: CLI_TIMEOUT_MS });
+		const message = laneAssistantMessage(box.sessionDir);
+		const saved = [];
+		function inspect(dir) {
+			if (!existsSync(dir)) return;
+			for (const name of readdirSync(dir)) {
+				const path = join(dir, name);
+				if (statSync(path).isDirectory()) inspect(path);
+				else saved.push(readFileSync(path, "utf8"));
+			}
+		}
+		inspect(box.sessionDir);
+		checks.ok("CLI completes the credential echo turn", !result.timedOut && result.code === 0, "code=" + result.code);
+		checks.ok("a session was actually saved", message !== undefined && saved.length > 0, "session record present");
+		checks.ok("no saved session or CLI output contains the credential", saved.every((text) => !text.includes(marker)) && !(result.stdout + result.stderr).includes(marker), "checked all session files and both output streams");
+		checks.ok("split thought and final answer are redacted in the saved message", JSON.stringify(message).includes("prefix [REDACTED] suffix") && JSON.stringify(message).includes("Ready. [REDACTED]"), "redaction visible");
+		checkRealAuthUnchanged(checks, guard);
+		saveEvidence(evidenceSlug, "credential-echo", result, { sessionFiles: saved.length });
+		return checks.finish();
+	} finally {
+		box.cleanup();
+	}
+}
+
 /** Without `vibe-acp` the lane must refuse clearly at the CLI, never fall back to a real Mistral call. */
 async function driveMissingAgentTurn({ evidenceSlug }) {
 	const checks = createChecks("mistral-sub-qa.mjs --self-test (missing vibe-acp)");
@@ -181,6 +216,7 @@ if (argv[0] === "--self-test") {
 	const evidenceSlug = flagValue(argv, "--evidence");
 	driveLaneTurn({ evidenceSlug })
 		.then((lane) => driveMissingAgentTurn({ evidenceSlug }).then((missing) => lane && missing))
+		.then((pass) => driveCredentialEchoTurn({ evidenceSlug }).then((echo) => pass && echo))
 		.then(
 			(pass) => process.exit(pass ? 0 : 1),
 			(error) => {

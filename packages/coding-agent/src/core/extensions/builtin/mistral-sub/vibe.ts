@@ -2,6 +2,7 @@ import {
 	accessSync,
 	constants,
 	lstatSync,
+	readlinkSync,
 	mkdirSync,
 	readFileSync,
 	statSync,
@@ -9,7 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import type { AcpServerConfig } from "../acp/config.ts";
 
 /** Names a `vibe-acp` executable when PATH lookup is not wanted. */
@@ -25,16 +26,6 @@ export class VibeAcpNotInstalledError extends Error {
 				`${MISTRAL_VIBE_ACP_BIN_ENV} at the vibe-acp executable.`,
 		);
 		this.name = "VibeAcpNotInstalledError";
-	}
-}
-
-export class VibeLoginMissingError extends Error {
-	constructor(store: string) {
-		super(
-			`mistral-sub: no Vibe login: ${store} does not exist and MISTRAL_API_KEY is unset. ` +
-				"Run `vibe --setup` (it writes the login store) or set MISTRAL_API_KEY in the environment.",
-		);
-		this.name = "VibeLoginMissingError";
 	}
 }
 
@@ -97,7 +88,7 @@ export function vibeConfigToml(modelId: string): string {
 export function vibeCredentialStore(env: (name: string) => string | undefined, home: string = homedir()): string {
 	const vibeHome = env("VIBE_HOME")?.trim();
 	return vibeHome !== undefined && vibeHome.length > 0
-		? join(vibeHome, VIBE_CREDENTIAL_FILE)
+		? resolve(vibeHome, VIBE_CREDENTIAL_FILE)
 		: join(home, ".vibe", VIBE_CREDENTIAL_FILE);
 }
 
@@ -114,10 +105,21 @@ export function ensureVibeHome(home: string, configToml: string, credentialStore
 		writeFileSync(configPath, configToml, { mode: 0o600 });
 	}
 	const linkPath = join(home, VIBE_CREDENTIAL_FILE);
-	// An existing entry (Vibe's own write, a link made earlier, even a dangling one) is left alone.
-	if (credentialStore === undefined || !entryExists(credentialStore) || entryExists(linkPath)) return;
+	// Never silently reuse another account or overwrite a user-owned login file.
+	if (entryExists(linkPath)) {
+		if (
+			credentialStore !== undefined &&
+			lstatSync(linkPath).isSymbolicLink() &&
+			resolve(dirname(linkPath), readlinkSync(linkPath)) === resolve(credentialStore)
+		)
+			return;
+		throw new Error(
+			"mistral-sub: this model home contains a different Vibe login; use a separate agent directory for the selected profile.",
+		);
+	}
+	if (credentialStore === undefined || !entryExists(credentialStore)) return;
 	try {
-		symlinkSync(credentialStore, linkPath);
+		symlinkSync(resolve(credentialStore), linkPath);
 	} catch (error) {
 		throw new Error(
 			`mistral-sub: could not link the Vibe login store ${credentialStore} into ${home} (${errorMessage(error)}). ` +

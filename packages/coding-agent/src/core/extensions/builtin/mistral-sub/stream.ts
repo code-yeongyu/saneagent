@@ -6,22 +6,20 @@ import {
 	type SimpleStreamOptions,
 	type ToolCall,
 	type TranscriptContext,
-	type ThinkingContent,
 	createAssistantMessageEventStream,
 	getCurrentSystemPrompt,
 } from "@earendil-works/pi-ai";
 import { existsSync } from "node:fs";
 import { getAgentDir } from "../../../../config.ts";
 import { type AcpConfigOption, runAcpTask, type AcpTaskResult } from "../acp/runner.ts";
-import { AcpError, type AcpSessionUpdate } from "../acp/protocol.ts";
+import { AcpError } from "../acp/protocol.ts";
+import { createLiveView } from "./live-view.ts";
 import { activeTools, buildTask, renderConversation } from "./prompt.ts";
 import {
 	ATTEMPT_TIMEOUT_CORRECTION,
 	firstCorrection,
 	isWastedReply,
-	mentionsToolCall,
-	parseToolCalls,
-	stripToolCallLines,
+	parseToolReply,
 	TOOL_PROTOCOL_CORRECTIONS,
 } from "./protocol.ts";
 import {
@@ -31,7 +29,6 @@ import {
 	VibeAcpNotInstalledError,
 	vibeConfigToml,
 	vibeCredentialStore,
-	VibeLoginMissingError,
 	vibeHomeFor,
 	vibeServer,
 } from "./vibe.ts";
@@ -66,7 +63,7 @@ export const DEFAULT_MISTRAL_SUB_BUDGET: MistralSubBudget = {
  */
 export const MAX_AGENT_TURNS = 8;
 
-// How the runner reports a prompt that hit its request timeout.
+// How the runner reports an attempt that hit its task deadline.
 const ATTEMPT_TIMEOUT_ERROR = /^ACP task timed out after \d+ms$/;
 
 /** Pins the session's model, so an unknown id is refused by the agent instead of silently swapped, and caps its iterations. */
@@ -92,7 +89,7 @@ export interface MistralSubAgent {
 /**
  * Resolves the lane's agent for one model: `vibe-acp` (override or PATH), the model's home under
  * the agent dir (created on demand), and the login the home links to. Fails with a readable
- * error when the binary or any login is missing, before anything is spawned.
+ * error when the binary is missing; Vibe resolves its own login after spawning.
  */
 export async function resolveMistralSubAgent(
 	modelId: string,
@@ -104,7 +101,6 @@ export async function resolveMistralSubAgent(
 	const store = vibeCredentialStore(env);
 	const apiKey = nonEmpty(env("MISTRAL_API_KEY"));
 	const storeExists = existsSync(store);
-	if (!storeExists && apiKey === undefined) throw new VibeLoginMissingError(store);
 	const home = vibeHomeFor(agentDir, modelId);
 	ensureVibeHome(home, vibeConfigToml(modelId), storeExists ? store : undefined);
 	return { bin, home, server: vibeServer({ bin, home, modelId, apiKey }) };
@@ -147,56 +143,10 @@ export function streamMistralSub(
 			stopReason: "pending",
 			timestamp: Date.now(),
 		};
-		// Live view of the turn: every session/update (the agent's thoughts, reply chunks, its
-		// own refused tool attempts) and every lane retry, in one thinking block as it arrives.
-		// The final text and the TOOL_CALL parse still come from the whole reply of the last attempt.
-		let thinkingIndex: number | undefined;
-		let thinkingClosed = false;
-		let lastKind = "";
-		let agentToolCalls = 0;
-		const toolTitles = new Map<string, string>();
-		const showThinking = (piece: string): void => {
-			if (thinkingClosed) return;
-			if (thinkingIndex === undefined) {
-				piece = piece.replace(/^\n+/, "");
-				if (piece.length === 0) return;
-				output.content.push({ type: "thinking", thinking: "" });
-				thinkingIndex = output.content.length - 1;
-				stream.push({ type: "thinking_start", contentIndex: thinkingIndex, partial: output });
-			}
-			(output.content[thinkingIndex] as ThinkingContent).thinking += piece;
-			stream.push({ type: "thinking_delta", contentIndex: thinkingIndex, delta: piece, partial: output });
-		};
-		const closeThinking = (): void => {
-			if (thinkingClosed) return;
-			thinkingClosed = true;
-			if (thinkingIndex === undefined) return;
-			const content = (output.content[thinkingIndex] as ThinkingContent).thinking;
-			stream.push({ type: "thinking_end", contentIndex: thinkingIndex, content, partial: output });
-		};
-		// Real ACP traffic, not a timer, feeds the host's idle watchdog; a silent stretch is
-		// bounded by the attempt deadline, under the host's own idle bound.
-		const onUpdate = (update: AcpSessionUpdate): void => {
-			options?.onTransportActivity?.();
-			const kind = update.sessionUpdate ?? "";
-			if (kind === "agent_thought_chunk" || kind === "agent_message_chunk") {
-				const text = update.content?.text;
-				if (typeof text !== "string" || text.length === 0) return;
-				if (kind !== lastKind)
-					showThinking(kind === "agent_thought_chunk" ? "\n\n[vibe thinking] " : "\n\n[vibe reply] ");
-				lastKind = kind;
-				showThinking(text);
-			} else if (kind === "tool_call" || kind === "tool_call_update") {
-				const id = update.toolCallId ?? "";
-				if (kind === "tool_call") agentToolCalls++;
-				if (update.title !== undefined) toolTitles.set(id, update.title);
-				if (kind === "tool_call_update" && update.status !== "failed" && update.status !== "completed") return;
-				lastKind = kind;
-				showThinking(
-					`\n[vibe tool] ${toolTitles.get(id) ?? id}${update.status === undefined ? "" : ` (${update.status})`}`,
-				);
-			}
-		};
+		const view = createLiveView(stream, output, {
+			credential: process.env.MISTRAL_API_KEY,
+			onTransportActivity: options?.onTransportActivity,
+		});
 		try {
 			stream.push({ type: "start", partial: output });
 			const { server } = await resolveMistralSubAgent(model.id);
@@ -208,7 +158,7 @@ export function streamMistralSub(
 			const turnStartedAt = Date.now();
 			const turnBudgetLeft = (): number => budget.turnBudgetMs - (Date.now() - turnStartedAt);
 			const runTurn = async (prompt: string): Promise<AcpTaskResult> => {
-				agentToolCalls = 0;
+				view.beginAttempt();
 				// A timed-out attempt is cancelled and reaped inside runAcpTask; it gets one fresh
 				// process with the same prompt plus a note about the cut-off, announced only once the
 				// budget check above lets it start. A host abort is not a timeout and propagates at once.
@@ -221,14 +171,13 @@ export function streamMistralSub(
 						);
 					}
 					if (attempt > 0) {
-						lastKind = "";
-						showThinking(
+						view.note(
 							`\n\n[lane] no reply within ${String(budget.attemptDeadlineMs / 1000)} s; retrying once with a fresh vibe process`,
 						);
 					}
 					try {
 						const attemptPrompt = attempt === 0 ? prompt : prompt + ATTEMPT_TIMEOUT_CORRECTION;
-						return await runAcpTask(
+						const result = await runAcpTask(
 							{
 								prompt: attemptPrompt,
 								server: server.name,
@@ -239,8 +188,9 @@ export function streamMistralSub(
 							servers,
 							options?.signal,
 							undefined,
-							onUpdate,
+							view.onUpdate,
 						);
+						return { ...result, text: view.mask(result.text) };
 					} catch (error) {
 						const timedOut = error instanceof AcpError && ATTEMPT_TIMEOUT_ERROR.test(error.message);
 						if (attempt > 0 || !timedOut || options?.signal?.aborted === true) throw error;
@@ -251,7 +201,7 @@ export function streamMistralSub(
 			// A wasted reply gets corrective retries, each blunter than the last, so the turn is
 			// not lost. A reply that carries a parsed call is never discarded, whatever else it says.
 			const wasted = (reply: string): boolean =>
-				isWastedReply(reply, { tools, lastRole: rendered.lastRole, agentToolCalls });
+				isWastedReply(reply, { tools, lastRole: rendered.lastRole, agentToolCalls: view.agentToolCalls });
 			let corrections = 0;
 			for (const correction of TOOL_PROTOCOL_CORRECTIONS) {
 				if (!wasted(result.text)) break;
@@ -259,22 +209,19 @@ export function streamMistralSub(
 				// The first correction names the defect the reply had; the rest escalate generically.
 				const fix = corrections === 0 ? firstCorrection(result.text) : correction;
 				corrections++;
-				lastKind = "";
-				showThinking(`\n\n[lane] reply had no usable TOOL_CALL line; correction ${String(corrections)}`);
+				view.note(`\n\n[lane] reply had no usable TOOL_CALL line; correction ${String(corrections)}`);
 				result = await runTurn(task + fix);
 			}
 			// Still nothing the host can act on after every correction: end the turn loudly
 			// instead of settling an empty or unparsable reply.
-			const unusable = result.text.trim().length === 0 || mentionsToolCall(result.text);
-			if (wasted(result.text) && unusable) {
+			if (wasted(result.text)) {
 				throw new Error(
-					`mistral-sub: the model replied ${String(TOOL_PROTOCOL_CORRECTIONS.length + 1)} times without a usable TOOL_CALL line or an answer (last reply: ${JSON.stringify(result.text.trim().slice(0, 200))})`,
+					`mistral-sub: the model replied ${String(corrections + 1)} times without a usable TOOL_CALL line or an answer (last reply: ${JSON.stringify(result.text.trim().slice(0, 200))})`,
 				);
 			}
 
-			closeThinking();
-			const toolCalls = parseToolCalls(result.text, tools);
-			const text = stripToolCallLines(result.text);
+			view.close();
+			const { calls: toolCalls, text } = parseToolReply(result.text, tools);
 			if (text.length > 0) {
 				output.content.push({ type: "text", text });
 				const contentIndex = output.content.length - 1;
@@ -311,9 +258,9 @@ export function streamMistralSub(
 		} catch (error) {
 			// The agent's own error text is kept verbatim (quota and rate-limit messages
 			// included) so the retry-fallback classifier can read it.
-			closeThinking();
+			view.close();
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
-			output.errorMessage = error instanceof Error ? error.message : JSON.stringify(error);
+			output.errorMessage = view.mask(error instanceof Error ? error.message : JSON.stringify(error));
 			stream.push({ type: "error", reason: output.stopReason, error: output });
 			stream.end();
 		}

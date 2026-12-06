@@ -22,6 +22,7 @@
 //                 chosen by the prompt text; see scriptedReply
 //   config      - answer each prompt with the session/set_config_option values applied so far
 //   config-refuse - refuse every session/set_config_option with -32602, like an unknown model
+//   auth-refuse - refuse session/new the way vibe does without a login
 //   config-stall - never answer session/set_config_option
 //   close-stall - never answer session/close
 // The pid file (FAKE_ACP_PID_FILE or --pid-file) records the process pid plus
@@ -227,6 +228,10 @@ function handleRequest(request) {
 		return;
 	}
 	if (request.method === "session/new") {
+		if (MODE === "auth-refuse") {
+			send({ jsonrpc: "2.0", id: request.id, error: { code: -32000, message: "Vibe authentication required: run vibe --setup" } });
+			return;
+		}
 		if (MODE === "config") {
 			// Advertises a model option the way an ACP v1 agent does, so a client can pin by id.
 			send({

@@ -3,12 +3,8 @@ import type { JsonObject, Tool } from "@earendil-works/pi-ai";
 // The agent hands tool calls to the host through these lines of its reply. An MCP bridge was
 // tried first (session/new mcpServers): the agent discovers the server but never publishes its
 // tools to the model in ACP sessions, so the decision protocol rides on the reply text instead.
-// Matches anywhere in the line, so a call written right after a sentence end ("Done.TOOL_CALL read {...}") is a call too.
-const TOOL_CALL_LINE = /TOOL_CALL[ \t]+([^\s{]+)[ \t]*(\{.*\})[ \t]*$/;
-// A call with no name token: the model put the tool name inside the JSON object
-// (`TOOL_CALL {"type": "bash", "command": ...}`). Accepted only when one of these fields
-// names a declared tool.
-const TOOL_CALL_NAMELESS = /TOOL_CALL[ \t]*(\{.*\})[ \t]*$/;
+// An explicit call may follow prose; retain incomplete JSON for a precise correction.
+const TOOL_CALL_CANDIDATE = /TOOL_CALL[ \t]+(?:([^\s{]+)[ \t]*)?(\{.*)$/;
 const NAME_FIELDS = ["type", "name", "tool"] as const;
 // The shape of a line that dropped the TOOL_CALL prefix: a declared tool's name and JSON
 // arguments and nothing else (`read {"path":"calc.py"}`).
@@ -85,66 +81,63 @@ function adaptCall(name: string, args: JsonObject, toolNames: ReadonlySet<string
  * or with arguments that are not a JSON object, yields nothing: the reply then spent the turn
  * without work, which {@link isWastedReply} recognizes.
  */
-export function parseToolCalls(text: string, tools: readonly Tool[]): ParsedToolCall[] {
+export function parseToolReply(
+	text: string,
+	tools: readonly Tool[],
+): { calls: ParsedToolCall[]; text: string; malformed: boolean } {
 	const toolNames = new Set(tools.map((tool) => tool.name));
 	const calls: ParsedToolCall[] = [];
-	const idPrefix = `call-${crypto.randomUUID().slice(0, 8)}`;
-	const push = (call: ParsedToolCall | undefined): void => {
-		if (call !== undefined) calls.push({ ...call, id: `${idPrefix}-${calls.length + 1}` });
-	};
+	const prose: string[] = [];
+	const idPrefix = "call-" + crypto.randomUUID().slice(0, 8);
+	let malformed = false;
 	for (const line of text.split("\n")) {
-		const match = TOOL_CALL_LINE.exec(line);
-		if (match !== null) {
-			const args = parseArguments(match[2]);
-			if (args !== undefined) push(adaptCall(match[1], args, toolNames));
+		const explicit = TOOL_CALL_CANDIDATE.exec(line);
+		const candidate = explicit ?? BARE_CALL.exec(line.trim());
+		if (candidate === null || (explicit === null && !toolNames.has(candidate[1]))) {
+			prose.push(line);
 			continue;
 		}
-		const trimmed = line.trim();
-		// A model that dropped the TOOL_CALL prefix still named a declared tool with JSON
-		// arguments on its own line; accept exactly that shape, nothing looser.
-		const bare = BARE_CALL.exec(trimmed);
-		if (bare !== null && toolNames.has(bare[1])) {
-			const args = parseArguments(bare[2]);
-			if (args !== undefined) push(adaptCall(bare[1], args, toolNames));
+		const args = parseArguments(candidate[2]);
+		if (args === undefined) {
+			malformed ||= explicit !== null;
+			prose.push(line);
 			continue;
 		}
-		const nameless = TOOL_CALL_NAMELESS.exec(trimmed);
-		if (nameless === null) continue;
-		const args = parseArguments(nameless[1]);
-		if (args === undefined) continue;
-		// The first name field that resolves to a declared tool names the call; the remaining
-		// keys are its arguments.
-		for (const field of NAME_FIELDS) {
-			const name = args[field];
-			if (typeof name !== "string") continue;
-			const rest = { ...args };
-			delete rest[field];
-			const call = adaptCall(name, rest, toolNames);
-			if (call === undefined) continue;
-			push(call);
-			break;
+		let call: ParsedToolCall | undefined;
+		if (candidate[1] !== undefined) call = adaptCall(candidate[1], args, toolNames);
+		else {
+			for (const field of NAME_FIELDS) {
+				const name = args[field];
+				if (typeof name !== "string") continue;
+				const rest = { ...args };
+				delete rest[field];
+				call = adaptCall(name, rest, toolNames);
+				if (call !== undefined) break;
+			}
+		}
+		if (call === undefined) prose.push(line);
+		else {
+			calls.push({ ...call, id: idPrefix + "-" + String(calls.length + 1) });
+			if (explicit !== null) prose.push(line.slice(0, explicit.index));
 		}
 	}
-	return calls;
+	return {
+		calls,
+		text: prose
+			.filter((line) => line.trim().length > 0)
+			.join("\n")
+			.trim(),
+		malformed,
+	};
 }
 
-/** True when a TOOL_CALL line's arguments are not a JSON object (as opposed to naming no declared tool). */
+export function parseToolCalls(text: string, tools: readonly Tool[]): ParsedToolCall[] {
+	return parseToolReply(text, tools).calls;
+}
+
+/** Syntax errors are independent of which tools are active. */
 export function hasMalformedToolCall(text: string): boolean {
-	return text.split("\n").some((line) => {
-		const match = TOOL_CALL_LINE.exec(line) ?? TOOL_CALL_NAMELESS.exec(line.trim());
-		return match !== null && parseArguments(match[match.length - 1]) === undefined;
-	});
-}
-
-/** The reply without its tool call lines and bare call lines, so the host shows the prose alone. */
-export function stripToolCallLines(text: string): string {
-	return text
-		.split("\n")
-		.map((line) => line.replace(/[\s\S]*?(?:TOOL_CALL[ \t]+[^\s{]+[ \t]*\{.*\}|TOOL_CALL[ \t]*\{.*\})[ \t]*$/, ""))
-		.map((line) => (BARE_CALL.test(line.trim()) ? "" : line))
-		.filter((line) => line.trim().length > 0)
-		.join("\n")
-		.trim();
+	return parseToolReply(text, []).malformed;
 }
 
 // The agent's exact denial strings and the models' paraphrases of them: a reply matching this
@@ -205,11 +198,6 @@ export function isWastedReply(reply: string, context: WastedReplyContext): boole
 		(TASK_RESTATE_WITH_ANNOUNCEMENT.test(trimmed) && !FINISHED_REPLY.test(reply)) ||
 		(context.lastRole === "toolResult" && CONTINUED_TURN_ONLY.test(trimmed) && !FINISHED_REPLY.test(reply))
 	);
-}
-
-/** True when the reply says TOOL_CALL anywhere: with no parsed call that is a turn spent on a line the host could not run. */
-export function mentionsToolCall(text: string): boolean {
-	return SAYS_TOOL_CALL.test(text);
 }
 
 /** Sent first when the wasted reply was empty. */
