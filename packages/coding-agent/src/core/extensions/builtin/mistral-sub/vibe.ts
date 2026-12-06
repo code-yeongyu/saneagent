@@ -146,12 +146,25 @@ function entryExists(path: string): boolean {
  * Permission requests are refused: with every Vibe tool disabled, one would be a tool the host
  * did not sanction.
  */
-export function vibeServer(input: { bin: string; home: string; modelId: string; apiKey?: string }): AcpServerConfig {
+export function vibeServer(
+	input: { bin: string; home: string; modelId: string; apiKey?: string },
+	env?: (name: string) => string | undefined,
+): AcpServerConfig {
+	// Vibe's Linux keyring needs the desktop session bus. This is an explicit
+	// exception for this builtin, not part of ACP's shared safe base environment.
+	const sessionEnv: Record<string, string> = {};
+	if (process.platform === "linux") {
+		for (const name of ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"]) {
+			const value = env?.(name);
+			if (value !== undefined) sessionEnv[name] = value;
+		}
+	}
 	return {
 		name: `mistral-sub:${input.modelId}`,
 		scope: "global",
 		command: [input.bin],
 		env: {
+			...sessionEnv,
 			VIBE_HOME: input.home,
 			...(input.apiKey === undefined ? {} : { MISTRAL_API_KEY: input.apiKey }),
 		},

@@ -103,7 +103,7 @@ export async function resolveMistralSubAgent(
 	const storeExists = existsSync(store);
 	const home = vibeHomeFor(agentDir, modelId);
 	ensureVibeHome(home, vibeConfigToml(modelId), storeExists ? store : undefined);
-	return { bin, home, server: vibeServer({ bin, home, modelId, apiKey }) };
+	return { bin, home, server: vibeServer({ bin, home, modelId, apiKey }, env) };
 }
 
 /** A turn that settled without tool calls is a completed answer: the abort path goes through the error event instead. */

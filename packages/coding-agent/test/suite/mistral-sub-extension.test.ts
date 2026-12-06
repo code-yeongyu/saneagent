@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
 	chmodSync,
 	existsSync,
@@ -680,6 +682,52 @@ describe("mistral-sub turn", () => {
 			text: "CONFIG model=mistral-large-4-0 type=-\nCONFIG max_turns=8 type=-",
 		});
 	});
+
+	it.runIf(process.platform === "linux" && existsSync("/usr/bin/dbus-daemon") && existsSync("/usr/bin/dbus-send"))(
+		"lets the Linux Vibe child reach a private session bus without a dotenv file or key",
+		async () => {
+			const dir = tempDir("mistral-sub-bus-");
+			const address = `unix:path=${join(dir, "bus")}`;
+			const bus = spawn(
+				"/usr/bin/dbus-daemon",
+				["--session", "--nofork", "--print-address=1", `--address=${address}`],
+				{ stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 },
+			);
+			const closed = once(bus, "close");
+			try {
+				await once(bus.stdout, "data", { signal: AbortSignal.timeout(2_000) });
+				const fake = fakeVibeAcp("config");
+				const wrapper = join(dir, "vibe-acp");
+				writeExecutable(
+					wrapper,
+					[
+						"#!/bin/sh",
+						"set -eu",
+						'test -n "$DBUS_SESSION_BUS_ADDRESS"',
+						"/usr/bin/dbus-send --session --print-reply --reply-timeout=1000 --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames >/dev/null",
+						`test "$XDG_RUNTIME_DIR" = '${dir}'`,
+						"if printenv MISTRAL_SUB_UNRELATED >/dev/null; then exit 1; fi",
+						`exec '${fake.bin}'`,
+						"",
+					].join("\n"),
+				);
+				stubLane({ ...fake, bin: wrapper });
+				vi.stubEnv("MISTRAL_API_KEY", undefined);
+				vi.stubEnv("DBUS_SESSION_BUS_ADDRESS", address);
+				vi.stubEnv("XDG_RUNTIME_DIR", dir);
+				vi.stubEnv("MISTRAL_SUB_UNRELATED", "should-not-be-forwarded");
+				const { message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+				expect(message?.stopReason).toBe("stop");
+				expect(message?.content).toContainEqual({
+					type: "text",
+					text: "CONFIG model=mistral-large-4-0 type=-\nCONFIG max_turns=8 type=-",
+				});
+			} finally {
+				bus.kill();
+				await closed;
+			}
+		},
+	);
 
 	it("links the Vibe login store into the home when there is one and no key in the environment", async () => {
 		const fake = fakeVibeAcp("config");
