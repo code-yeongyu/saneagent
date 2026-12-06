@@ -65,6 +65,18 @@ describe("session activity contract", () => {
 		expect(tracker.hasActive).toBe(true);
 	});
 
+	test("lists as unrestorable only the sources holding more live work than they re-arm on a reopen (senpi#3872)", () => {
+		const tracker = new WakeSourceTracker();
+		tracker.observe({ source: "terminal-monitors", activeCount: 2, restorableCount: 2 });
+		tracker.observe({ source: "terminal-background-sessions", activeCount: 1 });
+		tracker.observe({ source: "partly", activeCount: 3, restorableCount: 1 });
+		tracker.observe({ source: "overclaimed", activeCount: 1, restorableCount: 5 });
+		tracker.observe({ source: "malformed", activeCount: 1, restorableCount: "1" });
+
+		expect(tracker.hasActive).toBe(true);
+		expect(tracker.unrestorableSources).toEqual(["terminal-background-sessions", "partly", "malformed"]);
+	});
+
 	test("counts child work separately when legacy background publishers remain active", () => {
 		// Given a legacy background publisher with no kind.
 		const tracker = new WakeSourceTracker();

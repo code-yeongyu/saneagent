@@ -62,12 +62,20 @@ export class TerminalManifestWriter {
 	#tail: Promise<void> = Promise.resolve();
 	/** Last persist failure: transitions never reject, so a durability write can never fail a live tool call. */
 	persistFailure: unknown;
+	readonly #onPersistFailure: (() => void) | undefined;
 
-	constructor(options: { session: TerminalManifestSession; debounceMs?: number; now?: () => number }) {
+	constructor(options: {
+		session: TerminalManifestSession;
+		debounceMs?: number;
+		now?: () => number;
+		/** Told after `persistFailure` is set, so durability already reported to the host can be withdrawn. */
+		onPersistFailure?: () => void;
+	}) {
 		this.store = createTerminalManifestStore(options.session);
 		this.#sessionId = options.session.getSessionId();
 		this.#debounceMs = options.debounceMs ?? TERMINAL_MANIFEST_CHECKPOINT_DEBOUNCE_MS;
 		this.#now = options.now ?? Date.now;
+		this.#onPersistFailure = options.onPersistFailure;
 	}
 
 	recordRegister(registration: MonitorRegistration): Promise<void> {
@@ -333,6 +341,7 @@ export class TerminalManifestWriter {
 			() => undefined,
 			(error) => {
 				this.persistFailure = error;
+				this.#onPersistFailure?.();
 			},
 		);
 		return this.#tail;
