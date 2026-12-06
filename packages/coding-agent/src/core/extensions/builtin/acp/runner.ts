@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "../../types.ts";
 import { childEnvFor, type AcpServerConfig } from "./config.ts";
-import { AcpClient, AcpError, allowFirstPolicy, rejectPolicy } from "./protocol.ts";
+import { AcpClient, AcpError, type AcpSessionUpdate, allowFirstPolicy, rejectPolicy } from "./protocol.ts";
 
 export interface AcpTaskParams {
 	readonly prompt: string;
@@ -51,6 +51,8 @@ export function resolveServer(
  * prompt, and return the collected message and usage. Abort is armed before
  * the first spawn, so a cancel during the handshake rejects promptly. The
  * child is always reaped through the finally block, including on abort and timeout.
+ * `onUpdate`, when given, receives the agent's `session/update` notifications while the
+ * prompt is pending, so a caller can show the turn as it happens.
  */
 export async function runAcpTask(
 	params: AcpTaskParams,
@@ -58,6 +60,7 @@ export async function runAcpTask(
 	servers: readonly AcpServerConfig[],
 	signal: AbortSignal | undefined,
 	configProblems?: readonly string[],
+	onUpdate?: (update: AcpSessionUpdate) => void,
 ): Promise<AcpTaskResult> {
 	if (signal?.aborted) throw new AcpError("ACP task aborted", undefined);
 	const server = resolveServer(servers, params.server, configProblems);
@@ -81,7 +84,7 @@ export async function runAcpTask(
 		sessionId = session.sessionId;
 		if (server.modeId !== undefined) client.setMode(sessionId, server.modeId);
 		const timeoutMs = params.timeout_ms ?? server.timeoutMs;
-		const outcome = await Promise.race([client.prompt(sessionId, params.prompt, timeoutMs), abortPromise]);
+		const outcome = await Promise.race([client.prompt(sessionId, params.prompt, timeoutMs, onUpdate), abortPromise]);
 		return {
 			text: outcome.content,
 			server: server.name,

@@ -10,6 +10,7 @@ import acpExtension, { ACP_PARAMETERS } from "../../src/core/extensions/builtin/
 import {
 	AcpClient,
 	AcpError,
+	type AcpSessionUpdate,
 	allowFirstPolicy,
 	MAX_AGENT_MESSAGE_CHARS,
 	rejectPolicy,
@@ -82,6 +83,26 @@ function armFileAppears(path: string, deadlineMs: number): Promise<void> {
 			watcher.close();
 			reject(new Error(`timed out waiting for ${path} to appear`));
 		}, deadlineMs);
+	});
+}
+
+/**
+ * Rejects with `message` unless `promise` settles within `deadlineMs`: a circuit breaker for a
+ * subscription armed before its trigger, never the synchronization itself.
+ */
+function withinDeadline<T>(promise: Promise<T>, deadlineMs: number, message: string): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error(message)), deadlineMs);
+		promise.then(
+			(value) => {
+				clearTimeout(timer);
+				resolve(value);
+			},
+			(error: unknown) => {
+				clearTimeout(timer);
+				reject(error);
+			},
+		);
 	});
 }
 
@@ -161,6 +182,63 @@ describe("ACP protocol client", () => {
 				completionTokens: 4,
 				totalTokens: 15,
 			});
+		} finally {
+			await client.stop();
+		}
+	});
+
+	test("prompt streams each session update to onUpdate while the turn is still pending", async () => {
+		const client = new AcpClient({ command: fixtureCommand(), env: fixtureEnv("stream-hang") });
+		const streamed: AcpSessionUpdate[] = [];
+		// Armed before the turn starts: the fixture's sixth update is its last, and it never settles.
+		let markStreamed: () => void = () => {};
+		const allStreamed = new Promise<void>((resolve) => {
+			markStreamed = resolve;
+		});
+		try {
+			await client.start();
+			const { sessionId } = await client.newSession(tempDir());
+			let settled = false;
+			const turn = client.prompt(sessionId, "live-view", 30_000, (update) => {
+				streamed.push(update);
+				if (streamed.length === 6) markStreamed();
+			});
+			// `turn` rejects once the client stops; `outcome` carries that rejection as a value instead.
+			const outcome = turn.then(
+				() => undefined,
+				(error: unknown) => error,
+			);
+			void outcome.then(() => {
+				settled = true;
+			});
+			await withinDeadline(allStreamed, 5_000, "no session update reached onUpdate");
+			expect(settled).toBe(false);
+			expect(streamed.map((update) => update.sessionUpdate)).toEqual([
+				"agent_thought_chunk",
+				"tool_call",
+				"tool_call_update",
+				"tool_call_update",
+				"agent_message_chunk",
+				"agent_message_chunk",
+			]);
+			// Updates arrive as the agent sent them, tool-call fields included.
+			expect(streamed[0]).toEqual({
+				sessionUpdate: "agent_thought_chunk",
+				content: { type: "thought", text: "THINK-1 " },
+			});
+			expect(streamed[1]).toEqual({
+				sessionUpdate: "tool_call",
+				toolCallId: "tool-1",
+				title: "Read notes.md",
+				status: "pending",
+			});
+			expect(streamed[5]).toEqual({
+				sessionUpdate: "agent_message_chunk",
+				content: { type: "text", text: "live-view" },
+			});
+			// The turn is pending until the client stops: nothing above waited for it to settle.
+			await client.stop();
+			expect(await outcome).toMatchObject({ message: "ACP client stopped" });
 		} finally {
 			await client.stop();
 		}
@@ -790,6 +868,55 @@ describe("ACP registered tool", () => {
 			used: 53,
 			size: 200,
 		});
+	});
+
+	test("the tool streams the agent's activity as partial results before it settles", async () => {
+		const harness = await createHarness({ initialActiveToolNames: [], extensionFactories: [acpExtension] });
+		harnesses.push(harness);
+		await harness.session.bindExtensions({});
+		mkdirSync(join(harness.tempDir, "agent"), { recursive: true });
+		writeFileSync(
+			join(harness.tempDir, "agent", "acp.json"),
+			JSON.stringify({
+				servers: {
+					fake: { command: fixtureCommand(), env: { FAKE_ACP_MODE: "stream" }, permission: "auto-approve" },
+				},
+			}),
+		);
+		const partials: string[] = [];
+		const activities: string[] = [];
+		let ended = false;
+		// Subscribed before the turn starts, so the updates' order against the result is observed.
+		harness.session.subscribe((event) => {
+			if (event.type === "tool_execution_update" && event.toolName === "acp") {
+				expect(ended, "an update arrived after the tool call settled").toBe(false);
+				const block = event.partialResult.content[0];
+				partials.push(typeof block?.text === "string" ? block.text : "");
+				activities.push(String(event.partialResult.details?.progress?.activity));
+			}
+			if (event.type === "tool_execution_end" && event.toolName === "acp") ended = true;
+		});
+		harness.setResponses([
+			fauxAssistantMessage([fauxToolCall("acp", { prompt: "live-view" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("done"),
+		]);
+		await harness.session.prompt("go");
+		// Five partials: the thought, the tool call's start and completion, then the reply's two chunks.
+		// The tool's in-progress status adds none.
+		expect(activities).toEqual(["thinking", "Read notes.md", "Read notes.md", "replying", "replying"]);
+		const final = partials.at(-1) ?? "";
+		const positions = ["THINK-1 ", "Read notes.md", "completed", "FAKE-ACP-OK live-view"].map((piece) =>
+			final.indexOf(piece),
+		);
+		// The view shows what the agent did, in the order it did it, and only ever grows.
+		expect(positions.every((at) => at >= 0)).toBe(true);
+		expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+		expect(partials.every((text, index) => index === 0 || text.startsWith(partials[index - 1] ?? ""))).toBe(true);
+		const result = getToolResult(harness, "acp");
+		// The settled result is the reply alone: the live view never leaks into it.
+		expect(getMessageText(result)).toBe("FAKE-ACP-OK live-view");
+		expect(result.details).not.toHaveProperty("progress");
+		expect(ended).toBe(true);
 	});
 
 	test("a server-resolution failure carries the config problems that caused it", async () => {

@@ -58,9 +58,14 @@ export const rejectPolicy: AcpPermissionPolicy = async (_sessionId, options) => 
 export const MAX_AGENT_MESSAGE_CHARS = 1_000_000;
 const TRUNCATION_MARKER = "\n[ACP agent message truncated at 1,000,000 characters]";
 
-interface AcpSessionUpdate {
+/** One `session/update` body (ACP v1 `SessionUpdate`), as the agent sent it. */
+export interface AcpSessionUpdate {
 	readonly sessionUpdate?: string;
 	readonly content?: { text?: string };
+	/** ACP v1 `tool_call` / `tool_call_update` fields: the title travels with the call, later updates carry its status. */
+	readonly toolCallId?: string;
+	readonly title?: string;
+	readonly status?: string;
 	/** ACP v1 `usage_update` fields. */
 	readonly used?: number;
 	readonly size?: number;
@@ -185,7 +190,17 @@ export class AcpClient {
 		this.#send({ jsonrpc: "2.0", method: "session/set_mode", params: { sessionId, modeId } });
 	}
 
-	async prompt(sessionId: string, text: string, timeoutMs?: number): Promise<AcpPromptOutcome> {
+	/**
+	 * Runs one prompt turn. `onUpdate`, when given, receives every `session/update` as it
+	 * arrives, while the turn is pending: an agent that works for minutes would otherwise
+	 * show nothing until it settles.
+	 */
+	async prompt(
+		sessionId: string,
+		text: string,
+		timeoutMs?: number,
+		onUpdate?: (update: AcpSessionUpdate) => void,
+	): Promise<AcpPromptOutcome> {
 		this.#cancelledSessions.delete(sessionId);
 		const chunks: string[] = [];
 		const usage: {
@@ -198,6 +213,7 @@ export class AcpClient {
 		let collected = 0;
 		let truncated = false;
 		const collect = (update: AcpSessionUpdate): void => {
+			onUpdate?.(update);
 			if (update.sessionUpdate === "agent_message_chunk") {
 				const piece = update.content?.text;
 				if (typeof piece !== "string" || truncated) return;

@@ -1,7 +1,8 @@
 import { type Static, Type } from "typebox";
-import type { ExtensionAPI, ExtensionContext } from "../../types.ts";
+import type { AgentToolUpdateCallback, ExtensionAPI, ExtensionContext } from "../../types.ts";
 import { loadAcpConfig } from "./config.ts";
 import { ACP_DESCRIPTION, ACP_PROMPT_SNIPPET } from "./prompts.ts";
+import type { AcpSessionUpdate } from "./protocol.ts";
 import { runAcpTask } from "./runner.ts";
 
 const TOOL_NAME = "acp";
@@ -22,18 +23,26 @@ export const ACP_PARAMETERS = Type.Object({
 	),
 });
 
-/** What the `acp` tool reports about one completed turn. */
-export interface AcpToolDetails {
-	readonly server: string;
-	readonly stopReason: string;
-	/** ACP v1 `usage_update` fields. */
-	readonly used?: number;
-	readonly size?: number;
-	/** `_meta` vendor token-count extension some agents send alongside the standard fields. */
-	readonly promptTokens?: number;
-	readonly completionTokens?: number;
-	readonly totalTokens?: number;
-}
+/**
+ * What the `acp` tool reports: its progress while the turn runs, and the turn's
+ * outcome once it settles.
+ */
+export type AcpToolDetails =
+	| {
+			/** The UI shows `activity` as the tool's working label. */
+			readonly progress: { readonly activity: string; readonly startedAt: number };
+	  }
+	| {
+			readonly server: string;
+			readonly stopReason: string;
+			/** ACP v1 `usage_update` fields. */
+			readonly used?: number;
+			readonly size?: number;
+			/** `_meta` vendor token-count extension some agents send alongside the standard fields. */
+			readonly promptTokens?: number;
+			readonly completionTokens?: number;
+			readonly totalTokens?: number;
+	  };
 
 /**
  * Registers the `acp` tool unconditionally, like the `mcp` builtin: extension factories must stay
@@ -47,8 +56,8 @@ export default function acpExtension(pi: ExtensionAPI): void {
 		description: ACP_DESCRIPTION,
 		promptSnippet: ACP_PROMPT_SNIPPET,
 		parameters: ACP_PARAMETERS,
-		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-			const result = await runAcpTaskWithConfig(params, ctx, signal);
+		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+			const result = await runAcpTaskWithConfig(params, ctx, signal, onUpdate);
 			return {
 				content: [{ type: "text", text: result.text }],
 				details: {
@@ -69,11 +78,59 @@ async function runAcpTaskWithConfig(
 	params: Static<typeof ACP_PARAMETERS>,
 	ctx: ExtensionContext,
 	signal: AbortSignal | undefined,
+	onUpdate: AgentToolUpdateCallback<AcpToolDetails> | undefined,
 ) {
 	const config = loadAcpConfig({ agentDir: ctx.agentDir, cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted() });
 	if (config.servers.length === 0) {
 		const hint = config.problems.length > 0 ? ` Config problems: ${config.problems.join("; ")}` : "";
 		throw new Error(`No ACP servers configured. Add an "acp" tool server to acp.json.${hint}`);
 	}
-	return await runAcpTask(params, ctx, config.servers, signal, config.problems);
+	return await runAcpTask(params, ctx, config.servers, signal, config.problems, createLiveView(onUpdate));
+}
+
+/**
+ * Longest live view kept while the turn runs: the settled result carries the whole reply,
+ * so the view only needs the agent's recent activity.
+ */
+const MAX_LIVE_VIEW_CHARS = 2_000;
+
+/**
+ * Turns the agent's `session/update` notifications into the tool's partial results: text
+ * chunks (the agent's thoughts and reply) append as they arrive, and a tool call adds a line
+ * when it starts and again when it completes or fails. Within the kept tail the text only
+ * grows, so the UI's smooth reveal keeps its place.
+ */
+function createLiveView(
+	onUpdate: AgentToolUpdateCallback<AcpToolDetails> | undefined,
+): (update: AcpSessionUpdate) => void {
+	const startedAt = Date.now();
+	const toolTitles = new Map<string, string>();
+	let text = "";
+	return (update) => {
+		let activity: string;
+		const kind = update.sessionUpdate;
+		if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
+			const piece = update.content?.text;
+			if (typeof piece !== "string" || piece.length === 0) return;
+			text += piece;
+			activity = kind === "agent_thought_chunk" ? "thinking" : "replying";
+		} else if (kind === "tool_call" || kind === "tool_call_update") {
+			const toolCallId = update.toolCallId ?? "";
+			if (update.title !== undefined) toolTitles.set(toolCallId, update.title);
+			const title = toolTitles.get(toolCallId) ?? toolCallId;
+			// A call that has not settled yet adds nothing: its next line is the outcome.
+			if (kind === "tool_call") text += ownLine(`[tool] ${title}`, text);
+			else if (update.status === "completed" || update.status === "failed") {
+				text += ownLine(`[tool] ${title} (${update.status})`, text);
+			} else return;
+			activity = title;
+		} else return;
+		if (text.length > 2 * MAX_LIVE_VIEW_CHARS) text = text.slice(-MAX_LIVE_VIEW_CHARS);
+		onUpdate?.({ content: [{ type: "text", text }], details: { progress: { activity, startedAt } } });
+	};
+}
+
+/** `line` on its own row at the end of `text`, which may stop mid-sentence. */
+function ownLine(line: string, text: string): string {
+	return `${text.length > 0 && !text.endsWith("\n") ? "\n" : ""}${line}\n`;
 }

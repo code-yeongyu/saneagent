@@ -13,6 +13,8 @@
 //   strict-init - only accept an initialize that advertises no capabilities
 //   garbage     - emit junk lines (non-JSON and non-object) before the happy flow
 //   flood       - stream three 600k-char chunks to exercise the collection cap
+//   stream      - a thought, a tool call that completes, then the reply chunks and usage
+//   stream-hang - the same updates, then never answer the prompt
 // The pid file (FAKE_ACP_PID_FILE or --pid-file) records the process pid plus
 // the child environment's key names, so tests can assert on both.
 
@@ -51,7 +53,11 @@ function finishPrompt(request) {
 		update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: "FAKE-ACP-OK " } });
 		update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: request.params.prompt[0].text } });
 	}
-	update(sessionId, {
+	settlePrompt(request);
+}
+
+function settlePrompt(request) {
+	update(request.params.sessionId, {
 		sessionUpdate: "usage_update",
 		// Standard ACP v1 usage fields plus the _meta token-count vendor extension.
 		used: 53,
@@ -59,6 +65,18 @@ function finishPrompt(request) {
 		_meta: { promptTokens: 11, completionTokens: 4, totalTokens: 15 },
 	});
 	send({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } });
+}
+
+/** The `stream` and `stream-hang` turns: a thought, a tool call that runs to completion, then the reply. */
+function streamTurn(request) {
+	const sessionId = request.params.sessionId;
+	update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "thought", text: "THINK-1 " } });
+	update(sessionId, { sessionUpdate: "tool_call", toolCallId: "tool-1", title: "Read notes.md", status: "pending" });
+	update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "in_progress" });
+	update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "completed" });
+	update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "FAKE-ACP-OK " } });
+	update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: request.params.prompt[0].text } });
+	if (MODE === "stream") settlePrompt(request);
 }
 
 function handleRequest(request) {
@@ -100,6 +118,10 @@ function handleRequest(request) {
 		}
 		if (MODE === "die") process.exit(3);
 		if (MODE === "hang") return;
+		if (MODE === "stream" || MODE === "stream-hang") {
+			streamTurn(request);
+			return;
+		}
 		if (MODE === "permission" || MODE === "no-reject") {
 			const sessionId = request.params.sessionId;
 			const options =
