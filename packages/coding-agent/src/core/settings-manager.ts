@@ -122,6 +122,11 @@ export const DEFAULT_PROVIDER_STREAM_RETRY_TIMEOUT_MS = 30_000;
  * non-streaming request, well short of the 60-minute turn inactivity lease.
  */
 const DEFAULT_STREAM_KEEP_ALIVE_TIMEOUT_MS = 900_000;
+/**
+ * How long a provider request may receive no bytes at all on a route that sends keep-alives while the model thinks
+ * (senpi#4608). About the 70 s WebSockets get from their ping liveness (senpi#1652).
+ */
+const DEFAULT_TRANSPORT_SILENCE_TIMEOUT_MS = 60_000;
 
 /** Warn threshold for a single `session_shutdown` extension handler. */
 export const DEFAULT_SESSION_SHUTDOWN_HANDLER_WARN_MS = 2_000;
@@ -2291,6 +2296,18 @@ export class SettingsManager {
 			return explicit > 0 ? explicit : undefined;
 		}
 		return DEFAULT_STREAM_KEEP_ALIVE_TIMEOUT_MS;
+	}
+
+	/**
+	 * Bound on a provider request that receives no bytes at all, enforced on routes known to send keep-alives.
+	 * `retry.provider.transportSilenceTimeoutMs` overrides the 60-second default; 0 disables it.
+	 */
+	getAgentTransportSilenceTimeoutMs(): number | undefined {
+		const explicit = this.settings.retry?.provider?.transportSilenceTimeoutMs;
+		if (explicit !== undefined) {
+			return explicit > 0 ? explicit : undefined;
+		}
+		return DEFAULT_TRANSPORT_SILENCE_TIMEOUT_MS;
 	}
 
 	getWebSocketConnectTimeoutMs(): number | undefined {

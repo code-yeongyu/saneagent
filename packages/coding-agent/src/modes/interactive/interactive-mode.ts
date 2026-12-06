@@ -329,6 +329,7 @@ import {
 	ProviderErrorPresentation,
 } from "./provider-error-presentation.ts";
 import { providerErrorReason } from "./provider-error-reason.ts";
+import { ProviderWaitStatus } from "./provider-wait-status.ts";
 import { replayAssistantTools } from "./replay-assistant-tools.ts";
 import { interactiveErrorText } from "./required-compaction-wording.ts";
 import { allScopeSessions, chooseResumePath, currentScopeSessions } from "./resume-rebind.ts";
@@ -1237,6 +1238,10 @@ export class InteractiveMode {
 	private providerErrors: ProviderErrorPresentation | undefined;
 	private fallbackAppliedBeforeRetryStart = false;
 	private pendingZeroDelayRetryIndicator: PendingZeroDelayRetryIndicator | undefined = undefined;
+	private readonly providerWait = new ProviderWaitStatus((text) => {
+		if (text === undefined) this.updateWorkingIndicatorMessage();
+		else if (this.activeStatusIndicator?.kind === "working") this.activeStatusIndicator.setMessage(text);
+	});
 
 	// Messages queued while compaction is running
 	private compactionQueuedMessages: CompactionQueuedMessage[] = [];
@@ -6228,6 +6233,10 @@ export class InteractiveMode {
 				break;
 			}
 
+			case "provider_wait":
+				this.providerWait.update(event.silentSince);
+				break;
+
 			case "auto_retry_end": {
 				this.pendingZeroDelayRetryIndicator = undefined;
 				this.fallbackAppliedBeforeRetryStart = false;
@@ -10784,6 +10793,7 @@ export class InteractiveMode {
 		const fullscreenExitOutput = typeof options === "string" ? options : undefined;
 		const restoreStderr = typeof options === "string" || options?.restoreStderr !== false;
 		InteractiveMode.restoreCompactionEscapeOverride(this);
+		this.providerWait.dispose();
 		this.streamingReveal.stop();
 		this.toolResultReveal.stop();
 		this.disposeActiveSelector();
