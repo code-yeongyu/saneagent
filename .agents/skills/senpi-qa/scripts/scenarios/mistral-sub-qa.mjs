@@ -24,6 +24,7 @@ import {
 	spawnCli,
 } from "../lib/common.mjs";
 import { checkRealAuthUnchanged, hermeticEnv } from "../lib/mock-loop-support.mjs";
+import { durableStagingExtension } from "../lib/mistral-durable-staging-fixture.mjs";
 
 const MODEL_ID = "mistral-large-4-0";
 const CLI_TIMEOUT_MS = 180_000;
@@ -145,6 +146,16 @@ async function heldPrint(args, options, hold) {
 			orderedDiskRoles: laneMessages(hold.sessionDir).map((message) => message.role),
 			preflight: existsSync(hold.preflightLog),
 		} : { milestone };
+		if (checkpoint.file) {
+			const disk = readFileSync(checkpoint.file, "utf8");
+			const records = disk.trimEnd().split("\n").map((line) => JSON.parse(line));
+			checkpoint.disk = {
+				header: records[0],
+				assistantAbsent: !records.some((entry) => entry.id === checkpoint.id || entry.message?.role === "assistant"),
+				completeLinesOnly: disk.endsWith("\n"),
+				ackAbsent: !existsSync(`${reached}.ack`),
+			};
+		}
 		writeFileSync(release, "");
 		return { ...(await completed), checkpoint };
 	} finally {
@@ -408,7 +419,7 @@ async function driveReplyRegressions({ evidenceSlug }) {
 	return checks.finish();
 }
 
-async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
+async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStaging = false }) {
 	const checks = createChecks("mistral-sub-qa.mjs (headless settlement)");
 	const guard = guardRealAuth();
 	const q = '<unavailable-tool-call name="gone">x</unavailable-tool-call>';
@@ -445,7 +456,21 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 		].map(({ disposition, text }) => ({
 			name: `memory-refused-${mode}-${disposition}`, replies: changedAction(text), none: true, mode, refuse: disposition,
 		})));
-	const cases = [
+	const durableCases = [false, true].flatMap((refuse) =>
+		[
+			{ disposition: "answer", replies: [{ text: "FINAL_ANSWER\nok" }], stdout: "ok\n", reasons: ["stop"] },
+			{
+				disposition: "action",
+				replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
+				starts: 2, result: "read", reasons: ["toolUse", "stop"],
+			},
+		].map((test) => ({
+			...test,
+			name: `staged-durable-${test.disposition}-${refuse ? "refusal" : "success"}`,
+			stage: { refuse, stop: test.disposition === "answer" ? "stop" : "toolUse" },
+			...(refuse ? { starts: 1, stdout: "", transport: "fixture refused authoritative deferred assistant write" } : {}),
+		})));
+	const ordinaryCases = [
 		{ name: "sealed-quote", replies: [{ text: `FINAL_ANSWER\n${q}` }], stdout: q + "\n", reasons: ["stop"] },
 		{ name: "sealed-literal", replies: [{ text: `> ${q}` }], stdout: `> ${q}\n`, reasons: ["stop"], text: `> ${q}` },
 		{ name: "sealed-no-tools", replies: [{ text: q }], noTools: true, stdout: q + "\n", reasons: ["stop"], text: q },
@@ -547,6 +572,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 		{ name: "raw-utf8-late-damage", replies: [{ text: "FINAL_ANSWER\nok", rawAfterHex: "ff0a" }],
 			stdout: "ok\n", reasons: ["stop"], text: "ok" },
 	];
+	const cases = durableStaging ? durableCases : ordinaryCases;
 	const selected = cases.filter((test) => casePrefix === undefined || test.name.startsWith(casePrefix));
 	if (selected.length === 0) throw new Error(`No headless settlement case matches ${casePrefix}`);
 	for (const test of selected) {
@@ -606,7 +632,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 				].join("\n"));
 				args.push("-e", extension);
 			}
-			const hold = test.hold ? {
+			const hold = test.hold || test.stage ? {
 				kind: test.hold,
 				reached: join(box.dir, "reached.json"),
 				release: join(box.dir, "release"),
@@ -616,7 +642,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 			} : undefined;
 			if (hold) {
 				const extension = join(box.dir, "held.mjs");
-				writeFileSync(extension, heldExtension(hold));
+				writeFileSync(extension, test.stage ? durableStagingExtension({ ...hold, ...test.stage }) : heldExtension(hold));
 				args.push("-e", extension);
 			}
 			args.push("Read notes.md.");
@@ -696,7 +722,38 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 			if (test.cause === "host_delivery_guard" || test.refuse || test.observePreflight) {
 				checks.ok(`${test.name}: no action reaches host preflight`, !existsSync(preflightLog));
 			}
-			if (hold) {
+			if (test.stage) {
+				const held = result.checkpoint;
+				const ackFile = `${hold.reached}.ack`;
+				const writerFile = `${hold.reached}.writer`;
+				const failureFile = `${hold.reached}.writer-failure`;
+				const ack = existsSync(ackFile) ? JSON.parse(readFileSync(ackFile, "utf8")) : undefined;
+				const writer = existsSync(writerFile) ? JSON.parse(readFileSync(writerFile, "utf8")) : undefined;
+				checks.ok(`${test.name}: actual header exists and the RAM entry has no authoritative file receipt yet`,
+					held.liveMatch === true && Number.isSafeInteger(held.order) && held.stop === test.stage.stop
+					&& held.liveLeaf === held.id && held.disk?.header?.type === "session" && held.disk.header.id === held.sessionId
+					&& held.disk.completeLinesOnly && held.disk.assistantAbsent && held.disk.ackAbsent
+					&& held.currentStdoutBytes === 0 && !held.preflight && held.prompts === 1, JSON.stringify(held));
+				if (test.stage.refuse) {
+					const failure = existsSync(failureFile) ? JSON.parse(readFileSync(failureFile, "utf8")) : undefined;
+					const replay = `${hold.reached}.unexpected-open`;
+					checks.ok(`${test.name}: deferred writer itself refused with no durable ACK or execution`,
+						writer?.refused === true && failure?.message === test.transport && ack === undefined
+						&& !existsSync(replay) && !existsSync(preflightLog)
+						&& observed.every((entry) => entry.role !== "assistant" && entry.role !== "toolResult"),
+					JSON.stringify({ writer, failure, ack, replay: existsSync(replay) ? readFileSync(replay, "utf8") : undefined,
+						observedRoles: observed.map((entry) => entry.role) }));
+				} else {
+					const call = assistants[0]?.content.find((block) => block.type === "toolCall");
+					const prep = existsSync(preflightLog) ? readFileSync(preflightLog, "utf8") : "";
+					checks.ok(`${test.name}: exact durable entry acknowledged before delivery or preparation`,
+						writer?.refused === false && ack?.kind === "durable" && ack.id === held.id && ack.order === held.order
+						&& ack.parentId === held.parentId && ack.fileMatch && ack.writerCompleted
+						&& (test.stage.stop === "stop" ? prep === "" :
+							prep === JSON.stringify({ toolCallId: call?.id, path: "notes.md", ackExisted: true }) + "\n"),
+					JSON.stringify({ writer, ack, prep }));
+				}
+			} else if (hold) {
 				const actual = result.checkpoint;
 				const terminal = hold.kind === "terminal" || hold.kind === "terminal-read";
 				checks.ok(`${test.name}: held before delivery with no second prompt`, actual.currentStdoutBytes === 0
@@ -722,7 +779,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 			if (test.none) {
 				checks.ok(`${test.name}: no session transcript in sandbox store`, observed.length === 0,
 					`found ${observed.length} session messages`);
-			} else {
+			} else if (!test.stage?.refuse) {
 				const calls = assistants.flatMap((message) => message.content.filter((block) => block.type === "toolCall"));
 				const resultsMatch = results.length === (test.result === undefined ? 0 : expectedReasons.filter((reason) => reason === "toolUse").length)
 					&& calls.length === results.length && results.every((r) => calls.some((c) => c.id === r.toolCallId && c.name === r.toolName)
@@ -747,11 +804,14 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 }
 
 const argv = process.argv.slice(2);
-if (argv[0] === "--self-test" || argv[0] === "--settlement-only") {
+if (argv[0] === "--self-test" || argv[0] === "--settlement-only" || argv[0] === "--durable-staging") {
 	installCleanupHooks();
 	const evidenceSlug = flagValue(argv, "--evidence");
-	const run = argv[0] === "--settlement-only"
-		? driveHeadlessSettlement({ evidenceSlug, casePrefix: flagValue(argv, "--case-prefix") })
+	const run = argv[0] !== "--self-test"
+		? driveHeadlessSettlement({
+			evidenceSlug, casePrefix: flagValue(argv, "--case-prefix"),
+			durableStaging: argv[0] === "--durable-staging",
+		})
 		: driveLaneTurn({ evidenceSlug })
 			.then((lane) => driveMissingAgentTurn({ evidenceSlug }).then((missing) => lane && missing))
 			.then((pass) => driveCredentialEchoTurn({ evidenceSlug }).then((echo) => pass && echo))
@@ -765,6 +825,6 @@ if (argv[0] === "--self-test" || argv[0] === "--settlement-only") {
 		},
 	);
 } else {
-	process.stderr.write("usage: node mistral-sub-qa.mjs (--self-test | --settlement-only [--case-prefix <prefix>]) [--evidence <slug>]\n");
+	process.stderr.write("usage: node mistral-sub-qa.mjs (--self-test | --settlement-only | --durable-staging --child node) [--case-prefix <prefix>] [--evidence <slug>]\n");
 	process.exit(2);
 }

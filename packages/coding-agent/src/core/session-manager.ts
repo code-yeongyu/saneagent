@@ -1274,6 +1274,7 @@ export class SessionManager {
 	private readonly projectionWarningListeners = new Set<(warning: ProjectionWarning) => void>();
 	private flushed: boolean = false;
 	private headerWrite: Promise<void> | undefined;
+	private readonly rejectedSettlementMirrors = new WeakMap<FileEntry[], { readonly cause: unknown }>();
 	// The file persistHeaderNow() created in this process; only it may be discarded on close (senpi#3263).
 	private ownedHeaderFile: string | undefined;
 	// Set when an append to the flushed file failed and may have left a partial last line.
@@ -1779,6 +1780,7 @@ export class SessionManager {
 
 	private _rewriteFile(): void {
 		if (!this.persist || !this.sessionFile) return;
+		this._assertSettlementMirrorWritable();
 		this.writeGuard.assertRewritable(this.fileEntries, this.sessionFile);
 		this.writeFence.assertOwned(this.sessionFile);
 		reserveSessionWrite(this.sessionFile);
@@ -1897,9 +1899,15 @@ export class SessionManager {
 	}
 
 	settlementBackend(): SettlementEntryReceipt["kind"] {
+		this._assertSettlementMirrorWritable();
 		if (this.explicitMemory && !this.persist && !this.sessionFile) return "memory";
 		if (!this.explicitMemory && this.persist && this.sessionFile && !this.bindPending) return "durable";
 		throw new Error("Mistral settlement has no authorized session storage binding");
+	}
+
+	private _assertSettlementMirrorWritable(): void {
+		const failure = this.rejectedSettlementMirrors.get(this.fileEntries);
+		if (failure !== undefined) throw failure.cause;
 	}
 
 	isSettlementEntryOnActiveBranch(id: string, order: number): boolean {
@@ -1922,6 +1930,7 @@ export class SessionManager {
 		// The entry can be installed in the mirror before the unbound first-write drains.
 		// Capture that exact operation; a subsequent header write can't acknowledge this entry.
 		const deferred = kind === "durable" && this.durable === undefined ? this.headerWrite : undefined;
+		const mirror = this.fileEntries;
 		const entryId = this.appendOwnedMessage(message);
 		const entry = this.byId.get(entryId);
 		const order = this.entryOrdersById.get(entryId);
@@ -1929,7 +1938,14 @@ export class SessionManager {
 			|| this.getMessageEntryPosition(message)?.entryId !== entryId) {
 			throw new Error("Mistral settlement could not verify the installed transcript entry");
 		}
-		await deferred;
+		try {
+			await deferred;
+		} catch (cause) {
+			// The assistant/result is already in this mirror. A later first-write retry would
+			// serialize it without its receipt, even if it was triggered by lifecycle bookkeeping.
+			this.rejectedSettlementMirrors.set(mirror, { cause });
+			throw cause;
+		}
 		if (path !== this.sessionFile || sessionId !== this.getSessionId() || this.settlementBackend() !== kind
 			|| (kind === "durable" && !this.flushed && this.durable === undefined)) {
 			throw new Error("Mistral settlement could not verify the transcript authority");
@@ -2025,6 +2041,8 @@ export class SessionManager {
 	 * persisted while it runs are appended by it before the transcript counts as flushed.
 	 */
 	persistHeaderNow(): Promise<void> {
+		const failure = this.rejectedSettlementMirrors.get(this.fileEntries);
+		if (failure !== undefined) return Promise.reject(failure.cause);
 		if (!this.persist || !this.sessionFile || this.flushed) return this.headerWrite ?? this.transcriptFile.ready;
 		const sessionFile = this.sessionFile;
 		const durable = this.durable;
@@ -2162,6 +2180,7 @@ export class SessionManager {
 	 */
 	_persist(entry: SessionEntry): string | undefined {
 		if (!this.persist || !this.sessionFile) return;
+		this._assertSettlementMirrorWritable();
 		this.writeGuard.assertWritable(this.fileEntries, entry, this.sessionFile);
 		this.writeFence.assertOwned(this.sessionFile);
 		reserveSessionWrite(this.sessionFile);
@@ -2270,6 +2289,7 @@ export class SessionManager {
 	 * the store first and the JSONL is its projection. Ends when this manager switches to another session file.
 	 */
 	async bindDurableStore(binding: DurableStoreBinding): Promise<void> {
+		this._assertSettlementMirrorWritable();
 		const sessionFile = this.sessionFile;
 		if (!this.persist || sessionFile === undefined) {
 			throw new Error("only a persisted session with a file path can be bound to the durable store");
@@ -3506,8 +3526,10 @@ export class SessionManager {
 	 * (senpi#3968); the session switches to the new file once that read finishes.
 	 */
 	async createBranchedSession(leafId: string, options?: ReadOptions): Promise<string | undefined> {
+		this._assertSettlementMirrorWritable();
 		const previousSessionFile = this.sessionFile;
 		const path = await this.getFullBranch(leafId, options);
+		this._assertSettlementMirrorWritable();
 		if (path.length === 0) {
 			throw new Error(`Entry ${leafId} not found`);
 		}
