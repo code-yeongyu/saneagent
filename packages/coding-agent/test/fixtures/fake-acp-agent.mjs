@@ -25,6 +25,7 @@
 //   auth-refuse - refuse session/new the way vibe does without a login
 //   config-stall - never answer session/set_config_option
 //   close-stall - never answer session/close
+// FAKE_ACP_CLOSE_RECEIPT stalls session/close in any mode and records the child's PID there.
 // The pid file (FAKE_ACP_PID_FILE or --pid-file) records the process pid plus
 // the child environment's key names, so tests can assert on both.
 
@@ -327,6 +328,10 @@ function handleRequest(request) {
 		return;
 	}
 	if (request.method === "session/close") {
+		if (process.env.FAKE_ACP_CLOSE_RECEIPT !== undefined) {
+			writeFileSync(process.env.FAKE_ACP_CLOSE_RECEIPT, `${process.pid}\n`);
+			return;
+		}
 		if (MODE === "close-stall") return;
 		if (request.id !== undefined) send({ jsonrpc: "2.0", id: request.id, result: {} });
 		process.exit(0);

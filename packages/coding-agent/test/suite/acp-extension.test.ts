@@ -739,7 +739,9 @@ describe("ACP task runner", () => {
 				await expect(withinDeadline(task, 800, "whole-task deadline was not enforced")).rejects.toThrow(
 					/ACP task timed out after 200ms/,
 				);
-				if (existsSync(pidFile)) expect(processAlive(readPid(pidFile))).toBe(false);
+				const pid = readPid(pidFile);
+				expect(pid).toBeGreaterThan(0);
+				expect(processAlive(pid)).toBe(false);
 			} finally {
 				controller.abort();
 				await task.catch(() => undefined);

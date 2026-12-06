@@ -136,10 +136,15 @@ export async function runAcpTask(
 			totalTokens: outcome.usage.totalTokens,
 		};
 	} finally {
-		if (signal !== undefined && onAbort !== undefined) signal.removeEventListener("abort", onAbort);
-		await client.stop(sessionId, deadline.signal);
-		clearTimeout(timer);
+		const cleanupSignal = signal === undefined ? deadline.signal : AbortSignal.any([deadline.signal, signal]);
+		try {
+			await client.stop(sessionId, cleanupSignal);
+		} finally {
+			if (signal !== undefined && onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+			clearTimeout(timer);
+		}
 	}
 	if (timeoutError !== undefined) throw timeoutError;
+	if (signal?.aborted) throw new AcpError("ACP task aborted", undefined);
 	return result;
 }

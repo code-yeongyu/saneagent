@@ -9,6 +9,7 @@ import {
 	readlinkSync,
 	rmSync,
 	symlinkSync,
+	watch,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -83,7 +84,11 @@ function writeExecutable(path: string, content: string): void {
  * A `vibe-acp` stand-in the lane spawns like the real binary: it records the home and key it
  * was given plus one line per spawn, then runs the fixture in `mode` on the same stdio.
  */
-function fakeVibeAcp(mode: string, script?: string): { bin: string; envLog: string; spawnLog: string } {
+function fakeVibeAcp(
+	mode: string,
+	script?: string,
+	closeReceipt?: string,
+): { bin: string; envLog: string; spawnLog: string } {
 	const dir = tempDir("mistral-sub-vibe-");
 	const envLog = join(dir, "env.txt");
 	const spawnLog = join(dir, "spawns.txt");
@@ -97,6 +102,9 @@ function fakeVibeAcp(mode: string, script?: string): { bin: string; envLog: stri
 			`appendFileSync(${JSON.stringify(envLog)}, (process.env.VIBE_HOME ?? "-") + "\\n" + (process.env.MISTRAL_API_KEY ?? "-") + "\\n");`,
 			`process.env.FAKE_ACP_MODE = ${JSON.stringify(mode)};`,
 			...(script === undefined ? [] : [`process.env.FAKE_ACP_SCRIPT = ${JSON.stringify(script)};`]),
+			...(closeReceipt === undefined
+				? []
+				: [`process.env.FAKE_ACP_CLOSE_RECEIPT = ${JSON.stringify(closeReceipt)};`]),
 			`await import(${JSON.stringify(pathToFileURL(FIXTURE).href)});`,
 			"",
 		].join("\n"),
@@ -578,6 +586,34 @@ describe("mistral-sub TOOL_CALL protocol", () => {
 });
 
 describe("mistral-sub turn", () => {
+	it("reaps the child and withholds a host call when aborted during session close", async () => {
+		const dir = tempDir("mistral-sub-close-");
+		const receipt = join(dir, "close");
+		const fake = fakeVibeAcp("scripted", scriptFile(["@reply", 'TOOL_CALL read {"path":"notes.md"}']), receipt);
+		stubLane(fake);
+		const controller = new AbortController();
+		const watcher = watch(dir, (_event, filename) => {
+			if (filename === "close") controller.abort();
+		});
+		try {
+			const { events, message } = await collect(
+				streamMistralSub(fakeModel(), userContext("read notes.md"), {
+					signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3_000)]),
+				}),
+			);
+			expect(controller.signal.aborted).toBe(true);
+			expect(spawnCount(fake.spawnLog)).toBe(1);
+			const pid = Number(readFileSync(receipt, "utf8"));
+			expect(pid).toBeGreaterThan(0);
+			expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+			expect(events.at(-1)).toMatchObject({ type: "error", reason: "aborted" });
+			expect(message?.content.map((block) => block.type)).toEqual(["thinking"]);
+			expect(events.some((event) => event.type === "toolcall_start")).toBe(false);
+		} finally {
+			watcher.close();
+		}
+	});
+
 	it("redacts an echoed credential before progress or final content leaves the stream", async () => {
 		const marker = "qa-canary-qa";
 		const fake = fakeVibeAcp(
