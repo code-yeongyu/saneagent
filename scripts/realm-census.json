@@ -3022,6 +3022,10 @@
 			"class": "constant",
 			"reason": "path or version resolved once at load; never written after load"
 		},
+		"packages/coding-agent/src/config.ts#cachedAccountHome": {
+			"class": "per-copy-safe",
+			"reason": "derived-value cache; a split only recomputes or misses"
+		},
 		"packages/coding-agent/src/config.ts#isBunBinary": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
