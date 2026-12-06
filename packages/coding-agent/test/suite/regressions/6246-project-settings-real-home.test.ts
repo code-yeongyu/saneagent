@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { assertSettingsWriteAllowedInTests, RealAgentDirInTestError } from "../../../src/config.ts";
+import {
+	assertAgentDirAllowedInTests,
+	assertSettingsWriteAllowedInTests,
+	RealAgentDirInTestError,
+} from "../../../src/config.ts";
 import { SettingsManager } from "../../../src/core/settings-manager.ts";
 
 // senpi#6246: a settings-manager fixture (`npm:test-pkg`) landed in a real `~/.senpi/settings.json`, the PROJECT
@@ -11,22 +15,46 @@ import { SettingsManager } from "../../../src/core/settings-manager.ts";
 
 const underTest = { SENPI_TEST_AGENT_DIR_GUARD: "1" };
 const scratch: string[] = [];
+const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	vi.unstubAllEnvs();
 	for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
+function tempDir(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	scratch.push(dir);
+	return dir;
+}
+
+/** A directory link that needs no elevation on Windows (a junction) and is a symlink elsewhere. */
+function linkDir(target: string, path: string): void {
+	symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
+}
+
+const refusedIn = (home: string) => (path: string) => () =>
+	assertSettingsWriteAllowedInTests(path, underTest, () => home);
+
 describe("settings writes in a guarded senpi test run (senpi#6246)", () => {
-	test("refuses a project settings write that resolves into the real account's config dir, and writes nothing", async () => {
+	test("refuses a project settings write into the real account's config dir, says so on stderr, and writes nothing", async () => {
 		vi.stubEnv("SENPI_TEST_AGENT_DIR_GUARD", "1");
 		vi.stubEnv("SENPI_TEST_USE_REAL_AGENT_DIR", "");
-		// A project nested in the real account's `.senpi`, under a name no one uses; the fixed code never creates it.
+		// A project nested in the real account's `.senpi`, under a name no one uses; the guard never lets it be created.
 		const projectDir = join(userInfo().homedir, ".senpi", `senpi-6246-${randomUUID()}`);
-		const agentDir = mkdtempSync(join(tmpdir(), "senpi-6246-agent-"));
-		scratch.push(projectDir, agentDir);
-		const manager = SettingsManager.create(projectDir, agentDir);
+		const settingsPath = join(projectDir, ".senpi", "settings.json");
+		scratch.push(projectDir);
+		const stderr: string[] = [];
+		vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+			stderr.push(String(chunk));
+			return true;
+		});
+		// The guard itself must refuse first; if it does not, the test stops here before anything can write.
+		expect(() => assertSettingsWriteAllowedInTests(settingsPath)).toThrow(RealAgentDirInTestError);
+		expect(stderr.join("")).toContain(`refused the real settings file ${settingsPath}`);
 
+		const manager = SettingsManager.create(projectDir, tempDir("senpi-6246-agent-"));
 		manager.setProjectPackages([{ source: "npm:test-pkg" }]);
 		await manager.flush();
 
@@ -36,10 +64,8 @@ describe("settings writes in a guarded senpi test run (senpi#6246)", () => {
 
 	test("still writes the project settings of a temp project", async () => {
 		vi.stubEnv("SENPI_TEST_AGENT_DIR_GUARD", "1");
-		const projectDir = mkdtempSync(join(tmpdir(), "senpi-6246-project-"));
-		const agentDir = mkdtempSync(join(tmpdir(), "senpi-6246-agent-"));
-		scratch.push(projectDir, agentDir);
-		const manager = SettingsManager.create(projectDir, agentDir);
+		const projectDir = tempDir("senpi-6246-project-");
+		const manager = SettingsManager.create(projectDir, tempDir("senpi-6246-agent-"));
 
 		manager.setProjectPackages([{ source: "npm:test-pkg" }]);
 		await manager.flush();
@@ -47,18 +73,55 @@ describe("settings writes in a guarded senpi test run (senpi#6246)", () => {
 		expect(manager.drainErrors()).toEqual([]);
 		expect(existsSync(join(projectDir, ".senpi", "settings.json"))).toBe(true);
 	});
+});
 
-	test("compares canonical paths: an account home that reads back relative still guards its config dir", () => {
-		const home = mkdtempSync(join(tmpdir(), "senpi-6246-home-"));
-		scratch.push(home);
-		const settingsFile = join(home, ".senpi", "settings.json");
+describe("the guard compares canonical paths (senpi#6246 review)", () => {
+	test("an account home that reads back relative still guards its config dir", () => {
+		const home = tempDir("senpi-6246-home-");
+		const refused = refusedIn(relative(process.cwd(), home));
+		expect(refused(join(home, ".senpi", "settings.json"))).toThrow(RealAgentDirInTestError);
+		expect(refusedIn(home)(join(home, "project", "settings.json"))).not.toThrow();
+	});
 
-		expect(() => assertSettingsWriteAllowedInTests(settingsFile, underTest, relative(process.cwd(), home))).toThrow(
-			RealAgentDirInTestError,
-		);
-		expect(() =>
-			assertSettingsWriteAllowedInTests(join(home, "project", "settings.json"), underTest, home),
-		).not.toThrow();
-		expect(() => assertSettingsWriteAllowedInTests(settingsFile, {}, home)).not.toThrow();
+	test("a symlinked home guards the real directory, and the real home guards paths through the link", () => {
+		const realHome = tempDir("senpi-6246-real-home-");
+		const linkedHome = join(tempDir("senpi-6246-links-"), "home");
+		linkDir(realHome, linkedHome);
+		expect(refusedIn(linkedHome)(join(realHome, ".senpi", "settings.json"))).toThrow(RealAgentDirInTestError);
+		expect(refusedIn(realHome)(join(linkedHome, ".senpi", "settings.json"))).toThrow(RealAgentDirInTestError);
+	});
+
+	test("a link elsewhere that points into the config dir is refused", () => {
+		const home = tempDir("senpi-6246-home-");
+		mkdirSync(join(home, ".senpi"));
+		const link = join(tempDir("senpi-6246-links-"), "innocent");
+		linkDir(join(home, ".senpi"), link);
+		expect(refusedIn(home)(join(link, "settings.json"))).toThrow(RealAgentDirInTestError);
+	});
+
+	test("a target that does not exist yet under the config dir is refused", () => {
+		const home = tempDir("senpi-6246-home-");
+		expect(refusedIn(home)(join(home, ".senpi", "not", "yet", "settings.json"))).toThrow(RealAgentDirInTestError);
+	});
+
+	test.runIf(caseInsensitive)("a case variant of the config dir is refused on a case-insensitive file system", () => {
+		const home = tempDir("senpi-6246-home-");
+		expect(refusedIn(home)(join(home.toUpperCase(), ".SENPI", "settings.json"))).toThrow(RealAgentDirInTestError);
+	});
+});
+
+describe("the account-home lookup runs only inside a guarded run (senpi#6246 review)", () => {
+	test("unguarded and opted-out calls never look the home up; a guarded call does", () => {
+		const home = tempDir("senpi-6246-home-");
+		const lookup = vi.fn(() => home);
+		const path = join(home, ".senpi", "settings.json");
+
+		assertSettingsWriteAllowedInTests(path, {}, lookup);
+		assertSettingsWriteAllowedInTests(path, { ...underTest, SENPI_TEST_USE_REAL_AGENT_DIR: "1" }, lookup);
+		assertAgentDirAllowedInTests(join(home, ".senpi", "agent"), ".senpi", {}, lookup);
+		expect(lookup).not.toHaveBeenCalled();
+
+		expect(() => assertSettingsWriteAllowedInTests(path, underTest, lookup)).toThrow(RealAgentDirInTestError);
+		expect(lookup).toHaveBeenCalledTimes(1);
 	});
 });

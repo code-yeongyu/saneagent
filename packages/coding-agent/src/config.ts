@@ -662,12 +662,26 @@ function isGuardedTestRun(env: NodeJS.ProcessEnv): boolean {
 	return env.SENPI_TEST_AGENT_DIR_GUARD === "1";
 }
 
-function realHomeDir(): string | undefined {
-	try {
-		return userInfo().homedir;
-	} catch {
-		return undefined;
+/** Looks up the home the guard protects; called only inside a guarded test run (senpi#6246 review). */
+export type AccountHomeLookup = () => string;
+
+let cachedAccountHome: string | undefined;
+
+/**
+ * The real account home from the account database, read once per process. When that lookup fails the guard fails
+ * closed on `$HOME` instead of switching itself off.
+ */
+function accountHome(): string {
+	if (cachedAccountHome === undefined) {
+		let home: string | undefined;
+		try {
+			home = userInfo().homedir || undefined;
+		} catch {
+			home = undefined;
+		}
+		cachedAccountHome = home ?? homedir();
 	}
+	return cachedAccountHome;
 }
 
 /**
@@ -679,9 +693,9 @@ export function assertAgentDirAllowedInTests(
 	agentDir: string,
 	activeConfigDirName: string,
 	env: NodeJS.ProcessEnv = process.env,
+	lookupHome: AccountHomeLookup = accountHome,
 ): void {
-	if (isInRealConfigDirInTests(agentDir, activeConfigDirName, env))
-		throw new RealAgentDirInTestError(resolve(agentDir));
+	if (isInRealConfigDirInTests(agentDir, activeConfigDirName, env, lookupHome)) refuse(agentDir, "agent directory");
 }
 
 /**
@@ -692,28 +706,58 @@ export function assertAgentDirAllowedInTests(
 export function assertSettingsWriteAllowedInTests(
 	path: string,
 	env: NodeJS.ProcessEnv = process.env,
-	home: string | undefined = realHomeDir(),
+	lookupHome: AccountHomeLookup = accountHome,
 ): void {
-	if (isInRealConfigDirInTests(path, CONFIG_DIR_NAME, env, home))
-		throw new RealAgentDirInTestError(resolve(path), "settings file");
+	if (isInRealConfigDirInTests(path, CONFIG_DIR_NAME, env, lookupHome)) refuse(path, "settings file");
+}
+
+/** A refusal is also one stderr line naming the path, so a test that swallows the error still shows it. */
+function refuse(path: string, what: string): never {
+	const target = resolve(path);
+	process.stderr.write(`senpi test guard: refused the real ${what} ${target}\n`);
+	throw new RealAgentDirInTestError(target, what);
 }
 
 function isInRealConfigDirInTests(
 	path: string,
 	activeConfigDirName: string,
 	env: NodeJS.ProcessEnv,
-	home: string | undefined = realHomeDir(),
+	lookupHome: AccountHomeLookup,
 ): boolean {
 	if (!isGuardedTestRun(env) || env.SENPI_TEST_USE_REAL_AGENT_DIR === "1") return false;
-	if (!home) return false;
-	// Both sides in one canonical form: absolute, and case-folded where the file system is (Windows).
-	const canonical = (value: string): string => (process.platform === "win32" ? value.toLowerCase() : value);
-	const target = canonical(resolve(path));
+	const home = lookupHome();
+	// Each side is compared as written and through every link it resolves through (a symlinked home or path, a
+	// Windows short name like RUNNER~1), case-folded where the file system is case-insensitive.
+	const targets = canonicalForms(path);
+	const realHome = canonicalForms(home);
 	for (const configDir of new Set([...KNOWN_BRAND_CONFIG_DIRS, activeConfigDirName])) {
-		const root = canonical(resolve(home, configDir));
-		if (target === root || target.startsWith(root + sep)) return true;
+		for (const homeForm of realHome) {
+			const root = foldCase(join(homeForm, configDir));
+			if (targets.some((target) => target === root || target.startsWith(root + sep))) return true;
+		}
 	}
 	return false;
+}
+
+function foldCase(value: string): string {
+	return process.platform === "win32" || process.platform === "darwin" ? value.toLowerCase() : value;
+}
+
+/** The absolute path as written and with its deepest existing ancestor resolved through links (case-folded). */
+function canonicalForms(path: string): string[] {
+	const absolute = resolve(path);
+	const forms = new Set([foldCase(absolute)]);
+	const rest: string[] = [];
+	for (let current = absolute; ; current = dirname(current)) {
+		try {
+			forms.add(foldCase(join(realpathSync.native(current), ...rest)));
+			break;
+		} catch {
+			if (dirname(current) === current) break;
+			rest.unshift(basename(current));
+		}
+	}
+	return [...forms];
 }
 
 /** Get the agent config directory (e.g., ~/.senpi/agent/) */
