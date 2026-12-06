@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { TerminalSession } from "../src/session.ts";
-import { toNativeOptions } from "../src/session-options.ts";
 import {
 	type BunRuntime,
 	type BunTerminal,
@@ -95,7 +94,7 @@ describe("Bun terminal session adapter", () => {
 	// token) would still reach the shell.
 	it("passes the current process.env when the caller gives no env", () => {
 		const fake = fakeRuntime();
-		createBunTerminalSession(toNativeOptions({ command: "bash", cols: 80, rows: 24 }), () => {}, fake.runtime);
+		createBunTerminalSession({ command: "bash", args: [], cols: 80, rows: 24 }, () => {}, fake.runtime);
 		expect(fake.spawnEnvs).toEqual([{ ...process.env }]);
 	});
 
@@ -103,7 +102,7 @@ describe("Bun terminal session adapter", () => {
 		const fake = fakeRuntime();
 		const chunks: string[] = [];
 		const session = createBunTerminalSession(
-			{ command: "bash", args: ["-i"], env: {}, cols: 80, rows: 24 },
+			{ command: "bash", args: ["-i"], cols: 80, rows: 24 },
 			(data) => chunks.push(new TextDecoder().decode(data)),
 			fake.runtime,
 		);

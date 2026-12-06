@@ -26,11 +26,7 @@ export function installScopeHelper({ callTool, emitStatus }) {
 		}
 
 		spawn(command, options) {
-			// Bun.spawn without `env` hands the child the OS environment, which still holds names deleted from
-			// process.env (senpi#5519), so a cell's child gets process.env unless the cell names its own.
-			const child = Array.isArray(command)
-				? Bun.spawn(command, { ...options, env: options?.env ?? process.env })
-				: Bun.spawn({ ...command, env: command?.env ?? process.env });
+			const child = Bun.spawn(command, options);
 			this.defer(() => runOutsideCell(() => stopChild(child)));
 			return child;
 		}
