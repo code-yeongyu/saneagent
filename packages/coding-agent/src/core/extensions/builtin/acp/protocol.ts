@@ -123,7 +123,7 @@ interface PendingRequest {
 	readonly cutoff: number;
 	readonly timeoutMs: number;
 	receiving: boolean;
-	sent: boolean;
+	send: "reserved" | "writing" | "sent";
 	response?: RpcDisposition;
 }
 
@@ -544,7 +544,7 @@ export class AcpClient {
 				cutoff,
 				timeoutMs,
 				receiving: true,
-				sent: settlement === undefined,
+				send: settlement === undefined ? "sent" : "reserved",
 			};
 			this.#pending.set(id, pending);
 			if (settlement === undefined) {
@@ -558,14 +558,19 @@ export class AcpClient {
 				if (this.#pending.get(id) !== pending) return;
 			}
 			try {
-				this.#send({ jsonrpc: "2.0", id, method, params }, false, (error) => {
-					if (this.#pending.get(id) !== pending || this.#expire(id, pending)) return;
-					if (error !== undefined) {
-						this.#finish(id, pending, this.#unsentError(pending, error));
-						return;
-					}
-					pending.sent = true;
-					this.#complete(id, pending);
+				this.#send({ jsonrpc: "2.0", id, method, params }, false, {
+					start: () => {
+						pending.send = "writing";
+					},
+					complete: (error) => {
+						if (this.#pending.get(id) !== pending || this.#expire(id, pending)) return;
+						if (error !== undefined) {
+							this.#finish(id, pending, this.#unsentError(pending, error));
+							return;
+						}
+						pending.send = "sent";
+						this.#complete(id, pending);
+					},
 				});
 			} catch (error) {
 				const cause = error instanceof AcpError ? error : new AcpError(errorMessage(error), undefined);
@@ -574,7 +579,11 @@ export class AcpClient {
 		});
 	}
 
-	#send(message: Record<string, unknown>, cleanup = false, completion?: (error?: AcpError) => void): void {
+	#send(
+		message: Record<string, unknown>,
+		cleanup = false,
+		completion?: { readonly start: () => void; readonly complete: (error?: AcpError) => void },
+	): void {
 		if (this.#failure !== undefined) throw new AcpError(this.#failure, undefined);
 		const stdin = this.#child?.stdin;
 		if (stdin === null || stdin === undefined) throw new AcpError("ACP client not started", undefined);
@@ -596,9 +605,10 @@ export class AcpClient {
 		// Numeric IDs in the two directions are independent. A callback closes over its own write.
 		const write = { sequence: ++this.#writeSequence, method: message.method, id: message.id };
 		try {
+			completion?.start();
 			stdin.write(frame, (error) => {
 				const fault = error == null ? undefined : this.#recordWriteFault(error, write);
-				completion?.(fault);
+				completion?.complete(fault);
 			});
 		} catch (error) {
 			throw this.#recordWriteFault(error, write);
@@ -642,7 +652,7 @@ export class AcpClient {
 		if (settlement === undefined || settlement.clock.now() < pending.cutoff) return false;
 		const error =
 			this.#writeFault ??
-			(!pending.sent
+			(pending.send === "writing"
 				? new AcpError("ACP send completion unresolved at cutoff", undefined)
 				: new AcpTimeoutError(pending.method, pending.timeoutMs));
 		this.#finish(id, pending, error instanceof AcpTimeoutError ? error : this.#unsentError(pending, error));
@@ -675,7 +685,7 @@ export class AcpClient {
 
 	#complete(id: number, pending: PendingRequest): void {
 		const response = pending.response;
-		if (!pending.sent || response === undefined) return;
+		if (pending.send !== "sent" || response === undefined) return;
 		if (response.kind === "result") this.#finish(id, pending, undefined, response.value);
 		else this.#finish(id, pending, response.error);
 	}

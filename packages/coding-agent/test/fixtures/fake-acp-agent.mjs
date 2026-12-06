@@ -232,6 +232,17 @@ function exactTurn(request) {
 	}));
 	if (reply.rawAfter !== undefined) lines.push(reply.rawAfter);
 	const tail = `${lines.join("\n")}\n`;
+	if (reply.exitTail !== undefined) {
+		const bytes = reply.exitTail === "unfinished"
+			? `${lines[0]}\n{"jsonrpc":"2.0","method":"session/update","params":`
+			: reply.exitTail === "unanswered" ? `${lines[0]}\n` : tail;
+		process.stdout.write(bytes, () => {
+			appendFileSync(process.env.FAKE_ACP_TAIL_LOG, JSON.stringify({ pid: process.pid, bytes: Buffer.byteLength(bytes) }) + "\n");
+			if (reply.signalExit) process.kill(process.pid, "SIGTERM");
+			else process.exit(0);
+		});
+		return;
+	}
 	if (reply.collateral !== undefined) {
 		// One true half-close with the peer's stdout still open. Release comes only after
 		// the test observes the actual tagged write to the closed input fail.
@@ -317,6 +328,9 @@ function handleRequest(request) {
 		return;
 	}
 	if (request.method === "session/set_config_option") {
+		if (process.env.FAKE_ACP_CONFIG_LOG && request.params.configId === "max_turns") {
+			appendFileSync(process.env.FAKE_ACP_CONFIG_LOG, `${JSON.stringify({ pid: process.pid, id: request.id })}\n`);
+		}
 		if (MODE === "config-stall") return;
 		if (MODE === "config-refuse") {
 			send({

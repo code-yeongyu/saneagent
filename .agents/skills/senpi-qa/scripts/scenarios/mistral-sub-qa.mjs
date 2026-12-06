@@ -12,6 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, readdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { acpTimingExtension } from "../lib/acp-exit-first-fixture.mjs";
 import {
 	createChecks,
 	evidenceDir,
@@ -40,6 +41,8 @@ function writeFakeVibeAcp(dir, script, mode = script === undefined ? "config" : 
 	const envLog = join(dir, "vibe-env.txt");
 	const startsLog = join(dir, "starts.txt");
 	const promptLog = join(dir, "prompts.txt");
+	const tailLog = join(dir, "peer-tail.txt");
+	const configLog = join(dir, "peer-config.txt");
 	writeFileSync(
 		bin,
 		[
@@ -49,13 +52,15 @@ function writeFakeVibeAcp(dir, script, mode = script === undefined ? "config" : 
 			`appendFileSync(${JSON.stringify(envLog)}, (process.env.VIBE_HOME ?? "-") + "\\n" + (process.env.MISTRAL_API_KEY === undefined ? "-" : "present") + "\\n");`,
 			`process.env.FAKE_ACP_MODE = ${JSON.stringify(mode)};`,
 			`process.env.FAKE_ACP_PROMPT_LOG = ${JSON.stringify(promptLog)};`,
+			`process.env.FAKE_ACP_TAIL_LOG = ${JSON.stringify(tailLog)};`,
+			`process.env.FAKE_ACP_CONFIG_LOG = ${JSON.stringify(configLog)};`,
 			...(script === undefined ? [] : [`process.env.FAKE_ACP_SCRIPT = ${JSON.stringify(script)};`]),
 			`await import(${JSON.stringify(pathToFileURL(fixture).href)});`,
 			"",
 		].join("\n"),
 		{ mode: 0o755 },
 	);
-	return { bin, envLog, startsLog, promptLog };
+	return { bin, envLog, startsLog, promptLog, tailLog, configLog };
 }
 
 function laneMessages(sessionDir) {
@@ -510,6 +515,28 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 			text: "ok\n[ACP agent message truncated at 1,000,000 characters]" },
 		{ name: "raw-cap-exact", replies: [{ text: "FINAL_ANSWER\nok", frameBytes: frameCap }], stdout: "ok\n", reasons: ["stop"], text: "ok" },
 		{ name: "raw-cap-over-no-lf", replies: [{ rawBreach: frameCap + 1 }], cause: "raw_frame_limit" },
+		{ name: "exit-first-answer", replies: [{ text: "FINAL_ANSWER\nok", exitTail: "complete" }], exitFirst: 50,
+			stdout: "ok\n", reasons: ["stop"], text: "ok" },
+		{ name: "exit-first-cancelled", replies: [{ text: call, exitTail: "complete",
+			response: { result: { stopReason: "cancelled" } } }], exitFirst: 50,
+			cause: "cancelled", reasons: ["aborted"] },
+		{ name: "exit-first-signal-cancelled", replies: [{ text: call, exitTail: "complete", signalExit: true,
+			response: { result: { stopReason: "cancelled" } } }], exitFirst: 50,
+			signalExit: true, cause: "cancelled", reasons: ["aborted"] },
+		{ name: "exit-first-unfinished-answer", replies: [{ text: "FINAL_ANSWER\nok", exitTail: "unfinished" }],
+			exitFirst: 50, cause: "wire_corrupt" },
+		{ name: "exit-first-unfinished-action", replies: [{ text: call, exitTail: "unfinished" }],
+			exitFirst: 50, cause: "wire_corrupt" },
+		{ name: "exit-first-unanswered", replies: [{ text: call, exitTail: "unanswered" }],
+			exitFirst: 50, transport: "ACP stdout ended before a correlated response" },
+		{ name: "exit-first-at-cutoff", replies: [{ text: "FINAL_ANSWER\nok", exitTail: "complete" }], exitFirst: 100,
+			cause: "budget" },
+		{ name: "clock-config-ack-late", replies: [{ text: "FINAL_ANSWER\nok" }], clock: { configAckAt: 101 },
+			prompts: 0, cause: "budget" },
+		{ name: "clock-config-ack-on-time-prompt-late", replies: [{ text: "FINAL_ANSWER\nok" }],
+			clock: { configAckAt: 99, promptAt: 100 }, prompts: 0, cause: "budget" },
+		{ name: "clock-config-ack-on-time", replies: [{ text: "FINAL_ANSWER\nok" }], clock: { configAckAt: 99 },
+			stdout: "ok\n", reasons: ["stop"], text: "ok" },
 		{ name: "raw-utf8-invalid-answer", replies: [{ rawBeforeHex: invalidOctet("FINAL_ANSWER\nleft@right") }],
 			cause: "wire_corrupt" },
 		{ name: "raw-utf8-invalid-path", replies: changedAction(call).map((reply) => reply.when ? reply :
@@ -534,6 +561,16 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 			const fake = writeFakeVibeAcp(box.dir, script, "exact");
 			const launch = test.mode === "json" ? [...LANE_ARGS.slice(0, -1), "--mode", "json"] : LANE_ARGS;
 			const args = [...launch, ...(test.noTools ? ["--no-tools"] : ["--tools", "read"])];
+			const exitTrace = join(box.dir, "exit-trace.jsonl");
+			const timed = test.exitFirst !== undefined || test.clock !== undefined;
+			if (timed) {
+				const extension = join(box.dir, "exit-first.mjs");
+				writeFileSync(extension, acpTimingExtension({
+					root: repoRoot(), peer: fake.bin, trace: exitTrace, releaseAt: test.exitFirst, ...test.clock,
+				}));
+				writeFileSync(join(box.agentDir, "settings.json"), JSON.stringify({ retry: { enabled: false } }));
+				args.push("-e", extension);
+			}
 			if (test.none) args.push("--no-session");
 			if (test.hook) {
 				const extension = join(box.dir, "fixture-extension.mjs");
@@ -588,7 +625,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 				...hermeticEnv(box.env), MISTRAL_VIBE_ACP_BIN: fake.bin, VIBE_HOME: join(box.dir, "vibe-home"),
 				...(test.hold === "terminal-read" ? { SENPI_QA_NOTE_VALUE: nonce } : {}),
 			};
-			const options = { env, cwd: box.cwd, timeoutMs: CLI_TIMEOUT_MS };
+			const options = { env, cwd: box.cwd, timeoutMs: timed ? 20_000 : CLI_TIMEOUT_MS };
 			const result = hold ? await heldPrint(args, options, hold) : await runCli(args, options);
 			const observed = laneMessages(box.sessionDir);
 			const pids = (path) => existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map(Number) : [];
@@ -598,6 +635,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 			const results = observed.filter((message) => message.role === "toolResult");
 			const expectedReasons = test.reasons ?? ["error"];
 			const terminal = assistants.at(-1);
+			let timing;
 			const reaped = starts.every((pid) => {
 				if (pid <= 0) return false;
 				try {
@@ -619,13 +657,42 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 						&& !result.stdout.includes("protected-fixture-answer") : result.stdout === ""),
 				JSON.stringify({ code: result.code, stdoutBytes: Buffer.byteLength(result.stdout), stderr: result.stderr.slice(-400) }));
 			} else checks.ok(`${test.name}: exact output and process result`, !result.timedOut
-				&& result.code === (test.cause ? 1 : 0)
+				&& result.code === (test.cause || test.transport ? 1 : 0)
 				&& (!test.cause || result.stderr.includes(`MISTRAL_SUB_SETTLEMENT/${test.cause}`))
+				&& (!test.transport || result.stderr.includes(test.transport))
 				&& result.stdout === (test.stdout ?? (!test.cause && test.result === "read" ? nonce + "\n" : "")),
 				JSON.stringify({ code: result.code, stdoutBytes: Buffer.byteLength(result.stdout),
 					stdoutPrefix: result.stdout.slice(0, 100), stderr: result.stderr.slice(-400) }));
-			checks.ok(`${test.name}: exactly one prompt per confirmed child`, starts.length === (test.starts ?? 1)
-				&& JSON.stringify(starts) === JSON.stringify(prompts) && reaped, JSON.stringify({ starts, prompts, reaped }));
+			checks.ok(`${test.name}: exact peer prompt and reaped-child counts`, starts.length === (test.starts ?? 1)
+				&& (test.prompts === undefined ? JSON.stringify(starts) === JSON.stringify(prompts) : prompts.length === test.prompts)
+				&& reaped, JSON.stringify({ starts, prompts, reaped }));
+			const parent = timed && existsSync(exitTrace) ? readFileSync(exitTrace, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+			if (test.exitFirst !== undefined) {
+				const tail = existsSync(fake.tailLog) ? JSON.parse(readFileSync(fake.tailLog, "utf8")) : undefined;
+				timing = { parent, tail };
+				const exit = parent.find((event) => event.event === "exit-observed");
+				const first = parent.find((event) => event.event === "tail-data");
+				checks.ok(`${test.name}: actual exit precedes pipe consumption`, parent[0]?.event === "prompt-write"
+					&& parent[0].pid === starts[0] && exit?.pid === starts[0] && exit.now === 40
+					&& (test.signalExit ? exit.signal === "SIGTERM" : exit.code === 0)
+					&& parent.indexOf(exit) < parent.indexOf(first) && first?.now === test.exitFirst
+					&& tail?.pid === starts[0]
+					&& parent.reduce((bytes, event) => bytes + (event.bytes ?? 0), 0) === tail?.bytes
+					&& !parent.some((event) => event.event === "post-exit-write"), JSON.stringify(timing));
+			}
+			if (test.clock !== undefined) {
+				const config = existsSync(fake.configLog) ? JSON.parse(readFileSync(fake.configLog, "utf8")) : undefined;
+				timing = { parent, config };
+				const expected = test.clock.configAckAt === 101
+					? ["last-config-write:0", "last-config-consume:101", "exit-observed:101"]
+					: test.clock.promptAt === 100
+						? ["last-config-write:0", "last-config-consume:99", "last-config-accepted:99", "prompt-attempt:100", "exit-observed:100"]
+						: ["last-config-write:0", "last-config-consume:99", "last-config-accepted:99", "prompt-write:99", "exit-observed:99"];
+				checks.ok(`${test.name}: actual last config ACK and prompt-write boundary`,
+					config?.pid === starts[0] && Number.isSafeInteger(config?.id)
+					&& JSON.stringify(parent.map(({ event, now }) => `${event}:${now}`)) === JSON.stringify(expected),
+				JSON.stringify(timing));
+			}
 			if (test.cause === "host_delivery_guard" || test.refuse || test.observePreflight) {
 				checks.ok(`${test.name}: no action reaches host preflight`, !existsSync(preflightLog));
 			}
@@ -665,11 +732,12 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 					&& observed.filter((m) => m.role === "user").length === (test.second && !test.cause ? 2 : 1)
 					&& (test.text === undefined || JSON.stringify(terminal?.content.filter((block) => block.type === "text"))
 						=== JSON.stringify([{ type: "text", text: test.text }]))
+					&& (test.transport === undefined || terminal?.errorMessage === test.transport)
 					&& (test.cause === undefined || (terminal?.errorMessage === failed(test.cause) && terminal?.failureSource === "local"
 						&& !terminal.content.some((block) => block.type === "text" || block.type === "toolCall"))),
 					JSON.stringify({ roles: observed.map((m) => m.role), reasons: assistants.map((m) => m.stopReason), error: terminal?.errorMessage }));
 			}
-			saveEvidence(evidenceSlug, test.name, result, { starts, prompts, reaped, messages: observed, checkpoint: result.checkpoint });
+			saveEvidence(evidenceSlug, test.name, result, { starts, prompts, reaped, messages: observed, checkpoint: result.checkpoint, timing });
 		} finally {
 			box.cleanup();
 		}
