@@ -2,6 +2,7 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync } from "f
 import { homedir, userInfo } from "os";
 import { basename, dirname, join, resolve, sep, win32 } from "path";
 import { fileURLToPath } from "url";
+import { AGENT_DIR_GUARD_PATH_FORMS_KEY } from "./agent-dir-guard-key.ts";
 import { createBunLauncherRepairCommand } from "./bun-global-launcher.ts";
 import { type BrandProfile, brandProfile, envValue } from "./core/brand.ts";
 import { findNearestParentConfigDir } from "./nearest-parent-config.ts";
@@ -668,14 +669,17 @@ export function resolveAgentDir(cwd: string, homeDir: string, envDir?: string): 
 /** Config directories of the shipped brands; the active brand's own directory is added at call time. */
 const KNOWN_BRAND_CONFIG_DIRS = [".senpi", ".omo", ".pi"] as const;
 
-/** A test run resolved the real user's agent directory, where its writes would land in live state (#3867). */
+/**
+ * A test run resolved a path inside the real user's config directory, where its writes would land in live state:
+ * the agent directory (#3867) or a settings file written there (#6246).
+ */
 export class RealAgentDirInTestError extends Error {
 	override readonly name = "RealAgentDirInTestError";
 	readonly agentDir: string;
 
-	constructor(agentDir: string) {
+	constructor(agentDir: string, what = "agent directory") {
 		super(
-			`Refusing to use the real agent directory ${agentDir} from a test run. ` +
+			`Refusing to use the real ${what} ${agentDir} from a test run. ` +
 				"Point <BRAND>_CODING_AGENT_DIR at a temp dir, or set SENPI_TEST_USE_REAL_AGENT_DIR=1 to opt in.",
 		);
 		this.agentDir = agentDir;
@@ -687,12 +691,26 @@ function isGuardedTestRun(env: NodeJS.ProcessEnv): boolean {
 	return env.SENPI_TEST_AGENT_DIR_GUARD === "1";
 }
 
-function realHomeDir(): string | undefined {
-	try {
-		return userInfo().homedir;
-	} catch {
-		return undefined;
+/** Looks up the home the guard protects; called only inside a guarded test run (senpi#6246 review). */
+export type AccountHomeLookup = () => string;
+
+let cachedAccountHome: string | undefined;
+
+/**
+ * The real account home from the account database, read once per process. When that lookup fails the guard fails
+ * closed on `$HOME` instead of switching itself off.
+ */
+function accountHome(): string {
+	if (cachedAccountHome === undefined) {
+		let home: string | undefined;
+		try {
+			home = userInfo().homedir || undefined;
+		} catch {
+			home = undefined;
+		}
+		cachedAccountHome = home ?? homedir();
 	}
+	return cachedAccountHome;
 }
 
 /**
@@ -704,15 +722,58 @@ export function assertAgentDirAllowedInTests(
 	agentDir: string,
 	activeConfigDirName: string,
 	env: NodeJS.ProcessEnv = process.env,
+	lookupHome: AccountHomeLookup = accountHome,
 ): void {
-	if (!isGuardedTestRun(env) || env.SENPI_TEST_USE_REAL_AGENT_DIR === "1") return;
-	const home = realHomeDir();
-	if (!home) return;
-	const target = resolve(agentDir);
+	if (isInRealConfigDirInTests(agentDir, activeConfigDirName, env, lookupHome)) refuse(agentDir, "agent directory");
+}
+
+/**
+ * Throws `RealAgentDirInTestError` when a senpi test run is about to write a settings file inside the real user's
+ * brand config directory (#6246): `~/.senpi/settings.json` is the project settings file of a project rooted at the
+ * home directory, so a fixture whose project resolved there broke every later session opened in that home.
+ */
+export function assertSettingsWriteAllowedInTests(
+	path: string,
+	env: NodeJS.ProcessEnv = process.env,
+	lookupHome: AccountHomeLookup = accountHome,
+): void {
+	if (isInRealConfigDirInTests(path, CONFIG_DIR_NAME, env, lookupHome)) refuse(path, "settings file");
+}
+
+/** A refusal is also one stderr line naming the path, so a test that swallows the error still shows it. */
+function refuse(path: string, what: string): never {
+	const target = resolve(path);
+	process.stderr.write(`senpi test guard: refused the real ${what} ${target}\n`);
+	throw new RealAgentDirInTestError(target, what);
+}
+
+function isInRealConfigDirInTests(
+	path: string,
+	activeConfigDirName: string,
+	env: NodeJS.ProcessEnv,
+	lookupHome: AccountHomeLookup,
+): boolean {
+	if (!isGuardedTestRun(env) || env.SENPI_TEST_USE_REAL_AGENT_DIR === "1") return false;
+	const home = lookupHome();
+	const targets = guardPathForms(path);
 	for (const configDir of new Set([...KNOWN_BRAND_CONFIG_DIRS, activeConfigDirName])) {
-		const root = join(home, configDir);
-		if (target === root || target.startsWith(root + sep)) throw new RealAgentDirInTestError(target);
+		for (const root of guardPathForms(join(home, configDir))) {
+			if (targets.some((target) => target === root || target.startsWith(root + sep))) return true;
+		}
 	}
+	return false;
+}
+
+type GuardPathForms = (path: string) => readonly string[];
+
+function isGuardPathForms(value: unknown): value is GuardPathForms {
+	return typeof value === "function";
+}
+
+/** The forms the test preload's canonicalization gives a path; without it, the absolute path as written. */
+function guardPathForms(path: string): readonly string[] {
+	const installed: unknown = Reflect.get(globalThis, AGENT_DIR_GUARD_PATH_FORMS_KEY);
+	return isGuardPathForms(installed) ? installed(path) : [resolve(path)];
 }
 
 /** Get the agent config directory (e.g., ~/.senpi/agent/) */
