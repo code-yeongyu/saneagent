@@ -210,6 +210,42 @@ async function driveMissingAgentTurn({ evidenceSlug }) {
 	}
 }
 
+async function driveReplyRegressions({ evidenceSlug }) {
+	const checks = createChecks("mistral-sub-qa.mjs --self-test (reply settlement)");
+	const guard = guardRealAuth();
+	const cases = [
+		{ name: "comma-explanation", prompt: "What is six times seven?", reply: "Let me explain, six groups of seven make 42." },
+		{ name: "ellipsis-promise", prompt: "What does notes.md say?", reply: "Let me check the file...", error: true, starts: 5 },
+		{ name: "two-promises", prompt: "Check the file and run the tests.", reply: "Let me check the file. Then I will run the tests.", error: true, starts: 5 },
+	];
+	for (const { name, prompt, reply, error = false, starts = 1 } of cases) {
+		const box = makeSandbox(`mistral-sub-${name}`);
+		try {
+			const script = join(box.dir, "reply.txt");
+			writeFileSync(script, `@reply\n${reply}\n`);
+			const fake = writeFakeVibeAcp(box.dir, script);
+			const env = { ...hermeticEnv(box.env), MISTRAL_VIBE_ACP_BIN: fake.bin, VIBE_HOME: join(box.dir, "vibe-home") };
+			const result = await runCli([...LANE_ARGS, prompt], { env, cwd: box.cwd, timeoutMs: CLI_TIMEOUT_MS });
+			const message = laneAssistantMessage(box.sessionDir);
+			const blocks = message?.content.filter((block) => block.type !== "thinking");
+			const kinds = blocks?.map((block) => block.type);
+			const text = blocks?.filter((block) => block.type === "text").map((block) => block.text);
+			// The wrapper appends a two-line record once per actual child start.
+			const spawns = existsSync(fake.envLog) ? readFileSync(fake.envLog, "utf8").trimEnd().split("\n").length / 2 : 0;
+			const observed = { code: result.code, timedOut: result.timedOut, reason: message?.stopReason, kinds, text, spawns };
+			checks.ok(name, !result.timedOut && result.code === (error ? 1 : 0)
+				&& message?.stopReason === (error ? "error" : "stop") && spawns === starts
+				&& (error ? kinds?.length === 0 : kinds?.length === 1 && kinds[0] === "text" && text?.[0] === reply),
+			JSON.stringify(observed));
+			saveEvidence(evidenceSlug, name, result, { observed });
+		} finally {
+			box.cleanup();
+		}
+	}
+	checkRealAuthUnchanged(checks, guard);
+	return checks.finish();
+}
+
 const argv = process.argv.slice(2);
 if (argv[0] === "--self-test") {
 	installCleanupHooks();
@@ -217,6 +253,7 @@ if (argv[0] === "--self-test") {
 	driveLaneTurn({ evidenceSlug })
 		.then((lane) => driveMissingAgentTurn({ evidenceSlug }).then((missing) => lane && missing))
 		.then((pass) => driveCredentialEchoTurn({ evidenceSlug }).then((echo) => pass && echo))
+		.then((pass) => driveReplyRegressions({ evidenceSlug }).then((replies) => pass && replies))
 		.then(
 			(pass) => process.exit(pass ? 0 : 1),
 			(error) => {

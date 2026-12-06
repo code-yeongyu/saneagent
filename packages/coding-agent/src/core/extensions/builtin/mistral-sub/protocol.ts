@@ -152,8 +152,17 @@ const DENIAL_NARRATION =
 // that does carry TOOL_CALL lines.
 const ANNOUNCEMENT_ONLY =
 	/^(?:I read this as\b|I(?:'ll| wi?ll|’ll) (?:locate|find|read|run|check|look|fix|inspect|open|do|need|have|star?t|confirm|verify|examine|review|identify|gather|lis?t|che?ck)\b|First,? I\b|The (?:bug|fix|answer|next step)\b[^.]*\. (?:I|Let|Fixing|Running|Renaming)\b)/i;
-// "Let me explain:" can introduce an answer. Only classify the standalone lead-in.
-const LET_ME_ONLY = /^Let me\b[^.!?:—\n]*[.!?:—]?$/i;
+const EXPLANATION_LEAD = /^Let me (?:explain|clarify|illustrate|elaborate|be clear)\s*[:,—]\s*/i;
+const PROMISED_ACTION = /^(?:Let me\b|(?:Then,?\s+)?I(?:['’]ll| will| am going to|['’]m going to)\b)/i;
+
+/** An announcement can span several sentences; a substantive clause after the lead-in settles it. */
+function isLetMeAnnouncement(reply: string): boolean {
+	if (!/^Let me\b/i.test(reply)) return false;
+	return reply.split(/[.!?…]+(?=\s|$)|\n+/).every((sentence) => {
+		const clause = sentence.trim().replace(EXPLANATION_LEAD, "");
+		return clause.length === 0 || PROMISED_ACTION.test(clause);
+	});
+}
 // Any reply that says TOOL_CALL but produced no parsed call spent the turn without work (a name
 // the host does not have, or arguments that are not JSON).
 const SAYS_TOOL_CALL = /TOOL_CALL/;
@@ -197,7 +206,7 @@ export function isWastedReply(reply: string, context: WastedReplyContext): boole
 		(context.agentToolCalls > 0 && !FINISHED_REPLY.test(reply)) ||
 		DENIAL_NARRATION.test(reply) ||
 		ANNOUNCEMENT_ONLY.test(trimmed) ||
-		LET_ME_ONLY.test(trimmed) ||
+		isLetMeAnnouncement(trimmed) ||
 		SAYS_TOOL_CALL.test(reply) ||
 		(TASK_RESTATE_WITH_ANNOUNCEMENT.test(trimmed) && !FINISHED_REPLY.test(reply)) ||
 		(context.lastRole === "toolResult" && CONTINUED_TURN_ONLY.test(trimmed) && !FINISHED_REPLY.test(reply))

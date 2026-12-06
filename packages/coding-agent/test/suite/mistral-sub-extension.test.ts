@@ -463,20 +463,16 @@ describe("mistral-sub prompt rendering", () => {
 		expect(renderConversation(userContext("hi").messages).lastRole).toBe("user");
 	});
 
-	it("builds the task around the system prompt, the tool list, the history, and the turn's closing instruction", () => {
+	it("builds the task around the system prompt, declared tools, and history", () => {
 		const fromUser = buildTask("Be terse.", { text: "user: hello", lastRole: "user" }, TOOLS);
 		expect(fromUser.startsWith("Be terse.\n\n---\n\n<tools>\n")).toBe(true);
 		expect(fromUser).toContain("- name: read\n  description: Read a file\n  parameters: ");
 		expect(fromUser).toContain("<conversation_history>\nuser: hello\n</conversation_history>");
-		expect(fromUser).toContain("Respond as the assistant to the last user message in it.");
-		expect(fromUser).toContain("your reply is the routing line followed by TOOL_CALL lines");
-		expect(fromUser).not.toContain("You have just received tool results.");
 
 		const fromTools = buildTask(undefined, { text: "tool result for read: x", lastRole: "toolResult" }, []);
 		expect(fromTools.startsWith("You are a helpful assistant.\n\n---\n\n<conversation_history>")).toBe(true);
-		expect(fromTools).toContain("You have just received tool results.");
-		expect(fromTools).not.toContain("Respond as the assistant to the last user message");
-		expect(fromTools).not.toContain("routing line followed by TOOL_CALL");
+		expect(fromTools).toContain("<conversation_history>\ntool result for read: x\n</conversation_history>");
+		expect(fromTools).not.toContain("<tools>");
 		expect(buildTask("p", { text: "", lastRole: "user" }, [])).toContain(
 			"<conversation_history>\n(empty conversation)\n</conversation_history>",
 		);
@@ -834,13 +830,15 @@ describe("mistral-sub turn", () => {
 
 	it.each([
 		["a tool denial", "Tool execution denied by approval policy."],
-		["an announcement", "Let me check the tests first."],
+		["a promise with an ellipsis", "Let me check the file..."],
+		["a two-sentence plan", "Let me check the file. Then I will run the tests."],
 	])("fails when every correction still returns only %s", async (_kind, reply) => {
 		const fake = fakeVibeAcp("scripted", scriptFile(["@reply", reply]));
 		stubLane(fake);
 		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
 		expect(events.at(-1)?.type).toBe("error");
 		expect(message?.stopReason).toBe("error");
+		expect(message?.content.map((block) => block.type)).toEqual(["thinking"]);
 		expect(spawnCount(fake.spawnLog)).toBe(5);
 	});
 
@@ -855,13 +853,16 @@ describe("mistral-sub turn", () => {
 		expect(spawnCount(fake.spawnLog)).toBe(5);
 	});
 
-	it("settles a complete explanation on the first attempt even when tools are active", async () => {
-		const answer = "Let me explain: the answer is 42 because 6 times 7 equals 42.";
+	it.each([
+		"Let me explain: the answer is 42 because 6 times 7 equals 42.",
+		"Let me explain, six groups of seven make 42.",
+		"Let me show the grouping. Six groups of seven make 42.",
+	])("settles a complete explanation on its first attempt: %s", async (answer) => {
 		const fake = fakeVibeAcp("scripted", scriptFile(["@reply", answer]));
 		stubLane(fake);
 		const { message } = await collect(streamMistralSub(fakeModel(), userContext("What is 6 times 7?")));
 		expect(message?.stopReason).toBe("stop");
-		expect(message?.content).toContainEqual({ type: "text", text: answer });
+		expect(message?.content).toMatchObject([{ type: "thinking" }, { type: "text", text: answer }]);
 		expect(spawnCount(fake.spawnLog)).toBe(1);
 	});
 
