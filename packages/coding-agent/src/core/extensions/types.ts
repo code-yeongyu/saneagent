@@ -2288,8 +2288,12 @@ export interface UserBashEvent {
 // Input Events
 // ============================================================================
 
-/** Source of user input */
-export type InputSource = "interactive" | "rpc" | "extension";
+/**
+ * Source of user input. `session_control` is a message another sender delivered through external admission (a
+ * messenger gateway or another session) while the agent waited on a blocking question; it reaches `input` handlers
+ * only for interception (`handled`), and a `transform` result is ignored for it (senpi#3786).
+ */
+export type InputSource = "interactive" | "rpc" | "extension" | "session_control";
 
 /**
  * Who the input came from: `"user"` for a person (typed in the TUI, sent by an RPC client, or a person's answer

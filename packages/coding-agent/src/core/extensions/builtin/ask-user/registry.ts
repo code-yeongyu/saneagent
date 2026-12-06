@@ -43,6 +43,11 @@ export function deliverQueuedQuestionOutcomes(sessionId: string, pi: ExtensionAP
 export function getPendingQuestions(sessionId: string): readonly PendingQuestionEntry[] {
 	return [...(sessions.get(sessionId)?.values() ?? [])];
 }
+
+/** Whether a question the agent is blocked on waits in this session: the only one a submitted message can answer. */
+export function hasBlockingQuestion(sessionId: string): boolean {
+	return getPendingQuestions(sessionId).some((entry) => entry.request.waitForAnswer);
+}
 export function registerPendingQuestion(sessionId: string, entry: PendingQuestionEntry): () => void {
 	let entries = sessions.get(sessionId);
 	if (!entries) {

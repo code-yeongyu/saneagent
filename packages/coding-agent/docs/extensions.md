@@ -1358,7 +1358,8 @@ Fired when user input is received, after extension commands are checked but befo
 pi.on("input", async (event, ctx) => {
   // event.text - raw input (before skill/template expansion)
   // event.images - attached images, if any
-  // event.source - "interactive" (typed), "rpc" (API), or "extension" (via sendUserMessage)
+  // event.source - "interactive" (typed), "rpc" (API), "extension" (via sendUserMessage), or
+  //   "session_control" (a messenger or cross-session delivery offered while a blocking question waits; only "handled" applies)
   // event.attribution - "user" (a person sent it) or "agent" (an extension, tool, subagent, another agent's RPC client, or the session)
   // event.streamingBehavior - "steer" | "followUp" | undefined
   // event.chainCount - the hop count of a thread call from another session (RPC `chainCount`), else undefined

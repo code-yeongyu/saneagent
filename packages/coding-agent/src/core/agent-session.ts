@@ -224,6 +224,7 @@ import { reportExtensionHandlerStall } from "./extension-handler-stall-report.ts
 import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./extensions/builtin/anthropic-subscription/account-management.ts";
 import { isSignInAgainError } from "./extensions/builtin/anthropic-subscription/sign-in-again.ts";
 import { askUserAnswerDisplayText } from "./extensions/builtin/ask-user/format.ts";
+import { hasBlockingQuestion } from "./extensions/builtin/ask-user/registry.ts";
 import { getPromptCachePrewarmUsage } from "./extensions/builtin/cache-keepalive/prewarm-entry.ts";
 import {
 	type ModelUsabilityAdmission,
@@ -313,7 +314,7 @@ import type {
 import { normalizeToolExposure, RUNTIME_EXTENSION_PATH, SESSION_CONTROL_DELIVERY_TYPE } from "./extensions/types.ts";
 import { createUserActivitySource, emitUserActivity, type UserActivityKind } from "./extensions/user-activity.ts";
 import { deliveryIdOf, isNoticeDelivery, writtenDeliveryIds } from "./delivery-ids.ts";
-import { ExternalAdmission, type InputHold } from "./external-admission.ts";
+import { ExternalAdmission, type InputHold, type SessionControlDeliveryMessage } from "./external-admission.ts";
 import { holdsKeepingPeerDelivery } from "./peer-delivery-hold.ts";
 import { HELD_INPUT_ENTRY, type HeldInput, HeldInputs, type HoldInputResult, heldInputHistory } from "./held-inputs.ts";
 import { shouldWarnHighReasoning } from "./high-reasoning-warning.ts";
@@ -1755,7 +1756,11 @@ export class AgentSession {
 		projectedHold: (depth) => sessionRowHold(this.holds, () => depth),
 		cappedBy: () => this._peerDeliveryCap(),
 		heldPeerDeliveries: () => this.heldPeerDeliveryIds,
-		enqueue: (message, lane) => (lane === "steer" ? this.agent.steer(message) : this.agent.followUp(message)),
+		enqueue: (message, lane) => {
+			if (lane === "steer") this.agent.steer(message);
+			else this.agent.followUp(message);
+			if (hasBlockingQuestion(this.sessionManager.getSessionId())) void this._offerDeliveryAsInput(message, lane);
+		},
 		note: (message, ticket) => {
 			void this.sendCustomMessage(message, { triggerTurn: false, ticket }).catch((error: unknown) => {
 				this._sessionLogger.warn("external_notice_write_failed", {
@@ -6409,6 +6414,38 @@ export class AgentSession {
 			return { text: inputResult.text, images: inputResult.images ?? images, inputId };
 		}
 		return { text, images, inputId };
+	}
+
+	/**
+	 * A delivery admitted while the agent waits on a blocking question reaches the same `input` interception as typed
+	 * input (senpi#3786), so the question can take it as its answer instead of leaving it queued behind the tool. It
+	 * leaves the queue while handlers decide, so it is never both an answer and a steer. One nobody handled goes back to
+	 * its lane; if the run ended meanwhile it waits as a follow-up, as an unlaunched delivery start does. Only offered
+	 * while such a question waits: the loop cannot drain the queue then, so taking a delivery out never reorders it.
+	 */
+	private async _offerDeliveryAsInput(
+		message: SessionControlDeliveryMessage,
+		lane: "steer" | "followUp",
+	): Promise<void> {
+		const deliveryId = message.details.delivery_id;
+		if (typeof message.content !== "string" || !this.agent.removeQueuedMessage(message)) return;
+		const inputId = `${this.sessionManager.getSessionId()}:${++this._nextInputId}`;
+		let handled = false;
+		try {
+			const result = await this._extensionRunner.emitInput(message.content, undefined, "session_control", lane, inputId);
+			handled = result.action === "handled";
+		} finally {
+			if (handled) {
+				this.externalAdmission.observeHandled(deliveryId);
+				// Its words are the answer's tool result, so the delivery is owed no turn of its own.
+				const ticket = messageTicket(message);
+				if (ticket) this.workObligations.cancel(ticket);
+			} else if (this.externalAdmission.holdsQueued(deliveryId)) {
+				if (lane === "steer" && (this._isAgentRunActive || this._promptStartPending)) this.agent.steer(message);
+				else this.agent.followUp(message);
+			}
+		}
+		await this._emitInputDisposition(inputId, handled ? "handled" : "queued");
 	}
 
 	private async _emitInputDisposition(
