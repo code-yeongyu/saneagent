@@ -771,6 +771,52 @@ describe("ACP task runner", () => {
 		expect(processAlive(readPid(pidFile))).toBe(false);
 	});
 
+	test.each([
+		{
+			label: "per-call timeout",
+			timeout_ms: 900_000,
+			timeoutMs: 600_000,
+			deadline: "ACP task timed out after 900000ms",
+		},
+		{
+			label: "server timeout",
+			timeout_ms: undefined,
+			timeoutMs: 900_000,
+			deadline: "ACP task timed out after 900000ms",
+		},
+		{
+			label: "unconfigured timeout",
+			timeout_ms: undefined,
+			timeoutMs: undefined,
+			deadline: "session/prompt timed out after 600000ms",
+		},
+	])("uses the $label instead of imposing a shorter prompt deadline", async ({ timeout_ms, timeoutMs, deadline }) => {
+		const servers = [
+			{
+				name: "fake",
+				scope: "project" as const,
+				command: fixtureCommand(),
+				env: { FAKE_ACP_MODE: "hang" },
+				permission: "reject" as const,
+				enabled: true,
+				timeoutMs,
+			},
+		];
+		const nativeSetTimeout = globalThis.setTimeout;
+		const clock = vi
+			.spyOn(globalThis, "setTimeout")
+			.mockImplementation((callback, delay, ...args) =>
+				nativeSetTimeout(callback, delay === 600_000 ? 50 : delay === 900_000 ? 500 : delay, ...args),
+			);
+		try {
+			await expect(runAcpTask({ prompt: "go", timeout_ms }, { cwd: tempDir() }, servers, undefined)).rejects.toThrow(
+				deadline,
+			);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
 	test("an already-aborted signal rejects before spawning an agent", async () => {
 		const pidFile = newPidFile();
 		const servers = [

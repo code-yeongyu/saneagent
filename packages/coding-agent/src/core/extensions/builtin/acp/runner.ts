@@ -121,7 +121,7 @@ export async function runAcpTask(
 			]);
 		}
 		const outcome = await Promise.race([
-			client.prompt(sessionId, params.prompt, undefined, onUpdate),
+			client.prompt(sessionId, params.prompt, timeoutMs, onUpdate),
 			abortPromise,
 			deadlinePromise,
 		]);
