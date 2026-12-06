@@ -301,6 +301,16 @@ curl https://cursor.com/install -fsS | bash
 
 **Plan alternative.** `cursorCliOauthProvider.executionMode: "plan"` sends `--mode plan`: the CLI only plans and never executes tools, so no acknowledgement is required - a way to use the lane before deciding to trust force execution. `cursorCliOauthProvider.denyCommands` additionally refuses exact full commands inside the per-account HOME's `cli-config.json` (globs are not supported).
 
+### Mistral Vibe (subscription lane)
+
+The `mistral-sub` provider runs Mistral's own Vibe harness (`vibe-acp`, the ACP entry point of the [Mistral Vibe CLI](https://github.com/mistralai/mistral-vibe)) as an agent, so a Vibe / Le Chat subscription's **Vibe allowance** can be used from senpi. This is the route Mistral accepts for third-party tools: usage through non-Mistral products otherwise counts against the API monthly allowance (docs.mistral.ai/admin/billing-usage/subscriptions), while Mistral states that using its harnesses via ACP with third-party tools is accepted, and its support confirmed that a `vibe-acp` session keeps drawing from the Vibe allowance whichever editor launched it. senpi never calls Mistral's models directly on this lane.
+
+- **Requirements:** `vibe-acp` on `PATH` (or `MISTRAL_VIBE_ACP_BIN` pointing at the executable) and a Vibe login: `vibe --setup`, or `MISTRAL_API_KEY` in the environment. The provider is ambient like `vertex-garden`: it is available only while `vibe-acp` is found, never outranks a provider you configured, and is never an automatic fallback target. senpi stores no Mistral credential: the login stays in Vibe's own store.
+- **Models:** the Vibe catalog (`mistral-large-4-0`, `mistral-medium-latest`, `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-3-flash-vibe-free`, `deepseek-v4-1-flash-1017` on 2026-12-06; a snapshot, since the catalog is account-dependent). The model is pinned per session through ACP's `session/set_config_option`, and an id the account's catalog lacks is refused by the agent (`Unknown model`) rather than silently swapped.
+- **How a turn runs:** senpi renders the transcript into one prompt and executes every tool itself; the agent's own tools are disabled and its permission requests are refused, so nothing runs outside senpi's permissions. The agent hands tool calls back as `TOOL_CALL <name> <json>` lines. A reply with no usable call is corrected (up to four times), a stalled attempt is cancelled at 120 s and retried once, and one turn is capped at 300 s.
+- **Homes:** Vibe pins one active model per home, so each model gets its own home under `<agent-dir>/mistral-sub/<model-id>/` (created on demand, mode 0700): a `config.toml` with the pin and every tool disabled, and a `.env` symlink to the login store (`$VIBE_HOME/.env`, else `~/.vibe/.env`) - a link, never a copy, so `vibe --setup` stays authoritative. With `MISTRAL_API_KEY` set, the key is passed to the agent instead.
+- Models are declared text-only; images reach the model through senpi's vision delegation, not through the harness.
+
 ## Ollama Cloud
 
 Set `OLLAMA_API_KEY` or store an API key under the `ollama` auth key, then refresh the dynamic catalog:

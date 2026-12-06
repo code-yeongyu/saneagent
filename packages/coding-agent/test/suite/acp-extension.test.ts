@@ -870,6 +870,47 @@ describe("ACP task runner", () => {
 		}
 	});
 
+	test("setConfigOption sends a string value as-is and a boolean with its type, as the spec requires", async () => {
+		const client = new AcpClient({
+			command: fixtureCommand(),
+			env: { ...fixtureEnv("config"), FAKE_ACP_PID_FILE: newPidFile() },
+		});
+		await client.start();
+		const { sessionId } = await client.newSession(tempDir());
+		await client.setConfigOption(sessionId, "model", "m-1");
+		await client.setConfigOption(sessionId, "brave_mode", true);
+		const outcome = await client.prompt(sessionId, "go");
+		await client.stop(sessionId);
+		expect(outcome.content).toBe("CONFIG model=m-1 type=-\nCONFIG brave_mode=true type=boolean\n");
+	});
+
+	test("configOptions are applied to the new session in order before the prompt, and a refused option fails the task", async () => {
+		const servers = (mode: string) => [
+			{
+				name: "fake",
+				scope: "project" as const,
+				command: fixtureCommand(),
+				env: { FAKE_ACP_MODE: mode, FAKE_ACP_PID_FILE: newPidFile() },
+				permission: "reject" as const,
+				enabled: true,
+			},
+		];
+		const configOptions = [
+			{ configId: "model", value: "m-1" },
+			{ configId: "max_turns", value: "8" },
+		];
+		const applied = await runAcpTask(
+			{ prompt: "go", configOptions },
+			{ cwd: tempDir() },
+			servers("config"),
+			undefined,
+		);
+		expect(applied.text).toBe("CONFIG model=m-1 type=-\nCONFIG max_turns=8 type=-\n");
+		await expect(
+			runAcpTask({ prompt: "go", configOptions }, { cwd: tempDir() }, servers("config-refuse"), undefined),
+		).rejects.toThrow("Unknown model: m-1");
+	});
+
 	test("resolveServer picks the named server, then the first enabled one", () => {
 		const servers = [
 			{ name: "a", scope: "project" as const, command: ["node"], permission: "reject" as const, enabled: false },

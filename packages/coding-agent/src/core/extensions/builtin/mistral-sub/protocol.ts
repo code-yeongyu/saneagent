@@ -3,8 +3,8 @@ import type { JsonObject, Tool } from "@earendil-works/pi-ai";
 // The agent hands tool calls to the host through these lines of its reply. An MCP bridge was
 // tried first (session/new mcpServers): the agent discovers the server but never publishes its
 // tools to the model in ACP sessions, so the decision protocol rides on the reply text instead.
+// Matches anywhere in the line, so a call written right after a sentence end ("Done.TOOL_CALL read {...}") is a call too.
 const TOOL_CALL_LINE = /TOOL_CALL[ \t]+([^\s{]+)[ \t]*(\{.*\})[ \t]*$/;
-const TOOL_CALL_INLINE = /[.!?]TOOL_CALL[ \t]+([^\s{]+)[ \t]*(\{.*\})[ \t]*$/;
 // A call with no name token: the model put the tool name inside the JSON object
 // (`TOOL_CALL {"type": "bash", "command": ...}`). Accepted only when one of these fields
 // names a declared tool.
@@ -93,7 +93,7 @@ export function parseToolCalls(text: string, tools: readonly Tool[]): ParsedTool
 		if (call !== undefined) calls.push({ ...call, id: `${idPrefix}-${calls.length + 1}` });
 	};
 	for (const line of text.split("\n")) {
-		const match = TOOL_CALL_LINE.exec(line) ?? TOOL_CALL_INLINE.exec(line);
+		const match = TOOL_CALL_LINE.exec(line);
 		if (match !== null) {
 			const args = parseArguments(match[2]);
 			if (args !== undefined) push(adaptCall(match[1], args, toolNames));
@@ -131,7 +131,7 @@ export function parseToolCalls(text: string, tools: readonly Tool[]): ParsedTool
 /** True when a TOOL_CALL line's arguments are not a JSON object (as opposed to naming no declared tool). */
 export function hasMalformedToolCall(text: string): boolean {
 	return text.split("\n").some((line) => {
-		const match = TOOL_CALL_LINE.exec(line) ?? TOOL_CALL_INLINE.exec(line) ?? TOOL_CALL_NAMELESS.exec(line.trim());
+		const match = TOOL_CALL_LINE.exec(line) ?? TOOL_CALL_NAMELESS.exec(line.trim());
 		return match !== null && parseArguments(match[match.length - 1]) === undefined;
 	});
 }

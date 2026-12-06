@@ -474,6 +474,8 @@ describe("mistral-sub TOOL_CALL protocol", () => {
 			{ name: "read", arguments: { path: "calc.py" } },
 		]);
 		expect(parseToolCalls('foobar {"x":1}', TOOLS)).toEqual([]);
+		// The bare form never rewrites bash to eval: only a tool declared under that exact name.
+		expect(parseToolCalls('bash {"command":"ls"}', [READ, EVAL])).toEqual([]);
 		expect(parseToolCalls('I can run read {"path":"a.py"} now', TOOLS)).toEqual([]);
 
 		const bash = parseToolCalls('TOOL_CALL {"type": "bash", "command": "cd /x && ls"}', [READ, EVAL]);
@@ -658,6 +660,36 @@ describe("mistral-sub turn", () => {
 		expect(events.at(-1)?.type).toBe("error");
 		expect(message?.errorMessage).toMatch(/^mistral-sub: the model replied 5 times without a usable TOOL_CALL line/);
 		expect(spawnCount(fake.spawnLog)).toBe(5);
+	});
+
+	it("ends the turn loudly when every reply stays empty", async () => {
+		const fake = fakeVibeAcp("scripted", scriptFile(["@reply"]));
+		stubLane(fake);
+		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+		expect(events.at(-1)?.type).toBe("error");
+		expect(message?.errorMessage).toMatch(
+			/replied 5 times without a usable TOOL_CALL line or an answer \(last reply: ""\)/,
+		);
+		expect(spawnCount(fake.spawnLog)).toBe(5);
+	});
+
+	it("runs only the calls whose tool is active for the request", async () => {
+		const fake = fakeVibeAcp(
+			"scripted",
+			scriptFile(["@reply", 'TOOL_CALL read {"path":"x"}', 'TOOL_CALL bash {"command":"ls"}']),
+		);
+		stubLane(fake);
+		const narrowed = normalizeContext({
+			systemPrompt: "You are a test assistant.",
+			tools: TOOLS,
+			messages: [{ role: "user", content: "go", timestamp: 0 }],
+			activeToolNames: ["bash"],
+		});
+		const { message } = await collect(streamMistralSub(fakeModel(), narrowed));
+		expect(message?.stopReason).toBe("toolUse");
+		expect(message?.content?.filter((block) => block.type === "toolCall")).toMatchObject([
+			{ name: "bash", arguments: { command: "ls" } },
+		]);
 	});
 
 	it("retries a timed-out attempt once with a fresh process, then surfaces the timeout", async () => {
