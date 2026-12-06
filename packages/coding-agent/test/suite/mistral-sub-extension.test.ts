@@ -848,6 +848,17 @@ describe("mistral-sub turn", () => {
 		]);
 	});
 
+	it("settles a compact nameless TOOL_CALL as a host tool call without retrying", async () => {
+		const fake = fakeVibeAcp("scripted", scriptFile(["@reply", 'TOOL_CALL{"type":"read","path":"notes.md"}']));
+		stubLane(fake);
+		const { message } = await collect(streamMistralSub(fakeModel(), userContext("read notes.md")));
+		expect(message?.stopReason).toBe("toolUse");
+		expect(message?.content.filter((block) => block.type === "toolCall")).toMatchObject([
+			{ name: "read", arguments: { path: "notes.md" } },
+		]);
+		expect(spawnCount(fake.spawnLog)).toBe(1);
+	});
+
 	it("retries a timed-out attempt once with a fresh process, then surfaces the timeout", async () => {
 		const fake = fakeVibeAcp("hang");
 		stubLane(fake);

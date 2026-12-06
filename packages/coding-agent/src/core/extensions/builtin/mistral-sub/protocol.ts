@@ -4,7 +4,7 @@ import type { JsonObject, Tool } from "@earendil-works/pi-ai";
 // tried first (session/new mcpServers): the agent discovers the server but never publishes its
 // tools to the model in ACP sessions, so the decision protocol rides on the reply text instead.
 // An explicit call may follow prose; retain incomplete JSON for a precise correction.
-const TOOL_CALL_CANDIDATE = /TOOL_CALL[ \t]+(?:([^\s{]+)[ \t]*)?(\{.*)$/;
+const TOOL_CALL_CANDIDATE = /TOOL_CALL(?:[ \t]+([^\s{]+))?[ \t]*(\{.*)$/;
 const NAME_FIELDS = ["type", "name", "tool"] as const;
 // The shape of a line that dropped the TOOL_CALL prefix: a declared tool's name and JSON
 // arguments and nothing else (`read {"path":"calc.py"}`).
