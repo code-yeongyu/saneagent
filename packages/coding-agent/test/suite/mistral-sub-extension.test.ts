@@ -37,7 +37,6 @@ import { MISTRAL_SUB_MODELS } from "../../src/core/extensions/builtin/mistral-su
 import { activeTools, buildTask, renderConversation } from "../../src/core/extensions/builtin/mistral-sub/prompt.ts";
 import {
 	firstCorrection,
-	hasMalformedToolCall,
 	isWastedReply,
 	EMPTY_REPLY_CORRECTION,
 	MALFORMED_ARGUMENTS_CORRECTION,
@@ -522,11 +521,11 @@ describe("mistral-sub TOOL_CALL protocol", () => {
 	it("yields no call for malformed arguments or an undeclared tool, and tells the two apart", () => {
 		const malformed = 'TOOL_CALL bash {"command":"grep -rn "x" . && ls"}';
 		expect(parseToolCalls(malformed, TOOLS)).toEqual([]);
-		expect(hasMalformedToolCall(malformed)).toBe(true);
+		expect(parseToolReply(malformed, []).malformed).toBe(true);
 		const undeclared = 'TOOL_CALL image_gen {"prompt":"x"}';
 		expect(parseToolCalls(undeclared, TOOLS)).toEqual([]);
-		expect(hasMalformedToolCall(undeclared)).toBe(false);
-		expect(hasMalformedToolCall('TOOL_CALL read {"path":"a.py"}')).toBe(false);
+		expect(parseToolReply(undeclared, []).malformed).toBe(false);
+		expect(parseToolReply('TOOL_CALL read {"path":"a.py"}', []).malformed).toBe(false);
 	});
 
 	it("preserves bare JSON prose that names no active tool", () => {
@@ -534,8 +533,9 @@ describe("mistral-sub TOOL_CALL protocol", () => {
 	});
 
 	it("classifies an introduced but truncated tool argument as malformed JSON", () => {
-		expect(hasMalformedToolCall('TOOL_CALL read {"path":')).toBe(true);
-		expect(firstCorrection('TOOL_CALL read {"path":')).toBe(MALFORMED_ARGUMENTS_CORRECTION);
+		const parsed = parseToolReply('TOOL_CALL read {"path":', TOOLS);
+		expect(parsed.malformed).toBe(true);
+		expect(firstCorrection(parsed)).toBe(MALFORMED_ARGUMENTS_CORRECTION);
 	});
 
 	it("strips call lines of every shape from the visible text and keeps the prose", () => {
@@ -550,7 +550,7 @@ describe("mistral-sub TOOL_CALL protocol", () => {
 
 	it("classifies a reply as wasted only when the host can act on nothing in it", () => {
 		const judge = (reply: string, lastRole = "user", agentToolCalls = 0, tools: readonly Tool[] = TOOLS) =>
-			isWastedReply(reply, { tools, lastRole, agentToolCalls });
+			isWastedReply(parseToolReply(reply, tools), { tools, lastRole, agentToolCalls });
 		expect(judge("")).toBe(true);
 		expect(judge("The timeout is 4500 ms.")).toBe(false);
 		expect(judge("I read this as a lookup: I need the value. I'll stop when I have it.")).toBe(true);
@@ -573,11 +573,12 @@ describe("mistral-sub TOOL_CALL protocol", () => {
 	});
 
 	it("names the defect the wasted reply had in the first correction", () => {
-		expect(firstCorrection("")).toBe(EMPTY_REPLY_CORRECTION);
-		expect(firstCorrection(" \n")).toBe(EMPTY_REPLY_CORRECTION);
-		expect(firstCorrection('TOOL_CALL bash {"command":"grep -rn "x" . && ls"}')).toBe(MALFORMED_ARGUMENTS_CORRECTION);
-		expect(firstCorrection("I'll read the file now.")).toBe(TOOL_PROTOCOL_CORRECTIONS[0]);
-		expect(firstCorrection('TOOL_CALL image_gen {"prompt":"x"}')).toBe(TOOL_PROTOCOL_CORRECTIONS[0]);
+		const correction = (reply: string) => firstCorrection(parseToolReply(reply, TOOLS));
+		expect(correction("")).toBe(EMPTY_REPLY_CORRECTION);
+		expect(correction(" \n")).toBe(EMPTY_REPLY_CORRECTION);
+		expect(correction('TOOL_CALL bash {"command":"grep -rn "x" . && ls"}')).toBe(MALFORMED_ARGUMENTS_CORRECTION);
+		expect(correction("I'll read the file now.")).toBe(TOOL_PROTOCOL_CORRECTIONS[0]);
+		expect(correction('TOOL_CALL image_gen {"prompt":"x"}')).toBe(TOOL_PROTOCOL_CORRECTIONS[0]);
 	});
 });
 

@@ -202,30 +202,32 @@ export function streamMistralSub(
 				}
 			};
 			let result = await runTurn(task);
+			let parsed = parseToolReply(result.text, tools, view.maskArguments);
 			// A wasted reply gets corrective retries, each blunter than the last, so the turn is
 			// not lost. A reply that carries a parsed call is never discarded, whatever else it says.
-			const wasted = (reply: string): boolean =>
-				isWastedReply(reply, { tools, lastRole: rendered.lastRole, agentToolCalls: view.agentToolCalls });
+			const wasted = (): boolean =>
+				isWastedReply(parsed, { tools, lastRole: rendered.lastRole, agentToolCalls: view.agentToolCalls });
 			let corrections = 0;
 			for (const correction of TOOL_PROTOCOL_CORRECTIONS) {
-				if (!wasted(result.text)) break;
+				if (!wasted()) break;
 				if (turnBudgetLeft() < budget.minAttemptMs) break;
 				// The first correction names the defect the reply had; the rest escalate generically.
-				const fix = corrections === 0 ? firstCorrection(result.text) : correction;
+				const fix = corrections === 0 ? firstCorrection(parsed) : correction;
 				corrections++;
 				view.note(`\n\n[lane] reply had no usable TOOL_CALL line; correction ${String(corrections)}`);
 				result = await runTurn(task + fix);
+				parsed = parseToolReply(result.text, tools, view.maskArguments);
 			}
 			// Still nothing the host can act on after every correction: end the turn loudly
 			// instead of settling an empty or unparsable reply.
-			if (wasted(result.text)) {
+			if (wasted()) {
 				throw new Error(
 					`mistral-sub: the model replied ${String(corrections + 1)} times without a usable TOOL_CALL line or an answer (last reply: ${JSON.stringify(view.mask(result.text).trim().slice(0, 200))})`,
 				);
 			}
 
 			view.close();
-			const { calls: toolCalls, text: prose } = parseToolReply(result.text, tools, view.maskArguments);
+			const { calls: toolCalls, text: prose } = parsed;
 			const text = view.mask(prose);
 			if (text.length > 0) {
 				output.content.push({ type: "text", text });

@@ -217,6 +217,8 @@ async function driveReplyRegressions({ evidenceSlug }) {
 		{ name: "comma-explanation", prompt: "What is six times seven?", reply: "Let me explain, six groups of seven make 42." },
 		{ name: "ellipsis-promise", prompt: "What does notes.md say?", reply: "Let me check the file...", error: true, starts: 5 },
 		{ name: "two-promises", prompt: "Check the file and run the tests.", reply: "Let me check the file. Then I will run the tests.", error: true, starts: 5 },
+		{ name: "event-json", prompt: "Return an event object as JSON data.", reply: '{"event":"TOOL_CALL","ok":true}' },
+		{ name: "marker-identifier", prompt: "Show the example identifier without calling a tool.", reply: 'The example identifier is NOT_A_TOOL_CALL{"type":"read","path":"notes.md"}' },
 	];
 	for (const { name, prompt, reply, error = false, starts = 1 } of cases) {
 		const box = makeSandbox(`mistral-sub-${name}`);

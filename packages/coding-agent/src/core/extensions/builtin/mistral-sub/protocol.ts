@@ -4,7 +4,7 @@ import type { JsonObject, Tool } from "@earendil-works/pi-ai";
 // tried first (session/new mcpServers): the agent discovers the server but never publishes its
 // tools to the model in ACP sessions, so the decision protocol rides on the reply text instead.
 // An explicit call may follow prose; retain incomplete JSON for a precise correction.
-const TOOL_CALL_CANDIDATE = /TOOL_CALL(?:[ \t]+([^\s{]+))?[ \t]*(\{.*)$/;
+const TOOL_CALL_CANDIDATE = /(?:^[ \t]*|(?<=[.!?])[ \t]*)TOOL_CALL(?:[ \t]+([^\s{]+))?[ \t]*(\{.*)$/;
 const NAME_FIELDS = ["type", "name", "tool"] as const;
 // The shape of a line that dropped the TOOL_CALL prefix: a declared tool's name and JSON
 // arguments and nothing else (`read {"path":"calc.py"}`).
@@ -22,6 +22,13 @@ export interface ParsedToolCall {
 	readonly id: string;
 	readonly name: string;
 	readonly arguments: JsonObject;
+}
+
+interface ParsedToolReply {
+	readonly calls: ParsedToolCall[];
+	readonly text: string;
+	readonly malformed: boolean;
+	readonly hasExplicitCall: boolean;
 }
 
 /** The arguments of one call line; undefined when they are not a JSON object. */
@@ -85,15 +92,18 @@ export function parseToolReply(
 	text: string,
 	tools: readonly Tool[],
 	maskArguments?: (args: JsonObject) => JsonObject,
-): { calls: ParsedToolCall[]; text: string; malformed: boolean } {
+): ParsedToolReply {
 	const toolNames = new Set(tools.map((tool) => tool.name));
 	const calls: ParsedToolCall[] = [];
 	const prose: string[] = [];
 	const idPrefix = "call-" + crypto.randomUUID().slice(0, 8);
 	let malformed = false;
+	let hasExplicitCall = false;
 	for (const line of text.split("\n")) {
-		const explicit = TOOL_CALL_CANDIDATE.exec(line);
-		const candidate = explicit ?? BARE_CALL.exec(line.trim());
+		const trimmed = line.trim();
+		const explicit = trimmed.startsWith("{") || trimmed.startsWith("[") ? null : TOOL_CALL_CANDIDATE.exec(line);
+		hasExplicitCall ||= explicit !== null;
+		const candidate = explicit ?? BARE_CALL.exec(trimmed);
 		if (candidate === null || (explicit === null && !toolNames.has(candidate[1]))) {
 			prose.push(line);
 			continue;
@@ -129,16 +139,12 @@ export function parseToolReply(
 			.join("\n")
 			.trim(),
 		malformed,
+		hasExplicitCall,
 	};
 }
 
 export function parseToolCalls(text: string, tools: readonly Tool[]): ParsedToolCall[] {
 	return parseToolReply(text, tools).calls;
-}
-
-/** Syntax errors are independent of which tools are active. */
-export function hasMalformedToolCall(text: string): boolean {
-	return parseToolReply(text, []).malformed;
 }
 
 // The agent's exact denial strings and the models' paraphrases of them: a reply matching this
@@ -163,9 +169,6 @@ function isLetMeAnnouncement(reply: string): boolean {
 		return clause.length === 0 || PROMISED_ACTION.test(clause);
 	});
 }
-// Any reply that says TOOL_CALL but produced no parsed call spent the turn without work (a name
-// the host does not have, or arguments that are not JSON).
-const SAYS_TOOL_CALL = /TOOL_CALL/;
 // A first-turn reply that restates the task and then only announces the next action ("I found
 // the task: rename ... I'll locate all occurrences first.") carries no tool call either.
 const TASK_RESTATE_WITH_ANNOUNCEMENT =
@@ -195,21 +198,21 @@ export interface WastedReplyContext {
  * or TOOL_CALL text that would not parse. Such a turn is corrected; a reply that carries a
  * parsed call is never wasted, whatever else it says.
  */
-export function isWastedReply(reply: string, context: WastedReplyContext): boolean {
-	if (context.tools.length === 0 || parseToolCalls(reply, context.tools).length > 0) return false;
-	const trimmed = reply.trim();
+export function isWastedReply(parsed: ParsedToolReply, context: WastedReplyContext): boolean {
+	if (context.tools.length === 0 || parsed.calls.length > 0) return false;
+	const reply = parsed.text;
 	return (
 		// An empty reply is a lost turn on first turns and after tool results alike.
-		trimmed.length === 0 ||
+		reply.length === 0 ||
 		// The agent reached for its disabled built-ins instead of writing TOOL_CALL lines; its
 		// narration of that is not a final answer unless the reply still carries one.
 		(context.agentToolCalls > 0 && !FINISHED_REPLY.test(reply)) ||
 		DENIAL_NARRATION.test(reply) ||
-		ANNOUNCEMENT_ONLY.test(trimmed) ||
-		isLetMeAnnouncement(trimmed) ||
-		SAYS_TOOL_CALL.test(reply) ||
-		(TASK_RESTATE_WITH_ANNOUNCEMENT.test(trimmed) && !FINISHED_REPLY.test(reply)) ||
-		(context.lastRole === "toolResult" && CONTINUED_TURN_ONLY.test(trimmed) && !FINISHED_REPLY.test(reply))
+		ANNOUNCEMENT_ONLY.test(reply) ||
+		isLetMeAnnouncement(reply) ||
+		parsed.hasExplicitCall ||
+		(TASK_RESTATE_WITH_ANNOUNCEMENT.test(reply) && !FINISHED_REPLY.test(reply)) ||
+		(context.lastRole === "toolResult" && CONTINUED_TURN_ONLY.test(reply) && !FINISHED_REPLY.test(reply))
 	);
 }
 
@@ -233,9 +236,9 @@ export const MALFORMED_ARGUMENTS_CORRECTION =
  * The first correction after a wasted reply names the defect the reply actually had: empty,
  * malformed arguments, or no call at all.
  */
-export function firstCorrection(reply: string): string {
-	if (reply.trim().length === 0) return EMPTY_REPLY_CORRECTION;
-	if (hasMalformedToolCall(reply)) return MALFORMED_ARGUMENTS_CORRECTION;
+export function firstCorrection(parsed: ParsedToolReply): string {
+	if (parsed.text.length === 0) return EMPTY_REPLY_CORRECTION;
+	if (parsed.malformed) return MALFORMED_ARGUMENTS_CORRECTION;
 	return TOOL_PROTOCOL_CORRECTIONS[0];
 }
 
