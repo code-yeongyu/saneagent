@@ -142,7 +142,7 @@ it("worker: an unwritable extension reply is answered once with response_unwrita
 		vi.restoreAllMocks();
 		await host.dispose();
 	}
-}, 180_000);
+});
 
 // senpi#5708: a writer that cannot take even the flat substitute answer is failing. That second failure is counted and
 // reported like the first, and answers false (closed or overflowing) instead of throwing into the session or worker.
