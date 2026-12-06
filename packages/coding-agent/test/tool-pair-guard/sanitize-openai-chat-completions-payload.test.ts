@@ -213,7 +213,7 @@ describe("sanitizeOpenAIChatCompletionsPayload", () => {
 
 	// The Mistral adapter (`mistral-conversations`) hands hooks its pre-wire payload with `toolCalls` and
 	// `toolCallId`, and serializes them as `tool_calls` and `tool_call_id`, a present camelCase key replacing
-	// the snake_case one.
+	// the snake_case one. Regression for senpi#7764: the guard deleted every Mistral tool result as an orphan.
 	describe("Mistral pre-wire payload", () => {
 		const read = (id: string) => ({ id, type: "function", function: { name: "read", arguments: "{}" } });
 
