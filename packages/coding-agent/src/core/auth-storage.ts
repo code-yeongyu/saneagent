@@ -46,7 +46,7 @@ import {
 	writeFileSync,
 } from "fs";
 import { createHash } from "node:crypto";
-import { dirname, join, resolve } from "path";
+import { dirname, join, resolve, win32 } from "path";
 import lockfile from "proper-lockfile";
 import { getAgentDir } from "../config.ts";
 import { raceWithAbortSignal } from "../utils/abort.ts";
@@ -247,6 +247,15 @@ export interface AuthStorageBackend extends Pick<CredentialStore, "withRefreshLo
 	): Promise<T>;
 }
 
+/**
+ * Whether a failed rename's `dest` is this store's auth.json as Windows reads paths: a relative store path, either
+ * separator, letter case and the `\\?\` long-path prefix all name the same file (senpi#6860).
+ */
+function isAuthFileRenameTarget(dest: string, authPath: string): boolean {
+	const spelling = (path: string) => win32.resolve(path.replace(/^\\\\\?\\/, "")).toLowerCase();
+	return spelling(dest) === spelling(authPath);
+}
+
 /** The sync twin of `isLinkedSignInStore` for the sync lock path, which already reads and writes synchronously. */
 function isLinkedSignInStoreSync(authPath: string): boolean {
 	try {
@@ -342,7 +351,31 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 				// A store linked from another agent dir is never written: the rename would replace the link with a copy of
 				// another account's sign-in (senpi#7815). The async paths check the same before their lock.
 				if (isLinkedSignInStoreSync(this.authPath)) throw new LinkedSignInError(this.authPath);
-				this.writeAuthFile(next);
+				try {
+					this.writeAuthFile(next);
+				} catch (error) {
+					// Sync callers cannot wait for an open handle. Do not mislabel a failure to stage the file.
+					if (
+						process.platform === "win32" &&
+						error instanceof Error &&
+						"syscall" in error &&
+						error.syscall === "rename" &&
+						"dest" in error &&
+						typeof error.dest === "string" &&
+						isAuthFileRenameTarget(error.dest, this.authPath) &&
+						"code" in error &&
+						(error.code === "EPERM" || error.code === "EACCES" || error.code === "EBUSY")
+					) {
+						throw Object.assign(
+							new Error(
+								"Could not replace auth.json: it may be in use, so this change was not saved. Retry after closing the file; if the error persists, check write permissions.",
+								{ cause: error },
+							),
+							{ code: error.code },
+						);
+					}
+					throw error;
+				}
 			}
 			return result;
 		} finally {
