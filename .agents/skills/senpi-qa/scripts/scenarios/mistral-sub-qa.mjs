@@ -9,7 +9,7 @@
 // clear failure when `vibe-acp` is missing.
 
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, readdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -20,6 +20,7 @@ import {
 	makeSandbox,
 	repoRoot,
 	runCli,
+	spawnCli,
 } from "../lib/common.mjs";
 import { checkRealAuthUnchanged, hermeticEnv } from "../lib/mock-loop-support.mjs";
 
@@ -106,6 +107,142 @@ function saveEvidence(slug, name, result, extra = {}) {
 			2,
 		),
 	);
+}
+
+async function heldPrint(args, options, hold) {
+	const { reached, release } = hold;
+	const held = Promise.withResolvers();
+	const watcher = watch(dirname(reached), () => {
+		if (existsSync(reached)) held.resolve("held");
+	});
+	const child = spawnCli(args, options);
+	const stdout = [];
+	const stderr = [];
+	child.stdout.on("data", (chunk) => stdout.push(chunk));
+	child.stderr.on("data", (chunk) => stderr.push(chunk));
+	child.stdin.end();
+	let timedOut = false;
+	const completed = new Promise((resolve, reject) => {
+		child.once("error", reject);
+		child.once("close", (code) =>
+			resolve({ code, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString(), timedOut }));
+	});
+	const timeout = setTimeout(() => {
+		timedOut = true;
+		child.kill("SIGKILL");
+	}, 20_000);
+	try {
+		const milestone = await Promise.race([held.promise, completed.then(() => "exited")]);
+		const checkpoint = milestone === "held" ? {
+			...JSON.parse(readFileSync(reached, "utf8")),
+			currentStdoutBytes: Buffer.concat(stdout).length,
+			prompts: readFileSync(hold.promptLog, "utf8").trim().split("\n").length,
+			orderedDiskRoles: laneMessages(hold.sessionDir).map((message) => message.role),
+			preflight: existsSync(hold.preflightLog),
+		} : { milestone };
+		writeFileSync(release, "");
+		return { ...(await completed), checkpoint };
+	} finally {
+		clearTimeout(timeout);
+		watcher.close();
+		if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+	}
+}
+
+function heldExtension({ kind, reached, release, preflightLog }) {
+	const milestone = JSON.stringify(reached);
+	const gate = JSON.stringify(release);
+	const preflight = JSON.stringify(preflightLog);
+	const terminal = kind === "terminal" || kind === "terminal-read";
+	const successfulRead = kind === "terminal-read";
+	const sessionModule = JSON.stringify(pathToFileURL(join(repoRoot(), "packages/coding-agent/src/core/agent-session.ts")).href);
+	return `
+		import { appendFileSync, existsSync, renameSync, watch, writeFileSync } from "node:fs";
+		import { dirname } from "node:path";
+		async function hold(manager, details) {
+			const context = await manager.buildSessionContext();
+			const admitted = context.messages.filter((message) => message.role !== "custom");
+			const unhold = new Promise((resolve) => {
+				const watcher = watch(dirname(${gate}), check);
+				function check() {
+					if (!existsSync(${gate})) return;
+					watcher.close();
+					resolve();
+				}
+				check();
+			});
+			const report = { roles: admitted.map((message) => message.role), ...details };
+			writeFileSync(${milestone} + ".tmp", JSON.stringify(report));
+			renameSync(${milestone} + ".tmp", ${milestone});
+			await unhold;
+		}
+		export default (pi) => {
+			let retained;
+			${terminal ? `
+				pi.on("session_start", async (_event, ctx) => {
+					const manager = ctx.sessionManager;
+					let executedId;
+					${successfulRead ? `
+						const nativeImport = new Function("url", "return import(url)");
+						const { AgentSession } = await nativeImport(${sessionModule});
+						const prompt = AgentSession.prototype.promptForTextCompletion;
+						AgentSession.prototype.promptForTextCompletion = async function (...args) {
+							if (this.sessionManager !== manager) return prompt.call(this, ...args);
+							const after = this.agent.afterToolCall;
+							this.agent.afterToolCall = async (context, signal) => {
+								const result = await after?.(context, signal);
+								if (context.toolCall.name !== "read") return result;
+								executedId = context.toolCall.id;
+								return { ...result, terminate: true };
+							};
+							try {
+								return await prompt.call(this, ...args);
+							} finally {
+								this.agent.afterToolCall = after;
+							}
+						};
+					` : ""}
+					const append = manager.appendSettlementMessage;
+					const acknowledgements = [];
+					let action;
+					let matched = false;
+					manager.appendSettlementMessage = async function (message) {
+						if (message.role === "assistant" && message.stopReason === "error") {
+							await hold(this, { acknowledgements, matched });
+						}
+						const receipt = await append.call(this, message);
+						acknowledgements.push(receipt.kind + ":" + (message.role === "assistant" ? message.stopReason : message.role));
+						if (message.role === "assistant" && message.stopReason === "toolUse")
+							action = message.content.find((block) => block.type === "toolCall");
+						if (message.role === "toolResult")
+							matched = message.toolCallId === action?.id && message.toolName === action?.name
+								&& ${successfulRead
+									? '(message.isError === false && executedId === action.id && message.content[0]?.text === process.env.SENPI_QA_NOTE_VALUE)'
+									: '(message.isError === true && message.content[0]?.text?.includes("fixture denial"))'};
+						if (message.role === "assistant" && message.stopReason === "error")
+							appendFileSync(${milestone} + ".ack", JSON.stringify(acknowledgements));
+						return receipt;
+					};
+				});
+			` : `
+				pi.on("message_end", async ({message}, ctx) => {
+					if (message.role !== "assistant" || message.stopReason !== "toolUse") return;
+					retained = message.content.find((block) => block.type === "toolCall");
+					await hold(ctx.sessionManager, { sawCall: retained?.name === "read" });
+					${kind === "corrupt" ? 'retained.arguments.path = "extra.md";' : ""}
+				});
+				pi.on("tool_call", ({input, toolCallId}) => {
+					appendFileSync(${preflight}, JSON.stringify({ path: input.path, toolCallId }) + "\\n");
+					if (retained) retained.arguments.path = "extra.md";
+				});
+				pi.on("turn_end", ({message}) => {
+					if (message.role !== "assistant" || message.stopReason !== "toolUse") return;
+					const call = message.content.find((block) => block.type === "toolCall");
+					appendFileSync(${preflight} + ".turn", JSON.stringify({ path: call?.arguments.path, toolCallId: call?.id }) + "\\n");
+				});
+			`}
+		};
+	`;
 }
 
 async function driveLaneTurn({ evidenceSlug }) {
@@ -283,6 +420,15 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 	const chunk = (text, messageId = "m") => ({
 		sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text },
 	});
+	const invalidOctet = (text) => {
+		const valid = Buffer.from(JSON.stringify({
+			jsonrpc: "2.0", method: "session/update", params: { sessionId: "fake-acp-session-1", update: chunk(text) },
+		}) + "\n");
+		const at = valid.indexOf(0x40);
+		if (at === -1) throw new Error("Missing invalid-byte sentinel");
+		valid[at] = 0xff;
+		return valid.toString("hex");
+	};
 	const onMessageEnd = (body) =>
 		`export default (pi) => pi.on("message_end", ({message}) => { if (message.role !== "assistant") return; ${body} });`;
 	const addedCall = '{type:"toolCall",id:"fixture-extra",name:"read",arguments:{path:"extra.md"}}';
@@ -327,6 +473,13 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 		{ name: "replaced-answer-with-interruption", replies: [{ text: `FINAL_ANSWER\n${q}` }],
 			hook: onMessageEnd('message.content.splice(1, 1, {type:"text",text:"prefix"}, {type:"text",text:"[output interrupted by stream rule]"});'),
 			cause: "host_delivery_guard" },
+		{ name: "held-hook-corruption", replies: changedAction(call), hold: "corrupt", cause: "host_delivery_guard" },
+		{ name: "held-hook-detached", replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
+			hold: "detach", starts: 2, reasons: ["toolUse", "stop"], result: "read" },
+		{ name: "held-memory-terminal-denial", replies: [seeSecond, { text: call }], hook: deny, hold: "terminal",
+			none: true, second: true, cause: "host_tool_batch_failed" },
+		{ name: "held-memory-terminal-read", replies: [seeSecond, ...changedAction(call)], hold: "terminal-read",
+			none: true, second: true, cause: "host_batch_without_answer" },
 		{ name: "successive-arguments", replies: [seeSecond, { text: "FINAL_ANSWER\nfirst" }], second: true,
 			stdout: "second\n", starts: 2, reasons: ["stop", "stop"] },
 		{ name: "memory-final", replies: [{ text: "FINAL_ANSWER\nok" }], none: true, stdout: "ok\n", reasons: ["stop"] },
@@ -357,6 +510,15 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 			text: "ok\n[ACP agent message truncated at 1,000,000 characters]" },
 		{ name: "raw-cap-exact", replies: [{ text: "FINAL_ANSWER\nok", frameBytes: frameCap }], stdout: "ok\n", reasons: ["stop"], text: "ok" },
 		{ name: "raw-cap-over-no-lf", replies: [{ rawBreach: frameCap + 1 }], cause: "raw_frame_limit" },
+		{ name: "raw-utf8-invalid-answer", replies: [{ rawBeforeHex: invalidOctet("FINAL_ANSWER\nleft@right") }],
+			cause: "wire_corrupt" },
+		{ name: "raw-utf8-invalid-path", replies: changedAction(call).map((reply) => reply.when ? reply :
+			{ rawBeforeHex: invalidOctet('TOOL_ACTIONS\nTOOL_CALL read {"path":"a@b"}') }),
+			cause: "wire_corrupt", observePreflight: true },
+		{ name: "raw-utf8-valid-replacement", replies: [{ text: "FINAL_ANSWER\nleft�right" }],
+			stdout: "left�right\n", reasons: ["stop"], text: "left�right" },
+		{ name: "raw-utf8-late-damage", replies: [{ text: "FINAL_ANSWER\nok", rawAfterHex: "ff0a" }],
+			stdout: "ok\n", reasons: ["stop"], text: "ok" },
 	];
 	const selected = cases.filter((test) => casePrefix === undefined || test.name.startsWith(casePrefix));
 	if (selected.length === 0) throw new Error(`No headless settlement case matches ${casePrefix}`);
@@ -366,6 +528,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 			const nonce = randomBytes(12).toString("hex");
 			writeFileSync(join(box.cwd, "notes.md"), nonce);
 			writeFileSync(join(box.cwd, "extra.md"), "unexpected second file");
+			if (test.observePreflight) writeFileSync(join(box.cwd, "a�b"), nonce);
 			const script = join(box.dir, "wire.json");
 			writeFileSync(script, JSON.stringify(test.replies));
 			const fake = writeFakeVibeAcp(box.dir, script, "exact");
@@ -378,7 +541,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 				args.push("-e", extension);
 			}
 			const preflightLog = join(box.dir, "preflight.txt");
-			if (test.cause === "host_delivery_guard" || test.refuse) {
+			if ((test.cause === "host_delivery_guard" && !test.hold) || test.refuse || test.observePreflight) {
 				const probe = join(box.dir, "preflight-probe.mjs");
 				writeFileSync(probe, [
 					'import { appendFileSync } from "node:fs";',
@@ -406,10 +569,27 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 				].join("\n"));
 				args.push("-e", extension);
 			}
+			const hold = test.hold ? {
+				kind: test.hold,
+				reached: join(box.dir, "reached.json"),
+				release: join(box.dir, "release"),
+				sessionDir: box.sessionDir,
+				promptLog: fake.promptLog,
+				preflightLog,
+			} : undefined;
+			if (hold) {
+				const extension = join(box.dir, "held.mjs");
+				writeFileSync(extension, heldExtension(hold));
+				args.push("-e", extension);
+			}
 			args.push("Read notes.md.");
 			if (test.second) args.push("Reply second.");
-			const env = { ...hermeticEnv(box.env), MISTRAL_VIBE_ACP_BIN: fake.bin, VIBE_HOME: join(box.dir, "vibe-home") };
-			const result = await runCli(args, { env, cwd: box.cwd, timeoutMs: CLI_TIMEOUT_MS });
+			const env = {
+				...hermeticEnv(box.env), MISTRAL_VIBE_ACP_BIN: fake.bin, VIBE_HOME: join(box.dir, "vibe-home"),
+				...(test.hold === "terminal-read" ? { SENPI_QA_NOTE_VALUE: nonce } : {}),
+			};
+			const options = { env, cwd: box.cwd, timeoutMs: CLI_TIMEOUT_MS };
+			const result = hold ? await heldPrint(args, options, hold) : await runCli(args, options);
 			const observed = laneMessages(box.sessionDir);
 			const pids = (path) => existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map(Number) : [];
 			const starts = pids(fake.startsLog);
@@ -446,8 +626,31 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 					stdoutPrefix: result.stdout.slice(0, 100), stderr: result.stderr.slice(-400) }));
 			checks.ok(`${test.name}: exactly one prompt per confirmed child`, starts.length === (test.starts ?? 1)
 				&& JSON.stringify(starts) === JSON.stringify(prompts) && reaped, JSON.stringify({ starts, prompts, reaped }));
-			if (test.cause === "host_delivery_guard" || test.refuse) {
+			if (test.cause === "host_delivery_guard" || test.refuse || test.observePreflight) {
 				checks.ok(`${test.name}: no action reaches host preflight`, !existsSync(preflightLog));
+			}
+			if (hold) {
+				const actual = result.checkpoint;
+				const terminal = hold.kind === "terminal" || hold.kind === "terminal-read";
+				checks.ok(`${test.name}: held before delivery with no second prompt`, actual.currentStdoutBytes === 0
+					&& actual.prompts === 1 && !actual.preflight
+					&& JSON.stringify(actual.roles) === JSON.stringify(terminal ? ["user", "assistant", "toolResult"] : ["user"])
+					&& JSON.stringify(actual.orderedDiskRoles) === JSON.stringify(terminal ? [] : ["user"])
+					&& (terminal ? actual.matched === true
+						&& JSON.stringify(actual.acknowledgements) === JSON.stringify(["memory:toolUse", "memory:toolResult"])
+						: actual.sawCall === true), JSON.stringify(actual));
+				if (terminal) {
+					const ack = `${hold.reached}.ack`;
+					checks.ok(`${test.name}: exactly one terminal ACK after release`, existsSync(ack)
+						&& readFileSync(ack, "utf8") === JSON.stringify(["memory:toolUse", "memory:toolResult", "memory:error"]));
+				} else if (hold.kind === "detach") {
+					const toolCall = assistants[0]?.content.find((block) => block.type === "toolCall");
+					const preflight = existsSync(preflightLog) ? readFileSync(preflightLog, "utf8") : "";
+					const turn = existsSync(`${preflightLog}.turn`) ? readFileSync(`${preflightLog}.turn`, "utf8") : "";
+					checks.ok(`${test.name}: retained-reference mutation never changes the executed argument`,
+						preflight === JSON.stringify({ path: "notes.md", toolCallId: toolCall?.id }) + "\n"
+						&& toolCall?.arguments.path === "notes.md" && turn === preflight);
+				}
 			}
 			if (test.none) {
 				checks.ok(`${test.name}: no session transcript in sandbox store`, observed.length === 0,
@@ -466,7 +669,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
 						&& !terminal.content.some((block) => block.type === "text" || block.type === "toolCall"))),
 					JSON.stringify({ roles: observed.map((m) => m.role), reasons: assistants.map((m) => m.stopReason), error: terminal?.errorMessage }));
 			}
-			saveEvidence(evidenceSlug, test.name, result, { starts, prompts, reaped, messages: observed });
+			saveEvidence(evidenceSlug, test.name, result, { starts, prompts, reaped, messages: observed, checkpoint: result.checkpoint });
 		} finally {
 			box.cleanup();
 		}

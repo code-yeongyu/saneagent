@@ -247,7 +247,9 @@ function exactTurn(request) {
 		send({ jsonrpc: "2.0", id: request.id, method: "unsupported" });
 		return;
 	}
-	process.stdout.write(tail);
+	process.stdout.write(reply.rawAfterHex === undefined
+		? tail
+		: Buffer.concat([Buffer.from(tail), Buffer.from(reply.rawAfterHex, "hex")]));
 }
 
 const appliedConfig = [];
