@@ -104,6 +104,9 @@
 		"postcss": "8.5.26",
 		"brace-expansion": "5.0.12",
 		"esbuild": "0.28.2",
+		"execa": {
+			"cross-spawn": "6.0.7"
+		},
 		"fast-uri": "3.1.9",
 		"protobufjs": "7.6.5",
 		"rimraf": "6.1.3",
