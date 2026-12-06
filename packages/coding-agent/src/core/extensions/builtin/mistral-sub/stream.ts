@@ -67,7 +67,7 @@ export const DEFAULT_MISTRAL_SUB_BUDGET: MistralSubBudget = {
 export const MAX_AGENT_TURNS = 8;
 
 // How the runner reports a prompt that hit its request timeout.
-const ATTEMPT_TIMEOUT_ERROR = /^session\/prompt timed out after \d+ms$/;
+const ATTEMPT_TIMEOUT_ERROR = /^ACP task timed out after \d+ms$/;
 
 /** Pins the session's model, so an unknown id is refused by the agent instead of silently swapped, and caps its iterations. */
 function configOptionsFor(modelId: string): AcpConfigOption[] {

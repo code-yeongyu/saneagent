@@ -410,7 +410,7 @@ describe("ACP protocol client", () => {
 		}
 	});
 
-	test("a strict agent accepts the initialize request: no capabilities, protocol version 1", async () => {
+	test("a strict agent accepts boolean config support without filesystem or terminal capabilities", async () => {
 		const client = new AcpClient({ command: fixtureCommand(), env: fixtureEnv("strict-init") });
 		try {
 			await client.start();
@@ -714,6 +714,39 @@ describe("ACP config", () => {
 });
 
 describe("ACP task runner", () => {
+	test.each(["no-init", "config-stall", "close-stall"])(
+		"bounds the whole task including %s and reaps the child",
+		async (mode) => {
+			const pidFile = newPidFile();
+			const controller = new AbortController();
+			const servers = [
+				{
+					name: "fake",
+					scope: "project" as const,
+					command: fixtureCommand(),
+					env: { FAKE_ACP_MODE: mode, FAKE_ACP_PID_FILE: pidFile },
+					permission: "reject" as const,
+					enabled: true,
+				},
+			];
+			const task = runAcpTask(
+				{ prompt: "go", timeout_ms: 200, configOptions: [{ configId: "model", value: "m-1" }] },
+				{ cwd: tempDir() },
+				servers,
+				controller.signal,
+			);
+			try {
+				await expect(withinDeadline(task, 800, "whole-task deadline was not enforced")).rejects.toThrow(
+					/ACP task timed out after 200ms/,
+				);
+				if (existsSync(pidFile)) expect(processAlive(readPid(pidFile))).toBe(false);
+			} finally {
+				controller.abort();
+				await task.catch(() => undefined);
+			}
+		},
+	);
+
 	test("runs a task end to end against the fixture and reaps the child", async () => {
 		const pidFile = newPidFile();
 		const servers = [

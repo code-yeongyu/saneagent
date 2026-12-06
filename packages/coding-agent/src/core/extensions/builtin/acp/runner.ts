@@ -60,7 +60,9 @@ export function resolveServer(
  * the first spawn, so a cancel during the handshake rejects promptly. The
  * child is always reaped through the finally block, including on abort and timeout.
  * `onUpdate`, when given, receives the agent's `session/update` notifications while the
- * prompt is pending, so a caller can show the turn as it happens.
+ * prompt is pending, so a caller can show the turn as it happens. `timeout_ms` (else the server's
+ * `timeoutMs`) is one deadline for the whole task: initialize, session, config options, prompt
+ * and cleanup all count against it, and at the deadline the child is killed.
  */
 export async function runAcpTask(
 	params: AcpTaskParams,
@@ -86,17 +88,36 @@ export async function runAcpTask(
 		onAbort = () => reject(new AcpError("ACP task aborted", undefined));
 		signal?.addEventListener("abort", onAbort, { once: true });
 	});
+	const timeoutMs = params.timeout_ms ?? server.timeoutMs;
+	const deadline = new AbortController();
+	const timeoutError = new AcpError("ACP task timed out after " + String(timeoutMs) + "ms", undefined);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let result: AcpTaskResult;
+	const deadlinePromise = new Promise<never>((_resolve, reject) => {
+		if (timeoutMs === undefined) return;
+		timer = setTimeout(() => {
+			deadline.abort();
+			reject(timeoutError);
+		}, timeoutMs);
+	});
 	try {
-		await Promise.race([client.start(), abortPromise]);
-		const session = await Promise.race([client.newSession(server.cwd ?? ctx.cwd), abortPromise]);
+		await Promise.race([client.start(), abortPromise, deadlinePromise]);
+		const session = await Promise.race([client.newSession(server.cwd ?? ctx.cwd), abortPromise, deadlinePromise]);
 		sessionId = session.sessionId;
 		if (server.modeId !== undefined) client.setMode(sessionId, server.modeId);
 		for (const option of params.configOptions ?? []) {
-			await Promise.race([client.setConfigOption(sessionId, option.configId, option.value), abortPromise]);
+			await Promise.race([
+				client.setConfigOption(sessionId, option.configId, option.value),
+				abortPromise,
+				deadlinePromise,
+			]);
 		}
-		const timeoutMs = params.timeout_ms ?? server.timeoutMs;
-		const outcome = await Promise.race([client.prompt(sessionId, params.prompt, timeoutMs, onUpdate), abortPromise]);
-		return {
+		const outcome = await Promise.race([
+			client.prompt(sessionId, params.prompt, undefined, onUpdate),
+			abortPromise,
+			deadlinePromise,
+		]);
+		result = {
 			text: outcome.content,
 			server: server.name,
 			stopReason: outcome.stopReason,
@@ -108,6 +129,9 @@ export async function runAcpTask(
 		};
 	} finally {
 		if (signal !== undefined && onAbort !== undefined) signal.removeEventListener("abort", onAbort);
-		await client.stop(sessionId);
+		await client.stop(sessionId, deadline.signal);
+		clearTimeout(timer);
 	}
+	if (deadline.signal.aborted) throw timeoutError;
+	return result;
 }

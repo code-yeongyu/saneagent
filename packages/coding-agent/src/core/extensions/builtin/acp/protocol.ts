@@ -164,9 +164,8 @@ export class AcpClient {
 		lines.on("line", (line) => this.#handleLine(line));
 		const result = (await this.#request(
 			"initialize",
-			// We support no fs capability, so we advertise none: ACP names them readTextFile /
-			// writeTextFile, and claiming capabilities we do not implement can fail strict agents.
-			{ protocolVersion: 1, clientCapabilities: {} },
+			// Boolean config values are supported; filesystem and terminal capabilities are not.
+			{ protocolVersion: 1, clientCapabilities: { session: { configOptions: { boolean: {} } } } },
 			this.#options.initializeTimeoutMs ?? 10_000,
 		)) as { protocolVersion?: number };
 		if (result.protocolVersion !== 1) {
@@ -287,7 +286,7 @@ export class AcpClient {
 	 * given session, waits briefly for the process to exit, and always kills the
 	 * process so no half-alive agent outlives the client.
 	 */
-	async stop(sessionId?: string): Promise<void> {
+	async stop(sessionId?: string, deadline?: AbortSignal): Promise<void> {
 		if (this.#stopped) return;
 		this.#stopped = true;
 		for (const pending of this.#pendingPermissions) pending.cancel();
@@ -303,6 +302,11 @@ export class AcpClient {
 				// A failed transport must never prevent reaping or mask the task's original error.
 			}
 		}
+		const killAtDeadline = (): void => {
+			child.kill("SIGKILL");
+		};
+		if (deadline?.aborted) killAtDeadline();
+		else deadline?.addEventListener("abort", killAtDeadline, { once: true });
 		const termTimer = setTimeout(() => {
 			child.kill("SIGTERM");
 		}, 1_000);
@@ -315,6 +319,7 @@ export class AcpClient {
 			child.once("close", () => resolve());
 			child.once("error", () => resolve());
 		});
+		deadline?.removeEventListener("abort", killAtDeadline);
 		clearTimeout(termTimer);
 		clearTimeout(killTimer);
 	}

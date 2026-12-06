@@ -10,7 +10,7 @@
 //   die         - exit mid-turn on session/prompt
 //   dead-stdin  - close stdin on session/prompt and never answer
 //   future      - negotiate a protocol version the client must refuse
-//   strict-init - only accept an initialize that advertises no capabilities
+//   strict-init - accept only supported boolean config capability, no filesystem or terminal
 //   garbage     - emit junk lines (non-JSON and non-object) before the happy flow
 //   flood       - stream three 600k-char chunks to exercise the collection cap
 //   stream      - a thought, a tool call that completes, then the reply chunks and usage
@@ -22,6 +22,8 @@
 //                 chosen by the prompt text; see scriptedReply
 //   config      - answer each prompt with the session/set_config_option values applied so far
 //   config-refuse - refuse every session/set_config_option with -32602, like an unknown model
+//   config-stall - never answer session/set_config_option
+//   close-stall - never answer session/close
 // The pid file (FAKE_ACP_PID_FILE or --pid-file) records the process pid plus
 // the child environment's key names, so tests can assert on both.
 
@@ -184,6 +186,7 @@ function scriptedTurn(request) {
 }
 
 const appliedConfig = [];
+let booleanOptionsNegotiated = false;
 
 /** The `config` turn: every session/set_config_option value this session applied, one line each. */
 function configTurn(request) {
@@ -198,13 +201,16 @@ function configTurn(request) {
 function handleRequest(request) {
 	if (request.method === "initialize") {
 		if (MODE === "no-init") return;
+		booleanOptionsNegotiated = request.params.clientCapabilities?.session?.configOptions?.boolean != null;
 		if (MODE === "strict-init") {
 			const capabilities = request.params.clientCapabilities ?? {};
-			if (Object.keys(capabilities).length > 0 || request.params.protocolVersion !== 1) {
+			if (Object.keys(capabilities).some((name) => name !== "session") ||
+				Object.keys(capabilities.session ?? {}).some((name) => name !== "configOptions") ||
+				Object.keys(capabilities.session?.configOptions ?? {}).some((name) => name !== "boolean") || request.params.protocolVersion !== 1) {
 				send({
 					jsonrpc: "2.0",
 					id: request.id,
-					error: { code: -32602, message: "strict test agent accepts no client capabilities" },
+					error: { code: -32602, message: "strict test agent accepts only boolean config capability" },
 				});
 				return;
 			}
@@ -230,6 +236,7 @@ function handleRequest(request) {
 					sessionId: SESSION_ID,
 					configOptions: [
 						{ id: "model", name: "Model", category: "model", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }] },
+						...(booleanOptionsNegotiated ? [{ id: "brave_mode", name: "Brave Mode", type: "boolean", currentValue: false }] : []),
 					],
 				},
 			});
@@ -239,6 +246,7 @@ function handleRequest(request) {
 		return;
 	}
 	if (request.method === "session/set_config_option") {
+		if (MODE === "config-stall") return;
 		if (MODE === "config-refuse") {
 			send({
 				jsonrpc: "2.0",
@@ -249,6 +257,10 @@ function handleRequest(request) {
 		}
 		if (MODE === "config") {
 			const { configId, value, type } = request.params;
+			if (typeof value === "boolean" && (!booleanOptionsNegotiated || type !== "boolean")) {
+				send({ jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Boolean option not negotiated" } });
+				return;
+			}
 			appliedConfig.push(`CONFIG ${configId}=${String(value)} type=${type ?? "-"}`);
 			send({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } });
 			return;
@@ -310,6 +322,7 @@ function handleRequest(request) {
 		return;
 	}
 	if (request.method === "session/close") {
+		if (MODE === "close-stall") return;
 		if (request.id !== undefined) send({ jsonrpc: "2.0", id: request.id, result: {} });
 		process.exit(0);
 		return;

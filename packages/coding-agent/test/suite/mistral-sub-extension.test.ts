@@ -698,7 +698,7 @@ describe("mistral-sub turn", () => {
 		const budget: MistralSubBudget = { attemptDeadlineMs: 300, turnBudgetMs: 10_000, minAttemptMs: 100 };
 		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go"), undefined, budget));
 		expect(events.at(-1)?.type).toBe("error");
-		expect(message?.errorMessage).toMatch(/^session\/prompt timed out after \d+ms$/);
+		expect(message?.errorMessage).toMatch(/^ACP task timed out after \d+ms$/);
 		expect(spawnCount(fake.spawnLog)).toBe(2);
 		expect(thinkingOf(events)).toContain("[lane] no reply within 0.3 s; retrying once with a fresh vibe process");
 	});
