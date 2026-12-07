@@ -12265,6 +12265,10 @@
 		"packages/senpi-codemode/src/interpreters/probe-cache.ts#defaultInterpreterProbeCache": {
 			"class": "per-copy-safe",
 			"reason": "host-process memoized interpreter probe cache keyed by (resolvedPath, args, mtimeMs): a split copy only runs one extra --version probe and never shares mutable session state"
+		},
+		"packages/coding-agent/src/modes/rpc/host-lifecycle-startup.ts#HOST_CHILD_KEY_FD": {
+			"class": "constant",
+			"reason": "number computed once at load from two constants (ADOPTABLE_MAX, STARTUP_EVENT_FD); never written after load"
 		}
 	}
 }
