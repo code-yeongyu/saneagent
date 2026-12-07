@@ -182,7 +182,7 @@ async function heldPrint(args, options, hold) {
 	}
 }
 
-function heldExtension({ kind, reached, release, preflightLog, retained }) {
+function heldExtension({ kind, reached, release, preflightLog, retained, retainedShape }) {
 	const milestone = JSON.stringify(reached);
 	const gate = JSON.stringify(release);
 	const preflight = JSON.stringify(preflightLog);
@@ -275,27 +275,71 @@ function heldExtension({ kind, reached, release, preflightLog, retained }) {
 							};
 						` : ""}
 						const receipt = await append.call(this, message);
+						${retainedShape ? "held.receipt = receipt;" : ""}
 						note(receipt, message);
 						return receipt;
 					};
 				});
 				${retained ? `
 					// senpi #8195: a hook keeps a byte view it returned and changes that byte after the acknowledgement.
+					${retainedShape === "errors" ? `
+						const errorDetails = (byte) => {
+							const error = new Error("nested", { cause: byte });
+							Object.defineProperty(error, "hidden", { value: byte });
+							error[Symbol.for("senpi.qa.error-byte")] = byte;
+							return { error, aggregate: new AggregateError([byte], "aggregate") };
+						};
+						const errorShape = ({ error, aggregate }) => ({
+							message: error.message,
+							cause: error.cause?.[0] ?? null,
+							causeEnumerable: Object.getOwnPropertyDescriptor(error, "cause")?.enumerable ?? null,
+							hidden: error.hidden?.[0] ?? null,
+							symbol: error[Symbol.for("senpi.qa.error-byte")]?.[0] ?? null,
+							aggregateMessage: aggregate.message,
+							aggregateByte: aggregate.errors?.[0]?.[0] ?? null,
+						});
+					` : ""}
 					pi.on("message_end", ({ message }) => {
 						if (message.role !== "toolResult") return;
 						held.own = new Uint8Array(new ${retained}(1));
 						held.own[0] = 7;
-						return { message: { ...message, details: { preview: held.own } } };
+						${retainedShape === "errors" ? `
+							const details = errorDetails(held.own);
+							// Assert the engine's native clone shape, not that unsupported properties are resurrected.
+							held.expected = errorShape(structuredClone(details));
+						` : retainedShape === "sparse" ? `
+							const rows = new Array(5);
+							rows[1] = held.own;
+							rows[3] = "second";
+							rows.extra = held.own;
+							const details = { rows };
+							held.expected = { length: 5, keys: ["1", "3", "extra"], byte: 7, extra: 7, second: "second" };
+						` : `
+							const details = { preview: held.own };
+						`}
+						return { message: { ...message, details } };
 					});
 					pi.on("turn_end", async () => {
 						if (held.own === undefined || held.did) return;
 						held.did = true;
-						const byte = (messages) => messages.find((item) => item.role === "toolResult")?.details?.preview?.[0];
-						const see = async () => ({ live: byte(held.session.agent.state.messages), manager: byte((await held.session.sessionManager.buildSessionContext()).messages) });
+						const read = (details) => {
+							${retainedShape === "errors" ? "return errorShape(details);" : retainedShape === "sparse" ? `
+								const { rows } = details;
+								return { length: rows.length, keys: Object.keys(rows), byte: rows[1]?.[0], extra: rows.extra?.[0], second: rows[3] };
+							` : "return details?.preview?.[0];"}
+						};
+						const result = (messages) => messages.find((item) => item.role === "toolResult")?.details;
+						const see = async () => ({
+							live: read(result(held.session.agent.state.messages)),
+							${retainedShape
+								// Shape belongs to the structured receipt, not the manager's JSON-shaped context projection.
+								? "receipt: read(held.receipt.message.details),"
+								: "manager: read(result((await held.session.sessionManager.buildSessionContext()).messages)),"}
+						});
 						const before = await see();
 						held.own[0] = 9;
 						const after = await see();
-						writeFileSync(${milestone} + ".bytes", JSON.stringify({ before, after }));
+						writeFileSync(${milestone} + ".bytes", JSON.stringify({ before, after, expected: held.expected }));
 					});
 				` : ""}
 			` : terminal ? `
@@ -635,6 +679,11 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 			name: `held-memory-result-retained-bytes-${kind}`, replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
 			hold: "result", retained: backing, none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read",
 		})),
+		// senpi #8195: protect clone-preserved Error edges and preserve all sparse array holes and own properties.
+		...["errors", "sparse"].map((shape) => ({
+			name: `held-memory-result-retained-shape-${shape}`, replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
+			hold: "result", retained: "SharedArrayBuffer", retainedShape: shape, none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read",
+		})),
 		// senpi #8195: tool_result details can be transient until message_end materializes them.
 		...[["function", '({ preview: () => "plain" })', '({ preview: message.details.preview() })'],
 			["proxy", 'new Proxy({ preview: "plain" }, {})', '({ ...message.details })']].map(([kind, transient, materialize]) => ({
@@ -789,6 +838,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 				promptLog: fake.promptLog,
 				preflightLog,
 				retained: test.retained,
+				retainedShape: test.retainedShape,
 			} : undefined;
 			if (hold) {
 				const extension = join(box.dir, "held.mjs");
@@ -964,13 +1014,16 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 						checks.ok(`${test.name}: the acknowledged result is what the manager, agent history and continuation carry`,
 							readers?.managerHas === true && readers?.agentHas === true && continuation === published,
 							JSON.stringify({ readers, continuation }));
-					if (test.retained !== undefined) {
-						const bytesFile = `${hold.reached}.bytes`;
-						const observedBytes = existsSync(bytesFile) ? JSON.parse(readFileSync(bytesFile, "utf8")) : undefined;
-						checks.ok(`${test.name}: a retained byte view changed after its ACK leaves the manager and agent history unchanged`,
-							JSON.stringify(observedBytes) === JSON.stringify({ before: { live: 7, manager: 7 }, after: { live: 7, manager: 7 } }),
-							JSON.stringify(observedBytes));
-					}
+						if (test.retained !== undefined) {
+							const bytesFile = `${hold.reached}.bytes`;
+							const observed = existsSync(bytesFile) ? JSON.parse(readFileSync(bytesFile, "utf8")) : undefined;
+							const expected = test.retainedShape === undefined ? 7 : observed?.expected;
+							const expectedReaders = JSON.stringify({ live: expected, [test.retainedShape ? "receipt" : "manager"]: expected });
+							const authority = test.retainedShape ? "the receipt" : "the manager";
+							checks.ok(`${test.name}: a retained byte view changed after its ACK leaves ${authority} and agent history unchanged`,
+								expected !== undefined && JSON.stringify(observed?.before) === expectedReaders && JSON.stringify(observed?.after) === expectedReaders,
+								JSON.stringify(observed));
+						}
 					}
 				} else if (hold.kind === "detach") {
 					const toolCall = assistants[0]?.content.find((block) => block.type === "toolCall");

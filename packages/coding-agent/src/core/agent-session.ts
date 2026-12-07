@@ -1586,7 +1586,10 @@ function holdsSharedMemory(root: unknown): boolean {
 		}
 		if (node instanceof Map) for (const [key, value] of node) pending.push(key, value);
 		else if (node instanceof Set) for (const value of node) pending.push(value);
-		else for (const key of Object.keys(node)) pending.push(Reflect.get(node, key));
+		else if (node instanceof Error) {
+			// Native clones can keep non-enumerable Error properties such as cause.
+			for (const key of Reflect.ownKeys(node)) pending.push(Object.getOwnPropertyDescriptor(node, key)?.value);
+		} else for (const key of Object.keys(node)) pending.push(Reflect.get(node, key));
 	}
 	return false;
 }
@@ -1637,10 +1640,21 @@ function withPrivateBytes<T>(clone: T): T {
 			for (const value of node) set.add(rebuild(value));
 			return set;
 		}
+		if (node instanceof Error) {
+			// Update the private clone in place to retain its native Error type and property descriptors.
+			copies.set(node, node);
+			for (const key of Reflect.ownKeys(node)) {
+				const descriptor = Object.getOwnPropertyDescriptor(node, key);
+				if (descriptor === undefined || !("value" in descriptor)) continue;
+				const value = rebuild(descriptor.value);
+				if (value !== descriptor.value) Object.defineProperty(node, key, { ...descriptor, value });
+			}
+			return node;
+		}
 		const array = Array.isArray(node);
 		if (!array && Object.getPrototypeOf(node) !== Object.prototype && Object.getPrototypeOf(node) !== null) return node;
 		const result: unknown[] | Record<string, unknown> = array
-			? []
+			? new Array<unknown>(node.length)
 			: (Object.create(Object.getPrototypeOf(node)) as Record<string, unknown>);
 		copies.set(node, result);
 		for (const key of Object.keys(node)) {
