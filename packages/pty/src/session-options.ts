@@ -19,27 +19,12 @@ export function defaultCommand(): string {
 	return process.env.SHELL ?? "sh";
 }
 
-/**
- * The complete child environment: this process's `process.env` overlaid by the caller's overrides, an `undefined`
- * value kept as an explicit deletion. Every backend receives it, so no backend inherits the OS environment, which
- * under Bun still holds what JS deleted from `process.env` (omo#12157: the engine trust closure).
- */
-function childEnvironment(
-	overrides: Readonly<Record<string, string | undefined>> = {},
-): Record<string, string | undefined> {
-	const env: Record<string, string | undefined> = {};
-	for (const [key, value] of Object.entries(process.env)) {
-		if (value !== undefined) env[key] = value;
-	}
-	return Object.assign(env, overrides);
-}
-
 export function toNativeOptions(options: TerminalSessionOptions): TerminalSessionNativeOptions {
 	return {
 		command: options.command ?? defaultCommand(),
 		args: [...(options.args ?? [])],
 		cwd: options.cwd,
-		env: childEnvironment(options.env),
+		env: options.env ? { ...options.env } : undefined,
 		cols: options.cols ?? DEFAULT_COLS,
 		rows: options.rows ?? DEFAULT_ROWS,
 		timeoutMs: options.timeoutMs,
@@ -51,7 +36,7 @@ export function toPipeFallbackOptions(options: TerminalSessionOptions): PipeFall
 		command: options.command ?? defaultCommand(),
 		args: options.args ? [...options.args] : undefined,
 		cwd: options.cwd,
-		env: childEnvironment(options.env),
+		env: options.env ? { ...options.env } : undefined,
 		timeoutMs: options.timeoutMs,
 	};
 }

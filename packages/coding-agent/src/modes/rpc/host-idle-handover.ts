@@ -29,6 +29,7 @@
  */
 import { type EngineBuildIdentity, olderEngineDetail } from "../../core/engine-build-identity.ts";
 import { installGoneReplaces } from "./host-install-rule.ts";
+import { rpcMethodEffect } from "./method-effects.ts";
 import type { HostLifecyclePolicyInput } from "./host-lifecycle.ts";
 
 /**
@@ -121,23 +122,6 @@ export interface HostIdleHandoverOptions {
 	readonly log?: (line: string) => void;
 }
 
-/** Commands that would start, extend or queue model work. Everything else stays admitted. */
-const NEW_WORK_COMMANDS: ReadonlySet<string> = new Set([
-	"prompt",
-	"steer",
-	"follow_up",
-	"send_custom_message",
-	"continue_from_leaf",
-	"resume_session",
-	"append_user_message",
-	"bash",
-	"compact",
-	"wake",
-	"admit_external_message",
-	"edit_assistant_message",
-	"edit_user_message",
-]);
-
 const DEFAULT_POLL_MS = 200;
 /** senpi#7427: a pending handover that has not found an idle point by then is abandoned and admits work again. */
 export const IDLE_HANDOVER_WAIT_LIMIT_MS = 10 * 60_000;
@@ -165,7 +149,7 @@ export class HostIdleHandover {
 	/** False while a handover holds new work back; a blocked one admits again. */
 	admits(commandType: string): boolean {
 		const state = this.operation?.view.state;
-		return state === undefined || state === "handover_blocked" || !NEW_WORK_COMMANDS.has(commandType);
+		return state === undefined || state === "handover_blocked" || rpcMethodEffect(commandType) !== "new_work";
 	}
 
 	async begin(request: IdleHandoverRequest): Promise<HandoverAnswer> {
