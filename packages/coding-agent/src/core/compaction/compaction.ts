@@ -24,6 +24,7 @@ import type {
 	SimpleStreamOptions,
 	SystemMessage,
 	TextContent,
+	Tool,
 	TranscriptContext,
 	Usage,
 } from "@earendil-works/pi-ai/compat";
@@ -352,9 +353,13 @@ export function estimateContextTokens(messages: AgentMessage[]): ContextUsageEst
 }
 
 /** Estimate projected context without trusting usage captured before a later edit or compaction. */
+/** What the next provider request carries ahead of the transcript: the current system prompt and tool schemas. */
+export type RequestPrefix = { systemPrompt: string; tools: readonly Tool[] };
+
 export function estimateProjectedContextTokens(
 	projection: SessionProjection,
 	branchEntries: SessionEntry[],
+	requestPrefix?: RequestPrefix,
 ): ContextUsageEstimate {
 	const estimate = estimateContextTokens(projection.messages);
 	if (estimate.lastUsageIndex !== null) {
@@ -381,8 +386,20 @@ export function estimateProjectedContextTokens(
 		if (usageEntryIndex > latestInvalidatingEntryIndex) return estimate;
 	}
 
+	// Without trusted usage, the request prefix is counted exactly once: the current prompt and tools replace
+	// any persisted system snapshot, which describes an earlier request (senpi#3159).
 	const currentSystem = getCurrentSystemMessage(projection.messages);
-	let tokens = currentSystem ? estimateTokens(currentSystem) : 0;
+	let tokens = requestPrefix
+		? estimateProviderContextTokens(
+				normalizeContext({
+					systemPrompt: requestPrefix.systemPrompt,
+					messages: [],
+					tools: [...requestPrefix.tools],
+				}),
+			).tokens
+		: currentSystem
+			? estimateTokens(currentSystem)
+			: 0;
 	// Count what the next provider request carries: failed assistant turns are dropped (see estimateContextTokens).
 	for (const message of dropFailedAssistantTurns(projection.messages)) {
 		if (message.role !== "system") tokens += estimateTokens(message);
