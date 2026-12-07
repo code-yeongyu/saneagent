@@ -1569,15 +1569,19 @@ function sameItems(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
- * Whether a clone of a hook's value still shares memory with it: `structuredClone` copies an ArrayBuffer's bytes but
- * shares every SharedArrayBuffer, so a handler that kept a view over one could change what the clone holds.
+ * A native clone needs rebuilding if it still shares bytes with the hook, or if installing its fields on the live
+ * message would leave a reference to the discarded clone root.
  */
-function holdsSharedMemory(root: unknown): boolean {
+function needsSettledMessageRebuild(root: AgentMessage): boolean {
 	const seen = new WeakSet<object>();
 	const pending: unknown[] = [root];
 	while (pending.length > 0) {
 		const node = pending.pop();
-		if (typeof node !== "object" || node === null || seen.has(node)) continue;
+		if (typeof node !== "object" || node === null) continue;
+		if (seen.has(node)) {
+			if (node === root) return true;
+			continue;
+		}
 		seen.add(node);
 		if (node instanceof SharedArrayBuffer) return true;
 		if (ArrayBuffer.isView(node)) {
@@ -1598,12 +1602,13 @@ type TypedArrayConstructor = new (buffer: ArrayBuffer, byteOffset: number, lengt
 type TypedArray = ArrayBufferView & { readonly length: number };
 
 /**
- * The same graph with private bytes: each SharedArrayBuffer becomes one ArrayBuffer copy that every view over it keeps
- * its window on, and the containers on the way are rebuilt. Values that cannot hold a nested buffer stay the clone's own.
+ * Rebuild the fields for in-place installation. Shared backing stores become private without changing view windows,
+ * and any reference back to the cloned root becomes a reference to the live message.
  */
-function withPrivateBytes<T>(clone: T): T {
+function rebuildSettledMessage(clone: AgentMessage, target: AgentMessage): AgentMessage {
 	const buffers = new WeakMap<SharedArrayBuffer, ArrayBuffer>();
 	const copies = new WeakMap<object, object>();
+	copies.set(clone, target);
 	function privateBuffer(shared: SharedArrayBuffer): ArrayBuffer {
 		let copy = buffers.get(shared);
 		if (copy === undefined) {
@@ -1665,7 +1670,8 @@ function withPrivateBytes<T>(clone: T): T {
 		}
 		return result;
 	}
-	return rebuild(clone) as T;
+	// Stage the rebuilt fields separately so the live root is not written until the copy is ready.
+	return rebuild({ ...clone }) as AgentMessage;
 }
 
 export class AgentSession {
@@ -5235,12 +5241,12 @@ export class AgentSession {
 	}
 
 	/**
-	 * Installs a settled `message_end` replacement in the live result with private bytes: a structured clone alone would
-	 * still share a SharedArrayBuffer with the handler that returned it.
+	 * Installs a settled `message_end` replacement without sharing bytes with the hook or changing the live identity.
 	 */
 	private _installSettledReplacement(target: AgentMessage, replacement: AgentMessage): void {
 		const clone = structuredClone(replacement);
-		this._replaceMessageInPlace(target, holdsSharedMemory(clone) ? withPrivateBytes(clone) : clone);
+		const settled = needsSettledMessageRebuild(clone) ? rebuildSettledMessage(clone, target) : clone;
+		this._replaceMessageInPlace(target, settled);
 	}
 
 	/** Emit extension events based on agent events */

@@ -298,6 +298,20 @@ function heldExtension({ kind, reached, release, preflightLog, retained, retaine
 							aggregateMessage: aggregate.message,
 							aggregateByte: aggregate.errors?.[0]?.[0] ?? null,
 						});
+					` : retainedShape === "root" ? `
+						const rootShape = (message) => {
+							const { rows, map, set, error } = message.details;
+							const cause = error.cause?.cause;
+							return {
+								length: rows.length, keys: Object.keys(rows), byte: rows[1]?.[0],
+								arraySelf: rows.self === rows, arrayRoot: rows.owner === message,
+								mapRoot: map.get(message) === rows, setRoot: set.has(message),
+								causeRoot: cause === undefined ? null : cause.owner === message,
+								causeSelf: cause === undefined ? null : cause.error === error,
+								causeAliasesByte: cause === undefined ? null : cause.byte === rows[1],
+								causeEnumerable: Object.getOwnPropertyDescriptor(error, "cause")?.enumerable ?? null,
+							};
+						};
 					` : ""}
 					pi.on("message_end", ({ message }) => {
 						if (message.role !== "toolResult") return;
@@ -314,6 +328,21 @@ function heldExtension({ kind, reached, release, preflightLog, retained, retaine
 							rows.extra = held.own;
 							const details = { rows };
 							held.expected = { length: 5, keys: ["1", "3", "extra"], byte: 7, extra: 7, second: "second" };
+						` : retainedShape === "root" ? `
+							const rows = new Array(5);
+							const map = new Map();
+							const set = new Set();
+							const cause = { byte: held.own };
+							const error = new Error("outer", { cause: new Error("inner", { cause }) });
+							const replacement = { ...message, details: { rows, map, set, error } };
+							rows[1] = held.own;
+							rows.self = rows;
+							rows.owner = cause.owner = replacement;
+							cause.error = error;
+							map.set(replacement, rows);
+							set.add(replacement);
+							held.expected = rootShape(structuredClone(replacement));
+							return { message: replacement };
 						` : `
 							const details = { preview: held.own };
 						`}
@@ -322,18 +351,21 @@ function heldExtension({ kind, reached, release, preflightLog, retained, retaine
 					pi.on("turn_end", async () => {
 						if (held.own === undefined || held.did) return;
 						held.did = true;
-						const read = (details) => {
+						const read = (message) => {
+							${retainedShape === "root" ? "return rootShape(message);" : `
+							const details = message?.details;
 							${retainedShape === "errors" ? "return errorShape(details);" : retainedShape === "sparse" ? `
 								const { rows } = details;
 								return { length: rows.length, keys: Object.keys(rows), byte: rows[1]?.[0], extra: rows.extra?.[0], second: rows[3] };
 							` : "return details?.preview?.[0];"}
+							`}
 						};
-						const result = (messages) => messages.find((item) => item.role === "toolResult")?.details;
+						const result = (messages) => messages.find((item) => item.role === "toolResult");
 						const see = async () => ({
 							live: read(result(held.session.agent.state.messages)),
 							${retainedShape
 								// Shape belongs to the structured receipt, not the manager's JSON-shaped context projection.
-								? "receipt: read(held.receipt.message.details),"
+								? "receipt: read(held.receipt.message),"
 								: "manager: read(result((await held.session.sessionManager.buildSessionContext()).messages)),"}
 						});
 						const before = await see();
@@ -683,6 +715,10 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 		...["errors", "sparse"].map((shape) => ({
 			name: `held-memory-result-retained-shape-${shape}`, replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
 			hold: "result", retained: "SharedArrayBuffer", retainedShape: shape, none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read",
+		})),
+		...[["arraybuffer", "ArrayBuffer"], ["sharedarraybuffer", "SharedArrayBuffer"]].map(([kind, backing]) => ({
+			name: `held-memory-result-retained-shape-root-${kind}`, replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
+			hold: "result", retained: backing, retainedShape: "root", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read",
 		})),
 		// senpi #8195: tool_result details can be transient until message_end materializes them.
 		...[["function", '({ preview: () => "plain" })', '({ preview: message.details.preview() })'],
