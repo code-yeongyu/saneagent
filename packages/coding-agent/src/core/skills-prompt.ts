@@ -1,3 +1,4 @@
+import { dirname, relative, sep } from "node:path";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
 import { pinnedDisplayPath } from "./dynamic-prompt/workstation.ts";
 import type { Skill } from "./skills.ts";
@@ -153,8 +154,8 @@ function renderSkills(
 
 	const rootByPath = new Map<string, string>();
 	for (const skill of visibleSkills) {
-		const dir = skill.filePath.split("/").slice(0, -2).join("/"); // parent of <name>/SKILL.md
-		if (!rootByPath.has(dir)) rootByPath.set(dir, `r${rootByPath.size}`);
+		const { root } = skillLocation(skill.filePath);
+		if (!rootByPath.has(root)) rootByPath.set(root, `r${rootByPath.size}`);
 	}
 
 	const lines = [
@@ -185,15 +186,14 @@ function renderSkills(
 			lines.push(compactSkillLine(skill, rootByPath, options.namesOnly ? undefined : options.descriptionChars));
 			continue;
 		}
-		const dir = skill.filePath.split("/").slice(0, -2).join("/");
-		const alias = rootByPath.get(dir);
-		const relative = skill.filePath.startsWith(`${dir}/`) ? skill.filePath.slice(dir.length + 1) : skill.filePath;
+		const location = skillLocation(skill.filePath);
+		const alias = rootByPath.get(location.root);
 		lines.push("  <skill>");
 		lines.push(`    <name>${escapeXml(skill.name)}</name>`);
 		if (!options.namesOnly) {
 			lines.push(`    <description>${escapeXml(skill.description)}</description>`);
 		}
-		lines.push(`    <location>${escapeXml(`${alias}/${relative}`)}</location>`);
+		lines.push(`    <location>${escapeXml(`${alias}/${location.relative}`)}</location>`);
 		lines.push("  </skill>");
 	}
 
@@ -203,6 +203,15 @@ function renderSkills(
 	return lines.join("\n");
 }
 
+/**
+ * A skill file's catalog root (the parent of `<name>/SKILL.md`) and its location under that root, with `/` separators
+ * whatever the platform's: `skill://` aliases and the root-relative paths the model expands join with `/` (#6107).
+ */
+function skillLocation(filePath: string): { readonly root: string; readonly relative: string } {
+	const root = dirname(dirname(filePath));
+	return { root, relative: relative(root, filePath).split(sep).join("/") };
+}
+
 // A large catalog rides on every request, so each skill is one line: its name, the shortest location that still
 // resolves (the root alias alone when the file is `<root>/<name>/SKILL.md`), and a one-line description.
 function compactSkillLine(
@@ -210,11 +219,10 @@ function compactSkillLine(
 	rootByPath: ReadonlyMap<string, string>,
 	descriptionChars: number | undefined,
 ): string {
-	const dir = skill.filePath.split("/").slice(0, -2).join("/");
-	const alias = rootByPath.get(dir);
-	const relative = skill.filePath.startsWith(`${dir}/`) ? skill.filePath.slice(dir.length + 1) : skill.filePath;
-	const location = relative === `${skill.name}/SKILL.md` ? alias : `${alias}/${relative}`;
-	const head = `- ${escapeXml(skill.name)} [${escapeXml(location ?? relative)}]`;
+	const { root, relative: path } = skillLocation(skill.filePath);
+	const alias = rootByPath.get(root);
+	const location = path === `${skill.name}/SKILL.md` ? alias : `${alias}/${path}`;
+	const head = `- ${escapeXml(skill.name)} [${escapeXml(location ?? path)}]`;
 	return descriptionChars === undefined
 		? head
 		: `${head}: ${escapeXml(oneLineDescription(skill.description, descriptionChars))}`;

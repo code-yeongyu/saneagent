@@ -246,8 +246,9 @@ jobs:
 
       - name: Check
         env:
-          # Public ubuntu-latest has 16 GB RAM: cap each sequential tsc heap at 10 GiB (62.5%),
-          # leaving 6 GiB for the OS, runner, and native allocations (senpi#4022).
+          # Public ubuntu-latest has 16 GB RAM: cap the heap of each Node process `npm run check` starts (its node scripts
+          # and the browser smoke) at 10 GiB (62.5%), leaving 6 GiB for the OS, runner, and native allocations (senpi#4022).
+          # The type check runs in `bun check`, not on Node, so this cap does not apply to it (senpi#4783).
           NODE_OPTIONS: --max-old-space-size=10240
         run: npm run check
 

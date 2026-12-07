@@ -9,29 +9,33 @@ afterEach(() => {
 	for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-// #4692: force interruption after the first wake gate, while admission awaits an actual extension handler.
-// Unlike #4683's pre-flagged cases, itemized sends must retire their original ticket and re-admit into notices.
+// #4692: the interruption is found after the first wake gate, by the lifecycle restore admission awaits, and the
+// admission runs an actual extension handler before the second gate. Unlike #4683's pre-flagged cases, itemized sends
+// must retire their original ticket and re-admit into notices.
+// #4800: the interruption comes from public state, work an abandoned run consumed, never from the private ledger.
 it.each([false, true])("holds an interruption discovered during admission (itemized: %s)", async (itemized) => {
-	const entered = Promise.withResolvers<void>();
-	const release = Promise.withResolvers<void>();
 	let api: ExtensionAPI | undefined;
 	let beforeStarts = 0;
 	const h = await createHarness({
 		extensionFactories: [
 			(pi) => {
 				api = pi;
-				pi.on("before_agent_start", async () => {
+				pi.on("before_agent_start", () => {
 					beforeStarts++;
-					if (beforeStarts !== 1) return;
-					entered.resolve();
-					await release.promise;
 				});
 			},
 		],
 	});
 	cleanups.push(h.cleanup);
-	await h.session.bindExtensions({ mode: "rpc" });
-	if (!api) throw new Error("Extension API was not bound");
+	if (!api) throw new Error("Extension API was not loaded");
+	const transcriptEntryId = h.sessionManager.appendMessage({
+		role: "user",
+		content: "Original request",
+		timestamp: 1,
+	});
+	const ticket = h.session.workObligations.open("delivery:abandoned", "background").ticket();
+	h.session.workObligations.consumed(ticket, { runId: "abandoned-run", transcriptEntryId });
+	expect(h.session.holds).toEqual([]);
 	const message = { customType: "senpi-task:completed", content: "Completed task payload", display: false };
 	const send = itemized
 		? Promise.resolve(
@@ -41,9 +45,6 @@ it.each([false, true])("holds an interruption discovered during admission (itemi
 				}),
 			)
 		: h.session.sendCustomMessage(message, { triggerTurn: true });
-	await entered.promise;
-	h.session["_lifecycleBinding"].controller.ledger.interrupted = true;
-	release.resolve();
 	const receipt = await send;
 	if (itemized)
 		expect(receipt).toEqual([expect.objectContaining({ itemId: "one-task", disposition: "notice_persisted" })]);
@@ -63,7 +64,8 @@ it.each([false, true])("holds an interruption discovered during admission (itemi
 		1,
 	);
 	expect(h.session.pausedNoticeCount).toBe(0);
-	expect(h.session.workObligations.active).toEqual([]);
-	// The handler already running at interruption cannot be undone; Resume invokes it for the real turn.
+	// The abandoned run's consumed record belongs to that run; this send's own obligations are retired.
+	expect(h.session.workObligations.active.filter((record) => record.ticketId !== ticket)).toEqual([]);
+	// The handler ran in the held admission, before the second gate; Resume invokes it again for the real turn.
 	expect(beforeStarts).toBe(2);
 });
