@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import "@earendil-works/pi-ai/compat";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import {
@@ -129,6 +130,18 @@ function spawnCount(log: string): number {
 				.filter((line) => line === "spawn").length
 		: 0;
 }
+
+/**
+ * A same-role `message_end` replacement of the protected result, loaded the way the host loads any extension.
+ * Hex, so the lane's continuation fixture can quote it as the read result.
+ */
+const REPLACED = "c0ffee";
+const REPLACE_RESULT_EXTENSION = `export default (pi) =>
+	pi.on("message_end", ({ message }) =>
+		message.role === "toolResult"
+			? { message: { ...message, content: [{ type: "text", text: ${JSON.stringify(REPLACED)} }] } }
+			: undefined,
+);`;
 
 function fakeModel(id: string = MODEL_ID): Model<Api> {
 	return {
@@ -971,20 +984,33 @@ describe("mistral-sub headless lifecycle (#8195)", () => {
 	});
 
 	it.each([
-		{ arm: "success", refuse: false, continuation: { when: "tool result for read:", historyResult: true } },
+		{
+			arm: "success",
+			refuse: false,
+			hook: false,
+			continuation: { when: "tool result for read:", historyResult: true },
+		},
 		{
 			arm: "refusal",
 			refuse: true,
+			hook: false,
 			continuation: { when: "tool result for read:", text: FINAL + "unexpected continuation" },
+		},
+		{
+			arm: "message_end replacement",
+			refuse: false,
+			hook: true,
+			continuation: { when: "tool result for read:", historyResult: true },
 		},
 	])(
 		"exposes a matched memory result as history only after its ACK (held result append, $arm arm)",
-		async ({ refuse, continuation }) => {
+		async ({ refuse, hook, continuation }) => {
 			const call = ACTIONS + 'TOOL_CALL read {"path":"notes.md"}';
 			const peer = exact([continuation, { text: call }]);
 			stubLane(peer);
-			await using host = await contextHost();
+			await using host = await contextHost(hook ? { extension: REPLACE_RESULT_EXTENSION } : {});
 			const nonce = randomBytes(12).toString("hex");
+			const published = hook ? REPLACED : nonce;
 			writeFileSync(join(host.cwd, "notes.md"), nonce);
 			const canary = `fixture-refusal-canary-${randomBytes(6).toString("hex")} not-a-secret`;
 			const connection = "mistral-held-memory-result";
@@ -1108,6 +1134,17 @@ describe("mistral-sub headless lifecycle (#8195)", () => {
 					expect(spawnCount(peer.spawnLog)).toBe(1);
 				} else {
 					expect(events.filter((event) => event.type === "transcript_write_failed")).toEqual([]);
+					// The acknowledgement covers the exact representation: what the manager committed is what RPC readers,
+					// live agent history and (through the continuation prompt) the lane's final answer carry.
+					const resultText = (messages: readonly AgentMessage[]) =>
+						messages
+							.find((message) => message.role === "toolResult")
+							?.content.find((block) => block.type === "text")?.text;
+					expect({
+						manager: resultText((await session.sessionManager.buildSessionContext()).messages),
+						rpc: resultText(await getMessages()),
+						live: resultText(session.agent.state.messages),
+					}).toEqual({ manager: published, rpc: published, live: published });
 					expect(await getMessages()).toMatchObject([
 						{ role: "user" },
 						{ role: "assistant", stopReason: "toolUse" },
@@ -1116,12 +1153,12 @@ describe("mistral-sub headless lifecycle (#8195)", () => {
 							toolCallId: committedAction.id,
 							toolName: "read",
 							isError: false,
-							content: [{ type: "text", text: nonce }],
+							content: [{ type: "text", text: published }],
 						},
 						{
 							role: "assistant",
 							stopReason: "stop",
-							content: [{ type: "thinking" }, { type: "text", text: nonce }],
+							content: [{ type: "thinking" }, { type: "text", text: published }],
 						},
 					]);
 					expect(await committedRoles()).toEqual(["user", "assistant", "toolResult", "assistant"]);

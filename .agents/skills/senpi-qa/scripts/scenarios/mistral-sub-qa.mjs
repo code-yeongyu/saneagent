@@ -242,6 +242,14 @@ function heldExtension({ kind, reached, release, preflightLog }) {
 					const rolesOf = (messages) => messages.filter((item) => item.role !== "custom").map((item) => item.role);
 					manager.appendSettlementMessage = async function (message) {
 						if (message.role !== "toolResult") {
+							if (message.role === "assistant" && message.stopReason === "stop") {
+								const expected = process.env.SENPI_QA_PUBLISHED_RESULT ?? process.env.SENPI_QA_NOTE_VALUE;
+								const text = (messages) => messages.find((item) => item.role === "toolResult")?.content[0]?.text;
+								appendFileSync(${milestone} + ".readers", JSON.stringify({
+									managerHas: text((await this.buildSessionContext()).messages) === expected,
+									agentHas: text(held.session?.agent.state.messages) === expected,
+								}) + "\\n");
+							}
 							const receipt = await append.call(this, message);
 							note(receipt, message);
 							return receipt;
@@ -519,6 +527,8 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 	};
 	const onMessageEnd = (body) =>
 		`export default (pi) => pi.on("message_end", ({message}) => { if (message.role !== "assistant") return; ${body} });`;
+	const replaceResult = (text) =>
+		`export default (pi) => pi.on("message_end", ({message}) => message.role === "toolResult" ? {message:{...message,content:[{type:"text",text:${JSON.stringify(text)}}]}} : undefined);`;
 	const addedCall = '{type:"toolCall",id:"fixture-extra",name:"read",arguments:{path:"extra.md"}}';
 	const changedAction = (text) => [{ when: "tool result for read:", text: "FINAL_ANSWER\nunexpected continuation" }, { text }];
 	const refusalCases = ["text", "json"].flatMap((mode) =>
@@ -584,6 +594,9 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 			none: true, second: true, cause: "host_batch_without_answer" },
 		{ name: "held-memory-result-read", replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
 			hold: "result", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read" },
+		{ name: "held-memory-result-replaced", replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
+			hook: replaceResult("c0ffee"), hold: "result", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read",
+			stdout: "c0ffee\n", resultText: "c0ffee" },
 		{ name: "held-memory-result-refusal", replies: changedAction(call), hold: "result-refusal", none: true, starts: 1,
 			transport: "fixture refused the matched result before memory installation" },
 		{ name: "successive-arguments", replies: [seeSecond, { text: "FINAL_ANSWER\nfirst" }], second: true,
@@ -734,6 +747,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 				...hermeticEnv(box.env), MISTRAL_VIBE_ACP_BIN: fake.bin, VIBE_HOME: join(box.dir, "vibe-home"),
 				...(test.hold === "terminal-read" || test.hold === "result" || test.hold === "result-refusal"
 					? { SENPI_QA_NOTE_VALUE: nonce } : {}),
+				...(test.hold === "result" ? { SENPI_QA_PUBLISHED_RESULT: test.resultText ?? nonce } : {}),
 			};
 			const options = { env, cwd: box.cwd, timeoutMs: timed ? 20_000 : CLI_TIMEOUT_MS };
 			const result = hold ? await heldPrint(args, options, hold) : await runCli(args, options);
@@ -887,6 +901,16 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 							? acks.at(-1) !== undefined
 								&& JSON.stringify(acks.at(-1)) === JSON.stringify(["memory:toolUse", "memory:toolResult", "memory:stop"])
 							: acks.length === 1 && JSON.stringify(acks[0]) === JSON.stringify(["memory:toolUse"]), JSON.stringify(acks));
+					if (hold.kind === "result") {
+						const readersFile = `${hold.reached}.readers`;
+						const readers = existsSync(readersFile) ? JSON.parse(readFileSync(readersFile, "utf8")) : undefined;
+						const published = test.resultText ?? nonce;
+						// The lane's final answer quotes the read-result line of its continuation prompt.
+						const continuation = result.stdout.endsWith("\n") ? result.stdout.slice(0, -1) : undefined;
+						checks.ok(`${test.name}: the acknowledged result is what the manager, agent history and continuation carry`,
+							readers?.managerHas === true && readers?.agentHas === true && continuation === published,
+							JSON.stringify({ readers, continuation }));
+					}
 				} else if (hold.kind === "detach") {
 					const toolCall = assistants[0]?.content.find((block) => block.type === "toolCall");
 					const preflight = existsSync(preflightLog) ? readFileSync(preflightLog, "utf8") : "";
