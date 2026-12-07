@@ -37,8 +37,8 @@ function textResult(text: string, details: unknown = {}): AgentToolResult<unknow
 	return { content: [{ type: "text", text }], details };
 }
 
-function endpointOf(manager: CodemodeSessionManager): BridgeEndpoint {
-	const endpoint = manager.bridgeEndpoint?.();
+async function endpointOf(manager: CodemodeSessionManager): Promise<BridgeEndpoint> {
+	const endpoint = await manager.ensureBridgeEndpoint?.();
 	if (!endpoint) throw new Error("session manager exposed no bridge endpoint");
 	return endpoint;
 }
@@ -93,7 +93,7 @@ describe("codemode session manager reserved bridge routing", () => {
 	it("routes __agent__ through the agent bridge to the task tool", async () => {
 		const calls: RecordedCall[] = [];
 		manager = await startManager(calls);
-		const bridge = endpointOf(manager);
+		const bridge = await endpointOf(manager);
 
 		const reply = await postCall(bridge.port, bridge.token, RESERVED_AGENT_TOOL, {
 			prompt: "summarize the diff",
@@ -112,7 +112,7 @@ describe("codemode session manager reserved bridge routing", () => {
 	it("routes __output__ through the output bridge to the task_output tool", async () => {
 		const calls: RecordedCall[] = [];
 		manager = await startManager(calls);
-		const bridge = endpointOf(manager);
+		const bridge = await endpointOf(manager);
 
 		const reply = await postCall(bridge.port, bridge.token, RESERVED_OUTPUT_TOOL, { ids: ["st_reserved"] });
 
@@ -123,7 +123,7 @@ describe("codemode session manager reserved bridge routing", () => {
 	it("answers __schema__ from the tool catalog without touching executeTool", async () => {
 		const calls: RecordedCall[] = [];
 		manager = await startManager(calls);
-		const bridge = endpointOf(manager);
+		const bridge = await endpointOf(manager);
 
 		const reply = await postCall(bridge.port, bridge.token, RESERVED_SCHEMA_TOOL, { name: "read" });
 
@@ -137,7 +137,7 @@ describe("codemode session manager reserved bridge routing", () => {
 	it("still forwards ordinary tool names straight to executeTool", async () => {
 		const calls: RecordedCall[] = [];
 		manager = await startManager(calls);
-		const bridge = endpointOf(manager);
+		const bridge = await endpointOf(manager);
 
 		const reply = await postCall(bridge.port, bridge.token, "read", { path: "a.txt" });
 
@@ -165,7 +165,7 @@ describe("codemode session manager reserved bridge routing", () => {
 				throw new Error("completion is not exercised in this test");
 			},
 		});
-		const bridge = endpointOf(manager);
+		const bridge = await endpointOf(manager);
 
 		const reply = await postCall(bridge.port, bridge.token, "read", { path: "shot.png" });
 

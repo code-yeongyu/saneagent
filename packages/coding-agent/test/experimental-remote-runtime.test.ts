@@ -27,7 +27,7 @@ import {
 	createExperimentalSessions,
 	readExperimentalSessionState,
 } from "./experimental-session-support.ts";
-import { HOLD_SERVER_DISCONNECT_ENV } from "./fixtures/faux-session-worker.ts";
+import { FAUX_SESSION_WORKER_MODEL, HOLD_SERVER_DISCONNECT_ENV } from "./fixtures/faux-session-worker.ts";
 import { HELD_SERVER_READY_FILE } from "./fixtures/held-server-entry.ts";
 import { KeyedProbe } from "./fixtures/keyed-service.ts";
 
@@ -52,7 +52,7 @@ const spawnTracked: typeof realSpawnInternalProcess = (role, args, options) => {
 	spawnedRoles.set(child, role);
 	return child;
 };
-const sessionWorkerModel = { provider: "anthropic", model: "claude-sonnet-4-5" } as const;
+const sessionWorkerModel = FAUX_SESSION_WORKER_MODEL;
 /**
  * Event-loop turns the injected stalled peer takes to drain one write. It is a turn budget, not a
  * wall-clock sleep: the injected write is released the moment another frame overtakes it (the
@@ -485,7 +485,7 @@ describe("experimental durable server composition", () => {
 		expect(secondServices.attachment.value).toEqual({ status: "attached", sessionId: "demo-1" });
 		expect(firstModels.state.value?.configuration.model).toEqual({
 			provider: "anthropic",
-			modelId: "claude-sonnet-4-5",
+			modelId: sessionWorkerModel.model,
 		});
 		expect(secondModels.state.value).toEqual(firstModels.state.value);
 		const previousThinking = firstModels.state.value!.configuration.thinkingLevel;
@@ -589,7 +589,7 @@ describe("experimental durable server composition", () => {
 			expect(server.session.attachment.value).toEqual({ status: "attached", sessionId: "demo-1" });
 			expect(server.models.state.value?.configuration.model).toEqual({
 				provider: "anthropic",
-				modelId: "claude-sonnet-4-5",
+				modelId: sessionWorkerModel.model,
 			});
 		} finally {
 			await clientRuntime.dispose();
@@ -635,7 +635,7 @@ describe("experimental durable server composition", () => {
 			expect(services.attachment.value).toEqual({ status: "attached", sessionId: "demo-1" });
 			expect(models.state.value?.configuration.model).toEqual({
 				provider: "anthropic",
-				modelId: "claude-sonnet-4-5",
+				modelId: sessionWorkerModel.model,
 			});
 		} finally {
 			releaseDelay();

@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startBridgeServer } from "../src/bridge/http-server.ts";
 import { createInterpreterDetector } from "../src/interpreters/detect.ts";
 import type { CellDecider } from "../src/kernels/js/kernel-contract.ts";
@@ -131,17 +131,33 @@ for (const [name, uri] of [
 const imports =
 	"import os, io, _io, pathlib, shutil, subprocess, pty, glob, sqlite3, importlib.machinery\nfrom pathlib import Path\n";
 
-async function harness(active: boolean, deny: boolean, item?: Case, customDecide?: CellDecider) {
-	if (!python.ok) throw new Error("Python is required for permission enforcement tests");
-	const cwd = await mkdtemp(join(tmpdir(), "py-permissions-"));
+let sharedBridge: Awaited<ReturnType<typeof startBridgeServer>> | undefined;
+
+async function getBridge(): Promise<Awaited<ReturnType<typeof startBridgeServer>>> {
+	if (!sharedBridge) {
+		sharedBridge = await startBridgeServer({
+			onCall: async () => null,
+			onEmit: async () => {},
+			onCompletion: async () => null,
+		});
+	}
+	return sharedBridge;
+}
+
+async function resetCaseDir(cwd: string, item?: Case): Promise<void> {
+	for (const entry of await readdir(cwd)) {
+		await rm(join(cwd, entry), { recursive: true, force: true });
+	}
 	if (item?.directory) await mkdir(join(cwd, "subject"));
 	else if (!item?.absent) await writeFile(join(cwd, "subject"), "original");
 	await writeFile(join(cwd, "other"), "other");
-	const server = await startBridgeServer({
-		onCall: async () => null,
-		onEmit: async () => {},
-		onCompletion: async () => null,
-	});
+}
+
+async function harness(active: boolean, deny: boolean, item?: Case, customDecide?: CellDecider) {
+	if (!python.ok) throw new Error("Python is required for permission enforcement tests");
+	const cwd = await mkdtemp(join(tmpdir(), "py-permissions-"));
+	await resetCaseDir(cwd, item);
+	const server = await getBridge();
 	const calls: { tool: string; input: { command?: string; path?: string } }[] = [];
 	const decide: CellDecider = (_token, call) => {
 		calls.push(call);
@@ -166,17 +182,47 @@ async function harness(active: boolean, deny: boolean, item?: Case, customDecide
 		run: (code: string) => kernel.run({ cellId: crypto.randomUUID(), code, timeoutMs: 8_000 }),
 		close: async () => {
 			await kernel.close();
-			await server.close();
 			await rm(cwd, { recursive: true, force: true });
 		},
 	};
 }
 
+type HarnessHandle = Awaited<ReturnType<typeof harness>>;
+const warmPool = new Map<string, HarnessHandle>();
+
+async function warmHarness(active: boolean, deny: boolean, item?: Case): Promise<HarnessHandle> {
+	const key = `${active}:${deny}`;
+	let handle = warmPool.get(key);
+	if (!handle) {
+		handle = await harness(active, deny, item);
+		warmPool.set(key, handle);
+	} else {
+		handle.calls.length = 0;
+		await resetCaseDir(handle.cwd, item);
+	}
+	return {
+		...handle,
+		close: async () => {},
+	};
+}
+
 // #4309: every covered public entry must prevent its effect, not merely report a denied request.
 describe("Python permission interposition", () => {
+	beforeAll(async () => {
+		await getBridge();
+	});
+	afterAll(async () => {
+		for (const handle of warmPool.values()) await handle.close();
+		warmPool.clear();
+		if (sharedBridge) {
+			const bridge = sharedBridge;
+			sharedBridge = undefined;
+			await bridge.close();
+		}
+	});
 	// #4309 / #4392: ordinary module rebinding must never change the authority,
 	// request target, mode, loader provenance, or SQLite decision.
-	it.each([
+	it.concurrent.each([
 		["struct", "unpack_from", "lambda *a: (2,)", "open('subject').read()"],
 		["uuid", "uuid4", "lambda: type('Nonce', (), {'hex': 'fixed'})()", "open('subject').read()"],
 		[
@@ -393,7 +439,7 @@ describe("Python permission interposition", () => {
 		"vars(sys)['path_hooks'] = []",
 		"sys.__dict__['meta_path'] = []",
 	])("prevents base descriptor registry mutation: %s", async (code) => {
-		const h = await harness(true, false);
+		const h = await warmHarness(true, false);
 		try {
 			const result = await h.run(`import sys\n${code}`);
 			expect(result).toMatchObject({ ok: false });
@@ -445,7 +491,7 @@ describe("Python permission interposition", () => {
 		"_imp.create_dynamic(importlib.machinery.ModuleSpec('missing', None, origin='missing.so'))",
 		"_imp.exec_dynamic(sys)",
 	])("refuses direct extension entry: %s", async (code) => {
-		const h = await harness(true, false);
+		const h = await warmHarness(true, false);
 		try {
 			expect(await h.run(`import _imp, sys, importlib.machinery\n${code}`)).toMatchObject({
 				ok: false,
@@ -566,7 +612,7 @@ describe("Python permission interposition", () => {
 		}
 	});
 	it.each(["open", "io.open", "io.FileIO"])("does not retain a grant after closing %s", async (api) => {
-		const h = await harness(true, false);
+		const h = await warmHarness(true, false);
 		try {
 			expect(
 				await h.run(
@@ -580,7 +626,7 @@ describe("Python permission interposition", () => {
 	it.each(["", ":memory:", "file:ephemeral?mode=memory"])(
 		"in-memory SQLite %s has no file checks",
 		async (database) => {
-			const h = await harness(true, true);
+			const h = await warmHarness(true, true);
 			try {
 				expect(
 					await h.run(
@@ -594,7 +640,7 @@ describe("Python permission interposition", () => {
 		},
 	);
 	it.each(["r", "w", "a", "x", "r+", "w+", "a+", "x+"])("uses the exact tool projection for mode %s", async (mode) => {
-		const h = await harness(true, false, { name: mode, code: "", absent: mode.startsWith("x") });
+		const h = await warmHarness(true, false, { name: mode, code: "", absent: mode.startsWith("x") });
 		try {
 			expect(await h.run(`open('subject', '${mode}').close()`)).toMatchObject({ ok: true });
 			expect(h.calls.filter((call) => call.input.path === "subject").map((call) => call.tool)).toEqual(
@@ -605,7 +651,7 @@ describe("Python permission interposition", () => {
 		}
 	});
 	it.each([true, false])("preserves original filesystem exceptions: enforcing=%s", async (active) => {
-		const h = await harness(active, false);
+		const h = await warmHarness(active, false);
 		try {
 			expect(await h.run("open('does-not-exist')")).toMatchObject({
 				ok: false,
@@ -617,7 +663,10 @@ describe("Python permission interposition", () => {
 	});
 	for (const mode of ["denied", "allowed", "inactive"]) {
 		it.each(cases)(`${mode}: $name`, async (item) => {
-			const h = await harness(mode !== "inactive", mode !== "allowed", item);
+			const h =
+				mode !== "denied" && item.exits
+					? await harness(mode !== "inactive", mode !== "allowed", item)
+					: await warmHarness(mode !== "inactive", mode !== "allowed", item);
 			try {
 				if (item.name.startsWith("sqlite3") && !item.absent) {
 					// A real SQLite header is required for the allowed readonly control.
@@ -643,7 +692,7 @@ describe("Python permission interposition", () => {
 	}
 
 	it.each(["ctypes", "cffi", "_posixsubprocess", "multiprocessing"])("refuses capability import %s", async (name) => {
-		const h = await harness(true, false);
+		const h = await warmHarness(true, false);
 		try {
 			expect(await h.run(`import ${name}`)).toMatchObject({
 				ok: false,
@@ -668,7 +717,7 @@ describe("Python permission interposition", () => {
 		"import sqlite3; sqlite3.connect(':memory:').enable_load_extension(True)",
 		"import sqlite3; sqlite3.connect(':memory:').execute(\"ATTACH DATABASE 'attached' AS extra\")",
 	])("refuses an enforcing escape before effect: %s", async (code) => {
-		const h = await harness(true, false);
+		const h = await warmHarness(true, false);
 		try {
 			expect(await h.run(code)).toMatchObject({
 				ok: false,
@@ -681,7 +730,7 @@ describe("Python permission interposition", () => {
 	});
 
 	it.each(["read", "write"])("refuses a descriptor outside its %s grant", async (grant) => {
-		const h = await harness(true, false);
+		const h = await warmHarness(true, false);
 		try {
 			const result = await h.run(
 				`import os\nfd = os.open('subject', os.O_${grant === "read" ? "RDONLY" : "WRONLY"})\nos.${grant === "read" ? "write(fd, b'x')" : "read(fd, 1)"}`,

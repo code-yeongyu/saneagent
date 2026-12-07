@@ -156,6 +156,7 @@ export function createLooplessRuntimeFactory(
 			},
 			isModelIssuedToolCall: brainCalls.isModelIssuedToolCall,
 			promptSurfaceOf: brainCalls.promptSurfaceOf,
+			inlineHtmlOf: brainCalls.inlineHtmlOf,
 			getAllTools: () =>
 				toolInfosOf(
 					registry.definitions,
