@@ -16,7 +16,7 @@ type StoredBlockFields = { blockReason?: unknown; blockedUntil?: unknown; blocke
 export type UnblockOutcome = {
 	/** A block was actually cleared in at least one health source. */
 	readonly lifted: boolean;
-	/** Whether the account is still blocked once both sources are merged. */
+	/** Whether the account is still blocked, as the account listing reads it after the attempt. */
 	readonly blocked: boolean;
 	/** Why it is still blocked, when the stored block names a reason. */
 	readonly blockedReason?: CredentialAccountBlockedReason;
@@ -106,8 +106,11 @@ async function expectedRevision(
  * another session records between the listing and the write is never erased, and a source with
  * nothing to lift is not written at all.
  *
- * The outcome is the MERGED state after the attempt: clearing a usage block in one source while
- * the other still holds an auth block leaves the account blocked, and the caller must say so.
+ * The outcome is the state the account listing reads after the attempt (`getCredentialAccounts`), so the
+ * caller reports what selection will do. Only the Cursor and Claude lanes merge both sources: clearing a usage
+ * block in one while the other still holds an auth block leaves the account blocked, and the caller must say
+ * so. Every other provider, ChatGPT included, selects and lists by the pool sidecar alone (senpi#4885), so a
+ * block field stored on its auth.json account neither keeps it blocked nor shows in the outcome.
  */
 export async function unblockPooledAccount(
 	storage: AuthStorage,

@@ -1,3 +1,39 @@
+## 2026-12-06 - Avoid hardcoded retired Anthropic model ID in treeshake smoke entry (senpi#8189)
+
+### What changed
+
+- `scripts/agent-treeshake-smoke-entry.ts`: select the first Anthropic model from the catalog (`models.getModels("anthropic")[0]`) instead of hardcoding `"claude-sonnet-4-5"`, so catalog refreshes that retire that ID pass static checks and browser smoke.
+
+### Why
+
+- Model catalog refresh (#7800) dropped `"claude-sonnet-4-5"`, breaking `ci / Static checks` and `check-browser-smoke.mjs`.
+
+### Why an extension could not handle it
+
+- `scripts/agent-treeshake-smoke-entry.ts` is a repo-level build/smoke verification entry point executed directly by `scripts/check-browser-smoke.mjs` during CI, outside the runtime extension surface.
+
+### Expected merge conflict zones
+
+- `scripts/agent-treeshake-smoke-entry.ts`
+
+## Release staging ships the imagegen skill beside the binary (2026-11-22)
+
+### What changed
+
+- `scripts/build-binaries.sh`: the per-platform staging block copies `dist/core/extensions/builtin/imagegen/skill/` to `skill/` beside each compiled binary, next to the theme and asset directories. `scripts/build-binaries-staging.test.mjs` runs the real staging block and asserts `skill/SKILL.md` lands in the archive.
+
+### Why
+
+- A compiled binary's embedded `type: "file"` import resolves to a Bun locator (`/$bunfs/…`, `B:\~BUN\…`) that no descriptor-based reader or external process can open (senpi#3799). The runtime resolves the skill from the shipped directory beside the executable, so the build must stage it there.
+
+### Why an extension could not handle it
+
+- Release staging is repository build tooling: it runs before any runtime extension loads, and an extension cannot add files to a compiled binary's archive.
+
+### Expected merge conflict zones
+
+- LOW: one staging line pair inside the `# Copy shared files` block, shared with any other lane adding staged assets.
+
 ## 2026-12-03 - Standalone archives stage the native grep addon (senpi#3527)
 
 ### What changed

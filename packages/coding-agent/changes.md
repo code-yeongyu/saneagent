@@ -1,3 +1,41 @@
+## 2026-12-05 - Bundled Claude Agent SDK 0.3.337 and the next-line copy-code URL (senpi#3789, PR #8141)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `@anthropic-ai/claude-agent-sdk` 0.3.321 -> 0.3.337. `bun.lock`, `package-lock.json` and `install-lock/` move the SDK and its 8 platform packages in place.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-auth.ts`: `MANUAL_URL_LINE` accepts a line break between `visit:` and the copy-code URL.
+
+### Why
+
+- The CLI bundled by SDK 0.3.337 prints the copy-code URL on the line after `If the browser didn't open, visit:`. The same-line pattern never matched, so the copy-code sign-in URL was never shown (senpi#7173), which held the pin at 0.3.321 and kept the SDK currency check red (senpi#3789).
+
+### Why an extension could not handle it
+
+- The SDK pin is a package dependency, and the parser lives in the builtin anthropic-subscription extension that owns the `claude auth login` flow.
+
+### Expected merge conflict zones
+
+- LOW: the `@anthropic-ai/claude-agent-sdk` line in `packages/coding-agent/package.json` if upstream bumps the same package.
+
+## 2026-11-22 - The bash empty-output placeholder is a named model-only part (senpi#7209)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash.ts` and `packages/coding-agent/src/core/tools/shell-output.ts`: a run with no output returns `emptyOutputPlaceholder()`, a model-only `(no output)` part, instead of visible text.
+- `packages/coding-agent/src/core/tools/model-only-text.ts`: `emptyOutputPlaceholder` and the predicate `isEmptyOutputPlaceholder`.
+
+### Why
+
+- The placeholder exists because providers need a non-empty block; it is not output, and programmatic callers (eval's `tool.bash`) must see empty text without dropping other model-only parts.
+
+### Why an extension could not handle it
+
+- Both bash tools build their own result content; the placeholder is identified where it is created.
+
+### Expected merge conflict zones
+
+- LOW: the success return of the PTY bash foreground run and `formatOutput` in shell-output.
+
 ## 2026-12-03 - The published package ships the native grep prebuilds (senpi#3513)
 
 ### What changed
