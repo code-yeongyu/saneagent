@@ -234,6 +234,7 @@ describe("codemode session manager lifecycle", () => {
 		const receivedSignals: AbortSignal[] = [];
 		const manager = await createManager(managers, abortingCompletion(receivedSignals));
 		manager.setContext?.(extensionContext(outer.signal));
+		await manager.ensureBridgeEndpoint?.();
 		const completion = bridgeOptions().onCompletion({ prompt: "hello", signal: request.signal });
 		const settlement = Promise.allSettled([completion]);
 
@@ -255,6 +256,7 @@ describe("codemode session manager lifecycle", () => {
 		const receivedSignals: AbortSignal[] = [];
 		const manager = await createManager(managers, abortingCompletion(receivedSignals));
 		manager.setContext?.(extensionContext(outer.signal));
+		await manager.ensureBridgeEndpoint?.();
 		const completion = bridgeOptions().onCompletion({ prompt: "hello", signal: request.signal });
 		const settlement = Promise.allSettled([completion]);
 

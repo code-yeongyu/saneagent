@@ -2,6 +2,20 @@
 
 Vendored from [`code-yeongyu/pi-nested-agents-md`](https://github.com/code-yeongyu/pi-nested-agents-md) (see `external-versions.json`).
 
+## 2026-12-05 - Declare the target for nested context on read results (#8087)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/nested-agents-md/index.ts` declares the existing tool-name restriction when registering the hook.
+
+### Why
+- Other tools need neither a context nor hook lifecycle events for this handler.
+
+### Why an extension could not handle it
+- The builtin owns this registration; external code cannot safely narrow it.
+
+### Expected merge conflict zones
+- LOW: the registration of the nested context on read results hook.
+
 ## 2026-11-28 - Directory context honours the instruction scope (omo#15455, #7665)
 
 ### What changed

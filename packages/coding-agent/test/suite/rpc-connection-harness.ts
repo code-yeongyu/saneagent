@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { Agent } from "@earendil-works/pi-agent-core";
-import { type AssistantMessage, type AssistantMessageEvent, EventStream, getModel } from "@earendil-works/pi-ai/compat";
+import { type AssistantMessage, type AssistantMessageEvent, EventStream } from "@earendil-works/pi-ai/compat";
 import { vi } from "vitest";
+import { catalogModel } from "../../../ai/test/catalog-model.ts";
 import { AgentSession } from "../../src/core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../src/core/agent-session-runtime.ts";
 import { AuthStorage } from "../../src/core/auth-storage.ts";
@@ -53,8 +54,7 @@ export interface Harness {
 }
 
 export function makeHarness(tempDir: string, options: { readonly modelsJsonPath?: string } = {}): Harness {
-	const model = getModel("anthropic", "claude-sonnet-4-5");
-	if (!model) throw new Error("model not found");
+	const model = catalogModel("anthropic", "anthropic-messages");
 	const agent = new Agent({
 		getApiKey: () => "test-key",
 		initialState: { model, systemPrompt: "Test", tools: [] },

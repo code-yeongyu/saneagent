@@ -10,7 +10,6 @@ import { calculateCost, clampThinkingLevel } from "../models.ts";
 import type {
 	Api,
 	AssistantMessage,
-	AssistantMessageEvent,
 	Model,
 	ModelThinkingLevel,
 	ProviderEnv,
@@ -121,8 +120,6 @@ export const stream: StreamFunction<"google-vertex", GoogleVertexOptions> = (
 			let urlContextMetadataEmitted = false;
 			const blocks = output.content;
 			const blockIndex = () => blocks.length - 1;
-			// blockIndex() drifts past the open block once a native part is appended; capture keeps the block's own index.
-			const pushOpen = (event: AssistantMessageEvent) => stream.push(event, { contentIndex: currentIndex });
 			for await (const chunk of googleStream) {
 				await options?.onProviderStreamEvent?.(chunk, model);
 				// Vertex uses the same @google/genai GenerateContentResponse type as Gemini.
@@ -142,16 +139,16 @@ export const stream: StreamFunction<"google-vertex", GoogleVertexOptions> = (
 							) {
 								if (currentBlock) {
 									if (currentBlock.type === "text") {
-										pushOpen({
+										stream.push({
 											type: "text_end",
-											contentIndex: blocks.length - 1,
+											contentIndex: currentIndex,
 											content: currentBlock.text,
 											partial: output,
 										});
 									} else {
-										pushOpen({
+										stream.push({
 											type: "thinking_end",
-											contentIndex: blockIndex(),
+											contentIndex: currentIndex,
 											content: currentBlock.thinking,
 											partial: output,
 										});
@@ -176,9 +173,9 @@ export const stream: StreamFunction<"google-vertex", GoogleVertexOptions> = (
 									currentBlock.thinkingSignature,
 									part.thoughtSignature,
 								);
-								pushOpen({
+								stream.push({
 									type: "thinking_delta",
-									contentIndex: blockIndex(),
+									contentIndex: currentIndex,
 									delta: part.text,
 									partial: output,
 								});
@@ -189,9 +186,9 @@ export const stream: StreamFunction<"google-vertex", GoogleVertexOptions> = (
 									currentBlock.textSignature,
 									part.thoughtSignature,
 								);
-								pushOpen({
+								stream.push({
 									type: "text_delta",
-									contentIndex: blockIndex(),
+									contentIndex: currentIndex,
 									delta: part.text,
 									partial: output,
 								});
@@ -202,16 +199,16 @@ export const stream: StreamFunction<"google-vertex", GoogleVertexOptions> = (
 							handledAsKnownPart = true;
 							if (currentBlock) {
 								if (currentBlock.type === "text") {
-									pushOpen({
+									stream.push({
 										type: "text_end",
-										contentIndex: blockIndex(),
+										contentIndex: currentIndex,
 										content: currentBlock.text,
 										partial: output,
 									});
 								} else {
-									pushOpen({
+									stream.push({
 										type: "thinking_end",
-										contentIndex: blockIndex(),
+										contentIndex: currentIndex,
 										content: currentBlock.thinking,
 										partial: output,
 									});
@@ -309,16 +306,16 @@ export const stream: StreamFunction<"google-vertex", GoogleVertexOptions> = (
 
 			if (currentBlock) {
 				if (currentBlock.type === "text") {
-					pushOpen({
+					stream.push({
 						type: "text_end",
-						contentIndex: blockIndex(),
+						contentIndex: currentIndex,
 						content: currentBlock.text,
 						partial: output,
 					});
 				} else {
-					pushOpen({
+					stream.push({
 						type: "thinking_end",
-						contentIndex: blockIndex(),
+						contentIndex: currentIndex,
 						content: currentBlock.thinking,
 						partial: output,
 					});

@@ -114,11 +114,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.ANTHROPIC_API_KEY)("Anthropic (API Key)", () => {
-		it("claude-sonnet-4-5 - should return totalTokens equal to sum of components", {
+		it("anthropic-messages model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("anthropic", "claude-sonnet-4-5");
+			const llm = catalogModel("anthropic", "anthropic-messages");
 
 			console.log(`\nAnthropic / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: process.env.ANTHROPIC_API_KEY });
@@ -137,10 +137,10 @@ describe("totalTokens field", () => {
 
 	describe("Anthropic (OAuth)", () => {
 		it.skipIf(!anthropicOAuthToken)(
-			"claude-sonnet-4 - should return totalTokens equal to sum of components",
+			"Sonnet - should return totalTokens equal to sum of components",
 			{ retry: 3, timeout: 60000 },
 			async () => {
-				const llm = getModel("anthropic", "claude-sonnet-4-6");
+				const llm = catalogModel("anthropic", "anthropic-messages", (m) => m.id.includes("sonnet"), "a Sonnet");
 
 				console.log(`\nAnthropic OAuth / ${llm.id}:`);
 				const { first, second } = await testTotalTokensWithCache(llm, { apiKey: anthropicOAuthToken });
@@ -163,11 +163,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.OPENAI_API_KEY)("OpenAI Completions", () => {
-		it("gpt-4o-mini - should return totalTokens equal to sum of components", {
+		it("non-reasoning model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const { compat: _compat, ...baseModel } = getModel("openai", "gpt-4o-mini")!;
+			const { compat: _compat, ...baseModel } = catalogModel("openai", "openai-responses", (m) => !m.reasoning, "non-reasoning");
 			void _compat;
 			const llm: Model<"openai-completions"> = {
 				...baseModel,
@@ -186,11 +186,11 @@ describe("totalTokens field", () => {
 	});
 
 	describe.skipIf(!process.env.OPENAI_API_KEY)("OpenAI Responses", () => {
-		it("claude-haiku-4.5 - should return totalTokens equal to sum of components", {
+		it("non-reasoning model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("openai", "gpt-4o");
+			const llm = catalogModel("openai", "openai-responses", (m) => !m.reasoning, "non-reasoning");
 
 			console.log(`\nOpenAI Responses / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm);
@@ -204,11 +204,11 @@ describe("totalTokens field", () => {
 	});
 
 	describe.skipIf(!hasAzureOpenAICredentials())("Azure OpenAI Responses", () => {
-		it("gpt-4o-mini - should return totalTokens equal to sum of components", {
+		it("non-reasoning model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("azure-openai-responses", "gpt-4o-mini");
+			const llm = catalogModel("azure-openai-responses", "azure-openai-responses", (m) => !m.reasoning, "non-reasoning");
 			const azureDeploymentName = resolveAzureDeploymentName(llm.id);
 			const azureOptions = azureDeploymentName ? { azureDeploymentName } : {};
 
@@ -228,11 +228,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.GEMINI_API_KEY)("Google", () => {
-		it("gemini-2.5-flash - should return totalTokens equal to sum of components", {
+		it("Flash model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("google", "gemini-2.5-flash");
+			const llm = catalogModel("google", "google-generative-ai", (m) => m.id.includes("flash"), "a Flash model");
 
 			console.log(`\nGoogle / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm);
@@ -250,11 +250,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.XAI_API_KEY)("xAI", () => {
-		it("grok-4.3 - should return totalTokens equal to sum of components", {
+		it("openai-responses model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("xai", "grok-4.3");
+			const llm = catalogModel("xai", "openai-responses");
 
 			console.log(`\nxAI / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: process.env.XAI_API_KEY });
@@ -272,11 +272,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.GROQ_API_KEY)("Groq", () => {
-		it("openai/gpt-oss-120b - should return totalTokens equal to sum of components", {
+		it("gpt-oss model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("groq", "openai/gpt-oss-120b");
+			const llm = catalogModel("groq", "openai-completions", (m) => m.id.includes("gpt-oss"), "a gpt-oss model");
 
 			console.log(`\nGroq / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: process.env.GROQ_API_KEY });
@@ -294,11 +294,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.CEREBRAS_API_KEY)("Cerebras", () => {
-		it("gpt-oss-120b - should return totalTokens equal to sum of components", {
+		it("gpt-oss model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("cerebras", "gpt-oss-120b");
+			const llm = catalogModel("cerebras", "openai-completions", (m) => m.id.includes("gpt-oss"), "a gpt-oss model");
 
 			console.log(`\nCerebras / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: process.env.CEREBRAS_API_KEY });
@@ -364,8 +364,8 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.HF_TOKEN)("Hugging Face", () => {
-		it("Kimi-K2.5 - should return totalTokens equal to sum of components", { retry: 3, timeout: 60000 }, async () => {
-			const llm = getModel("huggingface", "moonshotai/Kimi-K2.5");
+		it("openai-completions model - should return totalTokens equal to sum of components", { retry: 3, timeout: 60000 }, async () => {
+			const llm = catalogModel("huggingface", "openai-completions");
 
 			console.log(`\nHugging Face / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: process.env.HF_TOKEN });
@@ -383,8 +383,8 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.TOGETHER_API_KEY)("Together AI", () => {
-		it("Kimi-K2.6 - should return totalTokens equal to sum of components", { retry: 3, timeout: 60000 }, async () => {
-			const llm = getModel("together", "moonshotai/Kimi-K3");
+		it("openai-completions model - should return totalTokens equal to sum of components", { retry: 3, timeout: 60000 }, async () => {
+			const llm = catalogModel("together", "openai-completions");
 
 			console.log(`\nTogether AI / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, {
@@ -405,8 +405,8 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!basetenApiKey)("Baseten", () => {
-		it("GLM 5.2 - should return totalTokens equal to sum of components", { retry: 3, timeout: 60000 }, async () => {
-			const llm = getModel("baseten", "zai-org/GLM-5.2");
+		it("openai-completions model - should return totalTokens equal to sum of components", { retry: 3, timeout: 60000 }, async () => {
+			const llm = catalogModel("baseten", "openai-completions");
 
 			console.log(`\nBaseten / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, {
@@ -427,8 +427,8 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.ZAI_API_KEY)("z.ai", () => {
-		it("glm-5.2 - should return totalTokens equal to sum of components", { retry: 3, timeout: 60000 }, async () => {
-			const llm = getModel("zai", "glm-5.2");
+		it("openai-completions model - should return totalTokens equal to sum of components", { retry: 3, timeout: 60000 }, async () => {
+			const llm = catalogModel("zai", "openai-completions");
 
 			console.log(`\nz.ai / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: process.env.ZAI_API_KEY });
@@ -468,11 +468,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.MINIMAX_API_KEY)("MiniMax", () => {
-		it("MiniMax-M2.7 - should return totalTokens equal to sum of components", {
+		it("anthropic-messages model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("minimax", "MiniMax-M2.7");
+			const llm = catalogModel("minimax", "anthropic-messages");
 
 			console.log(`\nMiniMax / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: process.env.MINIMAX_API_KEY });
@@ -490,11 +490,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.XIAOMI_API_KEY)("Xiaomi MiMo (API billing)", () => {
-		it("mimo-v2.6-pro - should return totalTokens equal to sum of components", {
+		it("openai-completions model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("xiaomi", "mimo-v2.6-pro");
+			const llm = catalogModel("xiaomi", "openai-completions");
 
 			console.log(`\nXiaomi MiMo / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: process.env.XIAOMI_API_KEY });
@@ -512,11 +512,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.XIAOMI_TOKEN_PLAN_CN_API_KEY)("Xiaomi MiMo Token Plan (CN)", () => {
-		it("mimo-v2.6-pro - should return totalTokens equal to sum of components", {
+		it("openai-completions model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("xiaomi-token-plan-cn", "mimo-v2.6-pro");
+			const llm = catalogModel("xiaomi-token-plan-cn", "openai-completions");
 
 			console.log(`\nXiaomi MiMo Token Plan CN / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, {
@@ -536,11 +536,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.XIAOMI_TOKEN_PLAN_AMS_API_KEY)("Xiaomi MiMo Token Plan (AMS)", () => {
-		it("mimo-v2.6-pro - should return totalTokens equal to sum of components", {
+		it("openai-completions model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("xiaomi-token-plan-ams", "mimo-v2.6-pro");
+			const llm = catalogModel("xiaomi-token-plan-ams", "openai-completions");
 
 			console.log(`\nXiaomi MiMo Token Plan AMS / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, {
@@ -560,11 +560,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.XIAOMI_TOKEN_PLAN_SGP_API_KEY)("Xiaomi MiMo Token Plan (SGP)", () => {
-		it("mimo-v2.6-pro - should return totalTokens equal to sum of components", {
+		it("openai-completions model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("xiaomi-token-plan-sgp", "mimo-v2.6-pro");
+			const llm = catalogModel("xiaomi-token-plan-sgp", "openai-completions");
 
 			console.log(`\nXiaomi MiMo Token Plan SGP / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, {
@@ -584,11 +584,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.ALIBABA_TOKEN_PLAN_API_KEY)("Alibaba Token Plan", () => {
-		it("qwen3.7-max - should return totalTokens equal to sum of components", {
+		it("openai-completions model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("alibaba-token-plan", "qwen3.7-max");
+			const llm = catalogModel("alibaba-token-plan", "openai-completions");
 
 			console.log(`\nAlibaba Token Plan / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, {
@@ -608,11 +608,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.OPENGATEWAY_API_KEY)("OpenGateway", () => {
-		it("moonshotai/kimi-k3 - should return totalTokens equal to sum of components", {
+		it("openai-completions model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("opengateway", "moonshotai/kimi-k3");
+			const llm = catalogModel("opengateway", "openai-completions");
 
 			console.log(`\nOpenGateway / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, {
@@ -627,11 +627,11 @@ describe("totalTokens field", () => {
 	});
 
 	describe.skipIf(!qwenTokenPlanApiKey)("Qwen Token Plan", () => {
-		it("qwen3.7-max - should return totalTokens equal to sum of components", {
+		it("openai-completions model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("qwen-token-plan", "qwen3.7-max");
+			const llm = catalogModel("qwen-token-plan", "openai-completions");
 
 			console.log(`\nQwen Token Plan / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, {
@@ -651,11 +651,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!qwenTokenPlanApiKey)("Qwen Token Plan Individual", () => {
-		it("qwen3.8-max - should return totalTokens equal to sum of components", {
+		it("openai-completions model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("qwen-token-plan-individual", "qwen3.8-max");
+			const llm = catalogModel("qwen-token-plan-individual", "openai-completions");
 
 			console.log(`\nQwen Token Plan Individual / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, {
@@ -675,11 +675,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!qwenTokenPlanCnApiKey)("Qwen Token Plan (CN)", () => {
-		it("qwen3.7-max - should return totalTokens equal to sum of components", {
+		it("openai-completions model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("qwen-token-plan-cn", "qwen3.7-max");
+			const llm = catalogModel("qwen-token-plan-cn", "openai-completions");
 
 			console.log(`\nQwen Token Plan CN / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, {
@@ -721,11 +721,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!process.env.AI_GATEWAY_API_KEY)("Vercel AI Gateway", () => {
-		it("google/gemini-2.5-flash - should return totalTokens equal to sum of components", {
+		it("Gemini model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("vercel-ai-gateway", "google/gemini-2.5-flash");
+			const llm = catalogModel("vercel-ai-gateway", "anthropic-messages", (m) => m.id.startsWith("google/gemini-"), "a Gemini model");
 
 			console.log(`\nVercel AI Gateway / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: process.env.AI_GATEWAY_API_KEY });
@@ -743,11 +743,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!openRouterApiKey)("OpenRouter", () => {
-		it("anthropic/claude-sonnet-4.5 - should return totalTokens equal to sum of components", {
+		it("Claude Sonnet - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("openrouter", "anthropic/claude-sonnet-4.5");
+			const llm = catalogModel("openrouter", "anthropic-messages", (m) => m.id.startsWith("anthropic/claude-sonnet"), "a Claude Sonnet");
 
 			console.log(`\nOpenRouter / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: openRouterApiKey });
@@ -759,11 +759,11 @@ describe("totalTokens field", () => {
 			assertTotalTokensEqualsComponents(second);
 		});
 
-		it("deepseek/deepseek-chat - should return totalTokens equal to sum of components", {
+		it("DeepSeek model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("openrouter", "deepseek/deepseek-chat");
+			const llm = catalogModel("openrouter", "openai-completions", (m) => m.id.startsWith("deepseek/"), "a DeepSeek model");
 
 			console.log(`\nOpenRouter / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: openRouterApiKey });
@@ -775,11 +775,11 @@ describe("totalTokens field", () => {
 			assertTotalTokensEqualsComponents(second);
 		});
 
-		it("mistralai/mistral-small-3.2-24b-instruct - should return totalTokens equal to sum of components", {
+		it("Mistral model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("openrouter", "mistralai/mistral-small-3.2-24b-instruct");
+			const llm = catalogModel("openrouter", "openai-completions", (m) => m.id.startsWith("mistralai/"), "a Mistral model");
 
 			console.log(`\nOpenRouter / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: openRouterApiKey });
@@ -791,11 +791,11 @@ describe("totalTokens field", () => {
 			assertTotalTokensEqualsComponents(second);
 		});
 
-		it("google/gemini-2.5-flash - should return totalTokens equal to sum of components", {
+		it("Gemini model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("openrouter", "google/gemini-2.5-flash");
+			const llm = catalogModel("openrouter", "openai-completions", (m) => m.id.startsWith("google/gemini-"), "a Gemini model");
 
 			console.log(`\nOpenRouter / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: openRouterApiKey });
@@ -807,11 +807,11 @@ describe("totalTokens field", () => {
 			assertTotalTokensEqualsComponents(second);
 		});
 
-		it("deepseek/deepseek-chat - should return totalTokens equal to sum of components", {
+		it("DeepSeek model - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("openrouter", "deepseek/deepseek-chat");
+			const llm = catalogModel("openrouter", "openai-completions", (m) => m.id.startsWith("deepseek/"), "a DeepSeek model");
 
 			console.log(`\nOpenRouter / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm, { apiKey: openRouterApiKey });
@@ -830,10 +830,10 @@ describe("totalTokens field", () => {
 
 	describe("GitHub Copilot (OAuth)", () => {
 		it.skipIf(!githubCopilotToken)(
-			"claude-haiku-4.5 - should return totalTokens equal to sum of components",
+			"Claude Haiku - should return totalTokens equal to sum of components",
 			{ retry: 3, timeout: 60000 },
 			async () => {
-				const llm = getModel("github-copilot", "claude-haiku-4.5");
+				const llm = catalogModel("github-copilot", "anthropic-messages", (m) => m.id.includes("haiku"), "a Claude Haiku");
 
 				console.log(`\nGitHub Copilot / ${llm.id}:`);
 				const { first, second } = await testTotalTokensWithCache(llm, { apiKey: githubCopilotToken });
@@ -847,10 +847,10 @@ describe("totalTokens field", () => {
 		);
 
 		it.skipIf(!githubCopilotToken)(
-			"claude-sonnet-4 - should return totalTokens equal to sum of components",
+			"Claude Sonnet - should return totalTokens equal to sum of components",
 			{ retry: 3, timeout: 60000 },
 			async () => {
-				const llm = getModel("github-copilot", "claude-sonnet-4.6");
+				const llm = catalogModel("github-copilot", "anthropic-messages", (m) => m.id.includes("sonnet"), "a Claude Sonnet");
 
 				console.log(`\nGitHub Copilot / ${llm.id}:`);
 				const { first, second } = await testTotalTokensWithCache(llm, { apiKey: githubCopilotToken });
@@ -871,11 +871,11 @@ describe("totalTokens field", () => {
 	// =========================================================================
 
 	describe.skipIf(!hasBedrockCredentials())("Amazon Bedrock", () => {
-		it("claude-sonnet-4-5 - should return totalTokens equal to sum of components", {
+		it("global Claude Sonnet - should return totalTokens equal to sum of components", {
 			retry: 3,
 			timeout: 60000,
 		}, async () => {
-			const llm = getModel("amazon-bedrock", "global.anthropic.claude-sonnet-4-5-20250929-v1:0");
+			const llm = catalogModel("amazon-bedrock", "bedrock-converse-stream", (m) => m.id.startsWith("global.anthropic.claude-sonnet"), "a global Claude Sonnet");
 
 			console.log(`\nAmazon Bedrock / ${llm.id}:`);
 			const { first, second } = await testTotalTokensWithCache(llm);
@@ -894,10 +894,10 @@ describe("totalTokens field", () => {
 
 	describe("OpenAI Codex (OAuth)", () => {
 		it.skipIf(!chatgptSubscriptionToken)(
-			"gpt-5.5 - should return totalTokens equal to sum of components",
+			"openai-codex-responses model - should return totalTokens equal to sum of components",
 			{ retry: 3, timeout: 60000 },
 			async () => {
-				const llm = getModel("chatgpt-subscription", "gpt-5.5");
+				const llm = catalogModel("chatgpt-subscription", "openai-codex-responses");
 
 				console.log(`\nOpenAI Codex / ${llm.id}:`);
 				const { first, second } = await testTotalTokensWithCache(llm, { apiKey: chatgptSubscriptionToken });
