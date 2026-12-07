@@ -8378,6 +8378,13 @@
 					"reason": "senpi#6574 / senpi#8174: an enforcing session now refuses to start a Bun-runtime JavaScript kernel (Bun.fetch, Bun.plugin and Bun.WebView cannot be guarded), so these suites, which started enforcing kernels only under Bun, test a configuration that no longer exists. The refusal itself is owned by test/js-kernel-permission-runtime-refusal.test.ts; porting their node-meaningful rows to node-runtime kernels is senpi#8176."
 				}
 			]
+		},
+		"senpi#8154": {
+			"additions": [
+				"legacyContracts/test/group-signal-notice.test.ts/process-group signal detection (senpi#2995) Given an unquoted heredoc body just under the scan budget when scanned then its body stays masked"
+			],
+			"reason": "senpi#8154 (fixes #4930): an unquoted heredoc body is charged once against the group-signal scan budget; adds one regression contract in test/group-signal-notice.test.ts. No prompt, schema or import changes.",
+			"changes": []
 		}
 	}
 }

@@ -5,7 +5,10 @@ import { createAssistantMessageEventStream, fauxAssistantMessage } from "@earend
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CONFIG_DIR_NAME } from "../../../src/config.ts";
 import { buildAnthropicSubscriptionQueryOptions } from "../../../src/core/extensions/builtin/anthropic-subscription/options.ts";
-import { applyStreamEvent } from "../../../src/core/extensions/builtin/anthropic-subscription/stream-events.ts";
+import {
+	applyStreamEvent,
+	createSdkResponseTracker,
+} from "../../../src/core/extensions/builtin/anthropic-subscription/stream-events.ts";
 import {
 	emptyOutput,
 	type StreamBlock,
@@ -269,9 +272,13 @@ describe("subscription skill locations reach only this session's loaded copies",
 		const output = emptyOutput(model);
 		const blocks: StreamBlock[] = [];
 		const stream = createAssistantMessageEventStream();
+		const responses = createSdkResponseTracker();
 		const observation = await runInstalledSdkLocalTurn("Read", { file_path: path }, (message) => {
 			if (message.type === "stream_event") {
-				applyStreamEvent({ model, output, blocks, stream, customToolNameToPi: new Map() }, message.event);
+				applyStreamEvent(
+					{ model, output, blocks, stream, customToolNameToPi: new Map(), responses },
+					message.event,
+				);
 			}
 		});
 		expect(observation.terminalReason).toBe("hook_stopped");
