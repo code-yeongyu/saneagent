@@ -54,7 +54,6 @@ it("names the raising connection on every dialog kind, on the frame and on the m
 		expect((mirror.request as WireRecord).raisedBy).not.toBe(observerId);
 	}
 	cancel.abort();
-	// The RPC editor dialog does not follow its signal, so the rig's session close rejects it; observe every dialog's
-	// settlement so that rejection is not reported as unhandled.
-	void Promise.allSettled(dialogs);
+	// Every dialog, the editor included, settles on its signal before the rig closes the session.
+	expect(await Promise.all(dialogs)).toEqual([undefined, false, undefined, undefined]);
 });
