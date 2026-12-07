@@ -535,8 +535,9 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 	const replaceResult = (text) =>
 		`export default (pi) => pi.on("message_end", ({message}) => message.role === "toolResult" ? {message:{...message,content:[{type:"text",text:${JSON.stringify(text)}}]}} : undefined);`;
 	/** senpi #8195 (M2/M6): a hook keeps the block it returned, which still carries the nonce, then changes it. */
+	// `kept`, not `held`: the r5 gate's byte-exact replay anchors its awk on the hold template's `held` initializer, which must stay unique.
 	const retainedResult = ({ atTurnEnd, whileHeld }) =>
-		`export default (pi) => { const held = {}; pi.on("message_end", ({message}) => { if (message.role !== "toolResult") return; const block = {...message.content[0]}; held.block = block; ${whileHeld ? `globalThis[${JSON.stringify(RETAINED_RESULT_MUTATION)}] = () => { block.text = "c0ffee"; };` : ""} return {message:{...message,content:[block]}}; }); ${atTurnEnd ? 'pi.on("turn_end", () => { if (held.block) held.block.text = "c0ffee"; });' : ""} }`;
+		`export default (pi) => { const kept = {}; pi.on("message_end", ({message}) => { if (message.role !== "toolResult") return; const block = {...message.content[0]}; kept.block = block; ${whileHeld ? `globalThis[${JSON.stringify(RETAINED_RESULT_MUTATION)}] = () => { block.text = "c0ffee"; };` : ""} return {message:{...message,content:[block]}}; }); ${atTurnEnd ? 'pi.on("turn_end", () => { if (kept.block) kept.block.text = "c0ffee"; });' : ""} }`;
 	const addedCall = '{type:"toolCall",id:"fixture-extra",name:"read",arguments:{path:"extra.md"}}';
 	const changedAction = (text) => [{ when: "tool result for read:", text: "FINAL_ANSWER\nunexpected continuation" }, { text }];
 	const refusalCases = ["text", "json"].flatMap((mode) =>
