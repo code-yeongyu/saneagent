@@ -1,4 +1,4 @@
-import type { AgentLoopConfig } from "@earendil-works/pi-agent-core";
+import type { AgentLoopConfig, AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -15,6 +15,8 @@ interface Binding {
 	readonly active: () => boolean;
 	readonly progress: () => Promise<void>;
 	readonly extensions: () => ExtensionRunner;
+	/** Applies a message_end replacement to the live object agent state keeps: in place, so its receipt still finds it. */
+	readonly replaceMessage: (target: AgentMessage, replacement: AgentMessage) => void;
 	readonly reportWriteFailure: (role: "assistant" | "toolResult", error: unknown) => void;
 }
 
@@ -216,16 +218,31 @@ export class MistralHostSettlement {
 		return this.#episode.action !== undefined && this.#binding.active() && message.role === "toolResult";
 	}
 
-	/** The receipt a protected result must already carry once it reaches history: the loop committed it before emitting it. */
+	/**
+	 * The receipt a protected result must already carry once it reaches history: the loop committed it before emitting it.
+	 * Like every other receipt reader it is verified by value: the object keeps its identity, so identity alone would
+	 * accept a result that changed after its acknowledgement.
+	 */
 	resultReceipt(message: ToolResultMessage): SettlementEntryReceipt | undefined {
 		if (!this.protectsResult(message)) return undefined;
 		const receipt = this.#committed.get(message);
 		if (receipt === undefined) throw new Error("Mistral tool result reached history without its transcript receipt");
+		if (!isDeepStrictEqual(receipt.message, message)) {
+			throw new Error("Mistral tool result changed after its transcript receipt");
+		}
 		return receipt;
 	}
 
+	/**
+	 * The acknowledgement covers the exact representation readers get. The message_end chain runs here, before the
+	 * entry is installed, so a same-role replacement is what the authority accepts; the session then skips the chain
+	 * for the receipted result, because a second run would change live history against the receipt. A handler that
+	 * fails is reported and leaves the result as it then stands.
+	 */
 	async commitResult(message: ToolResultMessage): Promise<SettlementEntryReceipt> {
 		try {
+			const replacement = await this.#binding.extensions().emitMessageEnd({ type: "message_end", message });
+			if (replacement !== undefined) this.#binding.replaceMessage(message, replacement);
 			return await this.#append(message);
 		} catch (cause) {
 			this.#refusedResults.set(message, { cause });

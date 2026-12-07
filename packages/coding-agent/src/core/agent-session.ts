@@ -2964,6 +2964,7 @@ export class AgentSession {
 		active: () => !this._disposed && (this._extensionMode === "print" || this._extensionMode === "json" || this._extensionMode === "rpc"),
 		progress: () => this._agentEventQueue,
 		extensions: () => this._extensionRunner,
+		replaceMessage: (target, replacement) => this._replaceMessageInPlace(target, replacement),
 		reportWriteFailure: (role, error) => {
 			const errorMessage = error instanceof Error ? error.message : String(error);
 			this._sessionLogger.warn("transcript_write_failed", { role, error: errorMessage });
@@ -5112,14 +5113,24 @@ export class AgentSession {
 		// SessionManager persistence happens later in _processAgentEvent() with event.message.
 		// Mutating this object in place keeps agent state, later turn/agent events, listeners,
 		// and the eventual SessionManager.appendOwnedMessage(event.message) persistence in sync.
-		if (target === replacement) {
+		// Untyped extension handlers can return messages with null/missing content;
+		// normalize so it never enters agent state or session history.
+		const normalized =
+			(replacement.role === "user" ||
+				replacement.role === "assistant" ||
+				replacement.role === "toolResult" ||
+				replacement.role === "custom") &&
+			replacement.content == null
+				? ({ ...replacement, content: [] } as AgentMessage)
+				: replacement;
+		if (target === normalized) {
 			return;
 		}
 
 		for (const key of Object.keys(target)) {
 			Reflect.deleteProperty(target, key);
 		}
-		Object.assign(target, replacement);
+		Object.assign(target, normalized);
 	}
 
 	/** Emit extension events based on agent events */
@@ -5167,25 +5178,20 @@ export class AgentSession {
 			};
 			await this._extensionRunner.emit(extensionEvent);
 		} else if (event.type === "message_end") {
-			if (event.message.role === "assistant" && this._mistralSettlement.receipt(event.message) !== undefined) return;
+			// The settlement owner already ran message_end for a message it committed: the sealed assistant's value
+			// is fixed, and a protected result's replacement was acknowledged with it. A second run would change
+			// live history against the receipt, since the object keeps its identity.
+			if (
+				(event.message.role === "assistant" || event.message.role === "toolResult") &&
+				this._mistralSettlement.receipt(event.message) !== undefined
+			)
+				return;
 			const extensionEvent: MessageEndEvent = {
 				type: "message_end",
 				message: event.message,
 			};
 			const replacement = await this._extensionRunner.emitMessageEnd(extensionEvent);
-			if (replacement) {
-				// Untyped extension handlers can return messages with null/missing content;
-				// normalize so it never enters agent state or session history.
-				const normalized =
-					(replacement.role === "user" ||
-						replacement.role === "assistant" ||
-						replacement.role === "toolResult" ||
-						replacement.role === "custom") &&
-					replacement.content == null
-						? ({ ...replacement, content: [] } as AgentMessage)
-						: replacement;
-				this._replaceMessageInPlace(event.message, normalized);
-			}
+			if (replacement) this._replaceMessageInPlace(event.message, replacement);
 		} else if (event.type === "tool_execution_start") {
 			this._deadlineTracker.renew();
 			const extensionEvent: ToolExecutionStartEvent = {
