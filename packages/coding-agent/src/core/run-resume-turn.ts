@@ -12,6 +12,7 @@ export interface RunResumePorts {
 		readonly inputId: string;
 		readonly text: string;
 		readonly images?: readonly ImageContent[];
+		readonly details?: Readonly<Record<string, unknown>>;
 	}[];
 	/** Held manual-continue inputs: the turn continues the work itself, so it consumes them without carrying them. */
 	readonly continueInputs: () => readonly string[];
@@ -24,6 +25,13 @@ export interface RunResumePorts {
 	readonly current: () => boolean;
 	readonly consume: (inputIds: readonly string[], sources: readonly string[]) => void;
 	readonly sendFailed: (error: unknown) => void;
+}
+
+/** The custom type `sendUserMessage` stores a user message under while a Stop holds the session. */
+const EXTENSION_USER_MESSAGE_TYPE = "extension-user-message";
+
+function isDetailsRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function partsOf(content: Message["content"]): Part[] {
@@ -46,6 +54,16 @@ export async function startRunResumeTurn(
 	const directive = stopResumeDirective(ports.resumeCause);
 	// The one message carries the held peer deliveries, so its entry is the one that settles them (senpi#7628).
 	const carried = wakes.flatMap((wake) => deliveryIdsIn(wake.message));
+	// A held input's own metadata (an ask-user answer's origin, senpi#3888) stays readable on the one resume message,
+	// and so does that of a user message an extension sent during the Stop (held as an extension-user-message wake).
+	const heldDetails = inputs.flatMap((input) =>
+		input.details === undefined ? [] : [{ inputId: input.inputId, details: input.details }],
+	);
+	const heldUserMessageDetails = wakes.flatMap((wake) =>
+		wake.message.customType === EXTENSION_USER_MESSAGE_TYPE && isDetailsRecord(wake.message.details)
+			? [wake.message.details]
+			: [],
+	);
 	const content: Part[] = [
 		...inputs.flatMap((input): Part[] => [
 			{ type: "text", text: `The user wrote while the run was paused:\n${input.text}` },
@@ -60,7 +78,16 @@ export async function startRunResumeTurn(
 		...directive,
 		content,
 		display: inputs.length > 0,
-		...(carried.length === 0 ? {} : { details: { ...directive.details, folded_delivery_ids: carried } }),
+		...(carried.length === 0 && heldDetails.length === 0 && heldUserMessageDetails.length === 0
+			? {}
+			: {
+					details: {
+						...directive.details,
+						...(carried.length === 0 ? {} : { folded_delivery_ids: carried }),
+						...(heldDetails.length === 0 ? {} : { held_input_details: heldDetails }),
+						...(heldUserMessageDetails.length === 0 ? {} : { held_user_message_details: heldUserMessageDetails }),
+					},
+				}),
 	});
 	sending.then(sendSettled.resolve, sendSettled.resolve);
 	const turnId = await started;

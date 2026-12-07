@@ -120,7 +120,11 @@ describe("pending-question keyboard model", () => {
 			expect(second.settled).not.toHaveBeenCalled();
 			expect(h.fake.session.sendUserMessage).toHaveBeenCalledExactlyOnceWith(
 				"[Answer to question Auth]\nThe user dismissed the question.",
-				{ deliverAs: isStreaming ? "steer" : "followUp" },
+				// senpi#3888 review: the dismissal carries the same origin marker as the builtin's answer frames.
+				{
+					deliverAs: isStreaming ? "steer" : "followUp",
+					details: { origin: "ask-user-answer", requestId: "Auth" },
+				},
 			);
 		},
 	);

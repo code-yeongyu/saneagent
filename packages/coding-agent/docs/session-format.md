@@ -87,8 +87,11 @@ interface UserMessage {
   role: "user";
   content: string | (TextContent | ImageContent)[];
   timestamp: number;  // Unix ms
+  details?: Record<string, unknown>;  // engine metadata, never sent to a provider
 }
 ```
+
+An ask-user answer frame the engine sends (`[Answer to question <id>]`, including the `/answer skip` dismissal) is stored with `details: { origin: "ask-user-answer", requestId: "<id>" }`. Identical text a person typed has no `details`, so readers take the origin from `details`, never from the text (senpi#3888). An answer a Stop held is stored as a `custom` message of type `extension-user-message` with the same `details`; an answer held for a paused run is folded into that run's resume message, whose `details.held_input_details` lists `{ inputId, details }` for each held input that had them.
 
 A `message` entry holding a user message the session admitted through `prompt`, `steer` or `followUp` (including an extension's `sendUserMessage`) also carries `inputSource` on the entry itself: `"interactive"`, `"rpc"` or `"extension"`, the same value the message's `input` event reported. It is stored on the entry and never on the message, so it is not part of any provider request. Queued input restored after a host restart keeps the source its durable record carries. Input whose record has no source, input requeued by a session move, and edited input have no `inputSource`; treat an absent value as unknown origin, never as typed input.
 

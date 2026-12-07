@@ -1355,6 +1355,8 @@ export interface HumanInputAdmittedEvent {
 
 /** Options accepted by the queued-input entry points `steer()` and `followUp()`. */
 export interface QueuedInputOptions extends ClientMessageIdentity {
+	/** Metadata persisted on the delivered user message (senpi#3888: an ask-user answer's origin). */
+	details?: UserMessage["details"];
 	/**
 	 * Recovery-ordered enqueue position. A reconnecting client replays its pending
 	 * messages with their original order so the queue is rebuilt as the user typed it.
@@ -1380,6 +1382,8 @@ export interface QueuedInputOptions extends ClientMessageIdentity {
 type QueuedInputEventId = { readonly inputId?: string | undefined };
 
 export interface PromptOptions extends ClientMessageIdentity {
+	/** Metadata persisted on the delivered user message (senpi#3888: an ask-user answer's origin). */
+	details?: UserMessage["details"];
 	/** Internal: this input was already reported to `onHumanInputAdmitted` by the caller, so it is not reported again. */
 	humanInputReported?: boolean;
 	/** Internal: the pause seq when `prompt()` accepted this input; a Stop after it holds the input (senpi#3811). */
@@ -6642,6 +6646,7 @@ export class AgentSession {
 			text,
 			...(images === undefined || images.length === 0 ? {} : { images }),
 			...((options?.expandPromptTemplates ?? true) ? { prepare: true as const } : {}),
+			...(options?.details === undefined ? {} : { details: options.details }),
 		});
 		if (held.kind === "held") this._runHolds.releaseDirectStops();
 	}
@@ -6653,6 +6658,7 @@ export class AgentSession {
 			revision: 0,
 			text,
 			...(images === undefined || images.length === 0 ? {} : { images }),
+			...(options.details === undefined ? {} : { details: options.details }),
 		});
 	}
 
@@ -7131,6 +7137,7 @@ export class AgentSession {
 				content: userContent,
 				timestamp: Date.now(),
 				...clientMessageIdentity(options),
+				...(options?.details === undefined ? {} : { details: options.details }),
 			};
 			this._userInputSources.set(userMessage, options?.source ?? "interactive");
 			markInputTurnOrigin(userMessage, inputTurnMark(options ?? {}), attributionOf(options) === "user");
@@ -7725,6 +7732,7 @@ export class AgentSession {
 			content,
 			timestamp: Date.now(),
 			...clientMessageIdentity(input),
+			...(input?.details === undefined ? {} : { details: input.details }),
 		};
 		// New input always arrives with a source: `_enqueueQueuedInput` applies the same "interactive" default
 		// `prompt()` does. Only restored input can lack one (a record written before sources were kept), and it
@@ -9327,13 +9335,20 @@ export class AgentSession {
 		options?: {
 			deliverAs?: "steer" | "followUp";
 			expandPromptTemplates?: boolean;
+			details?: UserMessage["details"];
 		},
 		deferredTurnClaim?: DeferredTurnClaim,
 		inputOrigin: InputOrigin = "extension",
 	): Promise<void> {
 		if (this._engineTurnHold.held && inputOrigin !== "person") {
 			await this.sendCustomMessage(
-				{ customType: "extension-user-message", content, display: true },
+				{
+					customType: "extension-user-message",
+					content,
+					display: true,
+					// A held ask-user answer keeps its origin marker (senpi#3888 review).
+					...(options?.details === undefined ? {} : { details: options.details }),
+				},
 				{ triggerTurn: true, deliverAs: options?.deliverAs },
 				deferredTurnClaim,
 			);
@@ -9380,7 +9395,7 @@ export class AgentSession {
 		if (this._sizesOnlyStartup) {
 			// Size inspection makes no model call (#3483): queue the input instead of starting a turn.
 			try {
-				await this._queueFollowUp(text, images, { textBlocks });
+				await this._queueFollowUp(text, images, { textBlocks, details: options?.details });
 			} finally {
 				deferredTurnClaim?.resolve("finished-without-start");
 				resolveBindingPromptReadiness?.();
@@ -9399,6 +9414,7 @@ export class AgentSession {
 				streamingBehavior: options?.deliverAs,
 				images,
 				textBlocks,
+				details: options?.details,
 				source: "extension",
 				inputOrigin,
 				promptDisposition: (nextDisposition) => {
@@ -9421,12 +9437,14 @@ export class AgentSession {
 				if (options?.deliverAs === "steer") {
 					await this._queueSteer(text, images, {
 						textBlocks,
+						details: options?.details,
 						source: "extension",
 						inputOrigin,
 					});
 				} else {
 					await this._queueFollowUp(text, images, {
 						textBlocks,
+						details: options?.details,
 						source: "extension",
 						inputOrigin,
 					});

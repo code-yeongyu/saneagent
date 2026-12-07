@@ -14,6 +14,7 @@ import {
 	formatResultDetails,
 	formatUserMessage,
 	showsPartialAnswers,
+	askUserAnswerDetails,
 } from "./format.ts";
 import {
 	ASK_USER_ASKED_EVENT,
@@ -88,7 +89,11 @@ export function deliverAnswer(
 ): void {
 	if (response.status === "cancelled" && !showsPartialAnswers(response)) return;
 	const content = formatUserMessage(response, request.requestId, request.questions, request.required === true);
-	const options = { deliverAs: ctx.isIdle() ? ("followUp" as const) : ("steer" as const) };
+	// The origin marks the frame as an engine answer, unlike identical text a user typed (senpi#3888).
+	const options = {
+		deliverAs: ctx.isIdle() ? ("followUp" as const) : ("steer" as const),
+		details: askUserAnswerDetails(request.requestId),
+	};
 	if (response.status === "answered" || response.status === "comment-submitted") releaseQuestionInput(ctx);
 	pi.sendUserMessage(content, options);
 	if (response.status === "cancelled") return;
