@@ -2446,6 +2446,14 @@
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
+		"packages/ai/src/utils/event-stream.ts#lastPushedUsage": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
+		"packages/ai/src/utils/event-stream.ts#pushedUsage": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
 		"packages/ai/src/utils/assistant-message-frame.ts#EMPTY_PARSED_TOOL_ARGUMENTS": {
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"
