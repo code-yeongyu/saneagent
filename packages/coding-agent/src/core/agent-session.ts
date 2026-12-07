@@ -111,7 +111,7 @@ import { sleep } from "../utils/sleep.ts";
 import { normalizeToolResultImages } from "../utils/tool-result-images.ts";
 import { AgentAbortProvenance, type AgentAbortSource } from "./agent-abort-provenance.ts";
 import { AgentBusyError } from "./agent-busy-error.ts";
-import { AgentRunContinuations, AgentSettlementInterruptedError } from "./agent-run-continuation.ts";
+import { AgentRunContinuations } from "./agent-run-continuation.ts";
 import { AgentSettledDelivery, type DeferredAgentSettledAction, DeferredTurnClaim } from "./agent-settled-delivery.ts";
 import { resolveAssistantUsageScope } from "./assistant-usage-scope.ts";
 import { formatNoApiKeyFoundMessage, formatNoModelSelectedMessage } from "./auth-guidance.ts";
@@ -3715,28 +3715,13 @@ export class AgentSession {
 	}
 
 	private async _emitAgentSettled(agentEnd?: AgentEvent): Promise<void> {
-		if (this.agent.state.isStreaming) {
-			try {
-				if (
-					await this._runContinuations.idleOrContinued(agentEnd, () => this.agent.waitForIdle(), {
-						signal: this.agent.signal,
-						timeoutMs: this.agent.listenerSettlementTimeoutMs + 1_000,
-					})
-				) {
-					// The core continued this run with input queued during agent_end; that continuation settles it.
-					this._abortProvenance.closeAgentEndBoundary();
-					return;
-				}
-			} catch (error) {
-				if (!(error instanceof AgentSettlementInterruptedError)) throw error;
-				if (error.reason === "timeout") {
-					console.warn("Agent settlement deadline reached; releasing run-owned waits");
-				}
-				this.agent.abort(error);
-				this.releaseHeldExtensionHandlers();
-				// Do not counterfeit idle: releasing listener waits lets the core's own finalizer run.
-				await this.agent.waitForIdle();
-			}
+		if (
+			this.agent.state.isStreaming &&
+			(await this._runContinuations.idleOrContinued(agentEnd, () => this.agent.waitForIdle()))
+		) {
+			// The core continued this run with input queued during agent_end; that continuation settles it.
+			this._abortProvenance.closeAgentEndBoundary();
+			return;
 		}
 		if (!this._isAgentRunActive) {
 			this._abortProvenance.closeAgentEndBoundary();
@@ -4111,8 +4096,10 @@ export class AgentSession {
 		}
 
 		const lastAssistant = this._findLastAssistantInMessages(event.messages);
+		// A local failure never retries (senpi#3890), so it never takes the queued-input drain from the agent.
 		if (
 			!lastAssistant ||
+			this._isLocalFailure(lastAssistant) ||
 			(!this._isRetryableError(lastAssistant) &&
 				!this._isHardErrorFallbackEligible(lastAssistant) &&
 				!isCursorZeroTokenResourceExhausted(lastAssistant) &&
@@ -4213,7 +4200,9 @@ export class AgentSession {
 			contextUsage !== undefined &&
 			contextUsage.tokens !== null &&
 			shouldCompact(contextUsage.tokens, contextUsage.contextWindow, settings);
+		// A local failure (senpi#3866) is never a provider overflow, whatever its OS text reads like (senpi#3890).
 		const isOverflow =
+			!this._isLocalFailure(message) &&
 			!isNonRecoverableFixedOverheadOverflow(message) &&
 			((isContextOverflow(message, model.contextWindow) && (sameModel || currentContextNeedsCompaction)) ||
 				this._isCursorPayloadOverflow(message));
@@ -4355,7 +4344,8 @@ export class AgentSession {
 			return false;
 		}
 		const lastAssistant = this._lastAssistantMessage ?? this._findLastAssistantInMessages(messages);
-		if (!lastAssistant) {
+		// The predictor agrees with the agent_end handler: a local failure never retries (senpi#3890).
+		if (!lastAssistant || this._isLocalFailure(lastAssistant)) {
 			return false;
 		}
 		if (
@@ -4632,10 +4622,13 @@ export class AgentSession {
 		if (event.type === "agent_end" && this._lastAssistantMessage) {
 			const msg = this._lastAssistantMessage;
 			this._lastAssistantMessage = undefined;
-			endedInProviderError = msg.stopReason === "error" && !this._isLocalFailure(msg);
+			// The one gate for every model-side classifier below (senpi#3890): a failure the session's own bookkeeping
+			// raised (senpi#3866) carries an OS error whose text can read like any provider's wording.
+			const localFailure = this._isLocalFailure(msg);
+			endedInProviderError = msg.stopReason === "error" && !localFailure;
 			if (msg.stopReason !== "error") this._queuedDrainBackoffAttempt = 0;
 			if (msg.stopReason !== "error" && msg.stopReason !== "aborted") this._clearBlockedByHistory();
-			if (msg.stopReason === "error") {
+			if (endedInProviderError) {
 				const resetAt = limitResetAt(msg, this._fallbackWallNow());
 				if (resetAt !== undefined) this._runLimitResets.push(resetAt);
 				this._runLimitFailure ||=
@@ -4649,8 +4642,7 @@ export class AgentSession {
 			// Billing and quota exhaustion make the entry unusable for every session,
 			// whether or not the chain has a candidate left.
 			if (
-				msg.stopReason === "error" &&
-				!this._isLocalFailure(msg) &&
+				endedInProviderError &&
 				(isHealthExhaustionFailure(msg.errorMessage) || usageLimitScope(msg.errorMessage) === "account") &&
 				this.model
 			) {
@@ -4669,7 +4661,9 @@ export class AgentSession {
 			const retryAfterRequiredCompaction =
 				requiredAutoCompaction !== undefined && this._isRequiredCompactionError(msg);
 
-			const requestShape = this._requestShapeRecovery.decide(msg, this.model?.contextWindow ?? 0);
+			const requestShape = localFailure
+				? "not-request-shape"
+				: this._requestShapeRecovery.decide(msg, this.model?.contextWindow ?? 0);
 			if (requestShape === "not-request-shape") this._requestShapeRecovery.endStreak();
 			if (
 				requestShape !== "not-request-shape" &&
@@ -4686,9 +4680,9 @@ export class AgentSession {
 			// Retry transient failures normally and eligible hard errors only through a fallback.
 			const retryableError = requestShape === "not-request-shape" && this._isRetryableError(msg);
 			const hardErrorFallbackEligible = this._isHardErrorFallbackEligible(msg);
-			const cursorZeroTokenRe = isCursorZeroTokenResourceExhausted(msg);
-			const cursorQuotaRe = isCursorQuotaResourceExhausted(msg, this.model?.contextWindow ?? 0);
-			const claudeSdkSameModelRemint = this._isClaudeSdkSameModelRemintError(msg);
+			const cursorZeroTokenRe = !localFailure && isCursorZeroTokenResourceExhausted(msg);
+			const cursorQuotaRe = !localFailure && isCursorQuotaResourceExhausted(msg, this.model?.contextWindow ?? 0);
+			const claudeSdkSameModelRemint = !localFailure && this._isClaudeSdkSameModelRemintError(msg);
 			const retryCanAdmitProvider =
 				!userAbortSuppressedQueuedContinuation &&
 				this.settingsManager.getRetrySettings().enabled &&
@@ -4775,7 +4769,7 @@ export class AgentSession {
 			if (retryOutcome === "not-handled" && cursorQuotaRe && msg.errorMessage) {
 				msg.errorMessage = `${msg.errorMessage} (likely provider usage/quota exhaustion: conversation is well below the model context window)`;
 			}
-			if (retryOutcome === "not-handled" && msg.stopReason === "error" && msg.errorMessage) {
+			if (retryOutcome === "not-handled" && endedInProviderError && msg.errorMessage) {
 				const rejectedImages = rejectedImageSources(this.agent.state.messages, msg);
 				if (rejectedImages.length > 0) {
 					msg.errorMessage = `${msg.errorMessage} (the rejected image from ${rejectedImages.join(", ")} is left out of later requests; send your next message to continue)`;
@@ -5389,6 +5383,11 @@ export class AgentSession {
 		return this._wakeSources.activeSources;
 	}
 
+	/** Active wake sources with work a reopen would not re-arm: what an unload must not tear down unasked. */
+	get unrestorableWakeSources(): readonly string[] {
+		return this._wakeSources.unrestorableSources;
+	}
+
 	/** Live in-session activity signals; see `session-activity.ts` for the contract. */
 	get activitySnapshot(): SessionActivitySnapshot {
 		return {
@@ -5629,6 +5628,11 @@ export class AgentSession {
 		return this._promptSurface ?? resolvePromptSurface(process.env);
 	}
 
+	/** Whether the client this session's UI is bound to shows a `show_html_page` result inline (senpi#6346). */
+	get rendersHtmlInline(): boolean {
+		return this._extensionRunner?.rendersHtmlInline() ?? false;
+	}
+
 	/**
 	 * Rebuilds the prompt for another surface (a later `open_session.promptSurface`). The next
 	 * turn's `before_agent_start` hands presets the new surface through `systemPromptOptions`.
@@ -5725,7 +5729,8 @@ export class AgentSession {
 	}
 
 	/**
-	 * Release both raw subscribers and extension handlers if an abort outlives its grace (senpi#3650, senpi#4054).
+	 * An abort (Esc, or the turn deadline) that the run does not honour within the grace is held by an extension handler
+	 * no abort signal reaches: release the turn's held handler waits so it settles (senpi#3650).
 	 */
 	private async _waitForIdleAfterAbort(): Promise<void> {
 		const idle = this.waitForIdle();
@@ -5735,7 +5740,7 @@ export class AgentSession {
 		});
 		const stillHeld = await Promise.race([idle.then(() => false), graceOver]);
 		clearTimeout(graceTimer);
-		if (stillHeld) this.releaseHeldExtensionHandlers();
+		if (stillHeld) this._extensionRunner.releaseHeldHandlers(this._handlerTurnScope);
 		await idle;
 	}
 
@@ -5756,9 +5761,9 @@ export class AgentSession {
 		this._extensionRunner.releaseHeldHandlers(this._handlerTurnScope, "yielded");
 	}
 
-	/** Deadline-owner adapter, including raw observer waits as well as extension handlers (senpi#4054). */
+	/** Adapter for the deadline owner interface: stop waiting on extension handlers that hold the turn (senpi#3650). */
 	releaseHeldExtensionHandlers(): number {
-		return this.agent.releaseHeldListeners() + this._extensionRunner.releaseHeldHandlers(this._handlerTurnScope);
+		return this._extensionRunner.releaseHeldHandlers(this._handlerTurnScope);
 	}
 
 	/** Record a deadline stop durably so the goal engine holds off until admitted user input. */
@@ -8979,9 +8984,7 @@ export class AgentSession {
 						void this._agentEventQueue.catch(() => {});
 					},
 				),
-			holdInterruptedRun: () => {
-				this._holdForInterruptedRun({ triggerTurn: true });
-			},
+			holdInterruptedRun: () => this._holdInterruptedOpen(),
 			factsFailed: (error) => this._sessionLogger.warn("lifecycle_goal_read_failed", { error: String(error) }),
 			replayFailed: (ticket, error) => this._sessionLogger.warn("lifecycle_delivery_replay_failed", { ticket, error: String(error) }),
 		});
@@ -9067,6 +9070,15 @@ export class AgentSession {
 	private _addInterruptedRunHold(): void {
 		const data = restartHoldData(this._sessionStartEvent.continued === true, () => this.sessionManager.getBranchStructure());
 		this._engineTurnHold.addHold("session_hold", { key: "interrupted-run", ...(data === undefined ? {} : { data }) });
+	}
+
+	/**
+	 * Opening a session is not explicit Resume: whether bindExtensions' check or the recovery during binding finds the
+	 * interruption, the hold is installed quietly, and the pause footer names it (senpi#4800).
+	 */
+	private _holdInterruptedOpen(): void {
+		if (this.isStreaming || !this._lifecycleBinding.controller.requiresHumanContinuation) return;
+		if (this._engineTurnHold.getHold("interrupted-run") === undefined) this._addInterruptedRunHold();
 	}
 
 	/**
@@ -11331,9 +11343,6 @@ export class AgentSession {
 			const boundaryJoin = this._abortProvenance.joinOpenBoundary(source);
 			if (boundaryJoin !== undefined) {
 				if (boundaryJoin.userOwned) this._recordUserAbort();
-				// Signal the raw subscriber holding core finalization, without awaiting this boundary from itself.
-				if (!this.agent.signal?.aborted) this.agent.abort();
-				this.releaseHeldExtensionHandlers();
 				return;
 			}
 		}
@@ -12448,6 +12457,7 @@ export class AgentSession {
 			usageScope.projected &&
 			isRecoverableLength(assistantMessage, limitsModel?.maxTokens ?? 0);
 		const isOverflow =
+			!this._isLocalFailure(assistantMessage) &&
 			!isNonRecoverableFixedOverheadOverflow(assistantMessage) &&
 			((overflowEvidenceApplies &&
 				isContextOverflow(assistantMessage, contextWindow) &&
@@ -13226,9 +13236,8 @@ export class AgentSession {
 			}
 
 			this._applyExtensionBindings(this._extensionRunner);
-			// Opening a session is not explicit Resume. Install the same hold used by Stop before
-			// session_start producers run, so automatic work waits quietly in notice custody.
-			if (this._lifecycleBinding.controller.requiresHumanContinuation) this._addInterruptedRunHold();
+			// Install the same hold used by Stop before session_start producers run, so automatic work waits in notice custody.
+			this._holdInterruptedOpen();
 			this._engineTurnHold.start();
 			this.syncPromptCacheSafeWaitEnv();
 			await this._extensionRunner.emit({

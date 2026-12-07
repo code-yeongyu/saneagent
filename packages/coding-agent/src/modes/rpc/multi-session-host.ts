@@ -433,6 +433,10 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 	// connection that has only sent observing reads (`status`) is not occupancy.
 	const occupancy = new ClientOccupancy(() => {}, hostInstanceId());
 	let draining = false;
+	/** Epoch ms the drain began, the clock a supervisor's `client_connected_at` is compared against (senpi#5188). */
+	let drainStartedAt: number | undefined;
+	const connectedBeforeDrain = (at: number | undefined): boolean =>
+		at !== undefined && drainStartedAt !== undefined && at < drainStartedAt;
 	let handoffAnnounced = false;
 	const handoff = new HandoffAnnouncement();
 	const hostContext = hostSessionContext(socketPath);
@@ -681,7 +685,10 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 		// Half-open: `serve()` ends a connection after its peer's FIN itself, once the replies it owes are out.
 		const listener = createServer({ allowHalfOpen: true }, (socket) => {
 			const arrivedBeforeDrain = !draining && !shuttingDown;
-			admit(socket, (stream = socket, proof) => serve(stream, arrivedBeforeDrain, proof));
+			// A supervisor's hop can land after the drain began for a client that connected before it (senpi#5188).
+			admit(socket, (stream = socket, proof, clientConnectedAt) =>
+				serve(stream, arrivedBeforeDrain || connectedBeforeDrain(clientConnectedAt), proof),
+			);
 		});
 		return logListenerLoss(listener, formatSocketAddress(socketPath), () => shuttingDown);
 	};
@@ -758,6 +765,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			return;
 		}
 		draining = true;
+		drainStartedAt = Date.now();
 		crashCleanupPaths.length = 0;
 		hostLog("draining for a generation handoff");
 		const identity = { instanceId: hostInstanceId(), generation: hostGeneration(process.env) };

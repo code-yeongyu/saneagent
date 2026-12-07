@@ -166,6 +166,11 @@ const CHILD_HEALTH_LEAVES = new Set(["packages/coding-agent/dist/modes/rpc/host-
 // bytes, 36 built lines.
 const SHUTDOWN_REASON_LEAVES = new Set(["packages/coding-agent/dist/modes/rpc/host-shutdown-reason.js"]);
 
+// senpi#4324: which records a client may mark observing is read from the engine's exhaustive effect table instead of a
+// hand-kept list in host-observe-request. That adds exactly this leaf, whose imports are type-only (no runtime import
+// at all): the list it replaces moved into it. Measured: 85 modules, 5,223 source / 4,657 built bytes, 149 built lines.
+const METHOD_EFFECT_LEAVES = new Set(["packages/coding-agent/dist/modes/rpc/method-effects.js"]);
+
 function loadedModules(entries: readonly { phase: string; url: string }[]): string[] {
 	const repo = `file://${repoRoot}`;
 	return [
@@ -188,8 +193,9 @@ describe("RPC host supervisor import graph", () => {
 		const childIdentityLeaves = modules.filter((url) => CHILD_IDENTITY_LEAVES.has(url)).length;
 		const childHealthLeaves = modules.filter((url) => CHILD_HEALTH_LEAVES.has(url)).length;
 		const shutdownReasonLeaves = modules.filter((url) => SHUTDOWN_REASON_LEAVES.has(url)).length;
+		const methodEffectLeaves = modules.filter((url) => METHOD_EFFECT_LEAVES.has(url)).length;
 		console.info(
-			`supervisor graph: ${modules.length} modules (base ceiling ${SUPERVISOR_MODULE_CEILING}, internal hop ${internalHopLeaves}, public auth ${publicAuthLeaves}, private fd ${privateFdLeaves}, startup events ${startupEventLeaves}, endpoint bind ${endpointBindLeaves}, child identity ${childIdentityLeaves}, child health ${childHealthLeaves}, shutdown reason ${shutdownReasonLeaves})`,
+			`supervisor graph: ${modules.length} modules (base ceiling ${SUPERVISOR_MODULE_CEILING}, internal hop ${internalHopLeaves}, public auth ${publicAuthLeaves}, private fd ${privateFdLeaves}, startup events ${startupEventLeaves}, endpoint bind ${endpointBindLeaves}, child identity ${childIdentityLeaves}, child health ${childHealthLeaves}, shutdown reason ${shutdownReasonLeaves}, method effects ${methodEffectLeaves})`,
 		);
 
 		const core = modules.filter((url) => url.startsWith("packages/coding-agent/dist/core/"));
@@ -207,7 +213,8 @@ describe("RPC host supervisor import graph", () => {
 				endpointBindLeaves -
 				childIdentityLeaves -
 				childHealthLeaves -
-				shutdownReasonLeaves,
+				shutdownReasonLeaves -
+				methodEffectLeaves,
 		).toBeLessThanOrEqual(SUPERVISOR_MODULE_CEILING);
 	});
 
