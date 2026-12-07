@@ -1568,6 +1568,92 @@ function sameItems(a: readonly string[], b: readonly string[]): boolean {
 	return left.length === right.length && left.every((id, index) => id === right[index]);
 }
 
+/**
+ * Whether a clone of a hook's value still shares memory with it: `structuredClone` copies an ArrayBuffer's bytes but
+ * shares every SharedArrayBuffer, so a handler that kept a view over one could change what the clone holds.
+ */
+function holdsSharedMemory(root: unknown): boolean {
+	const seen = new WeakSet<object>();
+	const pending: unknown[] = [root];
+	while (pending.length > 0) {
+		const node = pending.pop();
+		if (typeof node !== "object" || node === null || seen.has(node)) continue;
+		seen.add(node);
+		if (node instanceof SharedArrayBuffer) return true;
+		if (ArrayBuffer.isView(node)) {
+			if (node.buffer instanceof SharedArrayBuffer) return true;
+			continue;
+		}
+		if (node instanceof Map) for (const [key, value] of node) pending.push(key, value);
+		else if (node instanceof Set) for (const value of node) pending.push(value);
+		else for (const key of Object.keys(node)) pending.push(Reflect.get(node, key));
+	}
+	return false;
+}
+
+type TypedArrayConstructor = new (buffer: ArrayBuffer, byteOffset: number, length: number) => ArrayBufferView;
+type TypedArray = ArrayBufferView & { readonly length: number };
+
+/**
+ * The same graph with private bytes: each SharedArrayBuffer becomes one ArrayBuffer copy that every view over it keeps
+ * its window on, and the containers on the way are rebuilt. Values that cannot hold a nested buffer stay the clone's own.
+ */
+function withPrivateBytes<T>(clone: T): T {
+	const buffers = new WeakMap<SharedArrayBuffer, ArrayBuffer>();
+	const copies = new WeakMap<object, object>();
+	function privateBuffer(shared: SharedArrayBuffer): ArrayBuffer {
+		let copy = buffers.get(shared);
+		if (copy === undefined) {
+			const bytes = new Uint8Array(shared.byteLength);
+			bytes.set(new Uint8Array(shared));
+			buffers.set(shared, (copy = bytes.buffer));
+		}
+		return copy;
+	}
+	function rebuild(node: unknown): unknown {
+		if (typeof node !== "object" || node === null) return node;
+		const copy = copies.get(node);
+		if (copy !== undefined) return copy;
+		if (node instanceof SharedArrayBuffer) return privateBuffer(node);
+		if (ArrayBuffer.isView(node)) {
+			if (!(node.buffer instanceof SharedArrayBuffer)) return node;
+			const buffer = privateBuffer(node.buffer);
+			const privatized =
+				node instanceof DataView
+					? new DataView(buffer, node.byteOffset, node.byteLength)
+					: new (node.constructor as TypedArrayConstructor)(buffer, node.byteOffset, (node as TypedArray).length);
+			copies.set(node, privatized);
+			return privatized;
+		}
+		if (node instanceof Map) {
+			const map = new Map();
+			copies.set(node, map);
+			for (const [key, value] of node) map.set(rebuild(key), rebuild(value));
+			return map;
+		}
+		if (node instanceof Set) {
+			const set = new Set();
+			copies.set(node, set);
+			for (const value of node) set.add(rebuild(value));
+			return set;
+		}
+		const array = Array.isArray(node);
+		if (!array && Object.getPrototypeOf(node) !== Object.prototype && Object.getPrototypeOf(node) !== null) return node;
+		const result: unknown[] | Record<string, unknown> = array
+			? []
+			: (Object.create(Object.getPrototypeOf(node)) as Record<string, unknown>);
+		copies.set(node, result);
+		for (const key of Object.keys(node)) {
+			const item = rebuild(Reflect.get(node, key));
+			if (key === "__proto__")
+				Object.defineProperty(result, key, { value: item, enumerable: true, writable: true, configurable: true });
+			else (result as Record<string, unknown>)[key] = item;
+		}
+		return result;
+	}
+	return rebuild(clone) as T;
+}
+
 export class AgentSession {
 	readonly agent: Agent;
 	readonly sessionManager: SessionManager;
@@ -2965,7 +3051,7 @@ export class AgentSession {
 		progress: () => this._agentEventQueue,
 		extensions: () => this._extensionRunner,
 		// The settlement installs only a copy, so a handler that keeps the block it returned shares nothing with agent state.
-		replaceMessage: (target, replacement) => this._replaceMessageInPlace(target, structuredClone(replacement)),
+		replaceMessage: (target, replacement) => this._installSettledReplacement(target, replacement),
 		reportWriteFailure: (role, error) => {
 			const errorMessage = error instanceof Error ? error.message : String(error);
 			this._sessionLogger.warn("transcript_write_failed", { role, error: errorMessage });
@@ -5132,6 +5218,15 @@ export class AgentSession {
 			Reflect.deleteProperty(target, key);
 		}
 		Object.assign(target, normalized);
+	}
+
+	/**
+	 * Installs a settled `message_end` replacement in the live result with private bytes: a structured clone alone would
+	 * still share a SharedArrayBuffer with the handler that returned it.
+	 */
+	private _installSettledReplacement(target: AgentMessage, replacement: AgentMessage): void {
+		const clone = structuredClone(replacement);
+		this._replaceMessageInPlace(target, holdsSharedMemory(clone) ? withPrivateBytes(clone) : clone);
 	}
 
 	/** Emit extension events based on agent events */
