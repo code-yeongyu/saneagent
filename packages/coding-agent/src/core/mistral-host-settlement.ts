@@ -87,6 +87,39 @@ function signatureFor(message: AssistantMessage, results: readonly ToolResultMes
 	return JSON.stringify(calls.map((call) => [call.name, sortedJson(call.arguments)]));
 }
 
+/** Copy an already-cloned result for the transcript without serializing its immutable text and image strings again. */
+function copySettledResult(message: ToolResultMessage): ToolResultMessage {
+	const seen = new WeakMap<object, object>();
+	let plain = true;
+	function copy(value: unknown): unknown {
+		if (typeof value !== "object" || value === null) return value;
+		const existing = seen.get(value);
+		if (existing !== undefined) return existing;
+		const array = Array.isArray(value);
+		if (!array && Object.getPrototypeOf(value) !== Object.prototype) {
+			plain = false;
+			return value;
+		}
+		const result = array ? new Array<unknown>(value.length) : { ...value };
+		seen.set(value, result);
+		const source = value as Record<string, unknown>;
+		const target = result as Record<string, unknown>;
+		for (const key of Object.keys(value)) {
+			const original = source[key];
+			if (!array && (typeof original !== "object" || original === null)) continue;
+			const item = copy(original);
+			if (array && key === "__proto__") {
+				Object.defineProperty(result, key, { value: item, enumerable: true, writable: true, configurable: true });
+			} else {
+				target[key] = item;
+			}
+		}
+		return result;
+	}
+	const result = copy(message);
+	return plain ? (result as ToolResultMessage) : structuredClone(message);
+}
+
 export class MistralHostSettlement {
 	readonly #binding: Binding;
 	#episode = newEpisode();
@@ -237,19 +270,15 @@ export class MistralHostSettlement {
 	}
 
 	/**
-	 * The acknowledgement covers one settled value that no handler holds a reference to. Handlers get a working copy,
-	 * never the object agent state keeps; the live object then takes a copy of what the chain left, and the transcript
-	 * receives a clone of that same value. A handler that keeps its input or the block it returned therefore changes
-	 * neither history nor the receipt afterwards, during or after the held append. The session skips the chain for the
-	 * receipted result, because a second run would change live history against the receipt. A handler that fails is
-	 * reported and leaves the result as it then stands.
+	 * Give hooks a separate message wrapper but keep transient details intact until the chain can materialize them.
+	 * Before awaiting the append, detach the live result from every value the chain could have retained.
 	 */
 	async commitResult(message: ToolResultMessage): Promise<SettlementEntryReceipt> {
 		try {
-			const working = structuredClone(message);
+			const working = { ...message };
 			const replacement = await this.#binding.extensions().emitMessageEnd({ type: "message_end", message: working });
 			this.#binding.replaceMessage(message, replacement ?? working);
-			return await this.#append(message, structuredClone(message));
+			return await this.#append(message, message);
 		} catch (cause) {
 			this.#refusedResults.set(message, { cause });
 			this.#binding.reportWriteFailure(message.role, cause);
@@ -322,7 +351,7 @@ export class MistralHostSettlement {
 		const episode = this.#episode;
 		const kind = manager.settlementBackend();
 		const parentId = manager.getLeafId();
-		const fixed = structuredClone(settled);
+		const fixed = settled.role === "toolResult" ? copySettledResult(settled) : structuredClone(settled);
 		const receipt = await manager.appendSettlementMessage(fixed);
 		if (
 			!this.#binding.active() ||
