@@ -2678,7 +2678,11 @@ export function createRpcConnectionHandler(
 					undefined,
 					activeName,
 				);
-				return success(id, "get_provider_accounts", { accounts: listing.accounts, ordered: listing.ordered });
+				return success(id, "get_provider_accounts", {
+					accounts: listing.accounts,
+					ordered: listing.ordered,
+					...(listing.soonestUnblockAt === undefined ? {} : { soonestUnblockAt: listing.soonestUnblockAt }),
+				});
 			}
 
 			case "account_pin": {
