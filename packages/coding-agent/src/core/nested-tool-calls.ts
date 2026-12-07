@@ -184,7 +184,6 @@ export interface NestedToolCallHost {
 interface CallScope {
 	recorder: NestedCallRecorder;
 	record?: NestedToolCallRecord;
-	nextId: number;
 	/** Set inside a call that holds the exclusive queue, so its own nested calls do not wait on it. */
 	holdsQueue: boolean;
 }
@@ -206,6 +205,12 @@ export class NestedToolCallRunner {
 	private readonly host: NestedToolCallHost;
 	/** Scopes by the id of the calling tool call. */
 	private readonly scopes = new Map<string, CallScope>();
+	/**
+	 * Last id handed out per caller. Kept after the caller's scope is taken or deleted, because a
+	 * caller's work can outlive its result message: a late nested call must not reuse an id that
+	 * callers keyed state by. Reset with the scopes in clear().
+	 */
+	private readonly lastIds = new Map<string, number>();
 	/** Serializes nested calls that must not run concurrently. */
 	private queueTail: Promise<void> = Promise.resolve();
 
@@ -213,10 +218,17 @@ export class NestedToolCallRunner {
 		this.host = host;
 	}
 
+	/** `<callerId>/<n>` unique for the runner's lifetime, whatever happens to the caller's scope. */
+	private nextNestedId(callerId: string): string {
+		const last = (this.lastIds.get(callerId) ?? 0) + 1;
+		this.lastIds.set(callerId, last);
+		return `${callerId}/${last}`;
+	}
+
 	private scopeFor(callerId: string): CallScope {
 		let scope = this.scopes.get(callerId);
 		if (!scope) {
-			scope = { recorder: new NestedCallRecorder(), nextId: 1, holdsQueue: false };
+			scope = { recorder: new NestedCallRecorder(), holdsQueue: false };
 			this.scopes.set(callerId, scope);
 		}
 		return scope;
@@ -230,7 +242,7 @@ export class NestedToolCallRunner {
 	): Promise<AgentToolResult<T>> {
 		const parent = this.scopeFor(callerId);
 		const record = parent.recorder.start(call);
-		this.scopes.set(call.id, { recorder: parent.recorder, record, nextId: 1, holdsQueue: parent.holdsQueue });
+		this.scopes.set(call.id, { recorder: parent.recorder, record, holdsQueue: parent.holdsQueue });
 		try {
 			const result = await run((stage) => {
 				if (record) parent.recorder.enter(record, stage);
@@ -264,7 +276,7 @@ export class NestedToolCallRunner {
 		const scope = this.scopeFor(callerId);
 		const toolCall: AgentToolCall = {
 			type: "toolCall",
-			id: `${callerId}/${scope.nextId++}`,
+			id: this.nextNestedId(callerId),
 			name,
 			arguments: (args ?? {}) as AgentToolCall["arguments"],
 		};
@@ -292,7 +304,6 @@ export class NestedToolCallRunner {
 		this.scopes.set(toolCall.id, {
 			recorder: scope.recorder,
 			record,
-			nextId: 1,
 			holdsQueue: scope.holdsQueue || exclusive,
 		});
 		let outcome: AgentToolCallOutcome;
@@ -354,5 +365,6 @@ export class NestedToolCallRunner {
 
 	clear(): void {
 		this.scopes.clear();
+		this.lastIds.clear();
 	}
 }

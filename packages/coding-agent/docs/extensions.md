@@ -1416,6 +1416,8 @@ All handlers receive `ctx: ExtensionContext`.
 
 UI methods for user interaction. See [Custom UI](#custom-ui) for full details.
 
+`ctx.ui.onIdleEscape?.(handler)` registers an optional TUI-only handler for Escape at the idle main editor. Dialogs, focused questions, autocomplete, active turns and bash controls run first. Return `true` to consume the key; otherwise the ordinary double-Escape behavior remains available. The returned function unsubscribes the handler. Use this rather than raw terminal input for background waits that should not take Escape away from another surface.
+
 ### ctx.mode
 
 Current run mode: `"tui"`, `"rpc"`, `"json"`, or `"print"`. Use `ctx.mode === "tui"` to guard terminal-only features such as `custom()`, component factories, terminal input, and direct TUI rendering.
@@ -3629,6 +3631,8 @@ A tool that already did the work itself can still run the `tool_result` handlers
 `ctx.issuedByModel` says whether the model issued the running call, either through the agent loop or through a provider's exec channel (Cursor), so its result joins the transcript. On a hand (brain/hand split), a call the brain's agent loop dispatched counts too. It is `false` for a call made through `ctx.executeTool()` or `pi.executeTool()`.
 
 `ctx.promptSurface` is the prompt surface (`"terminal"`, `"app"` or `"chat"`) of the session the running call belongs to, which says what that session's host does with a result. On a hand it is the brain session's, sent with the call. It is absent when the runtime knows none.
+
+`ctx.inlineHtml` says whether the client of the session the running call belongs to shows a `show_html_page` result to its reader inline: its UI declared the RPC client capability `inline_html` (`ctx.ui.capabilities.inlineHtml`). The prompt surface never implies it. On a hand it is the brain session's, sent with the call. It is absent when the runtime knows none.
 
 #### Prompt Cache Warning
 

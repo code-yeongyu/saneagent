@@ -3627,6 +3627,10 @@
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.ts#SOURCE_COUNT": {
+			"class": "constant",
+			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/long-context.ts#expiryTimer": {
 			"class": "per-copy-safe",
 			"reason": "long-context refusal state of this copy, persisted to and reloaded from a state file; a split only repeats one refused request"
@@ -5078,6 +5082,14 @@
 		"packages/coding-agent/src/core/extensions/builtin/moved-path-guard/command-paths.ts#EMBEDDED_PATH": {
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/moved-path-guard/command-paths.ts#LOCAL_ANCHOR": {
+			"class": "per-copy-safe",
+			"reason": "sticky regex; withoutNetworkUrls sets lastIndex before every test, synchronously, so no cursor is shared between calls or copies"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/moved-path-guard/command-paths.ts#NETWORK_URL_START": {
+			"class": "per-copy-safe",
+			"reason": "sticky regex; withoutNetworkUrls sets lastIndex before every test, synchronously, so no cursor is shared between calls or copies"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/moved-path-guard/command-paths.ts#QUOTED": {
 			"class": "per-copy-safe",
@@ -9018,10 +9030,6 @@
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
-		"packages/coding-agent/src/modes/rpc/host-idle-handover.ts#NEW_WORK_COMMANDS": {
-			"class": "constant",
-			"reason": "lookup collection filled at load; never written after load"
-		},
 		"packages/coding-agent/src/modes/rpc/host-internal-transport.ts#binding": {
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
@@ -9041,10 +9049,6 @@
 		"packages/coding-agent/src/modes/rpc/host-lifecycle-launch.ts#ownerPipes": {
 			"class": "per-copy-safe",
 			"reason": "registry populated and read through this copy's module API; a split only hides one copy's entries from the other, holds no A1-A3 asset"
-		},
-		"packages/coding-agent/src/modes/rpc/host-observe-request.ts#OBSERVING_COMMANDS": {
-			"class": "constant",
-			"reason": "lookup collection filled at load; never written after load"
 		},
 		"packages/coding-agent/src/modes/rpc/host-process-metrics.ts#UNOBSERVED": {
 			"class": "constant",
@@ -9414,6 +9418,14 @@
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/method-classes.ts#SET_MODEL_RULE": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/method-classes.ts#THINKING_LEVEL_RULE": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/pause-command-validation.ts#RUN_REF_KINDS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
@@ -9543,10 +9555,6 @@
 		"packages/coding-agent/src/modes/rpc/session-attribution.ts#sequence": {
 			"class": "per-copy-safe",
 			"reason": "counter or id sequence for this copy's own objects; a split cannot collide across them"
-		},
-		"packages/coding-agent/src/modes/rpc/session-command-activity.ts#observations": {
-			"class": "constant",
-			"reason": "lookup collection filled at load; never written after load"
 		},
 		"packages/coding-agent/src/modes/rpc/session-context-patch.ts#RESERVED_SESSION_CONTEXT_KEYS": {
 			"class": "constant",
@@ -11805,6 +11813,10 @@
 		"packages/coding-agent/src/modes/rpc/predecessor-peer.ts#PREDECESSOR_REQUEST_TIMEOUT_MS": {
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/windows-power-throttling-startup.ts#startupPowerThrottlingRecorded": {
+			"class": "per-copy-safe",
+			"reason": "this copy's startup opt-out record, settled once per process; holds no A1-A3 asset"
 		},
 		"packages/coding-agent/src/cli/schedule-command.ts#DEFAULT_POLL_SECONDS": {
 			"class": "constant",
