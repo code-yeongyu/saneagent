@@ -619,11 +619,11 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 				pi.on("message_end", ({ message }) => {
 					if (message.role !== "toolResult") return;
 					const details = ${materialize};
-					return { message: { ...message, details, content: [{ type: "text", text: details.preview }] } };
+					return { message: { ...message, details, content: [{ type: "text", text: Buffer.from(details.preview).toString("hex") }] } };
 				});
 			};`,
 			hold: "result", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read",
-			stdout: "plain\n", resultText: "plain",
+			stdout: "706c61696e\n", resultText: "706c61696e",
 		})),
 		{ name: "held-memory-result-refusal", replies: changedAction(call), hold: "result-refusal", none: true, starts: 1,
 			transport: "fixture refused the matched result before memory installation" },
