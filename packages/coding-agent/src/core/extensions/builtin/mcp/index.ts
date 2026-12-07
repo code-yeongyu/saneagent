@@ -101,7 +101,7 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 			if (sessionId !== undefined) attachedSessionIds.add(sessionId);
 			attachPromise = (async () => {
 				await service.attachSession(event, ctx, pi);
-				refreshMcpInstructionsForSession(service);
+				refreshMcpInstructionsForSession(service, sessionId);
 				promptCommands.register();
 			})();
 			scopeAttaches.set(contextKey(ctx), attachPromise);
@@ -186,7 +186,11 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 				}
 				// Use the known instructions now. Deferred catalog registration refreshes
 				// the service for subsequent turns instead of gating this provider request.
-				const systemPrompt = injectMcpInstructions(service, event.systemPrompt);
+				const systemPrompt = injectMcpInstructions(
+					service,
+					event.systemPrompt,
+					ctx.sessionManager?.getSessionId?.(),
+				);
 				return systemPrompt === undefined ? undefined : { systemPrompt, systemPromptCache: "volatile" };
 			} catch (error) {
 				if (!(error instanceof Error)) throw error;
