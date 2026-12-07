@@ -287,6 +287,8 @@ export interface ExtensionUIContext {
 	/** Implements private collection and typed refusal; a presenter is checked at call time. */
 	readonly capabilities?: {
 		readonly secretInput?: true;
+		/** The client shows a completed `show_html_page` call to its reader inline (`inline_html`, senpi#6346). */
+		readonly inlineHtml?: true;
 		/**
 		 * senpi#7572: `"absent"` while the run asked for a designated answerer and none is connected, so a prompt raised
 		 * now would wait for nobody; read it at ask time. Absent or `"present"` otherwise.
@@ -323,6 +325,9 @@ export interface ExtensionUIContext {
 
 	/** Listen to raw terminal input (interactive mode only). Returns an unsubscribe function. */
 	onTerminalInput(handler: TerminalInputHandler): () => void;
+
+	/** Handle otherwise-unclaimed Escape at the idle TUI editor. Return true to consume it. */
+	onIdleEscape?(handler: () => boolean): () => void;
 
 	/** Set status text in the footer/status bar. Pass undefined to clear. */
 	setStatus(key: string, text: string | undefined): void;
@@ -963,6 +968,12 @@ export interface ExtensionToolContext extends ExtensionContext {
 	 * Absent when the runtime knows none.
 	 */
 	readonly promptSurface?: PromptSurface;
+	/**
+	 * Whether the client of the session the call belongs to shows a `show_html_page` result to its reader inline: its
+	 * UI declared the `inline_html` capability (senpi#6346). The prompt surface never implies it. On a hand it is the
+	 * brain session's, sent with the call. Absent when the runtime knows none.
+	 */
+	readonly inlineHtml?: boolean;
 }
 
 /**
@@ -3435,8 +3446,10 @@ export interface ExtensionAPI {
 	/**
 	 * Set the active tools by name. Unknown and `hidden` tools are ignored. Tools with `codemode` or
 	 * `deferred` exposure stay callable from codemode scripts whether active or not.
+	 * With `respectDefaultTools`, newly activated built-in tools must also be in the current
+	 * `defaultTools` setting when the session uses that setting for tool selection.
 	 */
-	setActiveTools(toolNames: string[]): void;
+	setActiveTools: SetActiveToolsHandler;
 
 	/** Get available slash commands in the current session. */
 	getCommands(): SlashCommandInfo[];
@@ -3983,7 +3996,7 @@ export type GetSettingsHandler = () => Settings;
 
 export type GetCommandsHandler = () => SlashCommandInfo[];
 
-export type SetActiveToolsHandler = (toolNames: string[]) => void;
+export type SetActiveToolsHandler = (toolNames: string[], options?: { respectDefaultTools?: boolean }) => void;
 
 export type RefreshToolsHandler = () => void;
 
