@@ -1243,9 +1243,11 @@ describe("mistral-sub headless lifecycle (#8195)", () => {
 						// The byte the handler retained is no path into the acknowledged value: every reader still sees what was
 						// acknowledged after the handler changed its own view.
 						const previewByte = (messages: readonly AgentMessage[]) =>
-							(messages.find((message) => message.role === "toolResult") as
-								| { details?: { preview?: { readonly [index: number]: number } } }
-								| undefined)?.details?.preview?.[0];
+							(
+								messages.find((message) => message.role === "toolResult") as
+									| { details?: { preview?: { readonly [index: number]: number } } }
+									| undefined
+							)?.details?.preview?.[0];
 						expect({
 							manager: previewByte((await session.sessionManager.buildSessionContext()).messages),
 							rpc: previewByte(await getMessages()),
