@@ -3739,6 +3739,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/session-observability.ts#EXPECTED_REBUILD_REASONS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/session-observability.ts#pendingCloseCauses": {
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
@@ -8060,6 +8064,10 @@
 			"reason": "lookup collection filled at load; never written after load"
 		},
 		"packages/coding-agent/src/modes/interactive/components/continuity-notice.ts#KIND_LABELS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/interactive/components/continuity-notice.ts#REBUILD_LABELS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
