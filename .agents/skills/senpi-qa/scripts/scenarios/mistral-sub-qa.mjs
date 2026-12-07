@@ -10,7 +10,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, readdirSync, statSync, watch, writeFileSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { acpTimingExtension } from "../lib/acp-exit-first-fixture.mjs";
 import {
@@ -93,6 +93,19 @@ function laneMessages(sessionDir) {
 	return messages;
 }
 
+function filesHolding(root, marker, skip = []) {
+	const holding = [];
+	(function walk(dir) {
+		for (const name of readdirSync(dir)) {
+			const path = join(dir, name);
+			if (statSync(path).isDirectory()) walk(path);
+			else if (!skip.includes(relative(root, path)) && readFileSync(path, "utf8").includes(marker))
+				holding.push(relative(root, path));
+		}
+	})(root);
+	return holding;
+}
+
 function laneAssistantMessage(sessionDir) {
 	return laneMessages(sessionDir).findLast((message) => message.role === "assistant" && message.provider === "mistral-sub");
 }
@@ -173,6 +186,8 @@ function heldExtension({ kind, reached, release, preflightLog }) {
 	const preflight = JSON.stringify(preflightLog);
 	const terminal = kind === "terminal" || kind === "terminal-read";
 	const successfulRead = kind === "terminal-read";
+	const heldResult = kind === "result" || kind === "result-refusal";
+	const resultRefusal = "fixture refused the matched result before memory installation";
 	const sessionModule = JSON.stringify(pathToFileURL(join(repoRoot(), "packages/coding-agent/src/core/agent-session.ts")).href);
 	return `
 		import { appendFileSync, existsSync, renameSync, watch, writeFileSync } from "node:fs";
@@ -196,7 +211,62 @@ function heldExtension({ kind, reached, release, preflightLog }) {
 		}
 		export default (pi) => {
 			let retained;
-			${terminal ? `
+			${heldResult ? `
+				const held = {};
+				pi.on("session_start", async (_event, ctx) => {
+					const manager = ctx.sessionManager;
+					const nativeImport = new Function("url", "return import(url)");
+					const { AgentSession } = await nativeImport(${sessionModule});
+					const prompt = AgentSession.prototype.promptForTextCompletion;
+					AgentSession.prototype.promptForTextCompletion = async function (...args) {
+						if (this.sessionManager === manager) {
+							held.session = this;
+							const after = this.agent.afterToolCall;
+							this.agent.afterToolCall = async (context, signal) => {
+								const result = await after?.(context, signal);
+								if (context.toolCall.name === "read") {
+									held.executed = context.toolCall.id;
+									held.read = context.isError === false && JSON.stringify(context.result).includes(process.env.SENPI_QA_NOTE_VALUE);
+								}
+								return result;
+							};
+						}
+						return prompt.call(this, ...args);
+					};
+					const append = manager.appendSettlementMessage;
+					const acknowledgements = [];
+					const note = (receipt, message) => {
+						acknowledgements.push(receipt.kind + ":" + (message.role === "assistant" ? message.stopReason : message.role));
+						appendFileSync(${milestone} + ".ack", JSON.stringify(acknowledgements) + "\\n");
+					};
+					const rolesOf = (messages) => messages.filter((item) => item.role !== "custom").map((item) => item.role);
+					manager.appendSettlementMessage = async function (message) {
+						if (message.role !== "toolResult") {
+							const receipt = await append.call(this, message);
+							note(receipt, message);
+							return receipt;
+						}
+						const session = held.session;
+						await hold(this, {
+							agentRoles: rolesOf(session.agent.state.messages),
+							sessionRoles: rolesOf(session.messages),
+							acknowledgements: [...acknowledgements],
+							executed: held.executed !== undefined,
+							read: held.read === true,
+						});
+						${kind === "result-refusal" ? `
+							const owned = this.appendOwnedMessage;
+							this.appendOwnedMessage = function (ownedMessage, ...options) {
+								if (ownedMessage.role === "toolResult") throw new Error(${JSON.stringify(resultRefusal)});
+								return owned.call(this, ownedMessage, ...options);
+							};
+						` : ""}
+						const receipt = await append.call(this, message);
+						note(receipt, message);
+						return receipt;
+					};
+				});
+			` : terminal ? `
 				pi.on("session_start", async (_event, ctx) => {
 					const manager = ctx.sessionManager;
 					let executedId;
@@ -512,6 +582,10 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 			none: true, second: true, cause: "host_tool_batch_failed" },
 		{ name: "held-memory-terminal-read", replies: [seeSecond, ...changedAction(call)], hold: "terminal-read",
 			none: true, second: true, cause: "host_batch_without_answer" },
+		{ name: "held-memory-result-read", replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
+			hold: "result", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read" },
+		{ name: "held-memory-result-refusal", replies: changedAction(call), hold: "result-refusal", none: true, starts: 1,
+			transport: "fixture refused the matched result before memory installation" },
 		{ name: "successive-arguments", replies: [seeSecond, { text: "FINAL_ANSWER\nfirst" }], second: true,
 			stdout: "second\n", starts: 2, reasons: ["stop", "stop"] },
 		{ name: "memory-final", replies: [{ text: "FINAL_ANSWER\nok" }], none: true, stdout: "ok\n", reasons: ["stop"] },
@@ -658,7 +732,8 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 			if (test.second) args.push("Reply second.");
 			const env = {
 				...hermeticEnv(box.env), MISTRAL_VIBE_ACP_BIN: fake.bin, VIBE_HOME: join(box.dir, "vibe-home"),
-				...(test.hold === "terminal-read" ? { SENPI_QA_NOTE_VALUE: nonce } : {}),
+				...(test.hold === "terminal-read" || test.hold === "result" || test.hold === "result-refusal"
+					? { SENPI_QA_NOTE_VALUE: nonce } : {}),
 			};
 			const options = { env, cwd: box.cwd, timeoutMs: timed ? 20_000 : CLI_TIMEOUT_MS };
 			const result = hold ? await heldPrint(args, options, hold) : await runCli(args, options);
@@ -780,17 +855,38 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 			} else if (hold) {
 				const actual = result.checkpoint;
 				const terminal = hold.kind === "terminal" || hold.kind === "terminal-read";
+				const resultHold = hold.kind === "result" || hold.kind === "result-refusal";
+				const heldRoles = terminal ? ["user", "assistant", "toolResult"] : terminal || resultHold ? ["user", "assistant"] : ["user"];
 				checks.ok(`${test.name}: held before delivery with no second prompt`, actual.currentStdoutBytes === 0
 					&& actual.prompts === 1 && !actual.preflight
-					&& JSON.stringify(actual.roles) === JSON.stringify(terminal ? ["user", "assistant", "toolResult"] : ["user"])
-					&& JSON.stringify(actual.orderedDiskRoles) === JSON.stringify(terminal ? [] : ["user"])
+					&& JSON.stringify(actual.roles) === JSON.stringify(heldRoles)
+					&& JSON.stringify(actual.orderedDiskRoles) === JSON.stringify(terminal || resultHold ? [] : ["user"])
 					&& (terminal ? actual.matched === true
 						&& JSON.stringify(actual.acknowledgements) === JSON.stringify(["memory:toolUse", "memory:toolResult"])
-						: actual.sawCall === true), JSON.stringify(actual));
+						: resultHold || actual.sawCall === true), JSON.stringify(actual));
 				if (terminal) {
 					const ack = `${hold.reached}.ack`;
 					checks.ok(`${test.name}: exactly one terminal ACK after release`, existsSync(ack)
 						&& readFileSync(ack, "utf8") === JSON.stringify(["memory:toolUse", "memory:toolResult", "memory:error"]));
+				} else if (resultHold) {
+					const ack = `${hold.reached}.ack`;
+					const acks = existsSync(ack)
+						? readFileSync(ack, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+					const leaked = filesHolding(box.dir, nonce, [relative(box.dir, join(box.cwd, "notes.md"))]);
+					checks.ok(`${test.name}: the executed read is observable while no reader holds its result`,
+						JSON.stringify(actual.agentRoles) === JSON.stringify(["user", "assistant"])
+						&& JSON.stringify(actual.sessionRoles) === JSON.stringify(["user", "assistant"])
+						&& JSON.stringify(actual.acknowledgements) === JSON.stringify(["memory:toolUse"])
+						&& actual.executed === true && actual.read === true, JSON.stringify(actual));
+					checks.ok(`${test.name}: no session content reaches the sandbox outside the fixture input`, leaked.length === 0,
+						JSON.stringify(leaked));
+					checks.ok(`${test.name}: ${hold.kind === "result"
+						? "the result ACK precedes the post-result prompt and the final ACK"
+						: "a refused result append is never acknowledged"}`,
+						hold.kind === "result"
+							? acks.at(-1) !== undefined
+								&& JSON.stringify(acks.at(-1)) === JSON.stringify(["memory:toolUse", "memory:toolResult", "memory:stop"])
+							: acks.length === 1 && JSON.stringify(acks[0]) === JSON.stringify(["memory:toolUse"]), JSON.stringify(acks));
 				} else if (hold.kind === "detach") {
 					const toolCall = assistants[0]?.content.find((block) => block.type === "toolCall");
 					const preflight = existsSync(preflightLog) ? readFileSync(preflightLog, "utf8") : "";
