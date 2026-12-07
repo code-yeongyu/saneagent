@@ -666,12 +666,15 @@ export async function createSessionManager(
 			await admitOrExit(movedHere, appMode, attach);
 			return openWithHomeSessionDir(movedHere, sessionDir);
 		}
-		// Loading the recent session can migrate and rewrite it, so its file is admitted before it is loaded.
+		// Loading the recent session can migrate and rewrite it, so its file is admitted before it is loaded, and the
+		// admitted file is the one opened: a second lookup could pick a newer session another process wrote meanwhile
+		// and open it unadmitted (senpi#6183).
 		const recentPath = SessionManager.recentSessionFile(cwd, sessionDir);
-		if (recentPath !== null && existsSync(recentPath)) await admitOrExit(recentPath, appMode, attach);
-		const recent = SessionManager.continueRecent(cwd, sessionDir);
-		const recentFile = recent.getSessionFile();
-		if (recentFile !== undefined && existsSync(recentFile)) return recent;
+		if (recentPath !== null && existsSync(recentPath)) {
+			await admitOrExit(recentPath, appMode, attach);
+			return SessionManager.open(recentPath, sessionDir, cwd);
+		}
+		const recent = SessionManager.create(cwd, sessionDir);
 		const movedChoice = await movedSessionToContinue({
 			cwd,
 			...(sessionDir === undefined ? {} : { sessionDir }),
@@ -1231,8 +1234,14 @@ export async function main(args: string[], options?: MainOptions) {
 	// Help or version as the first token is answered here, before any branch can start or run anything: the classifier
 	// calls these invocations exempt by the same predicate, so they never read the private table (B10).
 	const metaRequest = firstTokenMetaRequest(args);
-	if (metaRequest === "version") await printThenExit(() => console.log(DISPLAY_VERSION), 0);
-	if (metaRequest === "help") await answerHelp(parseArgs(args), process.cwd(), getAgentDir(), extensionFactories);
+	if (metaRequest === "version") {
+		await printThenExit(() => console.log(DISPLAY_VERSION), 0);
+		return;
+	}
+	if (metaRequest === "help") {
+		await answerHelp(parseArgs(args), process.cwd(), getAgentDir(), extensionFactories);
+		return;
+	}
 	options?.beforeActions?.();
 	const offlineMode =
 		args.includes("--print-prompt-sizes") || args.includes("--offline") || isTruthyEnvFlag(envValue("OFFLINE"));
@@ -1293,18 +1302,21 @@ export async function main(args: string[], options?: MainOptions) {
 	const hostExitCode = await dispatchHostCommand(args);
 	if (hostExitCode !== undefined) {
 		await exitAfterOutput("", hostExitCode);
+		return;
 	}
 
 	// Durable scheduled prompts: fired out of process, so a job scheduled by an exited --print run still runs.
 	const scheduleExitCode = await dispatchScheduleCommand(args);
 	if (scheduleExitCode !== undefined) {
 		await exitAfterOutput("", scheduleExitCode);
+		return;
 	}
 
 	// `senpi mcp add|remove|list|login|logout` works without a session; loaded on demand like the deferred commands.
 	if (args[0] === "mcp") {
 		const { runMcpCliProcess } = await import("./core/extensions/builtin/mcp/cli.ts");
 		await exitAfterOutput("", await runMcpCliProcess(args.slice(1), cwd, agentDir));
+		return;
 	}
 
 	const parsed = parseArgs(args);
@@ -1346,6 +1358,7 @@ export async function main(args: string[], options?: MainOptions) {
 
 	if (parsed.version) {
 		await printThenExit(() => console.log(DISPLAY_VERSION), 0);
+		return;
 	}
 
 	if (parsed.attach && parsed.session && !parsed.help) {
@@ -1372,9 +1385,10 @@ export async function main(args: string[], options?: MainOptions) {
 		const exported = await exportSessionHtml({ session: parsed.export, ...(outputPath ? { out: outputPath } : {}) });
 		if (exported.kind === "error") {
 			console.error(chalk.red(`Error: ${exported.error.message}`));
-			process.exit(1);
+			return process.exit(1);
 		}
 		await printThenExit(() => console.log(`Exported to: ${exported.value.path}`), 0);
+		return;
 	}
 
 	let appMode: AppMode = parsed.printPromptSizes
@@ -1385,13 +1399,24 @@ export async function main(args: string[], options?: MainOptions) {
 	if (shouldTakeOverStdout) {
 		takeOverStdout();
 	}
+	let restoreConsoleLog: (() => void) | undefined;
 	if (parsed.mode === "json") {
-		const log = console.log.bind(console);
+		const log = console.log;
 		console.log = (...args: unknown[]) => console.error(...args);
-		process.once("exit", () => {
+		restoreConsoleLog = () => {
 			console.log = log;
-		});
+		};
+		process.once("exit", restoreConsoleLog);
 	}
+	// A command that returns before print mode hands stdout back as print mode does, for a caller whose
+	// process.exit returns (an embedder or a test).
+	const releaseOutput = (): void => {
+		restoreStdout();
+		if (restoreConsoleLog) {
+			process.off("exit", restoreConsoleLog);
+			restoreConsoleLog();
+		}
+	};
 
 	const sessionRefusal = sessionFlagRefusal(parsed);
 	if (sessionRefusal !== undefined) {
@@ -1409,11 +1434,16 @@ export async function main(args: string[], options?: MainOptions) {
 	// Help is answered from the flags alone, so it stops here instead of continuing into the model
 	// runtime, the session manager and the rest of the resource load. The flags are cached for the
 	// next run, which `cli.ts` then answers before this module is even imported.
-	if (isPlainHelpRequest(parsed)) await answerHelp(parsed, cwd, agentDir, extensionFactories);
+	if (isPlainHelpRequest(parsed)) {
+		await answerHelp(parsed, cwd, agentDir, extensionFactories);
+		return;
+	}
 
 	if (parsed.listTips) {
 		const { listTips } = await import("./cli/list-tips.ts");
 		await printThenExit(listTips, 0);
+		releaseOutput();
+		return;
 	}
 
 	if (parsed.listModels !== undefined) {
@@ -1430,6 +1460,8 @@ export async function main(args: string[], options?: MainOptions) {
 		]);
 		const searchPattern = typeof parsed.listModels === "string" ? parsed.listModels : undefined;
 		await printThenExit(() => listModels(services.modelRegistry, searchPattern), 0);
+		releaseOutput();
+		return;
 	}
 
 	// Experimental first-time setup: theme choice and analytics opt-in.
@@ -1486,6 +1518,7 @@ export async function main(args: string[], options?: MainOptions) {
 						modelsPath: join(agentDir, "models.json"),
 						signal: AbortSignal.timeout(15_000),
 					});
+		void hostModelRuntime?.startBackgroundCatalogRefresh();
 		// The multi-session host below never returns, so the initTheme() call further
 		// down main() is unreachable on this path. Extensions load per open_session and
 		// read the theme proxy: the worker runtime initializes the theme inside each
@@ -1624,6 +1657,9 @@ export async function main(args: string[], options?: MainOptions) {
 	}
 	if (parsed.help) {
 		await printThenExit(() => printHelp(extensionFlags), 0);
+		await runtime.dispose();
+		releaseOutput();
+		return;
 	}
 	time("extensionFlags");
 	// Every full launch refreshes what `--help` reads, so the fast path stays warm without a help
@@ -1695,6 +1731,11 @@ export async function main(args: string[], options?: MainOptions) {
 
 	if (appMode !== "interactive" && !session.model) {
 		console.error(chalk.red(formatNoModelsAvailableMessage()));
+		process.exit(1);
+	}
+
+	if (appMode !== "interactive" && appMode !== "rpc" && !initialMessage && parsed.messages.length === 0) {
+		console.error(chalk.red(`Error: Print mode requires a prompt. Use "${APP_NAME} --help" for usage.`));
 		process.exit(1);
 	}
 

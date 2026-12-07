@@ -94,7 +94,7 @@ try {
 		complete: async () => { throw new Error("No provider calls are allowed"); },
 	});
 	const kernelManager = kernels;
-	bridgePort = kernelManager.bridgeEndpoint?.().port;
+	bridgePort = (await kernelManager.ensureBridgeEndpoint?.())?.port;
 	harness = await createHarness({
 		extensionFactories: [(pi) => {
 			const tool = createEvalTool({

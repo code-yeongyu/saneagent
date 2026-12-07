@@ -27,6 +27,7 @@ import {
 	type ToolResultMessage,
 	type ToolStateChanges,
 	type TranscriptContext,
+	usageAtPush,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
 import {
@@ -637,6 +638,12 @@ export async function buildProviderContext(
  * Stream an assistant response from the LLM.
  * This is where AgentMessage[] gets transformed to Message[] for the LLM.
  */
+/** The partial as its event saw it: the provider keeps writing usage while subscribers run (senpi#8230). */
+function snapshotAtPush(event: object, partial: AssistantMessage): AssistantMessage {
+	const usage = usageAtPush(event);
+	return usage ? { ...partial, usage } : { ...partial };
+}
+
 async function streamAssistantResponse(
 	context: AgentContext,
 	config: InternalLoopConfig,
@@ -769,7 +776,7 @@ async function streamAssistantResponse(
 						await emit(
 							carryAssistantCapture(event, {
 								type: "message_start",
-								message: { ...partialMessage },
+								message: snapshotAtPush(event, partialMessage),
 								streaming: true,
 							}),
 						);
@@ -817,7 +824,7 @@ async function streamAssistantResponse(
 								carryAssistantCapture(event, {
 									type: "message_update",
 									assistantMessageEvent: event,
-									message: { ...partialMessage },
+									message: snapshotAtPush(event, partialMessage),
 								}),
 							);
 							if (timingProgress) await sink?.(timingProgress);
@@ -1431,6 +1438,8 @@ function abortReleasePromise(signal: AbortSignal | undefined): Promise<typeof AB
 
 /** Options for {@link runToolCall}. */
 export interface RunToolCallOptions extends ToolCallHooks {
+	/** Boundaries for callers recording nested-call stage timings. Immediate outcomes stay in preflight. */
+	onStage?: (stage: "execute" | "after") => void;
 	/** Tools the call resolves against. */
 	tools: readonly AgentTool<any>[];
 	/** Passed to the hooks as the message that issued the call. */
@@ -1457,7 +1466,9 @@ export async function runToolCall(toolCall: AgentToolCall, options: RunToolCallO
 	if (preparation.kind === "immediate") {
 		return { toolCall, result: preparation.result, isError: preparation.isError };
 	}
+	options.onStage?.("execute");
 	const executed = await executePreparedToolCall(preparation, signal, options.onUpdate ?? (() => {}));
+	options.onStage?.("after");
 	return finalizeExecutedToolCall(context, assistantMessage, preparation, executed, options, signal);
 }
 

@@ -1200,6 +1200,8 @@ pi.on("provider_login_start", async (event) => {
 
 Fired after `tool_execution_start`, before the tool executes. **Can block.** Use `isToolCallEventType` to narrow and get typed inputs.
 
+Both `tool_call` and `tool_result` registrations accept `{ tools: ["bash", "powershell"] }` as their third argument. Omit `tools` for a handler that observes every tool. When present, it must be a nonempty list of exact tool names. Direct and nested calls use the same selection and preserve registration order. An unrelated handler receives no context or hook lifecycle event.
+
 Before `tool_call` runs, senpi waits for previously emitted Agent events to finish draining through `AgentSession`. This means `ctx.sessionManager` is up to date through the current assistant tool-calling message.
 
 In the default parallel tool execution mode, sibling tool calls from the same assistant message are preflighted sequentially, then executed concurrently. `tool_call` is not guaranteed to see sibling tool results from that same assistant message in `ctx.sessionManager`.
@@ -1410,6 +1412,8 @@ All handlers receive `ctx: ExtensionContext`.
 ### ctx.ui
 
 UI methods for user interaction. See [Custom UI](#custom-ui) for full details.
+
+`ctx.ui.onIdleEscape?.(handler)` registers an optional TUI-only handler for Escape at the idle main editor. Dialogs, focused questions, autocomplete, active turns and bash controls run first. Return `true` to consume the key; otherwise the ordinary double-Escape behavior remains available. The returned function unsubscribes the handler. Use this rather than raw terminal input for background waits that should not take Escape away from another surface.
 
 ### ctx.mode
 
@@ -2812,6 +2816,8 @@ pi.setActiveTools([...new Set([...active, "my_custom_tool"])]); // Keep current 
 pi.setActiveTools(["read", "bash"]); // Switch to read-only
 ```
 
+Pass `{ respectDefaultTools: true }` as the second argument to keep newly activated built-in tools within the current `defaultTools` selection. This applies only when the session uses `defaultTools`; explicit tool flags still take precedence, and tools that are already active stay eligible.
+
 ### pi.armToolBarrier(spec) / pi.releaseToolBarrier(id)
 
 Hold the workspace-changing tools of a turn until you are ready, for example while you capture a checkpoint of the workspace. `pi.armToolBarrier({ id, deadlineMs })` arms the session's tool barrier; while it is armed, every tool not declared `workspaceEffect: "read"` waits before it runs. Armed while the session is idle (for example from `before_agent_start`), it belongs to the next turn. It opens on `pi.releaseToolBarrier(id)` (which returns `false`, a no-op, when no barrier with that id is armed), when its turn ends, or after `deadlineMs` (1..600000), which emits the `tool_barrier_expired` session event. Stop ends the wait. `id` is 1-256 characters; arming again replaces the id and ceiling while calls already waiting keep waiting.
@@ -3622,6 +3628,8 @@ A tool that already did the work itself can still run the `tool_result` handlers
 `ctx.issuedByModel` says whether the model issued the running call, either through the agent loop or through a provider's exec channel (Cursor), so its result joins the transcript. On a hand (brain/hand split), a call the brain's agent loop dispatched counts too. It is `false` for a call made through `ctx.executeTool()` or `pi.executeTool()`.
 
 `ctx.promptSurface` is the prompt surface (`"terminal"`, `"app"` or `"chat"`) of the session the running call belongs to, which says what that session's host does with a result. On a hand it is the brain session's, sent with the call. It is absent when the runtime knows none.
+
+`ctx.inlineHtml` says whether the client of the session the running call belongs to shows a `show_html_page` result to its reader inline: its UI declared the RPC client capability `inline_html` (`ctx.ui.capabilities.inlineHtml`). The prompt surface never implies it. On a hand it is the brain session's, sent with the call. It is absent when the runtime knows none.
 
 #### Prompt Cache Warning
 

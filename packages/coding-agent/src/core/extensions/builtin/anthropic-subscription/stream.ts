@@ -11,7 +11,7 @@ import { LONG_CONTEXT_FALLBACK_DIAGNOSTIC, LONG_CONTEXT_FALLBACK_NOTICE } from "
 import { getSessionClaudeAccountPin } from "./account-command.ts";
 import { accountLabel } from "./account-context.ts";
 import { queryWithAuthLane } from "./auth-lane.ts";
-import { markColdSeedOverflow } from "./cold-seed-budget.ts";
+import { coldSeedCalibration, fixedOverheadOverflow, markColdSeedOverflow } from "./cold-seed-budget.ts";
 import { CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW } from "./context-window.ts";
 import { buildCustomToolServers } from "./custom-tools.ts";
 import { resolveQuerySettingsEnv } from "./claude-settings-env.ts";
@@ -26,6 +26,7 @@ import { refusalError, sdkRefusalOf } from "./refusal.ts";
 import { getSdkBoundary, loadClaudeAgentSdk, type SdkQueryHandle } from "./sdk-boundary.ts";
 import { type ContinuityObservation, emitContinuityObservation } from "./session-observability.ts";
 import { forgetBinding } from "./session-reattach.ts";
+import { closeSession } from "./session-registry.ts";
 import { anthropicSubscriptionDiagnostic } from "./provider-diagnostic.ts";
 import { requireAnthropicSubscriptionCwd } from "./session-cwd.ts";
 import { residentSessionMessages } from "./session-stream.ts";
@@ -34,7 +35,7 @@ import {
 	resolveCompactionOwner,
 	resumeModeSource,
 } from "./settings.ts";
-import { applyStreamEvent } from "./stream-events.ts";
+import { applyStreamEvent, createSdkResponseTracker } from "./stream-events.ts";
 import { ClaudeSignInRequiredError } from "./sign-in-again.ts";
 import { withAuthGuidance } from "./stream-guidance.ts";
 import { emptyOutput, errorMessage, mapStopReason, type StreamBlock, updateUsage } from "./stream-protocol.ts";
@@ -54,6 +55,7 @@ export function streamAnthropicSubscription(
 	void (async () => {
 		const output = emptyOutput(model);
 		const blocks: StreamBlock[] = [];
+		const responses = createSdkResponseTracker();
 		let sdkQuery: SdkQueryHandle | undefined;
 		let closed = false;
 		let wasAborted = false;
@@ -177,6 +179,11 @@ export function streamAnthropicSubscription(
 				);
 			const outputReserveTokens = options?.maxTokens;
 			if (options?.streamKind === "main" && !useResidentSession) {
+				// Settings are read per turn, so this is the first admission to see a reload or edit that turned
+				// the lane off: close the resident process it left now, not at the idle reaper (senpi#5580).
+				if (providerSettings.resumeMode === "off" && options.sessionId !== undefined) {
+					closeSession(options.sessionId, "resume_mode_off");
+				}
 				// The reason must reflect the ACTUAL cause: resume mode "off"
 				// disables the lane by setting, while any other mode simply has no
 				// resident session to reuse yet.
@@ -192,6 +199,8 @@ export function streamAnthropicSubscription(
 					recordContinuity,
 				);
 			}
+			const fixedOverflow = fixedOverheadOverflow(model, context, coldSeedCalibration(options?.sessionId));
+			if (fixedOverflow) throw fixedOverflow;
 			const messages = useResidentSession
 				? residentSessionMessages({
 						model,
@@ -267,7 +276,7 @@ export function streamAnthropicSubscription(
 				if (message.type === "stream_event") {
 					sawStreamEvent = true;
 					applyStreamEvent(
-						{ model, output, blocks, stream, customToolNameToPi: resolvedTools.customToolNameToPi },
+						{ model, output, blocks, stream, customToolNameToPi: resolvedTools.customToolNameToPi, responses },
 						message.event,
 					);
 				} else if (message.type === "assistant") {

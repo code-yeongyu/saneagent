@@ -59,6 +59,7 @@ describe("multi-session RPC protocol info", () => {
 					"session_held",
 					"session_row_hold", // senpi#7583: a listed session row carries its engine hold.
 					"external_admission_position", // senpi#7590: an admission receipt names its own pending position.
+					"delivery_notice", // senpi#7964: admit_external_message takes deliverAs "notice".
 					"resume_session",
 					"stream_start_timeout_state", // state carries the effective provider stream-start timeout.
 					"attended",
@@ -103,6 +104,7 @@ describe("multi-session RPC protocol info", () => {
 					"prompt_surface_chat",
 					"browser_engine",
 					"host_tools", // senpi#5045: sessions attach show_html_page through the SDK, so an app may serve it.
+					"inline_html", // senpi#6346: show_html_page says the page was shown only to a client that declared this.
 					"session_env",
 					"retry_fallback_profile",
 					"session_persona",

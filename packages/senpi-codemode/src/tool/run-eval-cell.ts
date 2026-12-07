@@ -14,6 +14,7 @@ import type { PackagesInstallEnvironments } from "../environments/packages-insta
 import { KERNEL_TOOLS_CAPABILITIES, type KernelToolsCapability } from "../kernels/js/kernel-tools-types.ts";
 import { sandboxCellExecutor, sandboxRuntimeInfo } from "../kernels/sandbox/sandbox-cell.ts";
 import { TIMEOUT_PAUSE_OP, TIMEOUT_RESUME_OP } from "../timeouts/bridge-timeout.ts";
+import { cellMayWrite } from "../written-files/cell-may-write.ts";
 import { withWrittenFiles } from "../written-files/report.ts";
 import { settleWrittenFiles } from "../written-files/written-files.ts";
 import { bindBridgeCell } from "./bridge-cell-binding.ts";
@@ -23,6 +24,7 @@ import type { EvalDetachedCellManager } from "./detached-cell-manager.ts";
 import { EvalBackgroundCapacityError, resultAfterDetach, resultForDetachedState } from "./detached-eval-result.ts";
 import { buildEvalExecutionEventPayload, type EvalExecutionSettleOutcome } from "./eval-execution-event.ts";
 import { EvalKernelResetRefusedError } from "./eval-kernel-reset-refused-error.ts";
+import { holdCellWait, releaseCellWait } from "./held-cell-waits.ts";
 import { evalTimeoutBehavior } from "./eval-request.ts";
 import { jsCellParseMessage } from "./js-cell-parse-message.ts";
 import type { CreateEvalToolOptions, EvalCellInvocation } from "./eval-tool-options.ts";
@@ -129,7 +131,7 @@ export async function runEvalCell(
 	};
 	steeringSignal?.addEventListener("abort", onSteering, { once: true });
 	const running = executeCell(
-		options,
+		options.executeToolFor ? { ...options, executeTool: options.executeToolFor(invocation.ctx) } : options,
 		invocation,
 		cellManager,
 		cell,
@@ -208,19 +210,27 @@ async function executeCell(
 				cellManager.resume(cell);
 				return;
 			}
+			if (message.event.op === "write" && typeof message.event.path === "string") {
+				written?.recordWrite(message.event.path);
+			}
 		}
 		const pending = handler.handle(message);
 		void pending.catch((error: unknown) => execution.cancel(error));
 	};
 	let releaseCellKernelTools: (() => void) | undefined;
-	// Opened first so the scan of the workspace's state before the cell overlaps kernel acquisition (senpi#7232).
-	const written = options.writtenFiles?.open(invocation.ctx);
+	const mayWrite = cellMayWrite(invocation.input.language, invocation.input.code, invocation.input.isolate === true);
+	const written = options.writtenFiles?.open(invocation.ctx, { mayWrite });
 	try {
 		const kernel = await execution.wait(options.kernelManager.getKernel(invocation.input.language, onMessage));
+		if (invocation.input.isolate !== true) {
+			const resolvedRuntime = options.runtimes?.[invocation.input.language];
+			if (resolvedRuntime !== undefined) state.runtime = resolvedRuntime;
+		}
 		// Computed before the handler so its construction-time snapshot captures this cell's capability.
 		// Worker messages later restore that snapshot before calling host tools (#1754, #2512).
 		const kernelTools = kernelToolsFor(kernel);
 		const bridgeCell = bindBridgeCell(options.kernelManager, invocation.input.language, kernelTools, {
+			executeTool: options.executeTool,
 			nestedToolUpdate: (callId, partial) => handler?.toolUpdates.nestedToolUpdate(callId, partial),
 			nestedToolSettled: (callId) => handler?.toolUpdates.nestedToolSettled(callId),
 		});
@@ -301,12 +311,24 @@ async function executeCell(
 			const envRoot = environments === undefined ? undefined : () => environments.activeRoot ?? "";
 			const jsEnvironments = invocation.input.language === "js" ? options.jsEnvironments : undefined;
 			const packageRoot = jsEnvironments === undefined ? undefined : () => jsEnvironments.packageRoot;
-			if (written !== undefined) await execution.wait(written.ready);
+			if (written !== undefined && mayWrite) {
+				state.waitingFor = "workspace";
+				cell.waitingFor = "workspace";
+				holdCellWait(invocation.cellId, "workspace");
+				try {
+					await execution.wait(written.ready);
+				} finally {
+					state.waitingFor = undefined;
+					cell.waitingFor = undefined;
+					releaseCellWait(invocation.cellId);
+				}
+			}
 			const result = await execution.wait(
 				kernel.run({
 					cellId: invocation.cellId,
 					code: invocation.input.code,
 					...(resolveAtStart === undefined ? {} : { resolveAtStart }),
+					...(magic.kind === "load" && !isolatedLoad ? { loadedPath: magic.target } : {}),
 					...(magic.kind === "host" ? { host: magic.executor } : {}),
 					...(isolated === undefined ? {} : { host: isolated }),
 					...(envRoot === undefined ? {} : { envRoot }),

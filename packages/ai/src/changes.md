@@ -1,3 +1,35 @@
+## 2026-12-05 - Nested call timing fields (#8073)
+
+### What changed
+- `packages/ai/src/types.ts` describes the three stage durations and bounded hook ranking on a nested call.
+
+### Why
+- Total time alone cannot distinguish a slow tool from a slow extension.
+
+### Why an extension could not handle it
+- The session record is a shared message type.
+
+### Expected merge conflict zones
+- LOW: `NestedToolCallRecord` in `packages/ai/src/types.ts`.
+
+## 2026-12-04 - A signed-out OAuth registration does not pass the auth check (senpi#6884)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `checkProviderAuth` answers `undefined` for a stored OAuth credential that `isSignedOutRegistration` reports, before the provider's own `check` or the no-`check` default, so `checkAuth`, `getAvailable` and `getAllAvailable` drop the provider.
+
+### Why
+
+- A ChatGPT sign-out keeps the registration with every token cleared and `signedOut: true`. `chatgpt-subscription` has no `check`, so the default answered "configured" for it, and its models stayed available after sign-out and across restarts, although the request path already refuses that entry.
+
+### Why an extension could not handle it
+
+- Provider auth checks run inside `Models`; an extension cannot change how a builtin provider's stored credential is judged.
+
+### Expected merge conflict zones
+
+- LOW: the `credential?.type === "oauth"` branch of `checkProviderAuth` and the `./auth/pool/slots.ts` import list in `models.ts`.
+
 ## 2026-12-01 - ProviderRequestOptions.sessionGrants (senpi#7944)
 
 ### What changed

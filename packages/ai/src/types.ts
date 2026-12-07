@@ -860,6 +860,11 @@ export interface NestedToolCallRecord {
 	/** `unfinished`: the call was still running when the calling tool finished. */
 	status: "ok" | "error" | "unfinished";
 	durationMs?: number;
+	/** Stage times on instrumented sessions. A call blocked before execution spends all its time in preflight. */
+	preflightMs?: number;
+	executeMs?: number;
+	afterMs?: number;
+	slowestHandlers?: { hookName: "PreToolUse" | "PostToolUse"; extensionPath: string; durationMs: number }[];
 	/** Error text, truncated. */
 	error?: string;
 }

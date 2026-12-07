@@ -28,6 +28,7 @@ export interface RpcAdmitExternalMessageCommand {
 	sender?: SessionControlSender;
 	/** The message as its sender wrote it, for human surfaces. */
 	displayText?: string;
+	/** `notice` (capability `delivery_notice`) never starts or adds a turn and takes no `expectedTurnId` or `whenIdle`. */
 	deliverAs: ExternalDeliverAs;
 	/** The turn the sender observed (`get_state.currentTurnId`); a steer is admitted only while it is current. */
 	expectedTurnId?: string;
@@ -120,7 +121,11 @@ function fieldProblem(value: Record<string, unknown>, maxTextCharacters: number)
 	if (!boundedId(value.deliveryId)) return "needs deliveryId, a non-empty string of at most 256 characters.";
 	if (typeof value.text !== "string" || value.text.trim() === "" || value.text.length > maxTextCharacters)
 		return `needs text, a non-empty string of at most ${maxTextCharacters} characters.`;
-	if (value.deliverAs !== "steer" && value.deliverAs !== "followUp") return 'deliverAs must be "steer" or "followUp".';
+	if (value.deliverAs !== "steer" && value.deliverAs !== "followUp" && value.deliverAs !== "notice")
+		return 'deliverAs must be "steer", "followUp" or "notice".';
+	// A notice takes no turn (senpi#7964), so a record naming one is refused rather than silently ignored.
+	if (value.deliverAs === "notice" && (value.expectedTurnId !== undefined || value.whenIdle !== undefined))
+		return 'a "notice" never starts or joins a turn: omit expectedTurnId and whenIdle.';
 	if (
 		value.displayText !== undefined &&
 		(typeof value.displayText !== "string" || value.displayText.length > maxTextCharacters)

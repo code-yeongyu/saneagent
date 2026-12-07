@@ -1,3 +1,80 @@
+## 2026-12-06 - Avoid hardcoded retired Anthropic model ID in treeshake smoke entry (senpi#8189)
+
+### What changed
+
+- `scripts/agent-treeshake-smoke-entry.ts`: select the first Anthropic model from the catalog (`models.getModels("anthropic")[0]`) instead of hardcoding `"claude-sonnet-4-5"`, so catalog refreshes that retire that ID pass static checks and browser smoke.
+
+### Why
+
+- Model catalog refresh (#7800) dropped `"claude-sonnet-4-5"`, breaking `ci / Static checks` and `check-browser-smoke.mjs`.
+
+### Why an extension could not handle it
+
+- `scripts/agent-treeshake-smoke-entry.ts` is a repo-level build/smoke verification entry point executed directly by `scripts/check-browser-smoke.mjs` during CI, outside the runtime extension surface.
+
+### Expected merge conflict zones
+
+- `scripts/agent-treeshake-smoke-entry.ts`
+
+## Release staging ships the imagegen skill beside the binary (2026-11-22)
+
+### What changed
+
+- `scripts/build-binaries.sh`: the per-platform staging block copies `dist/core/extensions/builtin/imagegen/skill/` to `skill/` beside each compiled binary, next to the theme and asset directories. `scripts/build-binaries-staging.test.mjs` runs the real staging block and asserts `skill/SKILL.md` lands in the archive.
+
+### Why
+
+- A compiled binary's embedded `type: "file"` import resolves to a Bun locator (`/$bunfs/…`, `B:\~BUN\…`) that no descriptor-based reader or external process can open (senpi#3799). The runtime resolves the skill from the shipped directory beside the executable, so the build must stage it there.
+
+### Why an extension could not handle it
+
+- Release staging is repository build tooling: it runs before any runtime extension loads, and an extension cannot add files to a compiled binary's archive.
+
+### Expected merge conflict zones
+
+- LOW: one staging line pair inside the `# Copy shared files` block, shared with any other lane adding staged assets.
+
+## 2026-12-03 - Standalone archives stage the native grep addon (senpi#3527)
+
+### What changed
+
+- `scripts/copy-native-pty-prebuilds.mjs`: new `--addon pty|grep` (default `pty`); `grep` stages and verifies `native/prebuilds/<target>/senpi_grep.<target>.node` from the merged artifact root under the same required/best-effort rules.
+- `scripts/build-binaries.sh`: each archive stages and, after extraction, verifies both the PTY and the grep addon.
+
+### Why
+
+- The archives carried no grep addon, so every standalone binary ran the rg fallback; the npm tarball was fixed by senpi#3513.
+
+### Why an extension could not handle it
+
+- Release packaging is repository build tooling.
+
+### Expected merge conflict zones
+
+- LOW: the PTY staging and `--verify` blocks of `build-binaries.sh`; argument parsing in `copy-native-pty-prebuilds.mjs`.
+
+## 2026-12-03 - Publish requires the native grep prebuilds in the senpi tarball (senpi#3513)
+
+### What changed
+
+- `.github/workflows/native-prebuilds.yml`: Stage artifact copies the grep addon to `native/prebuilds/<host>/senpi_grep.<host>.node` beside the PTY addon instead of leaving it flat at the artifact root under its napi tag name.
+- `.github/workflows/publish-npm.yml`: new publish-only step "Stage grep prebuilds into the coding-agent package" copies every downloaded target's grep addon into `packages/coding-agent/native/prebuilds/<target>/` and prints its sha256.
+- `scripts/senpi-publish-pack-checks.mjs`: `assertSenpiPackedWorkspaceFiles` takes `requiredNativePrebuildTargets` and throws, naming each missing `native/prebuilds/<target>/senpi_grep.<target>.node`; both pack checks share one supported-target validation.
+- `scripts/publish.mjs`: forwards `--require-native-prebuilds` to the senpi pack check too.
+- `scripts/native-prebuild-staging.test-support.mjs` (new): the workflow-step runner and fixtures shared by `native-prebuild-staging.test.mjs` and the new `native-grep-prebuild-staging.test.mjs`.
+
+### Why
+
+- The release built the grep addon for every target, but nothing staged it into the senpi package and no check required it, so every installed runtime ran the rg fallback and no release failed.
+
+### Why an extension could not handle it
+
+- Release packaging and its gates are repository build tooling.
+
+### Expected merge conflict zones
+
+- LOW: `NATIVE_PREBUILD_FILE_NAMES` and the end of `assertSenpiPackedWorkspaceFiles` in `senpi-publish-pack-checks.mjs`; `validatePack` in `publish.mjs`; the Stage artifact step and the publish-only staging steps in the two workflows.
+
 ## 2026-12-01 - Release without the platform-red gate or CI-basis receipt; auto-revert tooling (senpi#7969)
 
 ### What changed

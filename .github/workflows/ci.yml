@@ -24,7 +24,9 @@ concurrency:
   # One group per branch (senpi#7910): a main or hotfix push run is never cancelled once it starts, but a newer push
   # replaces a run still waiting in the queue, so the hosted pool runs the latest commit instead of every commit. A red
   # result then covers the commits since the last green run; the release gate moves to the newer commit on its own.
-  group: ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'main-checkpoint' || github.ref }}
+  # The checkpoint group holds the schedule and a dispatch on main; a dispatch on any other ref gets its own group, so
+  # a branch diagnostic and the main checkpoint never replace each other's queued run (senpi#8047).
+  group: ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'main-checkpoint' || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -45,8 +47,9 @@ jobs:
     outputs:
       full: ${{ steps.classify.outputs.full }}
       # A pull request runs the light checks only: the whole suite is the lane's own run before merge and the main push
-      # run after it (senpi#7904). The heavy Linux jobs below run on every other event.
-      heavy: ${{ github.event_name != 'pull_request' }}
+      # run after it (senpi#7904). The heavy Linux jobs below run on every other event, and on the catalog refresh pull
+      # requests (automation/* branches): those auto-merge with no lane run, so their PR CI must run the catalog tests.
+      heavy: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'automation/') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -243,8 +246,9 @@ jobs:
 
       - name: Check
         env:
-          # Public ubuntu-latest has 16 GB RAM: cap each sequential tsc heap at 10 GiB (62.5%),
-          # leaving 6 GiB for the OS, runner, and native allocations (senpi#4022).
+          # Public ubuntu-latest has 16 GB RAM: cap the heap of each Node process `npm run check` starts (its node scripts
+          # and the browser smoke) at 10 GiB (62.5%), leaving 6 GiB for the OS, runner, and native allocations (senpi#4022).
+          # The type check runs in `bun check`, not on Node, so this cap does not apply to it (senpi#4783).
           NODE_OPTIONS: --max-old-space-size=10240
         run: npm run check
 
@@ -321,7 +325,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      CODING_AGENT_SHARD_COUNT: "10"
+      CODING_AGENT_SHARD_COUNT: "13"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -393,17 +397,18 @@ jobs:
 
   # The coding-agent vitest suite dominates CI wall time (2467+ files; three
   # shards reached 27-minute jobs). Four shards later ran 15-25 min against the 25-minute step timeout
-  # (senpi#5855), so the suite runs on ten runners and every shard fails its "Shard time budget" step
+  # (senpi#5855). Ten shards later reached 963 s against the 900 s budget (senpi#8254), so use thirteen
+  # runners to retain at least 15% projected headroom. Every shard still fails its "Shard time budget" step
   # once its tests ran past 15 min, naming that time, long before the timeout. Sharding divides that wall while each shard keeps the CI fork-pool settings
   # from vitest.config.ts (forks pool, capped workers) that prevent the historical
   # subprocess-suite pool hang.
   test-coding-agent:
-    name: Test (coding-agent ${{ matrix.shard }}/10)
+    name: Test (coding-agent ${{ matrix.shard }}/13)
     needs: build-coding-agent
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -467,12 +472,12 @@ jobs:
         env:
           CODING_AGENT_SHARD_PLAN: ${{ runner.temp }}/coding-agent-plan.json
           CODING_AGENT_SHARD_REPORT: ${{ runner.temp }}/report-${{ matrix.shard }}.json
-        run: node ../../scripts/run-tests.mjs vitest run --shard=${{ matrix.shard }}/10 --config=../../scripts/ci-coding-agent-vitest.config.mjs
+        run: node ../../scripts/run-tests.mjs vitest run --shard=${{ matrix.shard }}/13 --config=../../scripts/ci-coding-agent-vitest.config.mjs
         working-directory: packages/coding-agent
 
       - name: Shard time budget
         env:
-          SHARD_LABEL: Test (coding-agent ${{ matrix.shard }}/10)
+          SHARD_LABEL: Test (coding-agent ${{ matrix.shard }}/13)
         run: node scripts/ci-shard-budget.mjs
 
       - name: Upload coding-agent shard report
@@ -489,7 +494,7 @@ jobs:
         shell: bash
         run: |
           {
-            echo "## Test (coding-agent ${{ matrix.shard }}/10)"
+            echo "## Test (coding-agent ${{ matrix.shard }}/13)"
             echo "- Status: ${{ job.status }}"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Check OS temp after tests
@@ -1880,6 +1885,13 @@ jobs:
           test/suite/regressions/3054-supervisor-child-exit.test.ts
           test/suite/regressions/3054-process-exit-compiler.test.ts
           test/suite/regressions/3054-legacy-drain-deadline.test.ts
+
+      # A host launched with a launchd-style PATH reaches /usr/sbin and /sbin; its darwin case runs only here (senpi#8027).
+      - name: Host system PATH regression
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: packages/coding-agent
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/regressions/8027-host-system-path.test.ts
 
       - name: Check OS temp after tests
         if: always() && steps.rpc_test_temp_snapshot.outcome == 'success'

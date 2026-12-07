@@ -1,3 +1,75 @@
+## 2026-12-05 - The CI check step's heap-cap comment describes the current command (senpi#4783)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `Check` step's comment now says `NODE_OPTIONS` caps the heap of each Node process `npm run check` starts, and that the type check runs in `bun check`, outside that cap. The value itself is unchanged.
+
+### Why
+
+- The comment still said it capped "each sequential tsc heap", but the type check moved from Node `tsc` to `bun check` (#4770).
+
+### Why an extension could not handle it
+
+- CI workflow files are repository tooling, outside the extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the `Check` step's `env` comment in `.github/workflows/ci.yml`.
+
+## 2026-12-04 - Branch CI dispatches no longer share the main checkpoint's concurrency group (senpi#8047)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `main-checkpoint` concurrency group now holds the scheduled checkpoint and a `workflow_dispatch` on `main` only; a dispatch on any other ref runs in its own `dispatch-<ref>` group.
+
+### Why
+
+- A branch diagnostic dispatch and the 30-minute checkpoint replaced each other's queued run: on 2026-12-03 dispatches waited a mean 13.1 minutes behind a running checkpoint and three ended cancelled with no job run, and a checkpoint was cancelled by a dispatch.
+
+### Why an extension could not handle it
+
+- CI concurrency is workflow configuration; no runtime extension point reaches it.
+
+### Expected merge conflict zones
+
+- LOW: the `concurrency.group` expression in `.github/workflows/ci.yml`; upstream does not carry the checkpoint group.
+
+## 2026-12-03 - Catalog refresh pull requests run the heavy Linux jobs before they auto-merge (senpi#8035)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `platform-scope` `heavy` output is also true for a pull request whose head branch starts with `automation/`, so the catalog refresh PRs (`automation/model-catalog-refresh`, `automation/opengateway-catalog-refresh`) run `test-workspaces`, `test-coding-agent`, `codemode-tests` and `fused-equivalence` before `ci / Check and test` passes.
+
+### Why
+
+- The refresh PRs enable auto-merge and have no lane run before merge, so after senpi#7904 nothing ran the `packages/ai` catalog tests on them. Three OpenGateway refreshes (#8020-#8022) dropped rows the ai tests pin, merged on the light checks, and main stayed red from 02:11Z on 2026-12-03 until #8036.
+
+### Why an extension could not handle it
+
+- CI workflow.
+
+### Expected merge conflict zones
+
+- LOW: the `platform-scope` job outputs in `ci.yml`.
+
+## 2026-12-03 - macOS CI runs the host system PATH regression (senpi#8027)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `macos-combined` job runs `test/suite/regressions/8027-host-system-path.test.ts` in a step "Host system PATH regression" after the supervisor regressions, inside their temp snapshot and check.
+
+### Why
+
+- The darwin case of that test (a host launched with a launchd-style PATH resolves `sysctl` in `tool.bash`) runs only on macOS, and `macos-combined` runs only the test files it names.
+
+### Why an extension could not handle it
+
+- CI workflow configuration, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: the step list of `macos-combined` after "Supervisor owner, normal-stop and compiler regressions".
+
 ## 2026-12-01 - The WebView launch suite runs alone, after the other WebView files (senpi#7984)
 
 ### What changed

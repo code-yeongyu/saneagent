@@ -22,9 +22,11 @@ import {
 	CONTINUE_FROM_LEAF_CAPABILITY,
 	DELEGATED_CONNECTION_CAPABILITY,
 	DELEGATION_ROLES_CAPABILITY,
+	DELIVERY_NOTICE_CAPABILITY,
 	DETACH_CONNECTION_CAPABILITY,
 	DURABLE_SESSION_ID_CAPABILITY,
 	HOST_TOOLS_CAPABILITY,
+	INLINE_HTML_CAPABILITY,
 	PEER_AGENT_ROLE_CAPABILITY,
 	PERSON_INPUTS_CAPABILITY,
 	SAME_ACCOUNT_DELEGATION_CAPABILITY,
@@ -155,6 +157,8 @@ export function multiSessionHostCapabilities(options: {
 			SESSION_HELD_CAPABILITY,
 			"session_row_hold",
 			"external_admission_position",
+			// `admit_external_message { deliverAs: "notice" }`: a delivery that never starts or adds a turn (senpi#7964).
+			DELIVERY_NOTICE_CAPABILITY,
 			RESUME_SESSION_CAPABILITY,
 			STREAM_START_TIMEOUT_STATE_CAPABILITY,
 			ATTENDED_CAPABILITY,
@@ -229,6 +233,8 @@ export function multiSessionHostCapabilities(options: {
 			BROWSER_ENGINE_CAPABILITY,
 			// Every session attaches its host tools through the SDK, so an app may serve them (senpi#5045).
 			HOST_TOOLS_CAPABILITY,
+			// show_html_page reports an inline display only to a session whose client declared inline_html (senpi#6346).
+			INLINE_HTML_CAPABILITY,
 			// Each session's caller env lives on its own launch profile; the host process never holds it (senpi#4381).
 			SESSION_ENV_CAPABILITY,
 			// Each session's fallback chain is its own in-memory settings override, never the host's file.

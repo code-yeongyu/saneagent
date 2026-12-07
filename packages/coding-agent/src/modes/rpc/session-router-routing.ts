@@ -28,6 +28,7 @@ import { releaseSession } from "./session-release.ts";
 import { releaseConnection } from "./session-router-attachments.ts";
 import { close, tearDownUnloaded } from "./session-router-close.ts";
 import type { RouterContext } from "./session-router-context.ts";
+import { clearRetiredParks } from "./session-router-dormant.ts";
 import { code, detail, error } from "./session-router-errors.ts";
 import { answerListSessions, answerProtocolInfo, answerSubscriptionLimits } from "./session-router-host-reads.ts";
 import { acknowledgePrompt, otherRequestsSettled } from "./session-router-observation.ts";
@@ -161,11 +162,16 @@ async function dispatch(
 			{ agentDir: host.registry.agentDir ?? host.defaults.agentDir, hosted: () => host.registry.list() },
 			command,
 		);
-	if (command.type === "retire_session")
-		return retireSessionById(
+	if (command.type === "retire_session") {
+		const retired = await retireSessionById(
 			{ agentDir: host.registry.agentDir ?? host.defaults.agentDir, hosted: () => host.registry.list() },
 			command,
 		);
+		// The retired session's park, an unload's or the idle sweep's, would keep it listed as a dormant row (senpi#8094).
+		if (retired.success && typeof command.durableSessionId === "string")
+			await clearRetiredParks(host, command.durableSessionId);
+		return retired;
+	}
 	if (command.type === "close_session") return close(host, command);
 	if (command.type === "release_session")
 		return releaseSession(

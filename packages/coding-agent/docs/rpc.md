@@ -234,7 +234,7 @@ The shared `SessionLifecycle` type is exported by `@code-yeongyu/senpi`:
   optional `retryAtMs`. `childSources` entries carry `source`, `activeCount`, optional `items`, and
   optional `omittedItems`. Each item is `{ id, label?, startedAt? }` (`startedAt` is ISO time), taken
   from the producer's `wake_source_state` snapshot: its `items`, or the legacy `monitors` list when
-  `items` is missing or null. Terminal monitors are named by their stable `mon_` id. Each list is a
+  `items` is missing or null. Terminal monitors are named by their stable `mon_` id, or by the runtime id for a snapshot without one. Each list is a
   snapshot: entries whose `id` is not a non-blank string are dropped, duplicates collapse to one entry
   per `id`, the list is sorted by `id`, and at most 32 entries are kept. `omittedItems` is the
   producer's own omitted count plus any valid items cut at 32; it is not `activeCount` minus the list
@@ -514,6 +514,8 @@ A blocked account also says why: `blockedReason` is `auth_error` (the provider r
 Use `/account <provider> rename <id> <display name...>` or the corresponding `/gpt-account` and `/claude-account` commands to name saved accounts; `clear-name <id>` removes only the label. `/gpt-account add` offers optional naming after login is saved, and only when Senpi generated the account ID itself; the Claude lane names accounts through its own login prompt and never asks twice. Blank input or cancellation keeps that login usable. Environment accounts cannot be renamed.
 
 A label is stored NFC-normalized with internal whitespace collapsed, must contain at least one visible character, and may not exceed 32 terminal columns (measured in grapheme clusters, so CJK and emoji count two columns each). Uniqueness within a provider folds case, Unicode compatibility forms, invisible code points, and Cyrillic lookalikes, so two labels that render identically are refused.
+
+`lastSuccessAt` (epoch ms) is the time of the account's last request the credential pool saw succeed; it is absent when none is recorded, for example on a lane that keeps its own health (senpi#4092). The response's `soonestUnblockAt` (epoch ms) is the earliest `blockedUntil` among the listed accounts, when the pool next gets a blocked account back; it is absent when no listed account has a block end time.
 
 `active: true` identifies the account actually selected for this session's last stored-account attempt, including failover. Before an attempt there is no active account to report; neither list position nor a pin proves activity. Signed-out, paused, blocked and unused accounts never report active.
 
@@ -1843,7 +1845,8 @@ parsing a version string:
     "version": 1,
     "digest": "71d68465…",
     "classes": { "get_state": "observe", "prompt": "dynamic", "...": "..." },
-    "dynamic_versions": { "prompt": 1, "...": 1 }
+    "dynamic_versions": { "prompt": 1, "...": 1 },
+    "rule_data": { "set_model": { "version": 1, "field": "scope", "map": { "session": "drive" }, "default": "device_admin" } }
   }
 }
 ```
@@ -1876,9 +1879,10 @@ parsing a version string:
   record-dependent entry). A client that classifies records with its own copy of the table uses that copy only
   while its digest equals this one, and otherwise treats every record as unclassified. `classes` is the whole
   table as data: each inbound type's class, or `dynamic` when the class depends on the record's fields, with that
-  rule's version in `dynamic_versions` (the rules themselves are never shipped; ask `classify_record`, see
-  "Delegated connections"). Hosts released before the field omit it; hosts released before `classes` send only
-  `version` and `digest`.
+  rule's version in `dynamic_versions`. A rule that is one field lookup is also published in `rule_data` (see
+  "Rule data" under "Delegated connections"); any other rule is not shipped: ask `classify_record`. Hosts released
+  before the field omit it; hosts released before `classes` send only `version` and `digest`, and hosts released
+  before `rule_data` omit that field.
 - `memory_pressure` - multi-session hosts only: `true` while this host's memory sampler reads its memory footprint
   above `SENPI_RPC_HOST_RSS_WARN_MB`, else `false`. Not identity and never an admission signal; `senpi host status`
   reports it per endpoint. Classic hosts and hosts released before the field omit it.
@@ -2074,6 +2078,14 @@ client's sessions. A GENERATION HANDOFF replaces the process while its sessions 
    releases the hold after the reopen. An attached client still steers or cancels the running turn and
    reopens the session on the successor after the park, so a session that keeps working never pins a
    superseded generation (senpi#7098).
+   A `prompt` the host acknowledged (its `queued` record) whose preflight has not started the turn yet is still
+   in flight: the drain parks that session only once the prompt has started its turn (which then runs here as
+   its last) or been answered, so an accepted prompt is never dropped by the park (senpi#8057). That wait is bounded
+   by the handoff grace (`SENPI_RPC_HANDOFF_GRACE_MS`, default 10 minutes, counted from the start of the drain): a
+   preflight still running when it ends (a hung model, auth or extension step) is cancelled before its turn can start,
+   its `prompt` is answered `success: false` with `errorCode: "handoff_preflight_expired"` (nothing of it was recorded;
+   send it again to the successor), and the session parks. A turn that already started is never cut short
+   (senpi#8061).
    While the successor is still taking over (parks it has not reopened yet, or a predecessor that still runs),
    its `list_sessions` answer carries `handover: { pending, predecessor_draining }` beside `sessions`: the
    listing is not yet the endpoint's whole set, so a reader must not treat a missing session as gone. The field
@@ -3321,6 +3333,24 @@ are not role-bound never get `authority`, and `relayExec` is an ignored member t
 type (`rule` is then absent), so a client may cache static answers per `digest`. It is never an authorization: the
 host decides again when the record arrives.
 
+#### Rule data
+
+A record-dependent rule that is a single field lookup is published as data, so a forwarder can classify those records
+itself instead of asking `classify_record` for each one. `classify_record` adds `rule_data` next to `static: false,
+rule: N` for such a type, and `get_protocol_info.method_classes.rule_data` names it per type. The engine's own
+classifier for those types is built from the same data, so the two cannot disagree; the digest does not change,
+because a rule's outputs change only with a `dynamic@<version>` bump.
+
+```json
+{ "version": 1, "field": "scope", "map": { "session": "drive" }, "default": "device_admin" }
+```
+
+Rule-data language version 1: read `record[field]`. When it is a string and an own key of `map`, the class is
+`map[value]`; otherwise it is `default`. Today `set_model` and `set_thinking_level` carry rule data; `prompt`,
+`open_session`, `append_session_entry` and every other rule do not. A client that does not know the rule-data
+`version`, or cannot read its shape, ignores `rule_data` and asks `classify_record`. Rule data is never an
+authorization: the host decides again when the record arrives.
+
 ### Prompt surface
 
 Where a session's replies render decides its system prompt. `terminal` is the classic prompt; `app` (a host that
@@ -3587,6 +3617,18 @@ serves the same public name. The public SDK exports the writer such an app calls
 offers its host tool attachment (and the credential that serves it) only to a session on a host that names this
 capability; any other host keeps the standalone tool.
 
+#### Inline HTML pages (`inline_html`)
+
+A client that shows a completed `show_html_page` call to its reader inline (the OmO desktop renders it in the thread
+from the call's details) declares `inline_html` in `set_client_info.capabilities`, or in `RPC_CLIENT_CAPABILITIES` for
+a single-connection stdio host. The standalone tool's result then tells the model the page was shown inline above its
+reply; for any other session it says the page was written to a file and not displayed. The decision follows the
+connection the session's extension UI is bound to (the last one to attach), and a later `set_client_info` that adds or
+drops the capability applies to the next call. `open_session.promptSurface` never implies it: `app` only says how
+replies are formatted, so a client that opens with `app` and renders no pages leaves it out. On a hand (brain/hand
+split) the brain sends the value with each call. A host that honors the declaration advertises `inline_html` in
+`get_protocol_info`; an older host reads `app` as an inline display instead.
+
 #### Caller env per session (`session_env`)
 
 `open_session.env: Record<string, string>` is the per-spawn caller env channel (senpi#4381): the small, explicit set
@@ -3727,10 +3769,8 @@ Environment overrides beat the file, and invalid values fall through to the next
 
 The host exits only after the window elapses with NO attached client connections and NO active turns — continuously.
 Any attached connection or agent turn resets the window, so a busy host never exits. A connection attaches with its
-first request line, unless that line is an OBSERVING read: a side-effect-free read carrying `"observe": true` -
-`get_protocol_info`, `list_sessions`, `subscribe_sessions`, `unsubscribe_sessions`, `get_effect_status`,
-`get_pending_inputs`, `get_subscription_limits`, and the session reads `get_state` and `get_entries` (capability
-`observe_reads`) - or a `warm` (marked or not - see "Warming a host"). A connection that only ever sends observing reads never counts and never resets the window, so a
+first request line, unless that line is an OBSERVING read: a side-effect-free read carrying `"observe": true`
+(capability `observe_reads`). The reads are `get_protocol_info`, `get_subscription_limits`, `list_sessions`, `list_hands`, `get_state`, `get_snapshot`, `get_entries`, `read_extension_state`, `get_messages`, `get_tree`, `get_fork_messages`, `get_last_assistant_text`, `get_session_stats`, `get_effect_status`, `get_pending_inputs`, `get_follow_up_messages`, `get_steering_messages`, `get_commands`, `get_loaded_surfaces`, `get_project_trust`, `get_available_models`, `get_available_thinking_levels`, `get_model_thinking_level`, `get_fast_mode`, `get_media`, `memory_report`, `eval_cells.list`, `eval_cells.peek`, `list_background`, `resolve_path`, `get_auth_providers`, `get_provider_accounts`, `get_project_settings`, `read_project_file`, `get_project_mcp_servers`, `read_project_skill_file`, `read_user_skill_file`, `subscribe_sessions`, `unsubscribe_sessions`, `get_recovery_page`, `release_recovery`; the same reads never refresh a session's activity (senpi#4324) - or a `warm` (marked or not - see "Warming a host"). A connection that only ever sends observing reads never counts and never resets the window, so a
 poller (`senpi host status [--all]`, which marks both of its reads, a doctor loop, a runtime panel) can look at every
 endpoint as often as it likes without keeping any of them alive; the first request that is anything else attaches the
 connection from then on, and `observe` on any other command is ignored. While a connection has not sent its first
@@ -3937,6 +3977,11 @@ Before parking for a generation handoff, the old host sends every connected clie
 `instanceId` and `generation` identify the OLD host, matching its `get_protocol_info` response. `successor.socket`
 identifies the public socket, never the supervisor's private hop. `successor` is `null` when a drain is requested
 without a known replacement. This record has no request id or session handle; older clients can ignore it.
+
+A client that connected before the drain began also receives the record, followed by a clean close, when it is
+registered only after the drain began: its supervisor names the time the client connected to the public socket
+(`client_connected_at` on the private hop's `authenticate` frame), and the host compares that time, not the hop's own
+arrival, with the start of the drain (senpi#5188). A client that connected after the drain began is refused as before.
 
 1. The announcement is queued on every connection before handoff parking changes any session.
 2. Every parkable session, attached or unattached, is parked immediately. A session is **parkable** when no agent
@@ -4225,6 +4270,10 @@ registrant opens no socket and writes no registry directory.
   decides and acts:
   - `started`: the session was idle, and the delivery starts a turn.
   - `queued`: the session is mid-turn and `deliverAs: "followUp"`; the delivery goes on the follow-up queue once.
+    Every `deliverAs: "notice"` also answers `queued` (senpi#7964): a notice never starts a turn and never adds one.
+    Its entry is written without a run, at once on an idle session or at the running run's next tool boundary, and
+    the next turn, whatever starts it, reads it. Holds and the engine-turn cap do not apply to it, and it releases
+    no hold.
   - `steered`: the session is mid-turn, the steer names the current `turn_epoch`, and it goes on the steering
     queue once.
   - `turn_conflict`: the epoch is stale, or a steer names none.
@@ -4395,7 +4444,7 @@ An interrupted step never leaves two writable copies, and the record always ends
 
 `revoke` seals the copy this host imported for a move after the sender took the session back, so two writable copies never exist. It appends `session_moved` with `reason: "revoked"` (and `target` set to the import's `from`), and from then on any write to the copy is refused with `session_moved_away`. It runs under the same move lock as `export` and `finish` (`session_held`, `session_open_here`). Only a file whose latest ownership entry is this move's `session_moved_in` is revoked; a repeat for the same move changes nothing and answers the same, and any other file (another move's import, the sender's released copy, a session that was never imported) is refused with `move_mismatch`. A client checks for the `move_session_revoke` capability before relying on it.
 
-`copy` lets work go on from a session that is read-only here (one that moved away, or a revoked import). It writes a new session file with the source's entries under the header id `sessionId`, in `sessionDir` or in this host's session folder for the source's `cwd`. The inherited ownership entries name the old session id, so they do not apply to the copy, which is writable. The source is only read. An id that a session file in that folder already carries is refused with `move_target_occupied`; the source's own id, or an id that is not plain, is refused with `invalid_move_request`; in both cases nothing is written. A client checks for the `move_session_copy` capability before relying on it.
+`copy` lets work go on from a session that is read-only here (one that moved away, or a revoked import). It writes a new session file with the source's entries under the header id `sessionId`, in `sessionDir` or in this host's session folder for the source's `cwd`. The inherited ownership entries name the old session id, so they do not apply to the copy, which is writable. The source is only read. An id that a session file in that folder already carries is refused with `move_target_occupied`; the source's own id, an id that is not plain, an id ending in `.`, `_` or `-`, or an id named by an ownership entry the source inherited is refused with `invalid_move_request`; in both cases nothing is written. A client checks for the `move_session_copy` capability before relying on it.
 
 A copy the receiver already used is still revoked: entries written to it after the import (turns typed on this host) are kept, and the copy becomes read-only for good, so the client offers "Copy to a new thread" to keep working from it. Refusing would leave two writable copies of one session.
 
@@ -6955,13 +7004,14 @@ Response:
 }
 ```
 
-- `deliveryId` (1-256 chars), `text` (non-empty) and `deliverAs` (`steer` | `followUp`) are required. `sender` is `{ kind: "agent", session_id, name? }`, `{ kind: "command_line", user? }` or `{ kind: "external", platform, author? }` with no other field.
+- `deliveryId` (1-256 chars), `text` (non-empty) and `deliverAs` (`steer` | `followUp` | `notice`) are required.
+- `deliverAs: "notice"` (capability `delivery_notice`, senpi#7964) never starts a turn and never adds one: the entry is written without a run, at once on an idle session or at the running run's next tool boundary (never as a turn of its own after the run), and the answer is `queued`. Holds and the engine-turn cap do not keep it, and it releases none. Its custody is durable like any delivery's: a host restart before the entry is written writes it then, still without a turn. A notice takes no `expectedTurnId` or `whenIdle`; a record naming either is refused. `sender` is `{ kind: "agent", session_id, name? }`, `{ kind: "command_line", user? }` or `{ kind: "external", platform, author? }` with no other field.
 - `whenIdle`: `start` (default) starts a turn on an idle session; `queue` holds it for the next turn.
 - `started`, `queued`, `steered`, and `held` transfer custody: the session has recorded the payload for replay if it unloads before writing the delivery. `started` does not mean the model has already seen the message. If the session cannot persist the admission, the command returns `success: false`, `errorCode: "delivery_not_persisted"`; keep the payload and retry with the same `deliveryId`.
 - With capability `external_admission_position`, a `held`, `queued` or `already_admitted` receipt includes `queuePosition`: the one-based index of **this ID** among the receiver's distinct pending admissions at reply time. Held deliveries count first, in admission order, and keep their place across a host restart; then come the queued ones. A replay of an ID no longer pending reports `null`. A receipt for a pending delivery behind a session hold also carries the same bounded `hold` projection as `session_row_hold`. Its `queueDepth` is a total, not a position. Without the capability the position is unknown: consumers must not substitute 1 or the length of another queue.
 - `expectedTurnId` is `get_state.currentTurnId` (a string). A steer whose `expectedTurnId` is not the current turn, or a mid-turn steer that names none, answers `kind: "turn_conflict"` and admits nothing. The reply's `turnId` is the session's turn at admission, in the same form.
 - `chainCount` is a thread call's hop count, checked against `threads.chainCountLimit` before anything is admitted (refused with `chain_count_limit` / `invalid_chain_count`, as on `prompt`/`steer`/`follow_up`); the admitted hop is written as `details.chain_count`.
-- `kind` is the same outcome `wake` reports (`held_draft`: retry; nothing was queued). `held` (senpi#6490): the session is idle under a hold a peer cannot release (a person's Stop, an interrupted run, a parent's run hold); the delivery is kept as a held notice and starts once that hold is released, and `holds` lists the hold kinds, for example `{ "kind": "held", "turnId": "0", "holds": ["session_hold"] }`. An `unattended` hold alone is released by the delivery, which answers `started`. `held` with `engineTurnCap` instead of `holds` (senpi#7138): the engine-turn cap stops the turn the delivery would start, for example `{ "kind": "held", "turnId": "8", "engineTurnCap": { "reason": "cap-per-resume-window", "count": 8 } }`; the delivery is recorded without a turn and is answered by the turn a person's message or `resume_session` starts (`get_state.engineTurnCap` shows the cap until then). A caller that predates `held` must treat it as neither success nor a refusal to retry: the delivery is admitted and waits on that device for its person. The ledger keys a local connection's `deliveryId` as `rpc:local/<deliveryId>` and a remote device's as `device:<deviceId>/<deliveryId>`, so RPC ids never collide with in-process deliveries or with another device's. An id the runtime already holds, or that the transcript already holds an entry for (after a restart too), answers `already_admitted`. A delivery held while paused counts as such an entry, so its resend after a restart answers `already_admitted` and is not held twice (senpi#7588). That id space is shared with a prompt's `clientMessageId` across every connection (senpi#7479): the same message under an admitted id answers `already_admitted`, a different one `{ "kind": "id_conflict", "deliveryId" }`. In the process that admitted the id, `already_admitted` carries the turn id; after a reopen, a duplicate of a written delivery is known from the transcript only and answers without `turnId`. A delivery the engine took out unwritten (a `clear_queue`, an interrupt) is no longer held, and its redelivery is admitted fresh. A paused session holds at most 64 distinct peer deliveries (`MAX_HELD_PEER_DELIVERIES`); past that a new `deliveryId` is refused with `held_deliveries_full`, nothing is written and the delivery stays with its sender until the session is resumed. When an unattended session resumes, consecutive held deliveries from one sender under one origin reach the model as one turn, in admission order. A delivery from another sender, or admitted under another turn origin (for example a remote device's delegated connection beside a local one), keeps its own turn: one turn carries one origin, and folding a delegated delivery into another turn would run it under that turn's approval-mode rule instead of its own.
+- `kind` is the same outcome `wake` reports (`held_draft`: retry; nothing was queued). A relayed delivery (one this connection admits for another machine) that is a `followUp` or `notice` naming no turn is never answered `held_draft`: the engine keeps it while the user's submitted input is on its way into the runtime, answers `queued`, and admits it behind that input on its own; a repeat of its `deliveryId` answers `already_admitted` (senpi#6258). `held` (senpi#6490): the session is idle under a hold a peer cannot release (a person's Stop, an interrupted run, a parent's run hold); the delivery is kept as a held notice and starts once that hold is released, and `holds` lists the hold kinds, for example `{ "kind": "held", "turnId": "0", "holds": ["session_hold"] }`. An `unattended` hold alone is released by the delivery, which answers `started`. `held` with `engineTurnCap` instead of `holds` (senpi#7138): the engine-turn cap stops the turn the delivery would start, for example `{ "kind": "held", "turnId": "8", "engineTurnCap": { "reason": "cap-per-resume-window", "count": 8 } }`; the delivery is recorded without a turn and is answered by the turn a person's message or `resume_session` starts (`get_state.engineTurnCap` shows the cap until then). A caller that predates `held` must treat it as neither success nor a refusal to retry: the delivery is admitted and waits on that device for its person. The ledger keys a local connection's `deliveryId` as `rpc:local/<deliveryId>` and a remote device's as `device:<deviceId>/<deliveryId>`, so RPC ids never collide with in-process deliveries or with another device's. An id the runtime already holds, or that the transcript already holds an entry for (after a restart too), answers `already_admitted`. A delivery held while paused counts as such an entry, so its resend after a restart answers `already_admitted` and is not held twice (senpi#7588). That id space is shared with a prompt's `clientMessageId` across every connection (senpi#7479): the same message under an admitted id answers `already_admitted`, a different one `{ "kind": "id_conflict", "deliveryId" }`. In the process that admitted the id, `already_admitted` carries the turn id; after a reopen, a duplicate of a written delivery is known from the transcript only and answers without `turnId`. A delivery the engine took out unwritten (a `clear_queue`, an interrupt) is no longer held, and its redelivery is admitted fresh. A paused session holds at most 64 distinct peer deliveries (`MAX_HELD_PEER_DELIVERIES`); past that a new `deliveryId` is refused with `held_deliveries_full`, nothing is written and the delivery stays with its sender until the session is resumed. When an unattended session resumes, consecutive held deliveries from one sender under one origin reach the model as one turn, in admission order. A delivery from another sender, or admitted under another turn origin (for example a remote device's delegated connection beside a local one), keeps its own turn: one turn carries one origin, and folding a delegated delivery into another turn would run it under that turn's approval-mode rule instead of its own.
 - On a connection that speaks for a remote device (a delegated connection, or one whose `set_client_info` declared `remoteOrigin`), the engine stamps that device as `details.remote_origin` and writes `text` unchanged, so the model reads exactly what a delivery on a local connection carries and no device (senpi#6250). It keeps `text` as `details.display_text` when no `displayText` is given, and refuses a `command_line` sender (`sender_not_allowed`). A delegated connection that names no remote device is refused (`delegated_origin_unknown`), never admitted as a local delivery. A record that names `remote_origin` is refused on every connection. The turn that consumes the delivery takes the connection's origin, so a remote device's follow-up runs under the delegated approval-mode rule even inside a local turn.
 - A session that already holds 64 peer deliveries while paused refuses a new one with `errorCode: "held_deliveries_full"` and writes nothing: the delivery stays with its sender. An id the session already holds still answers `already_admitted`.
 - Once `release_session` has closed the session's admission, the record answers `success: false` with the release's message: the delivery stays with its sender.
@@ -8347,9 +8397,9 @@ Logins are fire-command-then-subscribe: the command answers as soon as the flow 
 Some providers need input mid-flow (a pasted authorization code, a text or secret value, a choice between accounts). Those prompts reuse the extension UI dialog channel described in the next section:
 
 - `text`, `secret`, and `manual_code` prompts arrive as an `extension_ui_request` with `method: "input"`. `title` is the provider's prompt message and `placeholder` is present when the provider supplied one.
-- `select` prompts arrive with `method: "select"`; `options` holds the option labels.
+- `select` prompts arrive with `method: "select"`; `options` holds the display labels and `optionIds` holds the provider's stable ids in the same order. Older engines omit `optionIds`.
 
-Answer with `extension_ui_response` `{id, value}`. For `select`, `value` is the chosen label and is mapped back to the option id in-process. Sending `{id, cancelled: true}` cancels the login, and `auth_login_end` reports `success: false` with `error: "Login cancelled"`.
+Answer with `extension_ui_response` `{id, value}`. For `select`, send the selected id when `optionIds` is present, otherwise the label. The engine accepts an advertised id first, then checks labels for older clients. Sending `{id, cancelled: true}` cancels the login, and `auth_login_end` reports `success: false` with `error: "Login cancelled"`.
 
 A client that never answers loses nothing. The browser/callback completion path still finishes the login, and the pending request is released when the login ends or is cancelled, so an open dialog never blocks completion. Secrets don't cross the wire in either direction: only the prompt message, placeholder, and labels are emitted, and the answer is consumed in-process and never echoed.
 
@@ -8358,8 +8408,8 @@ Example exchange (Claude subscription through the bundled `claude auth login`, u
 ```jsonl
 {"id": "login-1", "type": "login_start", "provider": "anthropic-subscription"}
 {"id": "login-1", "type": "response", "command": "login_start", "success": true}
-{"type": "extension_ui_request", "id": "uuid-6", "method": "select", "title": "Select Anthropic login method:", "options": ["Browser login (default)", "Copy code login (headless)"]}
-{"type": "extension_ui_response", "id": "uuid-6", "value": "Browser login (default)"}
+{"type": "extension_ui_request", "id": "uuid-6", "method": "select", "title": "Select Anthropic login method:", "options": ["Browser login (default)", "Copy code login (headless)"], "optionIds": ["browser", "copy_code"]}
+{"type": "extension_ui_response", "id": "uuid-6", "value": "copy_code"}
 {"type": "auth_login_url", "provider": "anthropic-subscription", "url": "https://claude.ai/oauth/authorize?..."}
 {"type": "extension_ui_request", "id": "uuid-7", "method": "input", "title": "Paste the code Anthropic shows after you sign in:", "placeholder": "https://claude.ai/oauth/authorize?..."}
 {"type": "extension_ui_response", "id": "uuid-7", "value": "<pasted code>"}

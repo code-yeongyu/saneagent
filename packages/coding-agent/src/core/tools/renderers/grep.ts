@@ -11,7 +11,7 @@ import { keyHint } from "../../../modes/interactive/components/keybinding-hints.
 import type { Theme } from "../../../modes/interactive/theme/theme.ts";
 import type { ToolDefinition, ToolRenderResultOptions } from "../../extensions/types.ts";
 import type { GrepEngineMatch } from "../grep/engine.ts";
-import { displayPath } from "../grep/format.ts";
+import { displayPath, incompleteHeadline } from "../grep/format.ts";
 import type { GrepToolDetails } from "../grep.ts";
 import { getTextOutput, invalidArgText, linkPath, renderToolPath, str } from "../render-utils.ts";
 
@@ -70,8 +70,8 @@ function formatMatchRow(match: GrepEngineMatch, theme: Theme): string {
 
 function noMatchText(details: GrepToolDetails): string {
 	if (details.status === "pageEnd") return `No more results (skip=${details.skip})`;
-	if (details.status === "partial") return "No matches found in searched portion";
-	return "No matches found";
+	if (details.status === "partial") return "0 matches in the files searched so far.";
+	return details.resumedAfter ? `No matches found after ${JSON.stringify(details.resumedAfter)}` : "No matches found";
 }
 
 function groupsFromDetails(details: GrepToolDetails): Array<{
@@ -105,7 +105,8 @@ function formatGroupedResult(
 	theme: Theme,
 	cwd: string,
 ): string {
-	const lines: string[] = [];
+	const headline = incompleteHeadline(details);
+	const lines: string[] = headline ? [theme.fg("warning", headline)] : [];
 	const groups = groupsFromDetails(details);
 	if (groups.length === 0) {
 		lines.push(theme.fg("toolOutput", noMatchText(details)));

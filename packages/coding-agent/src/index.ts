@@ -501,6 +501,7 @@ export type {
 export { DeviceMachineConflictError } from "./core/extensions/types.ts";
 export { DeviceUnavailableError } from "./core/tools/bash.ts";
 export { createToolMachine, type ToolMachine, type ToolPathPolicy } from "./core/tools/machine.ts";
+export { isEmptyOutputPlaceholder } from "./core/tools/model-only-text.ts";
 // Tools
 export {
 	type BashOperations,
@@ -551,6 +552,7 @@ export {
 	type WriteToolOptions,
 	withFileMutationQueue,
 } from "./core/tools/index.ts";
+export { resolveToCwd } from "./core/tools/path-utils.ts";
 export {
 	type CompactReadClassification,
 	classifyRead,

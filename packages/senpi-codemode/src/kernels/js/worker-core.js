@@ -9,10 +9,12 @@ import { installPackageResolver } from "./worker-package-resolve.js";
 import { createHeapProbe } from "./worker-heap.js";
 import { createRejectionReports } from "./rejection-reports.js";
 import { createRetireOffer } from "./retire-offer.js";
+import { captureGlobalBaseline, REPORTED_GLOBAL_NAMES, userGlobalNames } from "./worker-global-sizes.js";
 import { createWorkerMemory } from "./worker-memory.js";
 import { JsWorkerRuntime } from "./worker-runtime.js";
 import { installKernelWebView } from "./worker-webview.js";
 import { installSecretResolverHook } from "./worker-secret-fill.js";
+import { formatValueRepr } from "./value-repr.js";
 
 // Mirrors INTERRUPT_ACK_OP, CHILD_LIFECYCLE_OP, and MEMORY_COLLECTED_OP in src/bridge/reserved.ts (this worker file cannot import TypeScript).
 const INTERRUPT_ACK_OP = "interrupt-ack";
@@ -37,6 +39,7 @@ export function createWorkerCore(transport, options) {
 	const restoreOwnership = installCellOwnership();
 	let runtime = null;
 	let memory = null;
+	let globalBaseline = null;
 	let heapProbe = null;
 	let activeCell = null;
 	// The kill guard's judge, imported by URL before the runtime installs its wrappers (senpi#5349).
@@ -90,12 +93,12 @@ export function createWorkerCore(transport, options) {
 				}),
 			);
 			const run = options.runAuthority ? options.runAuthority(message.authority, execute, message.code) : execute();
-			const value = await Promise.race([run, release.promise]);
+			const outcome = await Promise.race([run, release.promise]);
 			rejections.finishCell(cell);
-			emit({ type: "result", cellId: message.cellId, ok: true, valueRepr: valueRepr(value), durationMs: durationMs(startedAtMs), ...memoryReport() });
+			emit({ type: "result", cellId: message.cellId, ok: true, valueRepr: formatValueRepr(outcome.value, { autoDisplay: outcome.autoDisplay }), durationMs: durationMs(startedAtMs), ...memoryReport(), ...globalsReport() });
 		} catch (error) {
 			rejections.finishCell(cell);
-			emit({ type: "result", cellId: message.cellId, ok: false, error: bridgeError(error), durationMs: durationMs(startedAtMs), ...memoryReport() });
+			emit({ type: "result", cellId: message.cellId, ok: false, error: bridgeError(error), durationMs: durationMs(startedAtMs), ...memoryReport(), ...globalsReport() });
 		} finally {
 			if (activeCell === cell) activeCell = null;
 		}
@@ -103,6 +106,12 @@ export function createWorkerCore(transport, options) {
 
 	function memoryReport() {
 		return memory === null ? {} : { memory: memory.afterCell() };
+	}
+
+	function globalsReport() {
+		if (globalBaseline === null) return {};
+		const names = userGlobalNames(globalBaseline, runtime?.preludeExports);
+		return { globalCount: names.length, globalNames: names.slice(0, REPORTED_GLOBAL_NAMES) };
 	}
 
 	async function callTool(toolName, args) {
@@ -218,6 +227,7 @@ export function createWorkerCore(transport, options) {
 					if (activeCell?.interruption) acknowledgeInterrupt();
 				},
 			});
+			globalBaseline = captureGlobalBaseline();
 			// A process-mode kernel measures its memory host-side as a footprint; the in-heap
 			// worker reading would contradict it, so the child keeps memory collection off.
 			if (message.memory && !options.processModeMemory) {
@@ -298,11 +308,6 @@ function applySessionEnvironment(sessionEnv, removedEnv = [], inheritedSet = {})
 	// pins the worker's environment view for such children (see worker-shell-capture.js).
 	globalThis.__senpi_session_env_deletions__ = deleted;
 	globalThis.__senpi_session_env_applied__ = applied.length > 0 || deleted.length > 0;
-}
-
-function valueRepr(value) {
-	if (value === undefined) return undefined;
-	return JSON.stringify(value);
 }
 
 function cellInterruptedError(reason) {

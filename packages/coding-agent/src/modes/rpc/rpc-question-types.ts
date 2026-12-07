@@ -53,6 +53,8 @@ export type RpcExtensionUIRequest =
 			grantSelect?: boolean;
 			title: string;
 			options: string[];
+			/** Login choices: stable provider ids in the same order as the display labels. */
+			optionIds?: string[];
 			timeout?: number;
 			/** The tool call this dialog approves, when it is a permission request. */
 			toolCallId?: string;

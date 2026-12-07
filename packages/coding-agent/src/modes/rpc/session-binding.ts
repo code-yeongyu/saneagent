@@ -40,6 +40,8 @@ export interface RpcSessionBinding {
 	replayBackgroundSet?(receiver: (record: object) => void): void;
 	/** `prompt` calls this binding started that have not settled, preflight included. */
 	pendingPrompts?(): readonly Promise<unknown>[];
+	/** Cancels every input preflight not yet answered and fails it to its client (senpi#8061, `PromptPreflights`). */
+	abandonPreflights?(): void;
 	dispose(): Promise<void>;
 }
 
@@ -219,6 +221,7 @@ export async function createRpcSessionBinding(
 		cancelPendingExtensionUiRequests: () =>
 			runWithProviderScope(entry.scope, () => handler.cancelPendingExtensionUiRequests()),
 		pendingPrompts: () => handler.pendingPrompts(),
+		abandonPreflights: () => handler.abandonPreflights(),
 		connectionDetached: (connectionId) => {
 			rpcOwnersByConnection.get(connectionId)?.retire();
 			rpcOwnersByConnection.delete(connectionId);

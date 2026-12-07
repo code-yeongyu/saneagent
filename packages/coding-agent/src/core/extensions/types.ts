@@ -287,6 +287,8 @@ export interface ExtensionUIContext {
 	/** Implements private collection and typed refusal; a presenter is checked at call time. */
 	readonly capabilities?: {
 		readonly secretInput?: true;
+		/** The client shows a completed `show_html_page` call to its reader inline (`inline_html`, senpi#6346). */
+		readonly inlineHtml?: true;
 		/**
 		 * senpi#7572: `"absent"` while the run asked for a designated answerer and none is connected, so a prompt raised
 		 * now would wait for nobody; read it at ask time. Absent or `"present"` otherwise.
@@ -323,6 +325,9 @@ export interface ExtensionUIContext {
 
 	/** Listen to raw terminal input (interactive mode only). Returns an unsubscribe function. */
 	onTerminalInput(handler: TerminalInputHandler): () => void;
+
+	/** Handle otherwise-unclaimed Escape at the idle TUI editor. Return true to consume it. */
+	onIdleEscape?(handler: () => boolean): () => void;
 
 	/** Set status text in the footer/status bar. Pass undefined to clear. */
 	setStatus(key: string, text: string | undefined): void;
@@ -938,6 +943,9 @@ export interface ExtensionToolContext extends ExtensionContext {
 	 * errors come back as `isError: true`.
 	 */
 	executeTool(name: string, args: unknown, options?: ExecuteToolOptions): Promise<AgentToolCallOutcome>;
+	/** The session API's execution semantics (including lazy activation and thrown errors), recorded on this
+	 * invocation when the host owns its transcript. Absent on hosts without session-side attribution. */
+	readonly executeSessionTool?: ExecuteToolHandler;
 	/**
 	 * Run the session's `tool_result` handlers for work this call already did outside the tool pipeline, for example
 	 * a file a codemode cell wrote on its own. No tool runs and no `tool_call` handler is asked: nothing is left to
@@ -960,6 +968,12 @@ export interface ExtensionToolContext extends ExtensionContext {
 	 * Absent when the runtime knows none.
 	 */
 	readonly promptSurface?: PromptSurface;
+	/**
+	 * Whether the client of the session the call belongs to shows a `show_html_page` result to its reader inline: its
+	 * UI declared the `inline_html` capability (senpi#6346). The prompt surface never implies it. On a hand it is the
+	 * brain session's, sent with the call. Absent when the runtime knows none.
+	 */
+	readonly inlineHtml?: boolean;
 }
 
 /**
@@ -1948,6 +1962,11 @@ export interface HandlerRegistrationOptions {
 	 * where one process is both sides, registers every handler whatever this says.
 	 */
 	runs?: ExtensionSide;
+}
+
+/** Omit `tools` to observe every call. Targets are exact tool names, not patterns. */
+export interface ToolHookOptions extends HandlerRegistrationOptions {
+	tools?: readonly string[];
 }
 
 /**
@@ -3132,7 +3151,7 @@ export interface ExtensionAPI {
 	on(
 		event: "tool_call",
 		handler: ExtensionHandler<ToolCallEvent, ToolCallEventResult>,
-		options?: HandlerRegistrationOptions,
+		options?: ToolHookOptions,
 	): () => void;
 	on(
 		event: "tool_call_ready",
@@ -3142,7 +3161,7 @@ export interface ExtensionAPI {
 	on(
 		event: "tool_result",
 		handler: ExtensionHandler<ToolResultEvent, ToolResultEventResult>,
-		options?: HandlerRegistrationOptions,
+		options?: ToolHookOptions,
 	): () => void;
 	on(
 		event: "user_bash",
@@ -3427,8 +3446,10 @@ export interface ExtensionAPI {
 	/**
 	 * Set the active tools by name. Unknown and `hidden` tools are ignored. Tools with `codemode` or
 	 * `deferred` exposure stay callable from codemode scripts whether active or not.
+	 * With `respectDefaultTools`, newly activated built-in tools must also be in the current
+	 * `defaultTools` setting when the session uses that setting for tool selection.
 	 */
-	setActiveTools(toolNames: string[]): void;
+	setActiveTools: SetActiveToolsHandler;
 
 	/** Get available slash commands in the current session. */
 	getCommands(): SlashCommandInfo[];
@@ -3975,7 +3996,7 @@ export type GetSettingsHandler = () => Settings;
 
 export type GetCommandsHandler = () => SlashCommandInfo[];
 
-export type SetActiveToolsHandler = (toolNames: string[]) => void;
+export type SetActiveToolsHandler = (toolNames: string[], options?: { respectDefaultTools?: boolean }) => void;
 
 export type RefreshToolsHandler = () => void;
 
@@ -4182,7 +4203,9 @@ export interface ExtensionContextActions {
 		args: unknown,
 		options: ExecuteToolOptions,
 	) => Promise<AgentToolCallOutcome>;
-	/** Backs `ExtensionToolContext.tools`. */
+	/** Binds attribution when the host creates this particular tool invocation. */
+	executeSessionTool?: (callerId: string) => ExecuteToolHandler;
+	/** Tools this session makes callable from the current tool. */
 	getCallableTools?: () => readonly AgentTool[];
 	/** Backs `ExtensionToolContext.issuedByModel`. Without it, no call counts as issued by the model. */
 	isModelIssuedToolCall?: (toolCallId: string) => boolean;
@@ -4269,6 +4292,8 @@ export interface Extension {
 	handlerSides?: WeakMap<HandlerFn, ExtensionSide>;
 	/** The declared providers of each provider hook registered with `{ providers }`; undeclared hooks have no entry. */
 	handlerProviders?: WeakMap<HandlerFn, readonly ProviderId[]>;
+	/** Only tool hooks with explicit name declarations have entries. */
+	handlerTools?: WeakMap<HandlerFn, ReadonlySet<string>>;
 	tools: Map<string, RegisteredTool>;
 	/** Optional for compatibility with extension records created before child modules. */
 	childModules?: Map<string, RegisteredChildModule>;

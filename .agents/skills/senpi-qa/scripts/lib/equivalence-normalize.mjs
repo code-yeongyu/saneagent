@@ -63,6 +63,22 @@ const DURATION_KEY =
 /** Measured resource quantities (a kernel's live heap after a cell): the key is compared, the value is `<measured>`. */
 const MEASUREMENT_KEY = /^(liveBytes|rssBytes|heapUsedBytes|heapTotalBytes|externalBytes)$/;
 const MEASURED = "<measured>";
+
+// O6 already compares the hook lifecycle stream. Which five runs were slowest is a measurement;
+// compare their count, but leave a malformed or unsorted list visible in the diff.
+function normalizeNestedTiming(call) {
+	if (!call || typeof call !== "object") return call;
+	const result = { ...call };
+	for (const key of ["preflightMs", "executeMs", "afterMs"])
+		if (Number.isFinite(call[key]) && call[key] >= 0) result[key] = MEASURED;
+	const top = call.slowestHandlers;
+	if (Array.isArray(top) && top.length <= 5 && top.every((hook, i) =>
+		hook && typeof hook.extensionPath === "string" && hook.extensionPath.length > 0 &&
+		(hook.hookName === "PreToolUse" || hook.hookName === "PostToolUse") &&
+		Number.isFinite(hook.durationMs) && hook.durationMs >= 0 && (i === 0 || hook.durationMs <= top[i - 1].durationMs)
+	)) result.slowestHandlers = top.length;
+	return result;
+}
 /** The detached-cell status text with its trailing elapsed label, in exactly the forms formatElapsedSeconds emits. */
 const EVAL_STATUS_ELAPSED = /^(\u2197 .* )\((?:\d+s|\d+m|\d+h(?: \d+m)?|\d+d \d+h \d+m)\)$/u;
 // Epoch numbers under a time key: seconds or milliseconds between 2001 and 2286.
@@ -183,6 +199,8 @@ export function createNormalizer({ roots = [], hostFacts = [] } = {}) {
 				return epoch === undefined ? node : onTimestamp(epoch, namespace);
 			}
 			if (Array.isArray(node)) {
+				if (key === "calls" && parent === "nestedCalls")
+					return node.map((call) => walk(normalizeNestedTiming(call), undefined, key));
 				if (BLOB_ID_FIELDS.has(namespace))
 					return node.map((item) =>
 						typeof item === "string" ? onId("id", item) : walk(item, undefined, key ?? parent),
