@@ -113,7 +113,7 @@ headers (a tenant or version header, say) are configured. `false` disables auth
 entirely. For an unauthenticated HTTP server, set `auth: false` and let
 catalog discovery finish once under that configuration. If `auth` is omitted
 and OAuth autodetection applies, senpi does not reuse the on-disk catalog
-without a usable stored grant, even if the server answers unauthenticated
+without an identity derived from a stored grant, even if the server answers unauthenticated
 requests.
 
 ### `bearerTokenEnv`
