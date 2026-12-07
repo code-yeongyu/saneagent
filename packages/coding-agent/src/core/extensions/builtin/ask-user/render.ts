@@ -5,7 +5,7 @@ import { TOOL_NAMES } from "./family.ts";
 import { TYPED_MESSAGE } from "./typed-message.ts";
 import { resolveUserWordReferences } from "./user-words.ts";
 
-export const ANSWERED_WITH_MESSAGE = "answered with your message";
+const ANSWERED_WITH_MESSAGE = "answered with your message";
 
 export const renderCall: NonNullable<ToolDefinition["renderCall"]> = (args, theme) => {
 	const values = typeof args === "object" && args !== null ? args : {};
