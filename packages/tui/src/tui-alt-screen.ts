@@ -87,6 +87,54 @@ const COPY_ERROR_FLASH_DURATION_MS = 5000;
 const TERMINAL_WORD_SELECTION_JOINERS = new Set(["/", "-"]);
 const wordSegmenter = getWordSegmenter();
 
+// Only move placements when the cursor position can be derived from the row's text.
+// Unknown controls, wrapped commands, and multiple images retain the original path.
+function splitStationaryKittyPlacement(
+	line: string,
+	width: number,
+): { text: string; sequence: string; column: number } | undefined {
+	const start = line.indexOf("\x1b_G");
+	if (start < 0) return undefined;
+	const first = /^\x1b_G([A-Za-z0-9=,]+)(?:;([A-Za-z0-9+/=]*))?\x1b\\/.exec(line.slice(start));
+	if (!first?.[1]) return undefined;
+	const controls = first[1].split(",");
+	const values = (key: string) => controls.filter((control) => control.startsWith(`${key}=`));
+	const action = values("a");
+	const cursor = values("C");
+	const virtual = values("U");
+	const more = values("m");
+	if (
+		action.length !== 1 ||
+		(action[0] !== "a=T" && action[0] !== "a=p") ||
+		cursor.length !== 1 ||
+		cursor[0] !== "C=1" ||
+		virtual.some((value) => value !== "U=0") ||
+		virtual.length > 1 ||
+		more.length > 1 ||
+		(more.length === 1 && more[0] !== "m=0" && more[0] !== "m=1") ||
+		(action[0] === "a=T") !== (first[2] !== undefined) ||
+		(action[0] === "a=p" && more[0] === "m=1")
+	)
+		return undefined;
+
+	let end = start + first[0].length;
+	let continued = more[0] === "m=1";
+	while (continued) {
+		const chunk = /^\x1b_Gm=([01]);[A-Za-z0-9+/=]*\x1b\\/.exec(line.slice(end));
+		if (!chunk) return undefined;
+		end += chunk[0].length;
+		continued = chunk[1] === "1";
+	}
+	const prefix = line.slice(0, start);
+	const suffix = line.slice(end);
+	const safeText =
+		/^(?:[^\x00-\x1f\x7f-\x9f]|\x1b\[[0-9;:]*m|\x1b\]8;[^\x00-\x1f\x7f-\x9f]*;[^\x00-\x1f\x7f-\x9f]*(?:\x07|\x1b\\))*$/u;
+	if (!safeText.test(prefix) || !safeText.test(suffix)) return undefined;
+	const column = visibleWidth(prefix);
+	if (column >= width) return undefined;
+	return { text: prefix + suffix, sequence: line.slice(start, end), column };
+}
+
 interface CachedKittyImage {
 	transmissionGeneration: number;
 	transmissionBytes: number;
@@ -1724,14 +1772,25 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 			}
 		}
 
+		const stationaryPlacements = new Map<number, { text: string; sequence: string; column: number }>();
+		if (clearRowsBeforeKittyImages) {
+			for (let row = 0; row < height; row++) {
+				const placement = splitStationaryKittyPlacement(preparedKittyScreen.lines[row] ?? "", width);
+				if (placement) stationaryPlacements.set(row, placement);
+			}
+		}
 		for (let row = 0; row < height; row++) {
 			if (!fullRedraw && !imagesNeedRedraw && screen[row] === this.previousScreen[row]) continue;
-			if (clearRowsBeforeKittyImages && isImageLine(screen[row] ?? "")) continue;
-			buffer += `\x1b[${row + 1};1H${clearRowsBeforeKittyImages ? "" : "\x1b[2K"}${preparedKittyScreen.lines[row] ?? ""}`;
+			const placement = stationaryPlacements.get(row);
+			if (clearRowsBeforeKittyImages && isImageLine(screen[row] ?? "") && !placement) continue;
+			buffer += `\x1b[${row + 1};1H${clearRowsBeforeKittyImages ? "" : "\x1b[2K"}${placement?.text ?? preparedKittyScreen.lines[row] ?? ""}`;
 		}
 		if (clearRowsBeforeKittyImages) {
 			for (let row = 0; row < height; row++) {
-				if (isImageLine(screen[row] ?? "")) buffer += `\x1b[${row + 1};1H${preparedKittyScreen.lines[row] ?? ""}`;
+				const placement = stationaryPlacements.get(row);
+				if (placement) buffer += `\x1b[${row + 1};${placement.column + 1}H${placement.sequence}`;
+				else if (isImageLine(screen[row] ?? ""))
+					buffer += `\x1b[${row + 1};1H${preparedKittyScreen.lines[row] ?? ""}`;
 			}
 		}
 
