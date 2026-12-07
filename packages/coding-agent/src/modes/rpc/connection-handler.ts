@@ -122,6 +122,7 @@ import {
 	EVAL_CELLS_CAPABILITY,
 	EXTENSION_EVENTS_CAPABILITY,
 	ENTRIES_TAIL_CAPABILITY,
+	INLINE_HTML_CAPABILITY,
 	INTERACTIVE_USER_CAPABILITY,
 	MEDIA_PLACEHOLDERS_CAPABILITY,
 	PERSON_INPUTS_CAPABILITY,
@@ -770,9 +771,14 @@ export function createRpcConnectionHandler(
 	 * Create an extension UI context that uses the RPC protocol.
 	 */
 	const createExtensionUIContext = (): RpcUIContext => ({
+		// Read when asked: a later set_client_info can add or drop inline_html after the UI is bound.
 		get capabilities() {
 			const answerer = answererPresence.answerer();
-			return answerer === undefined ? { secretInput: true as const } : { secretInput: true as const, answerer };
+			return {
+				secretInput: true as const,
+				...(clientCapabilities?.includes(INLINE_HTML_CAPABILITY) ? { inlineHtml: true as const } : {}),
+				...(answerer === undefined ? {} : { answerer }),
+			};
 		},
 		question: (request, opts) =>
 			clientCapabilities?.includes(QUESTION_CAPABILITY)
@@ -1468,6 +1474,7 @@ export function createRpcConnectionHandler(
 								"session_lifecycle",
 								AUTO_TITLE_SESSIONS_CAPABILITY,
 								MEDIA_PLACEHOLDERS_CAPABILITY,
+								INLINE_HTML_CAPABILITY,
 								"secret_input_v1",
 								DURABLE_CLIENT_MESSAGE_ID_CAPABILITY,
 								EFFECT_LEDGER_CAPABILITY,
@@ -2658,7 +2665,6 @@ export function createRpcConnectionHandler(
 				const { notices, revocation } = signedOut;
 				if (command.slotId === undefined) session.modelRegistry.authStorage.removeRuntimeApiKey(command.provider);
 				await session.modelRegistry.refresh();
-				emitProviderAccountsChanged(command.provider);
 				const data = {
 					...(notices.length === 0 ? {} : { notices: [...notices] }),
 					...(revocation === undefined ? {} : { status: revocation.status }),
