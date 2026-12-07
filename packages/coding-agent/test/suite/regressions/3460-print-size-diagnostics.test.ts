@@ -86,7 +86,9 @@ it.each([
 		expect(catalogWarning).toMatchObject({ type: "warning" });
 		if (!catalogWarning) throw new Error("The catalog size warning fixture was not loaded");
 
-		// When: run the actual CLI with closed stdin and no prompt, so no provider request is made.
+		// When: run the actual CLI with closed stdin and no prompt, so no provider request is made. Print modes then
+		// refuse with exit 1 (senpi#3521) after the startup diagnostics have been printed; RPC exits 0 at stdin EOF.
+		const printMode = mode !== "rpc";
 		const stderr = await new Promise<string>((resolve, reject) => {
 			const child = execFile(
 				"bun",
@@ -113,12 +115,17 @@ it.each([
 						PI_OFFLINE: "1",
 					},
 				},
-				(error, _stdout, output) => (error ? reject(error) : resolve(output)),
+				(error, _stdout, output) => {
+					const code = error ? error.code : 0;
+					if (code === (printMode ? 1 : 0)) resolve(output);
+					else reject(error ?? new Error(`expected exit 1, got 0; stderr: ${output}`));
+				},
 			);
 			child.stdin?.end();
 		});
 
 		// Then: each budget warning is emitted once, with paths retained, and legacy warnings stay silent.
+		if (printMode) expect(stderr).toContain("Print mode requires a prompt.");
 		expect(stderr).not.toContain(validation.message);
 		const lines = stderr.split("\n");
 		expect(lines.filter((line) => line.includes(contextWarning.message))).toHaveLength(1);
