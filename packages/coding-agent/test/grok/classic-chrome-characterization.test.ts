@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { Container, setCapabilities, TUI, visibleWidth } from "@earendil-works/pi-tui";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { VirtualTerminal } from "../../../tui/test/virtual-terminal.ts";
 import type { AgentSession } from "../../src/core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../src/core/agent-session-runtime.ts";
@@ -195,6 +198,22 @@ const footerData: ReadonlyFooterDataProvider = {
 	getAvailableProviderCount: () => 0,
 	onBranchChange: () => () => {},
 };
+
+// senpi#5385: init() resolves fd and rg. On a host without them it would download them and report through a status
+// method the borrowed receiver lacks, so stub executables lead PATH and the chrome under test never depends on the host.
+let toolDir: string;
+const originalPath = process.env.PATH;
+beforeAll(() => {
+	toolDir = mkdtempSync(join(tmpdir(), "classic-chrome-tools-"));
+	for (const tool of ["fd", "rg"]) writeFileSync(join(toolDir, tool), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	process.env.PATH = originalPath ? `${toolDir}${delimiter}${originalPath}` : toolDir;
+});
+
+afterAll(() => {
+	if (originalPath === undefined) delete process.env.PATH;
+	else process.env.PATH = originalPath;
+	rmSync(toolDir, { recursive: true, force: true });
+});
 
 beforeEach(() => {
 	setCapabilities({ images: null, trueColor: true, hyperlinks: false });

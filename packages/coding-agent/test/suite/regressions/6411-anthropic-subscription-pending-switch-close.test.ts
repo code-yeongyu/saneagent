@@ -11,7 +11,7 @@ import {
 	resetContinuityObservabilityBoundary,
 } from "../../../src/core/extensions/builtin/anthropic-subscription/session-observability.ts";
 import { getSession } from "../../../src/core/extensions/builtin/anthropic-subscription/session-registry.ts";
-import { SESSION_TURN_ADMISSION_WAIT_MS } from "../../../src/core/extensions/builtin/anthropic-subscription/session-registry-pump.ts";
+import * as sessionRegistryPump from "../../../src/core/extensions/builtin/anthropic-subscription/session-registry-pump.ts";
 import { cleanupResidentSessions, residentSession } from "../../helpers/anthropic-subscription-held-model-switch.ts";
 
 const logs: Array<{ event: string; data: Record<string, unknown> }> = [];
@@ -75,20 +75,19 @@ describe("senpi#6411 a pending live model switch keeps the session resumable", (
 		captureSessionLog();
 		await harness.session.setModel(model("claude-next"));
 		await setModelCall(0);
-		// The bound is the admission timer; the test fires it itself once the turn starts waiting on the switch.
-		const realSetTimeout = globalThis.setTimeout;
-		let deadlineArmed!: (fire: () => void) => void;
-		const armed = new Promise<() => void>((resolve) => {
-			deadlineArmed = resolve;
-		});
-		vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delayMs?: number) => {
-			if (delayMs !== SESSION_TURN_ADMISSION_WAIT_MS) return realSetTimeout(callback, delayMs);
-			deadlineArmed(callback);
-			return { unref: () => undefined } as unknown as ReturnType<typeof setTimeout>;
-		}) as typeof setTimeout);
+		// Control only admission: proper-lockfile's heartbeat has the same delay and must keep its real timer.
+		const waitForAdmission = sessionRegistryPump.waitForTurnAdmission;
+		const armed = Promise.withResolvers<() => void>();
+		vi.spyOn(sessionRegistryPump, "waitForTurnAdmission").mockImplementation((sessionId, settled, signal) =>
+			waitForAdmission(sessionId, settled, signal, (callback, delayMs) => {
+				expect(delayMs).toBe(sessionRegistryPump.SESSION_TURN_ADMISSION_WAIT_MS);
+				armed.resolve(callback);
+				return () => undefined;
+			}),
+		);
 
 		const prompted = harness.session.prompt("second");
-		(await armed)();
+		(await armed.promise)();
 		await prompted;
 
 		expect(logs).toContainEqual({ event: "claude_sdk_oauth_model_switch_timeout", data: { modelId: "claude-next" } });

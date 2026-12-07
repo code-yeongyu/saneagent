@@ -4,7 +4,6 @@
  * Replace everything - no discovery, explicit configuration.
  */
 
-import { getModel } from "@earendil-works/pi-ai/compat";
 import {
 	createAgentSession,
 	createExtensionRuntime,
@@ -22,8 +21,9 @@ if (process.env.MY_ANTHROPIC_KEY) {
 	await modelRuntime.setRuntimeApiKey("anthropic", process.env.MY_ANTHROPIC_KEY);
 }
 
-const model = getModel("anthropic", "claude-sonnet-4-5");
-if (!model) throw new Error("Model not found");
+// Any Anthropic model the key above can reach; a model you pin by id disappears when the provider retires it
+const [model] = await modelRuntime.getAvailable("anthropic");
+if (!model) throw new Error("No Anthropic model available: set MY_ANTHROPIC_KEY");
 
 // In-memory settings with overrides
 const settingsManager = SettingsManager.inMemory({

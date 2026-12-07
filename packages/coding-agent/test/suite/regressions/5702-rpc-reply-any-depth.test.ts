@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AgentSession } from "../../../src/core/agent-session.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import { legacyJsonText } from "../../../src/modes/rpc/jsonl.ts";
+import { enqueueLegacyRecord, LegacyRecordRefusals } from "../../../src/modes/rpc/legacy-record-depth.ts";
 import { RPC_ERROR_RESPONSE_UNWRITABLE } from "../../../src/modes/rpc/rpc-error-types.ts";
 import { dataOf, statusHost, type WireRecord } from "../rpc-session-status-support.ts";
 import { builtFauxPath, workerAcceptanceHost } from "./4272-worker-acceptance-support.ts";
@@ -85,6 +86,94 @@ it(`worker: get_tree on ${ENTRIES} chained entries reaches the client whole, and
 		await host.dispose();
 	}
 }, 180_000);
+
+// senpi#5708: the worker path end to end through shipped surface: an isolate extension's RPC handler answers with a
+// BigInt, which crosses to the host and cannot be written there.
+it("worker: an unwritable extension reply is answered once with response_unwritable, and the worker keeps serving", async () => {
+	const host = await workerAcceptanceHost(
+		builtFauxPath,
+		"",
+		undefined,
+		'pi.rpc.handle("unwritable-reply", () => ({ tokens: 1n }));',
+	);
+	const stderr: string[] = [];
+	const reported = Promise.withResolvers<void>();
+	try {
+		const opened = await host.request(
+			{
+				type: "open_session",
+				cwd: host.dir,
+				sessionPath: join(host.dir, "s.jsonl"),
+				provider: "faux",
+				modelId: "faux-1",
+			},
+			75_000,
+		);
+		expect(opened.success, JSON.stringify(opened.error)).toBe(true);
+		const sessionId = String((opened.data as { sessionId: string }).sessionId);
+		// The isolate's writer answers and reports the refusal; its stderr is forwarded to this thread's stderr.
+		vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+			const line = String(chunk);
+			stderr.push(line);
+			if (line.includes("extension_request response unwritable")) reported.resolve();
+			return true;
+		});
+		const response = await host.request({ type: "extension_request", sessionId, name: "unwritable-reply" });
+		await reported.promise;
+		vi.restoreAllMocks();
+		await host.writer.flush();
+		expect(response).toMatchObject({
+			type: "response",
+			command: "extension_request",
+			success: false,
+			errorCode: RPC_ERROR_RESPONSE_UNWRITABLE,
+		});
+		expect(String(response.error)).toMatch(/TypeError: .*BigInt/);
+		expect(host.records.filter((record) => record.type === "response" && record.id === response.id)).toHaveLength(1);
+		expect(
+			stderr.filter((line) => line.includes("extension_request response unwritable")),
+			"reported once",
+		).toHaveLength(1);
+		// The host only forwards the isolate's typed answer, so it counts no second refusal for the same reply.
+		expect(host.writer.legacyRefusals.count, "not counted again on the host").toBe(0);
+		expect((await host.request({ type: "get_state", sessionId })).success, "the session keeps serving").toBe(true);
+		expect(host.failures, "the worker was not ended").toEqual([]);
+	} finally {
+		vi.restoreAllMocks();
+		await host.dispose();
+	}
+});
+
+// senpi#5708: a writer that cannot take even the flat substitute answer is failing. That second failure is counted and
+// reported like the first, and answers false (closed or overflowing) instead of throwing into the session or worker.
+it("a substitute answer the writer also refuses is counted and reported, and answers false instead of throwing", () => {
+	const legacyRefusals = new LegacyRecordRefusals();
+	const enqueued: object[] = [];
+	const writer = {
+		legacyRefusals,
+		enqueue: (_sessionId: string, record: object) => {
+			enqueued.push(record);
+			throw new Error("writer failing");
+		},
+	};
+	const stderr: string[] = [];
+	vi.spyOn(process.stderr, "write").mockImplementation((chunk) => stderr.push(String(chunk)) > 0);
+	const answered = enqueueLegacyRecord(writer, "s1", {
+		type: "response",
+		id: "r1",
+		command: "get_state",
+		success: true,
+	});
+	vi.restoreAllMocks();
+	expect(answered).toBe(false);
+	expect(enqueued).toHaveLength(2);
+	expect(enqueued[1]).toMatchObject({ id: "r1", errorCode: RPC_ERROR_RESPONSE_UNWRITABLE });
+	expect(legacyRefusals.count).toBe(2);
+	expect(stderr, "both failures reported").toHaveLength(2);
+	expect(stderr.every((line) => line.includes(RPC_ERROR_RESPONSE_UNWRITABLE) && line.includes("(session s1)"))).toBe(
+		true,
+	);
+});
 
 /** A chain past every engine's recursive limit: a `Date` leaf makes native JSON recurse on every engine (Node 26 too). */
 const deepChain = (depth: number) => {
