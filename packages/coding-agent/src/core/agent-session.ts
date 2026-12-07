@@ -11348,7 +11348,6 @@ export class AgentSession {
 				if (boundaryJoin.userOwned) this._recordUserAbort();
 				// Signal the raw subscriber holding core finalization, without awaiting this boundary from itself.
 				if (!this.agent.signal?.aborted) this.agent.abort();
-				this.releaseHeldExtensionHandlers();
 				return;
 			}
 		}
