@@ -737,6 +737,14 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 		})),
 		{ name: "held-memory-result-refusal", replies: changedAction(call), hold: "result-refusal", none: true, starts: 1,
 			transport: "fixture refused the matched result before memory installation" },
+		// #8195: even when a view already requires rebuilding, refuse its opaque memory handle before append.
+		{ name: "memory-opaque-result-refusal", replies: changedAction(call), none: true, observeAppends: true,
+			transport: "Mistral tool result contains an unsupported opaque value",
+			hook: `export default (pi) => pi.on("message_end", ({ message }) => {
+				if (message.role !== "toolResult") return;
+				const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+				return { message: { ...message, details: { memory, view: new Uint8Array(memory.buffer, 0, 1) } } };
+			});` },
 		{ name: "successive-arguments", replies: [seeSecond, { text: "FINAL_ANSWER\nfirst" }], second: true,
 			stdout: "second\n", starts: 2, reasons: ["stop", "stop"] },
 		{ name: "memory-final", replies: [{ text: "FINAL_ANSWER\nok" }], none: true, stdout: "ok\n", reasons: ["stop"] },
@@ -848,6 +856,18 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 			}
 			const refusalLog = join(box.dir, "refused.txt");
 			const refusal = `fixture refused ${test.refuse} before memory installation`;
+			if (test.observeAppends) {
+				const probe = join(box.dir, "observe-appends.mjs");
+				writeFileSync(probe, `import { appendFileSync } from "node:fs";
+					export default (pi) => pi.on("session_start", (_event, { sessionManager: manager }) => {
+						const append = manager.appendSettlementMessage;
+						manager.appendSettlementMessage = function (message) {
+							appendFileSync(${JSON.stringify(refusalLog)}, (message.stopReason ?? message.role) + "\\n");
+							return append.call(this, message);
+						};
+					});`);
+				args.push("-e", probe);
+			}
 			if (test.refuse) {
 				const extension = join(box.dir, "append-refusal.mjs");
 				writeFileSync(extension, [
@@ -898,6 +918,11 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 			const assistants = observed.filter((message) => message.role === "assistant");
 			const results = observed.filter((message) => message.role === "toolResult");
 			const expectedReasons = test.reasons ?? ["error"];
+			if (test.observeAppends) {
+				const appends = existsSync(refusalLog) ? readFileSync(refusalLog, "utf8") : undefined;
+				checks.ok(`${test.name}: only the action reached the authority; no result could be acknowledged`,
+					appends === "toolUse\n", JSON.stringify({ appends }));
+			}
 			const terminal = assistants.at(-1);
 			let timing;
 			const reaped = starts.every((pid) => {

@@ -1575,17 +1575,21 @@ function sameItems(a: readonly string[], b: readonly string[]): boolean {
 function needsSettledMessageRebuild(root: AgentMessage): boolean {
 	const seen = new WeakSet<object>();
 	const pending: unknown[] = [root];
+	let rebuild = false;
 	while (pending.length > 0) {
 		const node = pending.pop();
 		if (typeof node !== "object" || node === null) continue;
 		if (seen.has(node)) {
-			if (node === root) return true;
+			if (node === root) rebuild = true;
 			continue;
 		}
 		seen.add(node);
-		if (node instanceof SharedArrayBuffer) return true;
+		if (node instanceof SharedArrayBuffer) {
+			rebuild = true;
+			continue;
+		}
 		if (ArrayBuffer.isView(node)) {
-			if (node.buffer instanceof SharedArrayBuffer) return true;
+			if (node.buffer instanceof SharedArrayBuffer) rebuild = true;
 			continue;
 		}
 		if (node instanceof Map) for (const [key, value] of node) pending.push(key, value);
@@ -1593,9 +1597,17 @@ function needsSettledMessageRebuild(root: AgentMessage): boolean {
 		else if (node instanceof Error) {
 			// Native clones can keep non-enumerable Error properties such as cause.
 			for (const key of Reflect.ownKeys(node)) pending.push(Object.getOwnPropertyDescriptor(node, key)?.value);
-		} else for (const key of Object.keys(node)) pending.push(Reflect.get(node, key));
+		} else {
+			const proto = Object.getPrototypeOf(node);
+			if (Array.isArray(node) || proto === Object.prototype || proto === null) {
+				for (const key of Object.keys(node)) pending.push(Reflect.get(node, key));
+			} else if (!(node instanceof ArrayBuffer || node instanceof Date || node instanceof RegExp)) {
+				// A native clone of an opaque handle (e.g. WebAssembly.Memory) can still share hidden mutable state.
+				throw new TypeError("Mistral tool result contains an unsupported opaque value");
+			}
+		}
 	}
-	return false;
+	return rebuild;
 }
 
 type TypedArrayConstructor = new (buffer: ArrayBuffer, byteOffset: number, length: number) => ArrayBufferView;
