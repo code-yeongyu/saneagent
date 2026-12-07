@@ -20,8 +20,7 @@ export interface TerminalSessionNativeOptions {
 	readonly command: string;
 	readonly args: readonly string[];
 	readonly cwd?: string;
-	/** The whole child environment (`undefined` = deleted); `toNativeOptions` builds it with `childEnvironment`. */
-	readonly env: Readonly<Record<string, string | undefined>>;
+	readonly env?: Readonly<Record<string, string | undefined>>;
 	readonly cols: number;
 	readonly rows: number;
 	readonly timeoutMs?: number;

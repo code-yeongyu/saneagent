@@ -256,7 +256,7 @@ describe("ensureHost-spawned host lifecycle", () => {
 				const peer = await JsonlPeer.connect(qa.socket);
 				await peer.request({ id: "info", type: "get_protocol_info", observe: true });
 				// `observe` on anything but a read does not make it one.
-				await peer.request({ id: "commands", type: "get_commands", observe: true });
+				await peer.request({ id: "client", type: "set_client_info", observe: true });
 				const detached = supervisorMessage(supervisor, "detached");
 				peer.destroy();
 				await detached;

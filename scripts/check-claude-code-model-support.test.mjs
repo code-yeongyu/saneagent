@@ -45,7 +45,7 @@ describe("catalogClaudeIds (senpi#6310)", () => {
 		);
 		const ids = catalogClaudeIds(real);
 		assert.ok(ids.length > 0, "the real catalog must yield a non-zero id count");
-		assert.ok(ids.includes("claude-sonnet-4-5"), "the control id must be among the catalog ids");
+		assert.ok(ids.includes("claude-sonnet-4-6"), "a known catalog id must be among the catalog ids");
 		assert.equal(new Set(ids).size, ids.length, "catalog ids must be unique");
 		assert.ok(ids.every((id) => id.startsWith("claude-")), "every catalog id must be a bare claude- id");
 	});

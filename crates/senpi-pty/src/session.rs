@@ -44,10 +44,6 @@ pub struct PtySessionOptions {
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(String, String)>,
-    /// When set, `env` names the child's whole environment: every variable this process inherited that `env`
-    /// leaves out is removed, so a variable the caller deleted never comes back from the OS environment
-    /// (senpi#5519). What portable-pty adds on top (the Windows registry environment, a default SHELL) is kept.
-    pub exact_env: bool,
     /// Names the child must not inherit from this process's environment.
     pub env_remove: Vec<String>,
     pub cols: u16,
@@ -62,7 +58,6 @@ impl PtySessionOptions {
             args: Vec::new(),
             cwd: None,
             env: Vec::new(),
-            exact_env: false,
             env_remove: Vec::new(),
             cols: 80,
             rows: 24,
@@ -82,11 +77,6 @@ impl PtySessionOptions {
 
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.env.push((key.into(), value.into()));
-        self
-    }
-
-    pub fn exact_env(mut self) -> Self {
-        self.exact_env = true;
         self
     }
 
@@ -148,9 +138,6 @@ impl PtySession {
         command.args(&opts.args);
         if let Some(cwd) = &opts.cwd {
             command.cwd(cwd);
-        }
-        if opts.exact_env {
-            remove_inherited_absent(&mut command, &opts.env);
         }
         for (key, value) in &opts.env {
             command.env(key, value);
@@ -420,31 +407,4 @@ fn answer_conpty_cursor_query(
     }
     *answered_initial = true;
     let _ = input.send(CPR_RESPONSE);
-}
-
-#[cfg(windows)]
-fn env_name(name: &str) -> String {
-    name.to_ascii_uppercase()
-}
-
-#[cfg(not(windows))]
-fn env_name(name: &str) -> String {
-    name.to_string()
-}
-
-/// Removes each inherited variable `given` does not name, but only while the command still holds the inherited
-/// value: a value portable-pty took from the Windows registry instead (the user's own setting, possibly changed
-/// after this process started) differs from it and stays. `given` is applied afterwards, so it always wins.
-/// It reads the process environment once per spawn and assumes no other thread of this process calls
-/// setenv/unsetenv meanwhile: a variable set concurrently could be missed by the walk and so be inherited.
-fn remove_inherited_absent(command: &mut CommandBuilder, given: &[(String, String)]) {
-    let named: std::collections::HashSet<String> = given.iter().map(|(key, _)| env_name(key)).collect();
-    for (key, inherited) in std::env::vars_os() {
-        if named.contains(&env_name(&key.to_string_lossy())) {
-            continue;
-        }
-        if command.get_env(&key) == Some(inherited.as_os_str()) {
-            command.env_remove(&key);
-        }
-    }
 }
