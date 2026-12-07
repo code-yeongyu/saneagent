@@ -15,7 +15,10 @@ interface Binding {
 	readonly active: () => boolean;
 	readonly progress: () => Promise<void>;
 	readonly extensions: () => ExtensionRunner;
-	/** Applies a message_end replacement to the live object agent state keeps: in place, so its receipt still finds it. */
+	/**
+	 * Installs a value in the live object agent state keeps: a copy, in place, so the receipt keyed by that object
+	 * still finds it and nothing a handler kept is shared with a reader.
+	 */
 	readonly replaceMessage: (target: AgentMessage, replacement: AgentMessage) => void;
 	readonly reportWriteFailure: (role: "assistant" | "toolResult", error: unknown) => void;
 }
@@ -234,16 +237,19 @@ export class MistralHostSettlement {
 	}
 
 	/**
-	 * The acknowledgement covers the exact representation readers get. The message_end chain runs here, before the
-	 * entry is installed, so a same-role replacement is what the authority accepts; the session then skips the chain
-	 * for the receipted result, because a second run would change live history against the receipt. A handler that
-	 * fails is reported and leaves the result as it then stands.
+	 * The acknowledgement covers one settled value that no handler holds a reference to. Handlers get a working copy,
+	 * never the object agent state keeps; the live object then takes a copy of what the chain left, and the transcript
+	 * receives a clone of that same value. A handler that keeps its input or the block it returned therefore changes
+	 * neither history nor the receipt afterwards, during or after the held append. The session skips the chain for the
+	 * receipted result, because a second run would change live history against the receipt. A handler that fails is
+	 * reported and leaves the result as it then stands.
 	 */
 	async commitResult(message: ToolResultMessage): Promise<SettlementEntryReceipt> {
 		try {
-			const replacement = await this.#binding.extensions().emitMessageEnd({ type: "message_end", message });
-			if (replacement !== undefined) this.#binding.replaceMessage(message, replacement);
-			return await this.#append(message);
+			const working = structuredClone(message);
+			const replacement = await this.#binding.extensions().emitMessageEnd({ type: "message_end", message: working });
+			this.#binding.replaceMessage(message, replacement ?? working);
+			return await this.#append(message, structuredClone(message));
 		} catch (cause) {
 			this.#refusedResults.set(message, { cause });
 			this.#binding.reportWriteFailure(message.role, cause);
@@ -290,7 +296,7 @@ export class MistralHostSettlement {
 		}
 		if (signal?.aborted) final = failure(message, "cancelled");
 		try {
-			await this.#append(final);
+			await this.#append(final, final);
 		} catch (error) {
 			this.#binding.reportWriteFailure(final.role, error);
 			throw error;
@@ -303,12 +309,20 @@ export class MistralHostSettlement {
 		return final;
 	}
 
-	async #append(message: AssistantMessage | ToolResultMessage): Promise<SettlementEntryReceipt> {
+	/**
+	 * Appends a clone of the settled value and keys the receipt by the live object; the receipt is verified against the
+	 * settled value, which nothing outside this owner held, so a change to the live object cannot make the transcript
+	 * disagree with the acknowledgement.
+	 */
+	async #append(
+		message: AssistantMessage | ToolResultMessage,
+		settled: AssistantMessage | ToolResultMessage,
+	): Promise<SettlementEntryReceipt> {
 		const manager = this.#binding.manager();
 		const episode = this.#episode;
 		const kind = manager.settlementBackend();
 		const parentId = manager.getLeafId();
-		const fixed = structuredClone(message);
+		const fixed = structuredClone(settled);
 		const receipt = await manager.appendSettlementMessage(fixed);
 		if (
 			!this.#binding.active() ||
@@ -321,7 +335,7 @@ export class MistralHostSettlement {
 			manager.getMessageEntryPosition(fixed)?.entryId !== receipt.entryId ||
 			manager.getEntryOrder(receipt.entryId) !== receipt.order ||
 			!manager.isSettlementEntryOnActiveBranch(receipt.entryId, receipt.order) ||
-			!isDeepStrictEqual(receipt.message, message)
+			!isDeepStrictEqual(receipt.message, settled)
 		) {
 			throw new Error("Mistral settlement could not verify the transcript receipt");
 		}

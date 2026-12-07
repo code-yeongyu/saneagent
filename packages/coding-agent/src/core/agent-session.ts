@@ -2964,7 +2964,8 @@ export class AgentSession {
 		active: () => !this._disposed && (this._extensionMode === "print" || this._extensionMode === "json" || this._extensionMode === "rpc"),
 		progress: () => this._agentEventQueue,
 		extensions: () => this._extensionRunner,
-		replaceMessage: (target, replacement) => this._replaceMessageInPlace(target, replacement),
+		// The settlement installs only a copy, so a handler that keeps the block it returned shares nothing with agent state.
+		replaceMessage: (target, replacement) => this._replaceMessageInPlace(target, structuredClone(replacement)),
 		reportWriteFailure: (role, error) => {
 			const errorMessage = error instanceof Error ? error.message : String(error);
 			this._sessionLogger.warn("transcript_write_failed", { role, error: errorMessage });
