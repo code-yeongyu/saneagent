@@ -13029,11 +13029,11 @@ export class AgentSession {
 		const autoCompactionController = new AbortController();
 		const requestId = randomUUID();
 		this._claimCompactionController(autoCompactionController, "auto");
-		const endBeforeExecution = (): false => {
+		const endBeforeExecution = (errorMessage?: string): false => {
 			this._emit({ type: "compaction_start", reason, requestId });
-			return endStarted();
+			return endStarted(errorMessage);
 		};
-		const endStarted = (): false => {
+		const endStarted = (errorMessage?: string): false => {
 			if (reason === "overflow" && this._autoCompactionAbortController === autoCompactionController) {
 				this._overflowRecoveryRungs = 0;
 			}
@@ -13043,13 +13043,15 @@ export class AgentSession {
 			// that still needs a terminal event: consumers open UI state on compaction_start and
 			// close it only on compaction_end.
 			if (this._autoCompactionAbortController !== autoCompactionController) return false;
+			const aborted = autoCompactionController.signal.aborted;
 			this._emit({
 				type: "compaction_end",
 				reason,
 				result: undefined,
-				aborted: autoCompactionController.signal.aborted,
+				aborted,
 				willRetry: false,
 				requestId,
+				...(!aborted && errorMessage !== undefined ? { accepted: false, errorMessage } : {}),
 			});
 			return false;
 		};
@@ -13082,20 +13084,41 @@ export class AgentSession {
 			if (isSuperseded()) return false;
 			if (autoCompactionController.signal.aborted) return endBeforeExecution();
 
+			const branch = await this.sessionManager.getBranch();
 			const resolvedSettings = this._getCompactionSettings(model);
-			const preparation = prepareCompaction(
-				await this.sessionManager.getBranch(),
-				cursorOverflowCompactionSettings(
-					keepRecentTokensOverride === undefined
-						? resolvedSettings
-						: { ...resolvedSettings, keepRecentTokens: keepRecentTokensOverride },
-					model?.provider,
-					reason,
-				),
-				reason === "overflow",
+			const baseSettings = cursorOverflowCompactionSettings(
+				keepRecentTokensOverride === undefined
+					? resolvedSettings
+					: { ...resolvedSettings, keepRecentTokens: keepRecentTokensOverride },
+				model?.provider,
+				reason,
 			);
+			let effectiveKeepRecentTokensOverride = keepRecentTokensOverride;
+			let preparation = prepareCompaction(branch, baseSettings, reason === "overflow");
+			// Mirror senpi#2925 on the post-turn automatic route (senpi#7495): on a small-window model
+			// where one tool-heavy turn fills the window inside keepRecentTokens, retry with
+			// keepRecentTokens = 0 to split the turn instead of silently doing nothing.
+			if (!preparation && effectiveKeepRecentTokensOverride === undefined && baseSettings.keepRecentTokens > 0) {
+				const splitPreparation = prepareCompaction(
+					branch,
+					{ ...baseSettings, keepRecentTokens: 0 },
+					reason === "overflow",
+				);
+				if (splitPreparation) {
+					preparation = splitPreparation;
+					effectiveKeepRecentTokensOverride = 0;
+				}
+			}
 			if (!preparation) {
-				return endBeforeExecution();
+				const lastEntry = branch[branch.length - 1];
+				const reasonText =
+					lastEntry?.type === "compaction" ? "Already compacted" : "Nothing to compact (session too small)";
+				const failureMessage = formatCompactionFailure(
+					reason === "overflow" ? "overflow-recovery" : "auto-compaction",
+					reasonText,
+					{ model: this._compactionFailureModel() },
+				);
+				return endBeforeExecution(failureMessage);
 			}
 			this._emit({ type: "compaction_start", reason, requestId });
 			// A synchronous compaction_start listener can supersede or abort this operation.
@@ -13109,7 +13132,7 @@ export class AgentSession {
 				requestId,
 				willRetry,
 				agentMessagesAtStart,
-				keepRecentTokensOverride,
+				keepRecentTokensOverride: effectiveKeepRecentTokensOverride,
 			});
 			if (!execution.accepted) {
 				if (reason === "overflow") this._overflowRecoveryRungs = 0;
