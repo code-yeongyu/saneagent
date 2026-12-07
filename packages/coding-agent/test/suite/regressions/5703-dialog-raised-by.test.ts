@@ -23,15 +23,18 @@ it("names the raising connection on every dialog kind, on the frame and on the m
 	const durableSessionId = String((opened.state as { sessionId?: unknown } | undefined)?.sessionId);
 	expect((await raiser.request({ type: "attach_session", sessionId, durableSessionId })).success).toBe(true);
 	const cancel = new AbortController();
+	const dialogs: Promise<unknown>[] = [];
 	const api = [...rig.extensionApis.values()][0];
 	if (!api) throw new Error("missing extension API");
 	api.registerCommand("raise", {
 		description: "fixture: raise one dialog of each kind during this command's dispatch",
 		handler: async (_args, ctx) => {
-			void ctx.ui.select("Pick", ["a"], { signal: cancel.signal });
-			void ctx.ui.confirm("Confirm", "Proceed?", { signal: cancel.signal });
-			void ctx.ui.input("Name", "placeholder", { signal: cancel.signal });
-			void ctx.ui.editor("Edit", "text", { signal: cancel.signal });
+			dialogs.push(
+				ctx.ui.select("Pick", ["a"], { signal: cancel.signal }),
+				ctx.ui.confirm("Confirm", "Proceed?", { signal: cancel.signal }),
+				ctx.ui.input("Name", "placeholder", { signal: cancel.signal }),
+				ctx.ui.editor("Edit", "text", { signal: cancel.signal }),
+			);
 		},
 	});
 	await observer.request({ type: "subscribe_sessions", mirror: "all", dialogs: true, observe: true });
@@ -51,4 +54,7 @@ it("names the raising connection on every dialog kind, on the frame and on the m
 		expect((mirror.request as WireRecord).raisedBy).not.toBe(observerId);
 	}
 	cancel.abort();
+	// The RPC editor dialog does not follow its signal, so the rig's session close rejects it; observe every dialog's
+	// settlement so that rejection is not reported as unhandled.
+	void Promise.allSettled(dialogs);
 });
