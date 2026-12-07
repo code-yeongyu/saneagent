@@ -610,6 +610,21 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 			hook: retainedResult({ atTurnEnd: true }), hold: "result", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read" },
 		{ name: "held-memory-result-retained-held", replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
 			hook: retainedResult({ whileHeld: true }), hold: "result", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read" },
+		// senpi #8195: tool_result details can be transient until message_end materializes them.
+		...[["function", '({ preview: () => "plain" })', '({ preview: message.details.preview() })'],
+			["proxy", 'new Proxy({ preview: "plain" }, {})', '({ ...message.details })']].map(([kind, transient, materialize]) => ({
+			name: `held-memory-result-materialized-${kind}`, replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
+			hook: `export default (pi) => {
+				pi.on("tool_result", () => ({ details: ${transient} }));
+				pi.on("message_end", ({ message }) => {
+					if (message.role !== "toolResult") return;
+					const details = ${materialize};
+					return { message: { ...message, details, content: [{ type: "text", text: details.preview }] } };
+				});
+			};`,
+			hold: "result", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read",
+			stdout: "plain\n", resultText: "plain",
+		})),
 		{ name: "held-memory-result-refusal", replies: changedAction(call), hold: "result-refusal", none: true, starts: 1,
 			transport: "fixture refused the matched result before memory installation" },
 		{ name: "successive-arguments", replies: [seeSecond, { text: "FINAL_ANSWER\nfirst" }], second: true,
