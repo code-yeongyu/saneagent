@@ -29,6 +29,7 @@ import { ToolCallQueue } from "./tool-call-queue.ts";
 import { WorkerChildren } from "./worker-children.ts";
 import { WorkerRecovery } from "./worker-recovery.ts";
 import { WorkerSlot } from "./worker-slot.ts";
+import { assertEnforceableKernel } from "./enforcement-runtime.ts";
 import { KernelPermissionHost } from "./permission-host.ts";
 
 export { revokeSessionKernels } from "./permission-host.ts";
@@ -255,6 +256,14 @@ export class JavaScriptKernel {
 
 	#startNext(): void {
 		if (this.#permissions.blocked || this.#lifecycle !== "open" || this.#runs.active || !this.#slot.present) return;
+		// Rules can turn on while cells wait without the host revoking this kernel: every start is re-admitted, host
+		// entries (sandbox cells) included, so nothing runs unchecked in a kernel that cannot enforce.
+		try {
+			assertEnforceableKernel(this.#options);
+		} catch (error) {
+			this.#runs.rejectWaiting(error instanceof Error ? error : new Error(String(error)));
+			return;
+		}
 		const next = this.#runs.startNext(performance.now());
 		if (!next) return;
 		const dispatch = dispatchCell(next.input, this.#moduleLoader, this.#options);
@@ -285,7 +294,8 @@ export class JavaScriptKernel {
 		this.#runs.releaseActive(active);
 		active.settledByWorker = true;
 		const baseResult = active.interruptResult ?? this.#memory.settled(message);
-		this.#runs.settle(active, this.#globals.annotateSettled(baseResult, message));
+		const loadedPath = active.input.loadedPath ?? active.input.sourceFile;
+		this.#runs.settle(active, this.#globals.annotateSettled(baseResult, message, loadedPath));
 		this.#startNext();
 		// A kernel over its memory ceiling restarts only once no cell is running or queued on it.
 		if (this.#memory.claimRecycle(!this.#runs.active && !this.#runs.hasWaiting)) {

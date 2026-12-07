@@ -31,6 +31,8 @@ export interface PythonKernelStartOptions extends KernelLifecycle {
 	readonly startupTimeoutMs?: number;
 	/** Total startup backstop for an interpreter that stays busy but never becomes ready. */
 	readonly startupCeilingMs?: number;
+	/** How long a `retire-offer` waits for the interpreter to reply before timing out; defaults to 5 s. */
+	readonly retireOfferTimeoutMs?: number;
 	/** Reads the interpreter's CPU time; the default reads the process group (Unix) or the process (Windows). */
 	readonly readCpuTime?: (pid: number | undefined) => bigint | undefined;
 	/** Signals the interpreter's process group when it is retired; the default is `process.kill(-pid, signal)`. */
@@ -38,6 +40,11 @@ export interface PythonKernelStartOptions extends KernelLifecycle {
 	/** Observes bootstrap control events without mixing them into cell output callbacks. */
 	readonly onStartupProgress?: (stage: PythonStartupStage) => void;
 	readonly onMessage?: (message: KernelToHostMessage) => void;
+	/**
+	 * Starts the interpreter; the default is `defaultSpawn`. A custom spawner must keep its private-descriptor contract
+	 * (senpi#2980): stdin on the null device and host frames on `PY_CONTROL_FD`, named in `SENPI_PY_CONTROL_FD`.
+	 * Otherwise the kernel reads frames from stdin and every child a cell starts inherits the control pipe.
+	 */
 	readonly spawnProcess?: KernelSpawnProcess;
 	/** Post-cell collection, notice, and ceiling thresholds sent on `init`; absent leaves memory unmanaged. */
 	readonly memory?: KernelMemoryThresholds;
