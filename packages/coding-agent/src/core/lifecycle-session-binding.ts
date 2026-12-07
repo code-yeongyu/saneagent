@@ -7,7 +7,7 @@ import type { Goal } from "./extensions/builtin/goal/types.ts";
 import type { ExtensionRunner } from "./extensions/runner.ts";
 import { StaleExtensionContextError } from "./extensions/stale-context-error.ts";
 import type { AgentEndEvent } from "./extensions/types.ts";
-import { deliveryIdOf, writtenDeliveryIds } from "./delivery-ids.ts";
+import { deliveryIdOf, isNoticeDelivery, writtenDeliveryIds } from "./delivery-ids.ts";
 import { consumeLifecycleDelivery, lifecycleDeliveryEntries, messageTicket } from "./lifecycle-delivery.ts";
 import { readLifecycleGoal } from "./lifecycle-goal.ts";
 import { lastRunEnd, lifecycleHistory } from "./lifecycle-history.ts";
@@ -355,6 +355,11 @@ export class LifecycleSessionBinding {
 						return;
 					}
 					const message = record.payload.message;
+					// A notice is written again without a turn, never started or queued as one (senpi#7964).
+					if (record.external && isNoticeDelivery(message)) {
+						await this.session.sendCustomMessage(message, { triggerTurn: false, ticket });
+						return;
+					}
 					if (record.external) {
 						const held = this.host.heldDelivery(ticket);
 						if (held) {

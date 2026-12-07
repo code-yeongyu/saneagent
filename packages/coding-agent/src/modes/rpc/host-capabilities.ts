@@ -22,9 +22,11 @@ import {
 	CONTINUE_FROM_LEAF_CAPABILITY,
 	DELEGATED_CONNECTION_CAPABILITY,
 	DELEGATION_ROLES_CAPABILITY,
+	DELIVERY_NOTICE_CAPABILITY,
 	DETACH_CONNECTION_CAPABILITY,
 	DURABLE_SESSION_ID_CAPABILITY,
 	HOST_TOOLS_CAPABILITY,
+	INLINE_HTML_CAPABILITY,
 	PEER_AGENT_ROLE_CAPABILITY,
 	PERSON_INPUTS_CAPABILITY,
 	SAME_ACCOUNT_DELEGATION_CAPABILITY,
@@ -45,6 +47,7 @@ import {
 	SESSION_CONTEXT_CAPABILITY,
 	SESSION_GRANTS_CAPABILITY,
 	SESSION_PERSONA_CAPABILITY,
+	SESSION_PERSONA_DURABLE_CAPABILITY,
 	SESSION_PERSISTENCE_NONE_CAPABILITY,
 	SESSION_TOOLS_NONE_ENFORCED_CAPABILITY,
 	SESSION_RETIREMENT_CAPABILITY,
@@ -55,6 +58,7 @@ import {
 	SESSION_KIND_CAPABILITY,
 	SESSION_RELOCATION_CAPABILITY,
 	SESSION_STATUS_CAPABILITY,
+	STOP_KEEP_PERSON_QUEUED_CAPABILITY,
 	STREAM_START_TIMEOUT_STATE_CAPABILITY,
 	TOOL_BARRIER_CAPABILITY,
 	UNLOAD_GRACEFUL_CAPABILITY,
@@ -138,6 +142,7 @@ export function multiSessionHostCapabilities(options: {
 			STEER_WHEN_IDLE_CAPABILITY,
 			CONTINUE_FROM_LEAF_CAPABILITY,
 			ABORT_KEEP_QUEUED_CAPABILITY,
+			STOP_KEEP_PERSON_QUEUED_CAPABILITY,
 			EVAL_CELLS_CAPABILITY,
 			// `list_background`, the `background_set` event and the whole-set background stop (senpi#7862).
 			BACKGROUND_SET_CAPABILITY,
@@ -152,6 +157,8 @@ export function multiSessionHostCapabilities(options: {
 			SESSION_HELD_CAPABILITY,
 			"session_row_hold",
 			"external_admission_position",
+			// `admit_external_message { deliverAs: "notice" }`: a delivery that never starts or adds a turn (senpi#7964).
+			DELIVERY_NOTICE_CAPABILITY,
 			RESUME_SESSION_CAPABILITY,
 			STREAM_START_TIMEOUT_STATE_CAPABILITY,
 			ATTENDED_CAPABILITY,
@@ -226,12 +233,16 @@ export function multiSessionHostCapabilities(options: {
 			BROWSER_ENGINE_CAPABILITY,
 			// Every session attaches its host tools through the SDK, so an app may serve them (senpi#5045).
 			HOST_TOOLS_CAPABILITY,
+			// show_html_page reports an inline display only to a session whose client declared inline_html (senpi#6346).
+			INLINE_HTML_CAPABILITY,
 			// Each session's caller env lives on its own launch profile; the host process never holds it (senpi#4381).
 			SESSION_ENV_CAPABILITY,
 			// Each session's fallback chain is its own in-memory settings override, never the host's file.
 			RETRY_FALLBACK_PROFILE_CAPABILITY,
 			// Each session's instructions and tool policy narrow its own runtime, held on its launch profile (omo#13057).
 			SESSION_PERSONA_CAPABILITY,
+			// The persona is recorded in the session file and every reopen runs under it (senpi#7979).
+			SESSION_PERSONA_DURABLE_CAPABILITY,
 			// A persona's grants are that session's own policy, enforced by its runtime and its extensions (senpi#7944).
 			SESSION_GRANTS_CAPABILITY,
 			// A session can be opened in memory only: no file, no record, gone with its last attachment (senpi#7567).

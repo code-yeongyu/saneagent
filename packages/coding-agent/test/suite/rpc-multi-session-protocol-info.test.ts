@@ -46,6 +46,7 @@ describe("multi-session RPC protocol info", () => {
 					"steer_when_idle",
 					"continue_from_leaf",
 					"abort_keep_queued",
+					"stop_keep_person_queued", // senpi#7983: a person's Stop with keepQueued runs the person's queued input next.
 					"eval_cells",
 					"background_set", // senpi#7862: list_background, the background_set event, the whole-set background stop.
 					"auth_key_verify",
@@ -58,6 +59,7 @@ describe("multi-session RPC protocol info", () => {
 					"session_held",
 					"session_row_hold", // senpi#7583: a listed session row carries its engine hold.
 					"external_admission_position", // senpi#7590: an admission receipt names its own pending position.
+					"delivery_notice", // senpi#7964: admit_external_message takes deliverAs "notice".
 					"resume_session",
 					"stream_start_timeout_state", // state carries the effective provider stream-start timeout.
 					"attended",
@@ -102,9 +104,11 @@ describe("multi-session RPC protocol info", () => {
 					"prompt_surface_chat",
 					"browser_engine",
 					"host_tools", // senpi#5045: sessions attach show_html_page through the SDK, so an app may serve it.
+					"inline_html", // senpi#6346: show_html_page says the page was shown only to a client that declared this.
 					"session_env",
 					"retry_fallback_profile",
 					"session_persona",
+					"session_persona_durable", // senpi#7979: the persona is recorded in the session file.
 					"session_grants", // senpi#7944: persona.grants is the session's own policy.
 					"session_persistence_none",
 					"session_tools_none_enforced",

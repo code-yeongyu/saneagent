@@ -44,6 +44,18 @@ import { getSavedProjectTrust, ProjectTrustStore } from "./trust-manager.ts";
 export interface CreateAgentSessionRuntimeResult extends CreateAgentSessionResult {
 	services: AgentSessionServices;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
+	/** The persona the session runs under when its file records one or its opener named one (senpi#7979). */
+	persona?: SessionPersona;
+}
+
+/** The profile with the persona the factory found the session running under; the file's record wins (senpi#7979). */
+function withRuntimePersona(
+	profile: Readonly<AgentSessionLaunchProfile> | undefined,
+	persona: SessionPersona | undefined,
+	cwd: string,
+): Readonly<AgentSessionLaunchProfile> | undefined {
+	if (persona === undefined || persona === profile?.persona) return profile;
+	return Object.freeze({ ...(profile ?? { cwd }), persona });
 }
 
 /** Immutable flags selected when a runtime is first launched. */
@@ -527,7 +539,11 @@ export class AgentSessionRuntime {
 
 	private async apply(result: CreateAgentSessionRuntimeResult, hold?: SessionHold): Promise<void> {
 		// Every apply installs a replacement: from here the runtime's profile no longer carries the opener's label.
-		this._launchProfile = replacementLaunchProfile(this._launchProfile);
+		this._launchProfile = withRuntimePersona(
+			replacementLaunchProfile(this._launchProfile),
+			result.persona,
+			result.session.sessionManager.getCwd(),
+		);
 		this._sessionHold =
 			hold ?? (await holdActiveSession(result.session.sessionManager, false, this._launchProfile?.holderEndpoint));
 		// The replacement was built from the profile read before its runtime was created; an attach
@@ -905,7 +921,7 @@ export async function createAgentSessionRuntime(
 			createRuntime,
 			result.diagnostics,
 			result.modelFallbackMessage,
-			options.launchProfile,
+			withRuntimePersona(options.launchProfile, result.persona, options.cwd),
 			hold,
 		);
 	} catch (error) {

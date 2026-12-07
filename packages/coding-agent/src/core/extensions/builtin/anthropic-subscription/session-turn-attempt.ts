@@ -1,4 +1,5 @@
 import { BoundedAsyncQueue, SESSION_STREAM_QUEUE_CAPACITY } from "./bounded-queue.ts";
+import { type ContinuityTurnCost, continuityTurnCost } from "./continuity-turn-cost.ts";
 import { sdkResultFailure } from "./errors.ts";
 import type { SDKMessage, SDKUserMessage } from "./sdk-boundary.ts";
 import { logContinuityEvent } from "./session-observability.ts";
@@ -23,7 +24,7 @@ import {
 } from "./session-registry-pump.ts";
 import { recordSyncedStream, sentHashPrefixDigest } from "./session-sync.ts";
 
-type StagedContinuityDecision = { emit(): void };
+type StagedContinuityDecision = { emit(cost?: ContinuityTurnCost): void };
 
 /** Pending while the attempt that submitted the entry's latest turn has not yet recorded what that turn sent. */
 const attemptBookkeeping = new WeakMap<AnthropicSubscriptionSessionEntry, Promise<void>>();
@@ -255,7 +256,7 @@ export function createSessionTurnAttempt(
 				// exactly one continuity observation - this retained attempt, or the
 				// single terminal observation residentSessionMessages emits when every
 				// attempt fails.
-				staged.emit();
+				staged.emit(continuityTurnCost(turn.messages));
 			} catch (error) {
 				// The queue failed (completion rejected: pump failure, query end,
 				// attribution error). The payload was still pushed, so the retry needs

@@ -18,6 +18,7 @@ const applied: Extract<AgentSessionEvent, { type: "retry_fallback_applied" }> = 
 	to: "openai/gpt-4o",
 	chainKey: "anthropic/claude-opus-4-6",
 	reason: "billing",
+	scope: "turn",
 };
 
 const exhausted: Extract<AgentSessionEvent, { type: "retry_fallback_exhausted" }> = {
@@ -99,7 +100,9 @@ describe("print-mode fallback notice", () => {
 		const { exitCode, errorSpy, stdout } = await runWithEvents("text", [applied]);
 
 		expect(exitCode).toBe(0);
-		expect(errorSpy).toHaveBeenCalledWith("Model fallback: anthropic/claude-opus-4-6 -> openai/gpt-4o (billing)");
+		expect(errorSpy).toHaveBeenCalledWith(
+			"Model fallback: anthropic/claude-opus-4-6 -> openai/gpt-4o (billing, this turn only)",
+		);
 		expect(stdout).toBe("");
 	});
 
@@ -107,7 +110,9 @@ describe("print-mode fallback notice", () => {
 		const { exitCode, errorSpy, stdout } = await runWithEvents("json", [applied]);
 
 		expect(exitCode).toBe(0);
-		expect(errorSpy).toHaveBeenCalledWith("Model fallback: anthropic/claude-opus-4-6 -> openai/gpt-4o (billing)");
+		expect(errorSpy).toHaveBeenCalledWith(
+			"Model fallback: anthropic/claude-opus-4-6 -> openai/gpt-4o (billing, this turn only)",
+		);
 		expect(jsonStdout(stdout)).toEqual([applied]);
 		expect(stdout).not.toContain("Model fallback:");
 	});

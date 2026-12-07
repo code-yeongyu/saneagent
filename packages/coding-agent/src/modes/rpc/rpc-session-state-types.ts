@@ -6,6 +6,7 @@ import type { AgentSession, QueuedInput } from "../../core/agent-session.ts";
 import type { HoldKind } from "../../core/engine-turn-hold.ts";
 import type { EngineTurnCap } from "../../core/engine-turn-limit.ts";
 import type { PermissionMode } from "../../core/permission-mode.ts";
+import type { BlockedByHistory } from "../../core/policy-refusal-streak.ts";
 import type { ProviderOrigin } from "../../core/provider-origin.ts";
 import type { RetryWait } from "../../core/retry-wait.ts";
 
@@ -83,6 +84,8 @@ export interface RpcProviderAccount {
 	/** Epoch ms when the block lifts; absent for `disabled` and for a block that names no time. */
 	blockedUntil?: number;
 	pinned: boolean;
+	/** Epoch ms of the account's last request the pool saw succeed; absent when none is recorded (senpi#4092). */
+	lastSuccessAt?: number;
 	/** Same ChatGPT registration metadata rendered by /gpt-account. */
 	route?: "siwc" | "legacy";
 	planUsageEnabled?: boolean;
@@ -161,6 +164,8 @@ export interface RpcSessionState extends Partial<PermissionMode> {
 	holds: { kind: HoldKind; key: string; since: string; data?: unknown; sourceCounts: Record<string, number> }[];
 	/** Present while the engine-turn cap pauses automatic turns: the `engine-paused` reason and its count (senpi#7138). */
 	engineTurnCap?: EngineTurnCap;
+	/** Present while two policy refusals in a row on one model hold automatic turns on the history (senpi#8003). */
+	blockedByHistory?: BlockedByHistory;
 	lifecycle: RpcSessionLifecycle;
 	model?: Model<any>;
 	/**

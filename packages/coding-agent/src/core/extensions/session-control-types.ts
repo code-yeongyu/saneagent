@@ -57,7 +57,12 @@ export interface ExternalMessageAdmittedEvent {
 	readonly text: string;
 }
 
-export type ExternalDeliverAs = "steer" | "followUp";
+/**
+ * How a delivery reaches the session. `steer` and `followUp` start a turn on an idle session or join the running one.
+ * `notice` never starts a turn and never adds one (senpi#7964): its entry is written into the transcript without a run,
+ * at once on an idle session or at the running run's next tool boundary, and the next turn, whatever starts it, reads it.
+ */
+export type ExternalDeliverAs = "steer" | "followUp" | "notice";
 
 /**
  * Who sent a delivery, for the surfaces a human reads: another session (by id, with the name it had
@@ -104,11 +109,14 @@ export interface AdmitExternalMessageInput {
 
 /**
  * - `started`   the session was idle: the delivery starts a turn
- * - `queued`    mid-turn follow-up: enqueued once into the runtime's follow-up queue
+ * - `queued`    mid-turn follow-up: enqueued once into the runtime's follow-up queue; or a `notice`, written without a
+ *               turn (idle at once, busy at the next tool boundary), with `queue_position` `null` once it is written
  * - `steered`   mid-turn steer at the current epoch: enqueued once into the steering queue
  * - `turn_conflict`    the sender's epoch is stale (or a steer named none)
  * - `held_draft`       input the user submitted has not reached the runtime yet: nothing was enqueued; retry on the
- *                      next edge. A draft still in the composer never holds a delivery (senpi#7043)
+ *                      next edge. A draft still in the composer never holds a delivery (senpi#7043). A relayed
+ *                      follow-up or notice (one from another machine, naming no turn) is answered `queued` instead:
+ *                      the engine keeps it and admits it at that edge itself, so its sender need not re-send (senpi#6258)
  * - `held`             idle under a hold a peer cannot release (a person's Stop, an interrupted run, a parent's run
  *                      hold; `holds` names them): kept as a held notice, it starts once released (senpi#6490). Or
  *                      stopped by the engine-turn cap (`engine_turn_cap` names it): recorded without a turn, it is
@@ -275,5 +283,8 @@ export function isSessionControlDeliveryDetails(value: unknown): value is Sessio
 	if (typeof value !== "object" || value === null) return false;
 	if (!("delivery_id" in value) || typeof value.delivery_id !== "string") return false;
 	if (!("source" in value) || value.source !== "session_control") return false;
-	return "deliverAs" in value && (value.deliverAs === "steer" || value.deliverAs === "followUp");
+	return (
+		"deliverAs" in value &&
+		(value.deliverAs === "steer" || value.deliverAs === "followUp" || value.deliverAs === "notice")
+	);
 }

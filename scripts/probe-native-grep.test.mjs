@@ -62,7 +62,7 @@ test("load probe searches, aborts, and records the timeout outcome", () => {
 	assert.ifError(result.error);
 	assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 	const fields = Object.fromEntries(result.stdout.trim().split(/\s+/).map((field) => field.split("=")));
-	assert.equal(fields.sentinel, "1");
+	assert.equal(fields.sentinel, "2");
 	assert.equal(fields.matches, "3");
 	assert.equal(fields.aborted, "ABORTED");
 	assert.equal(fields.probeFiles, "5000");
@@ -81,7 +81,7 @@ test("probe-files flag controls the generated timeout corpus", () => {
 
 test("generated declarations expose only the promised JS surface", () => {
 	const declarations = readFileSync(join(crate, "index.d.ts"), "utf8");
-	assert.match(declarations, /function __senpiGrepAbi1\(\): string/);
+	assert.match(declarations, /function __senpiGrepAbi2\(\): string/);
 	assert.match(declarations, /function grep\(options: GrepOptions, signal\?: AbortSignal \| undefined \| null\): Promise<GrepResult>/);
 	assert.doesNotMatch(declarations, /\b(?:GrepTask|CancelToken|GrepError)\b/);
 });

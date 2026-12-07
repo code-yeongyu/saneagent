@@ -9,7 +9,7 @@ import type { RpcProviderAccount } from "./rpc-types.ts";
 
 export type ProviderAccountSummary = Pick<
 	RpcProviderAccount,
-	"name" | "displayName" | "source" | "blocked" | "blockedReason" | "blockedUntil" | "pinned"
+	"name" | "displayName" | "source" | "blocked" | "blockedReason" | "blockedUntil" | "pinned" | "lastSuccessAt"
 >;
 
 export interface ProviderAccounts {
@@ -39,6 +39,7 @@ function summary(account: RpcProviderAccount): ProviderAccountSummary {
 		...(account.blockedReason !== undefined && { blockedReason: account.blockedReason }),
 		...(account.blockedUntil !== undefined && { blockedUntil: account.blockedUntil }),
 		pinned: account.pinned,
+		...(account.lastSuccessAt !== undefined && { lastSuccessAt: account.lastSuccessAt }),
 	};
 }
 

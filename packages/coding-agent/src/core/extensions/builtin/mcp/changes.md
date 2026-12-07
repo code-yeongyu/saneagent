@@ -1,3 +1,35 @@
+## 2026-12-05 - Declare the target for read-time MCP skill reveal (#8087)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/mcp/index.ts` declares the existing tool-name restriction when registering the hook.
+
+### Why
+- Other tools need neither a context nor hook lifecycle events for this handler.
+
+### Why an extension could not handle it
+- The builtin owns this registration; external code cannot safely narrow it.
+
+### Expected merge conflict zones
+- LOW: the registration of the read-time MCP skill reveal hook.
+
+## 2026-12-01 - a server with no catalog logs no filter warning (senpi#7980)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/expose/policy.ts`: `computeMcpExposurePolicy` returns the "0 exposed tools after includeTools/excludeTools filters" warning only when the filters removed every tool of a non-empty catalog, and names the server from that catalog; the `<unknown>` fallback (`serverName`) is gone.
+
+### Why
+
+- An empty catalog (a server that needs `/mcp auth` or has not connected yet) also produced an empty filter result, so every registration pass logged `MCP server <unknown> has 0 exposed tools ...` to that server's log, thousands of lines next to the one needs-auth line that matters.
+
+### Why an extension could not handle it
+
+- This is the builtin MCP client's own exposure policy.
+
+### Expected merge conflict zones
+
+- LOW: the empty-result branch of `computeMcpExposurePolicy` in `expose/policy.ts`.
+
 ## 2026-12-01 - Stdio late discovery no longer depends on reply order; a forced 2026-07-28 era is not probed under the 2 s window (senpi#7935)
 
 ### What changed

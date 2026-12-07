@@ -3,11 +3,12 @@ import { fileURLToPath } from "node:url";
 import type { KernelMemoryThresholds } from "../../bridge/memory-protocol.ts";
 import {
 	type BridgeConnectionConfig,
-	decodeBridgeFrame,
 	encodeBridgeFrame,
 	type HostToKernelMessage,
 	isKernelToHostMessage,
 	type KernelToHostMessage,
+	parseBridgeJsonLine,
+	validateBridgeMessage,
 } from "../../bridge/protocol.ts";
 import { applySessionEnvironment, type InheritedEnvironment, type SessionEnvironment } from "../session-env.ts";
 import type { KernelPreludePlan } from "../shared/kernel-prelude-plan.ts";
@@ -59,6 +60,7 @@ export interface PythonTransportOptions {
 	readonly killGuard?: { readonly protectedPids: readonly number[] };
 	readonly startupTimeoutMs: number;
 	readonly startupCeilingMs: number;
+	readonly retireOfferTimeoutMs?: number;
 	readonly readCpuTime?: (pid: number | undefined) => bigint | undefined;
 	readonly killProcessGroup?: KillProcessGroup;
 	readonly onStartupProgress?: (stage: PythonStartupStage) => void;
@@ -69,6 +71,7 @@ export interface PythonTransportOptions {
 	readonly spawnProcess?: KernelSpawnProcess;
 	readonly isOwned: () => boolean;
 	readonly onRetirementFailure: (transport: PythonKernelTransport, error: Error) => void;
+	readonly onLateRetire?: (transport: PythonKernelTransport, cleanup: Promise<void> | null) => void;
 	readonly onResult: (transport: PythonKernelTransport, result: PythonTransportResult) => void;
 	readonly onError: (transport: PythonKernelTransport, error: Error) => void;
 	readonly onExit: (
@@ -81,6 +84,7 @@ export interface PythonTransportOptions {
 const hardKillWaitMs = 500;
 /** How long a broken control pipe waits for the interpreter's exit, which carries the real cause of the death. */
 const pipeErrorExitWaitMs = 1_000;
+const retireOfferTimeoutMs = 5_000;
 
 export interface PythonPreludePathOptions extends CodemodeRuntimeAssetEnvironment {
 	readonly localPath?: string;
@@ -92,6 +96,14 @@ export function resolvePythonPreludePath(options: PythonPreludePathOptions = {})
 		join("kernels", "py", "prelude.py"),
 		options,
 	);
+}
+
+interface PendingRetireOffer {
+	readonly resolve: (retired: boolean) => void;
+	readonly reject: (error: unknown) => void;
+	readonly timer: NodeJS.Timeout;
+	accepted: boolean;
+	cleanup: Promise<void> | null;
 }
 
 export class PythonKernelTransport {
@@ -107,6 +119,9 @@ export class PythonKernelTransport {
 	#gone: Promise<void> | null = null;
 	#isGone = false;
 	#pipeErrorTimer: NodeJS.Timeout | null = null;
+	#retireOffer: PendingRetireOffer | null = null;
+	#lateRetirePending = false;
+	#lateRetireCleanup: Promise<void> | null = null;
 
 	private constructor(options: PythonTransportOptions, child: KernelChild) {
 		this.#options = options;
@@ -172,6 +187,9 @@ export class PythonKernelTransport {
 	}
 
 	run(input: PythonTransportRunInput): void {
+		if (this.#lateRetireCleanup !== null || !this.#active) {
+			throw new Error("Python kernel transport is retiring");
+		}
 		const preludes = input.preludePlan && {
 			install: input.preludePlan.install.map(({ exports, python }) => ({ exports: [...exports], python })),
 			remove: [...input.preludePlan.remove],
@@ -202,6 +220,18 @@ export class PythonKernelTransport {
 	}
 
 	async close(): Promise<void> {
+		this.#lateRetirePending = false;
+		if (this.#lateRetireCleanup !== null) {
+			await this.#lateRetireCleanup;
+			return;
+		}
+		if (this.#retireOffer !== null) {
+			if (this.#retireOffer.accepted) {
+				await (this.#retireOffer.cleanup ?? Promise.resolve());
+				return;
+			}
+			this.#resolveRetireOffer(this.#retireOffer, false);
+		}
 		if (this.#exited || this.#isGone) return;
 		if (this.#retirement) {
 			await this.#retirement;
@@ -225,6 +255,12 @@ export class PythonKernelTransport {
 	}
 
 	retire(): Promise<void> {
+		this.#lateRetirePending = false;
+		if (this.#lateRetireCleanup !== null) return this.#lateRetireCleanup;
+		if (this.#retireOffer !== null) {
+			if (this.#retireOffer.accepted) return this.#retireOffer.cleanup ?? Promise.resolve();
+			this.#resolveRetireOffer(this.#retireOffer, false);
+		}
 		if (this.#exited || this.#isGone) return Promise.resolve();
 		if (this.#retirement) return this.#retirement;
 		this.#active = false;
@@ -234,6 +270,40 @@ export class PythonKernelTransport {
 		});
 		this.#retirement = retirement;
 		return retirement;
+	}
+
+	offerRetire(): Promise<boolean> {
+		if (
+			this.#exited ||
+			this.#isGone ||
+			!this.#active ||
+			this.#retirement !== null ||
+			this.#retireOffer !== null ||
+			this.#lateRetirePending
+		) {
+			return Promise.resolve(false);
+		}
+		const pending = Promise.withResolvers<boolean>();
+		const timeoutMs = this.#options.retireOfferTimeoutMs ?? retireOfferTimeoutMs;
+		const offer = {
+			resolve: pending.resolve,
+			reject: pending.reject,
+			timer: setTimeout(() => {
+				if (this.#retireOffer !== offer || offer.accepted) return;
+				this.#lateRetirePending = true;
+				this.#resolveRetireOffer(offer, false);
+			}, timeoutMs),
+			accepted: false,
+			cleanup: null as Promise<void> | null,
+		};
+		offer.timer.unref?.();
+		this.#retireOffer = offer;
+		try {
+			this.#write({ type: "retire-offer" });
+		} catch {
+			this.#resolveRetireOffer(offer, false);
+		}
+		return pending.promise;
 	}
 
 	async #initialize(): Promise<void> {
@@ -308,9 +378,19 @@ export class PythonKernelTransport {
 	}
 
 	#handleLine(line: string): void {
-		const decoded = decodeBridgeFrame(line);
+		const parsed = parseBridgeJsonLine(line);
+		if (!parsed.ok) {
+			this.#options.onMessage?.({ type: "text", stream: "stderr", data: `${parsed.error.message}\n` });
+			return;
+		}
+		const decoded = validateBridgeMessage(parsed.value);
 		if (!decoded.ok) {
 			this.#options.onMessage?.({ type: "text", stream: "stderr", data: `${decoded.error.message}\n` });
+			const invalidResult = invalidResultFrame(parsed.value, decoded.error.message);
+			if (invalidResult !== undefined) {
+				this.#options.onResult(this, invalidResult);
+				this.#options.onMessage?.(invalidResult);
+			}
 			return;
 		}
 		if (!isKernelToHostMessage(decoded.message)) return;
@@ -320,11 +400,83 @@ export class PythonKernelTransport {
 			if (stage !== undefined) this.#options.onStartupProgress?.(stage);
 			return;
 		}
+		if (message.type === "retire-declined") {
+			this.#lateRetirePending = false;
+			if (this.#retireOffer !== null && !this.#retireOffer.accepted)
+				this.#resolveRetireOffer(this.#retireOffer, false);
+			return;
+		}
+		if (message.type === "closed" && this.#retireOffer !== null) {
+			const offer = this.#retireOffer;
+			if (offer.accepted) return;
+			offer.accepted = true;
+			clearTimeout(offer.timer);
+			this.#active = false;
+			offer.cleanup = this.#finishAcceptedRetire(offer);
+			return;
+		}
+		if (message.type === "closed" && this.#lateRetirePending) {
+			this.#lateRetirePending = false;
+			this.#active = false;
+			const cleanup = this.#finishLateRetire();
+			this.#lateRetireCleanup = cleanup;
+			this.#options.onLateRetire?.(this, cleanup);
+			return;
+		}
 		if (message.type === "text") this.#startup?.activity();
 		if (message.type === "ready") this.#settleStartup();
 		else if (message.type === "init-failed") this.#settleStartup(new Error(message.error.message));
-		else if (message.type === "result") this.#options.onResult(this, message);
+		else if (message.type === "result") {
+			this.#lateRetirePending = false;
+			this.#options.onResult(this, message);
+		}
 		this.#options.onMessage?.(message);
+	}
+
+	async #awaitRetiredChildExit(): Promise<void> {
+		if (this.#exited || this.#isGone) {
+			sweepProcessGroup(this.#child, this.#options.killProcessGroup);
+			return;
+		}
+		const exited = await waitForExit(this.#child, hardKillWaitMs);
+		if (exited) sweepProcessGroup(this.#child, this.#options.killProcessGroup);
+		else await hardKill(this.#child, hardKillWaitMs, this.#options.killProcessGroup);
+	}
+
+	async #finishAcceptedRetire(offer: PendingRetireOffer): Promise<void> {
+		try {
+			await this.#awaitRetiredChildExit();
+			this.#detachListeners();
+			this.#resolveRetireOffer(offer, true);
+		} catch (error) {
+			this.#detachListeners();
+			this.#rejectRetireOffer(offer, error);
+		}
+	}
+
+	async #finishLateRetire(): Promise<void> {
+		try {
+			await this.#awaitRetiredChildExit();
+		} catch (error) {
+			this.#detachListeners();
+			this.#options.onRetirementFailure(this, error instanceof Error ? error : new Error(String(error)));
+			return;
+		}
+		this.#detachListeners();
+	}
+
+	#resolveRetireOffer(offer: PendingRetireOffer, retired: boolean): void {
+		if (this.#retireOffer !== offer) return;
+		this.#retireOffer = null;
+		clearTimeout(offer.timer);
+		offer.resolve(retired);
+	}
+
+	#rejectRetireOffer(offer: PendingRetireOffer, error: unknown): void {
+		if (this.#retireOffer !== offer) return;
+		this.#retireOffer = null;
+		clearTimeout(offer.timer);
+		offer.reject(error);
 	}
 
 	#onExit(code: number | null, signal: string | null): void {
@@ -335,6 +487,26 @@ export class PythonKernelTransport {
 		this.#active = false;
 		const error = new Error(this.#stderrTail.trim() || `Python kernel exited (${code ?? signal ?? "unknown"})`);
 		this.#detachListeners();
+		if (this.#retireOffer !== null) {
+			const offer = this.#retireOffer;
+			if (offer.accepted) return;
+			if (code === 0 && signal === null) {
+				offer.accepted = true;
+				clearTimeout(offer.timer);
+				sweepProcessGroup(this.#child, this.#options.killProcessGroup);
+				this.#resolveRetireOffer(offer, true);
+				return;
+			}
+			this.#resolveRetireOffer(offer, false);
+		}
+		if (this.#lateRetirePending) {
+			this.#lateRetirePending = false;
+			if (code === 0 && signal === null) {
+				sweepProcessGroup(this.#child, this.#options.killProcessGroup);
+				this.#options.onLateRetire?.(this, null);
+				return;
+			}
+		}
 		if (!active) return;
 		if (!this.#settleStartup(error)) this.#options.onExit(this, error, { code, signal });
 	}
@@ -343,6 +515,8 @@ export class PythonKernelTransport {
 		if (this.#exited || !this.#active) return;
 		this.#clearPipeErrorTimer();
 		this.#active = false;
+		this.#lateRetirePending = false;
+		if (this.#retireOffer !== null && !this.#retireOffer.accepted) this.#resolveRetireOffer(this.#retireOffer, false);
 		if (!this.#settleStartup(error)) this.#options.onError(this, error);
 	}
 
@@ -374,6 +548,20 @@ export class PythonKernelTransport {
 	#settleStartup(error?: Error): boolean {
 		return this.#startup?.settle(error) ?? false;
 	}
+}
+
+function invalidResultFrame(raw: unknown, detail: string): PythonTransportResult | undefined {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+	if (Reflect.get(raw, "type") !== "result") return undefined;
+	const cellId = Reflect.get(raw, "cellId");
+	if (typeof cellId !== "string" || cellId.length === 0) return undefined;
+	return {
+		type: "result",
+		cellId,
+		ok: false,
+		error: { name: "BridgeProtocolError", code: "invalid_bridge_frame", message: detail },
+		durationMs: 0,
+	};
 }
 
 export function failedPythonResult(cellId: string, message: string, stack?: string): PythonTransportResult {

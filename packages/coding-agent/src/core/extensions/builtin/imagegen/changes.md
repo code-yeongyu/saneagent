@@ -1,3 +1,24 @@
+## Bundled skill resolves to a real file beside the executable (2026-11-22)
+
+### What changed
+
+- `index.ts`: `bundledSkillPath()` resolves the module-relative copy, then the shipped skill directory beside the executable (new `getImagegenSkillDir()` row in `config.ts`'s `ShippedAsset` table), then the embedded `type: "file"` import; a Bun locator (`/$bunfs/…`, `~BUN…`, `%7EBUN…`, via new `isBunVirtualPath()` in `config.ts`) is never returned. The miss notice now names both probed locations once. `registerImageGenExtension` takes an optional injectable environment so compiled-binary layout is testable from source runs.
+- `core/bundled-resources.ts`: the read-permission root is `getImagegenSkillDir()` instead of the module-relative directory, so a compiled binary advertises the real sidecar root.
+- `scripts/build-binaries.sh`: stages `dist/core/extensions/builtin/imagegen/skill/` to `skill/` beside each compiled binary, beside the theme and asset dirs.
+
+### Why
+
+- In a `bun build --compile` binary the embedded import resolves to `/$bunfs/root/SKILL-<hash>.md` (POSIX) or `B:\~BUN\root\…` (Windows): existsSync passes, descriptor-based readers get ENOENT, and no client or child process can open it. Clients list skills by path and offer to open them (senpi#3799), so the advertised path must be a real on-disk file — the same sidecar mechanism the codemode bun skill, themes, and interactive assets already use.
+
+### Why an extension could not handle it
+
+- The resolution order is part of this builtin's contribution itself: an external extension cannot replace what `resources_discover` advertises for the shipped skill, and cannot ship a real file beside the executable the way the release build must.
+
+### Expected merge conflict zones
+
+- LOW: resolution order lives in `index.ts`; the asset-table row and getter live in `config.ts`.
+- LOW: one staging line pair in `scripts/build-binaries.sh`, covered by `scripts/build-binaries-staging.test.mjs`.
+
 ## 2026-11-09 - generate_image is eval-only, like bash (senpi#6272, closes #6269)
 
 ### What changed

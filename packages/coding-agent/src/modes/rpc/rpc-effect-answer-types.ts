@@ -11,6 +11,11 @@ export interface RpcAbortQuiesce {
 	cleared: number;
 }
 
+/** A person's Stop with `keepQueued`: the person's queued inputs that run next, by clientMessageId (senpi#7983). */
+export interface RpcStopKept {
+	keptClientMessageIds: readonly string[];
+}
+
 /** What `dequeue_message` / `edit_queued_message` did; anything but removed/edited carries reason + action. */
 export interface RpcQueuedInputChange {
 	queuedId: string;

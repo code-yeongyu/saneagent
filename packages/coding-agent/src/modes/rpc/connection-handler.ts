@@ -39,6 +39,7 @@ import type { OAuthProviderId } from "@earendil-works/pi-ai/compat";
 import { APP_NAME, VERSION } from "../../config.ts";
 import type { AgentAbortSource } from "../../core/agent-abort-provenance.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
+import type { KeptPersonInput } from "../../core/stop-kept-person-input.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { authMethodStatus, buildLoginProviderInfos } from "../../core/auth-providers.ts";
 import { ContinueFromLeafError } from "../../core/continue-from-leaf.ts";
@@ -99,6 +100,7 @@ import { admitInputChain } from "./chain-admission.ts";
 import { handleClientInput } from "./client-input-handler.ts";
 import { ConnectionQuestionBridge, degradeQuestion, sessionQuestionBridges } from "./connection-question-bridge.ts";
 import { refusePromptAtMovedLeaf } from "./prompt-expected-leaf.ts";
+import { PromptPreflights } from "./prompt-preflights.ts";
 import { remoteOriginDeclaration, remoteOriginField } from "./remote-origin.ts";
 import { advertisedCompactCapabilities, sessionDeclaration } from "./compact-negotiation.ts";
 import type { ConnectionOrigin } from "../../core/turn-origin.ts";
@@ -108,16 +110,19 @@ import { recordTurnOrigin } from "./delegated-drive-origin.ts";
 import { ConnectionRoles, DELEGATION_INCARNATION_STALE, roleConnection } from "./connection-roles.ts";
 import {
 	ABORT_KEEP_QUEUED_CAPABILITY,
+	STOP_KEEP_PERSON_QUEUED_CAPABILITY,
 	ACCOUNT_RESET_CAPABILITY,
 	AUTH_KEY_VERIFY_CAPABILITY,
 	AUTO_TITLE_SESSIONS_CAPABILITY,
 	buildCustomUnsupportedRequest,
 	CONTINUE_FROM_LEAF_CAPABILITY,
 	DEFAULT_CUSTOM_EXTENSION_LABEL,
+	DELIVERY_NOTICE_CAPABILITY,
 	BACKGROUND_SET_CAPABILITY,
 	EVAL_CELLS_CAPABILITY,
 	EXTENSION_EVENTS_CAPABILITY,
 	ENTRIES_TAIL_CAPABILITY,
+	INLINE_HTML_CAPABILITY,
 	INTERACTIVE_USER_CAPABILITY,
 	MEDIA_PLACEHOLDERS_CAPABILITY,
 	PERSON_INPUTS_CAPABILITY,
@@ -151,7 +156,7 @@ import { answerGetEntries } from "./get-entries-command.ts";
 import { COMPACT_TRANSPORT_METHODS, compactTransportDisabled } from "./compact-transport-refusal.ts";
 import { runHoldInput } from "./held-input-commands.ts";
 import { HostSessionControl } from "./host-session-control.ts";
-import { createRpcLoginPromptCallbacks } from "./login-prompts.ts";
+import { createRpcLoginPromptCallbacks, type RpcUIContext } from "./login-prompts.ts";
 import { answerMemoryReport } from "./memory-report-command.ts";
 import {
 	readProjectSettings,
@@ -313,6 +318,8 @@ export interface RpcConnectionHandler {
 	 * prompt's preflight ends, so this is the only record of a prompt that has not started its run yet.
 	 */
 	pendingPrompts(): readonly Promise<unknown>[];
+	/** Cancels every input preflight not yet answered and fails it to its client (senpi#8061, `PromptPreflights`). */
+	abandonPreflights(): void;
 	/**
 	 * True once an extension requested shutdown via the shutdown handler. The
 	 * host polls this after each command and decides how to tear down.
@@ -469,6 +476,7 @@ export function createRpcConnectionHandler(
 	let sessionControl: HostSessionControl | undefined;
 	let relocation: RpcSessionRelocation | undefined;
 	const promptCalls = new Set<Promise<unknown>>();
+	const preflights = new PromptPreflights();
 	// Set by the first command that asks this session for a turn; `set_retry_fallback` is refused after it.
 	let turnRequested = false;
 	let unsubscribe: (() => void) | undefined;
@@ -619,18 +627,14 @@ export function createRpcConnectionHandler(
 		};
 	};
 
-	// `keepQueued` keeps the queue for the next turn: a Stop holds that turn and `clearQueue` empties the queue.
-	const keepQueuedConflict = (
-		id: string | undefined,
-		command: "abort" | "interrupt",
-		reason: "intent_stop" | "clear_queue",
-	): RpcResponse =>
+	// `keepQueued` keeps the queue for the next turn, which `clearQueue` empties.
+	const keepQueuedConflict = (id: string | undefined): RpcResponse =>
 		error(
 			id,
-			command,
-			`keep_queued_conflict: keepQueued cannot be combined with ${reason === "intent_stop" ? 'intent "stop"' : "clearQueue"}`,
+			"abort",
+			"keep_queued_conflict: keepQueued cannot be combined with clearQueue",
 			"keep_queued_conflict",
-			{ reason },
+			{ reason: "clear_queue" },
 		);
 
 	// Pending extension UI requests waiting for response
@@ -761,10 +765,15 @@ export function createRpcConnectionHandler(
 	/**
 	 * Create an extension UI context that uses the RPC protocol.
 	 */
-	const createExtensionUIContext = (): ExtensionUIContext => ({
+	const createExtensionUIContext = (): RpcUIContext => ({
+		// Read when asked: a later set_client_info can add or drop inline_html after the UI is bound.
 		get capabilities() {
 			const answerer = answererPresence.answerer();
-			return answerer === undefined ? { secretInput: true as const } : { secretInput: true as const, answerer };
+			return {
+				secretInput: true as const,
+				...(clientCapabilities?.includes(INLINE_HTML_CAPABILITY) ? { inlineHtml: true as const } : {}),
+				...(answerer === undefined ? {} : { answerer }),
+			};
 		},
 		question: (request, opts) =>
 			clientCapabilities?.includes(QUESTION_CAPABILITY)
@@ -774,7 +783,14 @@ export function createRpcConnectionHandler(
 			createDialogPromise(
 				opts,
 				undefined,
-				{ method: "select", title, options, timeout: opts?.timeout, ...dialogCall(opts) },
+				{
+					method: "select",
+					title,
+					options,
+					...(opts?.optionIds && { optionIds: opts.optionIds }),
+					timeout: opts?.timeout,
+					...dialogCall(opts),
+				},
 				(r) => ("cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined),
 			),
 
@@ -1452,12 +1468,14 @@ export function createRpcConnectionHandler(
 								"session_lifecycle",
 								AUTO_TITLE_SESSIONS_CAPABILITY,
 								MEDIA_PLACEHOLDERS_CAPABILITY,
+								INLINE_HTML_CAPABILITY,
 								"secret_input_v1",
 								DURABLE_CLIENT_MESSAGE_ID_CAPABILITY,
 								EFFECT_LEDGER_CAPABILITY,
 								STEER_WHEN_IDLE_CAPABILITY,
 								CONTINUE_FROM_LEAF_CAPABILITY,
 								ABORT_KEEP_QUEUED_CAPABILITY,
+								STOP_KEEP_PERSON_QUEUED_CAPABILITY,
 								EVAL_CELLS_CAPABILITY,
 								BACKGROUND_SET_CAPABILITY,
 								AUTH_KEY_VERIFY_CAPABILITY,
@@ -1472,6 +1490,7 @@ export function createRpcConnectionHandler(
 								PERSON_INPUTS_CAPABILITY,
 								ENTRIES_TAIL_CAPABILITY,
 								SET_PERMISSION_PRESET_CAPABILITY,
+								DELIVERY_NOTICE_CAPABILITY,
 								...(options.retryFallbackCommand ? [RETRY_FALLBACK_COMMAND_CAPABILITY] : []),
 								...(options.toolRuntime ? toolRuntimeCapabilities(options.toolRuntime) : []),
 								// Client flags cannot advertise a host guard this classic binding does not run, nor a tool runtime.
@@ -1515,7 +1534,7 @@ export function createRpcConnectionHandler(
 				const admission = handleClientInput(
 					session,
 					command,
-					{ output, promptCalls },
+					{ output, promptCalls, preflights },
 					{ interactiveUser: person, connectionOrigin: turnOrigin() },
 				);
 				promptCalls.add(admission);
@@ -1603,15 +1622,14 @@ export function createRpcConnectionHandler(
 				await handleClientInput(
 					session,
 					command,
-					{ output, promptCalls },
+					{ output, promptCalls, preflights },
 					{ interactiveUser: person, connectionOrigin: turnOrigin() },
 				);
 				return undefined;
 			}
 
-			case "abort":
-				if (command.keepQueued === true && (command.intent === "stop" || command.clearQueue === true))
-					return keepQueuedConflict(id, "abort", command.intent === "stop" ? "intent_stop" : "clear_queue");
+			case "abort": {
+				if (command.keepQueued === true && command.clearQueue === true) return keepQueuedConflict(id);
 				if (command.intent === "stop" && !hasRole(INTERACTIVE_USER_CAPABILITY))
 					return error(
 						id,
@@ -1619,19 +1637,27 @@ export function createRpcConnectionHandler(
 						"stop_requires_interactive_client: declare interactive_user with set_client_info first",
 					);
 				secretInputs.cancelAll();
-				return runAbort(effectContext(), command, () =>
-					(command.intent === "stop"
-						? session.stop()
-						: session.abort(command.keepQueued === true ? { keepQueued: true } : undefined)
-					).catch((cause: unknown) => {
-						// Report quiesce failures out of band; the answer never waits on them.
-						outputEvent({ type: "rpc_error", error: String(cause) });
-					}),
+				const keepsPersonInput = command.intent === "stop" && command.keepQueued === true;
+				let kept: KeptPersonInput | undefined;
+				return runAbort(
+					effectContext(),
+					command,
+					() => {
+						if (keepsPersonInput) kept = session.keepPersonQueuedThroughStop();
+						return (
+							command.intent === "stop"
+								? session.stop().finally(() => kept?.release())
+								: session.abort(command.keepQueued === true ? { keepQueued: true } : undefined)
+						).catch((cause: unknown) => {
+							// Report quiesce failures out of band; the answer never waits on them.
+							outputEvent({ type: "rpc_error", error: String(cause) });
+						});
+					},
+					keepsPersonInput ? () => ({ keptClientMessageIds: kept?.clientMessageIds ?? [] }) : undefined,
 				);
+			}
 
 			case "interrupt":
-				if (command.keepQueued === true && command.intent === "stop")
-					return keepQueuedConflict(id, "interrupt", "intent_stop");
 				if (command.intent === "stop" && !hasRole(INTERACTIVE_USER_CAPABILITY))
 					return error(
 						id,
@@ -1639,18 +1665,31 @@ export function createRpcConnectionHandler(
 						"stop_requires_interactive_client: declare interactive_user with set_client_info first",
 					);
 				if (command.intent === "stop") {
-					// A Stop names the user's intent, not one turn: an automatic turn that started after the named one stops too.
-					const stopped = await interruptRunningTurn(
-						session,
-						undefined,
-						() => {
-							ClientAdmissions.forSession(session).noteAbort(effectContext().by);
-							return session.stop();
-						},
-						command.background,
-					);
-					if (!stopped.interrupted) await session.stop();
-					return success(id, "interrupt", stopped);
+					let kept: KeptPersonInput | undefined;
+					try {
+						// A Stop names the user's intent, not one turn: an automatic turn that started after the named one stops too.
+						const stopped = await interruptRunningTurn(
+							session,
+							undefined,
+							() => {
+								ClientAdmissions.forSession(session).noteAbort(effectContext().by);
+								if (command.keepQueued === true) kept = session.keepPersonQueuedThroughStop();
+								return session.stop();
+							},
+							command.background,
+						);
+						if (!stopped.interrupted) await session.stop();
+						return success(
+							id,
+							"interrupt",
+							command.keepQueued === true
+								? { ...stopped, keptClientMessageIds: kept?.clientMessageIds ?? [] }
+								: stopped,
+						);
+					} finally {
+						// After the turn and the background stop: the kept input starts before the answer is written.
+						kept?.release();
+					}
 				}
 				return success(
 					id,
@@ -2620,7 +2659,6 @@ export function createRpcConnectionHandler(
 				const { notices, revocation } = signedOut;
 				if (command.slotId === undefined) session.modelRegistry.authStorage.removeRuntimeApiKey(command.provider);
 				await session.modelRegistry.refresh();
-				emitProviderAccountsChanged(command.provider);
 				const data = {
 					...(notices.length === 0 ? {} : { notices: [...notices] }),
 					...(revocation === undefined ? {} : { status: revocation.status }),
@@ -2640,7 +2678,11 @@ export function createRpcConnectionHandler(
 					undefined,
 					activeName,
 				);
-				return success(id, "get_provider_accounts", { accounts: listing.accounts, ordered: listing.ordered });
+				return success(id, "get_provider_accounts", {
+					accounts: listing.accounts,
+					ordered: listing.ordered,
+					...(listing.soonestUnblockAt === undefined ? {} : { soonestUnblockAt: listing.soonestUnblockAt }),
+				});
 			}
 
 			case "account_pin": {
@@ -2881,6 +2923,9 @@ export function createRpcConnectionHandler(
 		},
 		pendingPrompts() {
 			return [...promptCalls];
+		},
+		abandonPreflights() {
+			preflights.abandonAll();
 		},
 		setClientCapabilities(capabilities) {
 			replaceClientCapabilities([...capabilities]);

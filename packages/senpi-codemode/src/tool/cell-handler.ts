@@ -73,6 +73,7 @@ export class CellHandler {
 		this.#resultBuilder = new CellResultBuilder({
 			state,
 			headBytes: settings.headBytes,
+			tailBytes: settings.tailBytes,
 			maxColumns: settings.maxColumns,
 			model: runtime.ctx.model,
 			...(runtime.artifactPath === undefined ? {} : { artifactPath: runtime.artifactPath }),
@@ -244,7 +245,7 @@ export class CellHandler {
 			const errorMessage = error instanceof Error ? error.message : String(error);
 			// A blocked call (a permission denial or another hook's veto) is not an argument problem.
 			const text =
-				code === "blocked"
+				code === "blocked" || code === "nested_tool_timeout"
 					? errorMessage
 					: appendSchemaHint(errorMessage, message.toolName, this.#toolParameters(message.toolName));
 			recordToolCall(this.#state.toolCalls, false, capture, undefined, text);
