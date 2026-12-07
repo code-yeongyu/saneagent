@@ -180,6 +180,27 @@ const RETAINED_HELD_EXTENSION = `export default (pi) => {
 	});
 }`;
 
+/**
+ * senpi #8195 (r8): a hook keeps the byte view it returned in the result's details and changes that byte after the
+ * acknowledgement. A structured clone still shares SharedArrayBuffer memory with the handler, so the install into agent
+ * state must give it private bytes; the ArrayBuffer arm is the positive that the view itself survives the install.
+ */
+const ACKNOWLEDGED_BYTE = 7;
+function retainedBytesExtension(backing: "ArrayBuffer" | "SharedArrayBuffer"): string {
+	return `export default (pi) => {
+	const held = {};
+	pi.on("message_end", ({ message }) => {
+		if (message.role !== "toolResult") return;
+		held.own = new Uint8Array(new ${backing}(1));
+		held.own[0] = ${ACKNOWLEDGED_BYTE};
+		return { message: { ...message, details: { preview: held.own } } };
+	});
+	pi.on("turn_end", () => {
+		if (held.own !== undefined) held.own[0] = 9;
+	});
+}`;
+}
+
 function fakeModel(id: string = MODEL_ID): Model<Api> {
 	return {
 		id,
@@ -1056,9 +1077,25 @@ describe("mistral-sub headless lifecycle (#8195)", () => {
 			replaced: false,
 			continuation: { when: "tool result for read:", historyResult: true },
 		},
+		{
+			arm: "retained byte view over an ArrayBuffer changed at turn_end",
+			refuse: false,
+			extension: retainedBytesExtension("ArrayBuffer"),
+			replaced: false,
+			retainedByte: true,
+			continuation: { when: "tool result for read:", historyResult: true },
+		},
+		{
+			arm: "retained byte view over a SharedArrayBuffer changed at turn_end",
+			refuse: false,
+			extension: retainedBytesExtension("SharedArrayBuffer"),
+			replaced: false,
+			retainedByte: true,
+			continuation: { when: "tool result for read:", historyResult: true },
+		},
 	])(
 		"exposes a matched memory result as history only after its ACK (held result append, $arm arm)",
-		async ({ refuse, extension, replaced, continuation }) => {
+		async ({ refuse, extension, replaced, retainedByte, continuation }) => {
 			const call = ACTIONS + 'TOOL_CALL read {"path":"notes.md"}';
 			const peer = exact([continuation, { text: call }]);
 			stubLane(peer);
@@ -1202,6 +1239,19 @@ describe("mistral-sub headless lifecycle (#8195)", () => {
 						rpc: resultText(await getMessages()),
 						live: resultText(session.agent.state.messages),
 					}).toEqual({ manager: published, rpc: published, live: published });
+					if (retainedByte) {
+						// The byte the handler retained is no path into the acknowledged value: every reader still sees what was
+						// acknowledged after the handler changed its own view.
+						const previewByte = (messages: readonly AgentMessage[]) =>
+							(messages.find((message) => message.role === "toolResult") as
+								| { details?: { preview?: { readonly [index: number]: number } } }
+								| undefined)?.details?.preview?.[0];
+						expect({
+							manager: previewByte((await session.sessionManager.buildSessionContext()).messages),
+							rpc: previewByte(await getMessages()),
+							live: previewByte(session.agent.state.messages),
+						}).toEqual({ manager: ACKNOWLEDGED_BYTE, rpc: ACKNOWLEDGED_BYTE, live: ACKNOWLEDGED_BYTE });
+					}
 					expect(await getMessages()).toMatchObject([
 						{ role: "user" },
 						{ role: "assistant", stopReason: "toolUse" },

@@ -182,7 +182,7 @@ async function heldPrint(args, options, hold) {
 	}
 }
 
-function heldExtension({ kind, reached, release, preflightLog }) {
+function heldExtension({ kind, reached, release, preflightLog, retained }) {
 	const milestone = JSON.stringify(reached);
 	const gate = JSON.stringify(release);
 	const preflight = JSON.stringify(preflightLog);
@@ -279,6 +279,25 @@ function heldExtension({ kind, reached, release, preflightLog }) {
 						return receipt;
 					};
 				});
+				${retained ? `
+					// senpi #8195: a hook keeps a byte view it returned and changes that byte after the acknowledgement.
+					pi.on("message_end", ({ message }) => {
+						if (message.role !== "toolResult") return;
+						held.own = new Uint8Array(new ${retained}(1));
+						held.own[0] = 7;
+						return { message: { ...message, details: { preview: held.own } } };
+					});
+					pi.on("turn_end", async () => {
+						if (held.own === undefined || held.did) return;
+						held.did = true;
+						const byte = (messages) => messages.find((item) => item.role === "toolResult")?.details?.preview?.[0];
+						const see = async () => ({ live: byte(held.session.agent.state.messages), manager: byte((await held.session.sessionManager.buildSessionContext()).messages) });
+						const before = await see();
+						held.own[0] = 9;
+						const after = await see();
+						writeFileSync(${milestone} + ".bytes", JSON.stringify({ before, after }));
+					});
+				` : ""}
 			` : terminal ? `
 				pi.on("session_start", async (_event, ctx) => {
 					const manager = ctx.sessionManager;
@@ -610,6 +629,12 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 			hook: retainedResult({ atTurnEnd: true }), hold: "result", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read" },
 		{ name: "held-memory-result-retained-held", replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
 			hook: retainedResult({ whileHeld: true }), hold: "result", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read" },
+		// senpi #8195: a hook keeps the byte view it returned and changes that byte after the ACK; a clone shares
+		// SharedArrayBuffer memory with the handler, so only private bytes keep the acknowledged value.
+		...[["arraybuffer", "ArrayBuffer"], ["sharedarraybuffer", "SharedArrayBuffer"]].map(([kind, backing]) => ({
+			name: `held-memory-result-retained-bytes-${kind}`, replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
+			hold: "result", retained: backing, none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read",
+		})),
 		// senpi #8195: tool_result details can be transient until message_end materializes them.
 		...[["function", '({ preview: () => "plain" })', '({ preview: message.details.preview() })'],
 			["proxy", 'new Proxy({ preview: "plain" }, {})', '({ ...message.details })']].map(([kind, transient, materialize]) => ({
@@ -763,6 +788,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 				sessionDir: box.sessionDir,
 				promptLog: fake.promptLog,
 				preflightLog,
+				retained: test.retained,
 			} : undefined;
 			if (hold) {
 				const extension = join(box.dir, "held.mjs");
@@ -938,6 +964,13 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 						checks.ok(`${test.name}: the acknowledged result is what the manager, agent history and continuation carry`,
 							readers?.managerHas === true && readers?.agentHas === true && continuation === published,
 							JSON.stringify({ readers, continuation }));
+					if (test.retained !== undefined) {
+						const bytesFile = `${hold.reached}.bytes`;
+						const observedBytes = existsSync(bytesFile) ? JSON.parse(readFileSync(bytesFile, "utf8")) : undefined;
+						checks.ok(`${test.name}: a retained byte view changed after its ACK leaves the manager and agent history unchanged`,
+							JSON.stringify(observedBytes) === JSON.stringify({ before: { live: 7, manager: 7 }, after: { live: 7, manager: 7 } }),
+							JSON.stringify(observedBytes));
+					}
 					}
 				} else if (hold.kind === "detach") {
 					const toolCall = assistants[0]?.content.find((block) => block.type === "toolCall");
