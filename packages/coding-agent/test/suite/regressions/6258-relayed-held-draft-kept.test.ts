@@ -5,7 +5,9 @@
  */
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
+import { MAX_HELD_PEER_DELIVERIES } from "../../../src/core/engine-turn-hold-notices.ts";
 import { SESSION_CONTROL_DELIVERY_TYPE } from "../../../src/core/extensions/types.ts";
+import { SessionManager } from "../../../src/core/session-manager.ts";
 import { createHarness, type Harness } from "../harness.ts";
 
 const harnesses: Harness[] = [];
@@ -61,6 +63,54 @@ describe("a relayed delivery during a submission in flight (senpi#6258)", () => 
 		expect(written.map((entry) => (entry.type === "custom_message" ? entry.content : undefined))).toEqual([
 			"from the other machine",
 		]);
+	});
+
+	// The sender drops its copy on `queued`: custody must be committed first, as for every positive receipt (senpi#7513).
+	it("#given a kept relayed follow-up #when the session unloads before the submission settles #then the reopened session delivers it once", async () => {
+		// given
+		const original = await createHarness({ persistSession: true });
+		const file = original.sessionManager.getSessionFile();
+		if (!file) throw new Error("expected a persistent session");
+		await original.sessionManager.persistHeaderNow();
+		original.session.externalAdmission.beginInput();
+		const delivery = { delivery_id: "d-6258-unload", text: "KEPT-ACROSS-UNLOAD", deliverAs: "followUp" } as const;
+		expect(original.session.externalAdmission.admit(delivery, relayed)).toMatchObject({ kind: "queued" });
+
+		// when
+		original.session.dispose();
+		const reopened = await createHarness({ siblingOf: original, sessionManager: SessionManager.open(file) });
+		harnesses.push(reopened);
+		reopened.setResponses([fauxAssistantMessage("received")]);
+		await reopened.session.bindExtensions({ mode: "rpc" });
+		await reopened.session.waitForIdle();
+
+		// then
+		const written = (await reopened.sessionManager.getEntries()).flatMap((entry) =>
+			entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE ? [entry.content] : [],
+		);
+		expect(written).toEqual(["KEPT-ACROSS-UNLOAD"]);
+		expect(reopened.session.externalAdmission.admit(delivery, relayed).kind).toBe("already_admitted");
+	});
+
+	// The held-delivery cap bounds kept deliveries too (senpi#7628): past it the sender keeps the excess.
+	it("#given a submission in flight #when a burst of relayed follow-ups exceeds the held cap #then the next one is refused held_deliveries_full", async () => {
+		// given
+		const target = await createHarness({ persistSession: true });
+		harnesses.push(target);
+		await target.sessionManager.persistHeaderNow();
+		const admission = target.session.externalAdmission;
+		admission.beginInput();
+		const admit = (n: number) =>
+			admission.admit({ delivery_id: `burst-${n}`, text: `burst ${n}`, deliverAs: "followUp" }, relayed).kind;
+
+		// when
+		const kinds = Array.from({ length: MAX_HELD_PEER_DELIVERIES }, (_, index) => admit(index + 1));
+		const excess = admit(MAX_HELD_PEER_DELIVERIES + 1);
+
+		// then
+		expect(kinds).toEqual(Array(MAX_HELD_PEER_DELIVERIES).fill("queued"));
+		expect(excess).toBe("held_deliveries_full");
+		expect(admission.list().pending).toHaveLength(MAX_HELD_PEER_DELIVERIES);
 	});
 
 	it("#given a submission in flight #when a relayed steer or a turn-pinned delivery arrives #then it is answered held_draft as before", async () => {
