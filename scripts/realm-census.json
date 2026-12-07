@@ -6578,6 +6578,10 @@
 			"class": "per-copy-safe",
 			"reason": "the record each of this copy's holders uses, read only when the shared kill-guard/v1 active record is unreadable, so the guard stays on (design 3.1 payload rule)"
 		},
+		"packages/coding-agent/src/core/kill-guard/runtime.ts#restoring": {
+			"class": "per-copy-safe",
+			"reason": "in-flight dedupe of this copy's shim restore check; a split only lets two copies restore the same directory, and each restore is staged and renamed into place"
+		},
 		"packages/coding-agent/src/core/kill-guard/runtime.ts#unrestored": {
 			"class": "per-copy-safe",
 			"reason": "warn-once or report-once dedupe; a split only repeats a diagnostic"
