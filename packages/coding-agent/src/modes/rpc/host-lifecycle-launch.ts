@@ -13,7 +13,7 @@ import { resolveCliMainPath } from "./host-cli-entry.ts";
 import { HOST_DAEMON_DIR_ENV } from "./host-daemon-paths.ts";
 import { HOST_INSTANCE_ID_ENV, HOST_STARTUP_EVENTS_ENV, INTERNAL_KEY_FD_ENV } from "./host-identity-env.ts";
 import { hostChildStartupHandOff } from "./host-startup-beacon.ts";
-import { HOST_CHILD_KEY_FD, hostChildStdio } from "./host-lifecycle-startup.ts";
+import { assertHostKeySlot, HOST_CHILD_KEY_FD, hostChildStdio } from "./host-lifecycle-startup.ts";
 import { releaseStartupFillers } from "../../private-fd-startup-fillers.ts";
 import {
 	HOST_CLEANUP_PATHS_ENV,
@@ -335,9 +335,14 @@ export function spawnHostChild(options: HostChildOptions): ChildProcess {
 	const bootstrap = launch.presenterBootstrapFd !== undefined && !childLaunch.shell;
 	if (bootstrap) childLaunch.args.push("--mcp-presenter-fd", "4");
 	// Property access also preserves OS-level instrumentation on runtimes with captured builtin exports.
-	const startupStdio = hostChildStdio(bootstrap, options.reportsStartup === true, options.internalKey !== undefined);
+	const keyed = options.internalKey !== undefined;
+	const startupStdio = hostChildStdio(bootstrap, options.reportsStartup === true, keyed);
 	const child = spawnWithPrivateFds(
-		(command, args, options) => childProcess.spawn(command, args, options),
+		(command, args, options) => {
+			// Checked on the final stdio, after forwarded descriptors took their slots and before any child exists.
+			assertHostKeySlot(options.stdio, keyed);
+			return childProcess.spawn(command, args, options);
+		},
 		childLaunch.command,
 		childLaunch.args,
 		{
