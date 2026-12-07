@@ -325,7 +325,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      CODING_AGENT_SHARD_COUNT: "13"
+      CODING_AGENT_SHARD_COUNT: "10"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -397,18 +397,17 @@ jobs:
 
   # The coding-agent vitest suite dominates CI wall time (2467+ files; three
   # shards reached 27-minute jobs). Four shards later ran 15-25 min against the 25-minute step timeout
-  # (senpi#5855). Ten shards later reached 963 s against the 900 s budget (senpi#8254), so use thirteen
-  # runners to retain at least 15% projected headroom. Every shard still fails its "Shard time budget" step
+  # (senpi#5855), so the suite runs on ten runners and every shard fails its "Shard time budget" step
   # once its tests ran past 15 min, naming that time, long before the timeout. Sharding divides that wall while each shard keeps the CI fork-pool settings
   # from vitest.config.ts (forks pool, capped workers) that prevent the historical
   # subprocess-suite pool hang.
   test-coding-agent:
-    name: Test (coding-agent ${{ matrix.shard }}/13)
+    name: Test (coding-agent ${{ matrix.shard }}/10)
     needs: build-coding-agent
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -472,12 +471,12 @@ jobs:
         env:
           CODING_AGENT_SHARD_PLAN: ${{ runner.temp }}/coding-agent-plan.json
           CODING_AGENT_SHARD_REPORT: ${{ runner.temp }}/report-${{ matrix.shard }}.json
-        run: node ../../scripts/run-tests.mjs vitest run --shard=${{ matrix.shard }}/13 --config=../../scripts/ci-coding-agent-vitest.config.mjs
+        run: node ../../scripts/run-tests.mjs vitest run --shard=${{ matrix.shard }}/10 --config=../../scripts/ci-coding-agent-vitest.config.mjs
         working-directory: packages/coding-agent
 
       - name: Shard time budget
         env:
-          SHARD_LABEL: Test (coding-agent ${{ matrix.shard }}/13)
+          SHARD_LABEL: Test (coding-agent ${{ matrix.shard }}/10)
         run: node scripts/ci-shard-budget.mjs
 
       - name: Upload coding-agent shard report
@@ -494,7 +493,7 @@ jobs:
         shell: bash
         run: |
           {
-            echo "## Test (coding-agent ${{ matrix.shard }}/13)"
+            echo "## Test (coding-agent ${{ matrix.shard }}/10)"
             echo "- Status: ${{ job.status }}"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Check OS temp after tests
