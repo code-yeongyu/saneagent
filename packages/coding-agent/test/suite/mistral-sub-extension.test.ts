@@ -143,6 +143,43 @@ const REPLACE_RESULT_EXTENSION = `export default (pi) =>
 			: undefined,
 );`;
 
+/** Where a hook that kept the block it returned parks the change it wants applied while the append is held. */
+const RETAINED_RESULT_MUTATION = "senpi.test.retainedResultMutation";
+/** The change a hook parked for the held append, if it parked one. */
+function parkedResultMutation(): (() => void) | undefined {
+	const parked: unknown = Reflect.get(globalThis, RETAINED_RESULT_MUTATION);
+	return typeof parked === "function" ? (parked as () => void) : undefined;
+}
+
+/**
+ * senpi #8195 (M2/M6): a hook keeps the block it returned, which still carries the nonce, and changes it after the
+ * acknowledgement. The acknowledgement covers the value the transcript committed, so the change reaches no reader:
+ * the published text is the nonce, where the same text returned before the acknowledgement is published.
+ */
+const RETAINED_TURN_END_EXTENSION = `export default (pi) => {
+	const held = {};
+	pi.on("message_end", ({ message }) => {
+		if (message.role !== "toolResult") return;
+		const block = { ...message.content[0] };
+		held.block = block;
+		return { message: { ...message, content: [block] } };
+	});
+	pi.on("turn_end", () => {
+		if (held.block) held.block.text = ${JSON.stringify(REPLACED)};
+	});
+}`;
+/** The same retained block, changed while the result's append is held: the holder applies the parked change on release. */
+const RETAINED_HELD_EXTENSION = `export default (pi) => {
+	pi.on("message_end", ({ message }) => {
+		if (message.role !== "toolResult") return;
+		const block = { ...message.content[0] };
+		globalThis[${JSON.stringify(RETAINED_RESULT_MUTATION)}] = () => {
+			block.text = ${JSON.stringify(REPLACED)};
+		};
+		return { message: { ...message, content: [block] } };
+	});
+}`;
+
 function fakeModel(id: string = MODEL_ID): Model<Api> {
 	return {
 		id,
@@ -987,30 +1024,47 @@ describe("mistral-sub headless lifecycle (#8195)", () => {
 		{
 			arm: "success",
 			refuse: false,
-			hook: false,
+			extension: undefined,
+			replaced: false,
 			continuation: { when: "tool result for read:", historyResult: true },
 		},
 		{
 			arm: "refusal",
 			refuse: true,
-			hook: false,
+			extension: undefined,
+			replaced: false,
 			continuation: { when: "tool result for read:", text: FINAL + "unexpected continuation" },
 		},
 		{
 			arm: "message_end replacement",
 			refuse: false,
-			hook: true,
+			extension: REPLACE_RESULT_EXTENSION,
+			replaced: true,
+			continuation: { when: "tool result for read:", historyResult: true },
+		},
+		{
+			arm: "retained block changed at turn_end",
+			refuse: false,
+			extension: RETAINED_TURN_END_EXTENSION,
+			replaced: false,
+			continuation: { when: "tool result for read:", historyResult: true },
+		},
+		{
+			arm: "retained block changed while the append is held",
+			refuse: false,
+			extension: RETAINED_HELD_EXTENSION,
+			replaced: false,
 			continuation: { when: "tool result for read:", historyResult: true },
 		},
 	])(
 		"exposes a matched memory result as history only after its ACK (held result append, $arm arm)",
-		async ({ refuse, hook, continuation }) => {
+		async ({ refuse, extension, replaced, continuation }) => {
 			const call = ACTIONS + 'TOOL_CALL read {"path":"notes.md"}';
 			const peer = exact([continuation, { text: call }]);
 			stubLane(peer);
-			await using host = await contextHost(hook ? { extension: REPLACE_RESULT_EXTENSION } : {});
+			await using host = await contextHost(extension === undefined ? {} : { extension });
 			const nonce = randomBytes(12).toString("hex");
-			const published = hook ? REPLACED : nonce;
+			const published = replaced ? REPLACED : nonce;
 			writeFileSync(join(host.cwd, "notes.md"), nonce);
 			const canary = `fixture-refusal-canary-${randomBytes(6).toString("hex")} not-a-secret`;
 			const connection = "mistral-held-memory-result";
@@ -1036,6 +1090,8 @@ describe("mistral-sub headless lifecycle (#8195)", () => {
 				if (message.role === "toolResult") {
 					reached.resolve();
 					await release.promise;
+					// A hook that parked a change for the held window applies it now, before the untouched argument is forwarded.
+					parkedResultMutation()?.();
 				}
 				const receipt = await append.call(this, message);
 				acknowledged.push(`${receipt.kind}:${message.role === "assistant" ? message.stopReason : message.role}`);
@@ -1135,7 +1191,8 @@ describe("mistral-sub headless lifecycle (#8195)", () => {
 				} else {
 					expect(events.filter((event) => event.type === "transcript_write_failed")).toEqual([]);
 					// The acknowledgement covers the exact representation: what the manager committed is what RPC readers,
-					// live agent history and (through the continuation prompt) the lane's final answer carry.
+					// live agent history and (through the continuation prompt) the lane's final answer carry, whatever a
+					// hook later does to the block it returned.
 					const resultText = (messages: readonly AgentMessage[]) =>
 						messages
 							.find((message) => message.role === "toolResult")
@@ -1179,6 +1236,7 @@ describe("mistral-sub headless lifecycle (#8195)", () => {
 					expect(Object.keys(JSON.parse(line)).filter((key) => !SESSION_LOG_KEYS.has(key))).toEqual([]);
 			} finally {
 				release.resolve();
+				Reflect.deleteProperty(globalThis, RETAINED_RESULT_MUTATION);
 				refusal.mockRestore();
 				held.mockRestore();
 				binding.mockRestore();

@@ -29,6 +29,8 @@ import { durableStagingExtension } from "../lib/mistral-durable-staging-fixture.
 const MODEL_ID = "mistral-large-4-0";
 const CLI_TIMEOUT_MS = 180_000;
 const LANE_ARGS = ["--provider", "mistral-sub", "--model", MODEL_ID, "--no-context-files", "--no-extensions", "--print"];
+/** Where a hook that kept the block it returned parks the change it wants applied while the append is held. */
+const RETAINED_RESULT_MUTATION = "senpi.qa.retainedResultMutation";
 
 function flagValue(argv, flag) {
 	const index = argv.indexOf(flag);
@@ -262,6 +264,9 @@ function heldExtension({ kind, reached, release, preflightLog }) {
 							executed: held.executed !== undefined,
 							read: held.read === true,
 						});
+						// A hook that kept the block it returned may park the change it wants during this hold; it lands on
+						// the hook's own object before the untouched argument is forwarded.
+						globalThis[${JSON.stringify(RETAINED_RESULT_MUTATION)}]?.();
 						${kind === "result-refusal" ? `
 							const owned = this.appendOwnedMessage;
 							this.appendOwnedMessage = function (ownedMessage, ...options) {
@@ -529,6 +534,9 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 		`export default (pi) => pi.on("message_end", ({message}) => { if (message.role !== "assistant") return; ${body} });`;
 	const replaceResult = (text) =>
 		`export default (pi) => pi.on("message_end", ({message}) => message.role === "toolResult" ? {message:{...message,content:[{type:"text",text:${JSON.stringify(text)}}]}} : undefined);`;
+	/** senpi #8195 (M2/M6): a hook keeps the block it returned, which still carries the nonce, then changes it. */
+	const retainedResult = ({ atTurnEnd, whileHeld }) =>
+		`export default (pi) => { const held = {}; pi.on("message_end", ({message}) => { if (message.role !== "toolResult") return; const block = {...message.content[0]}; held.block = block; ${whileHeld ? `globalThis[${JSON.stringify(RETAINED_RESULT_MUTATION)}] = () => { block.text = "c0ffee"; };` : ""} return {message:{...message,content:[block]}}; }); ${atTurnEnd ? 'pi.on("turn_end", () => { if (held.block) held.block.text = "c0ffee"; });' : ""} }`;
 	const addedCall = '{type:"toolCall",id:"fixture-extra",name:"read",arguments:{path:"extra.md"}}';
 	const changedAction = (text) => [{ when: "tool result for read:", text: "FINAL_ANSWER\nunexpected continuation" }, { text }];
 	const refusalCases = ["text", "json"].flatMap((mode) =>
@@ -597,6 +605,10 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 		{ name: "held-memory-result-replaced", replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
 			hook: replaceResult("c0ffee"), hold: "result", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read",
 			stdout: "c0ffee\n", resultText: "c0ffee" },
+		{ name: "held-memory-result-retained-turn-end", replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
+			hook: retainedResult({ atTurnEnd: true }), hold: "result", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read" },
+		{ name: "held-memory-result-retained-held", replies: [{ when: "tool result for read:", historyResult: true }, { text: call }],
+			hook: retainedResult({ whileHeld: true }), hold: "result", none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read" },
 		{ name: "held-memory-result-refusal", replies: changedAction(call), hold: "result-refusal", none: true, starts: 1,
 			transport: "fixture refused the matched result before memory installation" },
 		{ name: "successive-arguments", replies: [seeSecond, { text: "FINAL_ANSWER\nfirst" }], second: true,
