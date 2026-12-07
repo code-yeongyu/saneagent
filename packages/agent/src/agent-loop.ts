@@ -386,7 +386,13 @@ async function runLoop(
 				const executedToolBatch =
 					message.stopReason === "length"
 						? await failToolCallsFromTruncatedMessage(toolCalls, emit)
-						: await executeToolCalls(currentContext, toolMessage, config, signal, emit);
+						: await executeToolCalls(
+								currentContext,
+								toolMessage,
+								config,
+								signal,
+								protectedBatch && settlement ? settleResults(settlement, emit) : emit,
+							);
 				toolResults.push(...executedToolBatch.messages);
 				toolBatchTerminated = executedToolBatch.terminate;
 				hasMoreToolCalls = !executedToolBatch.terminate;
@@ -1331,6 +1337,32 @@ type ExecutedToolCallBatch = {
 	messages: ToolResultMessage[];
 	terminate: boolean;
 };
+
+/**
+ * A protected host result reaches history only after the selected transcript authority acknowledges it: the commit
+ * runs before the result's message events, so no reader of agent state sees a result the authority has not accepted.
+ * Execution stays observable through the tool lifecycle events, which pass through untouched.
+ */
+function settleResults(
+	settlement: NonNullable<AgentLoopConfig["assistantSettlement"]>,
+	emit: AgentEventSink,
+): AgentEventSink {
+	const acknowledged = new WeakSet<ToolResultMessage>();
+	return async (event) => {
+		if (event.type === "message_start" || event.type === "message_end") {
+			const message = event.message;
+			if (message.role === "toolResult" && !acknowledged.has(message) && settlement.protectsResult(message)) {
+				acknowledged.add(message);
+				try {
+					await settlement.commitResult(message);
+				} catch (error) {
+					throw new AssistantCommitError(error);
+				}
+			}
+		}
+		await emit(event);
+	};
+}
 
 type PreparedToolCall = {
 	kind: "prepared";

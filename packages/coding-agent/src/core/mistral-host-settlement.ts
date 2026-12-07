@@ -142,6 +142,10 @@ export class MistralHostSettlement {
 				this.#consumedActions.add(message);
 				return structuredClone(receipt.message);
 			},
+			protectsResult: (message) => this.protectsResult(message),
+			commitResult: async (message) => {
+				await this.commitResult(message);
+			},
 			completeBatch: async (turn, ending, signal) => {
 				await this.#binding.progress();
 				const episode = this.#episode;
@@ -210,6 +214,14 @@ export class MistralHostSettlement {
 
 	protectsResult(message: ToolResultMessage): boolean {
 		return this.#episode.action !== undefined && this.#binding.active() && message.role === "toolResult";
+	}
+
+	/** The receipt a protected result must already carry once it reaches history: the loop committed it before emitting it. */
+	resultReceipt(message: ToolResultMessage): SettlementEntryReceipt | undefined {
+		if (!this.protectsResult(message)) return undefined;
+		const receipt = this.#committed.get(message);
+		if (receipt === undefined) throw new Error("Mistral tool result reached history without its transcript receipt");
+		return receipt;
 	}
 
 	async commitResult(message: ToolResultMessage): Promise<SettlementEntryReceipt> {

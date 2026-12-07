@@ -4459,8 +4459,8 @@ export class AgentSession {
 		const protectedReceipt =
 			event.type === "message_end" && event.message.role === "assistant"
 				? this._mistralSettlement.receipt(event.message)
-				: event.type === "message_end" && event.message.role === "toolResult" && this._mistralSettlement.protectsResult(event.message)
-					? await this._mistralSettlement.commitResult(event.message)
+				: event.type === "message_end" && event.message.role === "toolResult"
+					? this._mistralSettlement.resultReceipt(event.message)
 					: undefined;
 		if (event.type === "message_end") {
 			try {

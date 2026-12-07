@@ -350,6 +350,10 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 		readonly admit: () => void;
 		readonly commit: (message: AssistantMessage, signal?: AbortSignal) => Promise<AssistantMessage>;
 		readonly takeAction: (message: AssistantMessage) => AssistantMessage;
+		/** Whether a host tool result belongs to the current protected action step. */
+		readonly protectsResult: (message: ToolResultMessage) => boolean;
+		/** Commits a protected result at the selected transcript authority before the loop releases it as history; rejects on refusal. */
+		readonly commitResult: (message: ToolResultMessage) => Promise<void>;
 		readonly completeBatch: (
 			turn: AgentTurnContext,
 			ending: boolean,
