@@ -1,6 +1,7 @@
 import { createServer, get, type Server } from "node:http";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { InMemoryCredentialStore } from "../src/auth/credential-store.ts";
+import { refreshContinuity } from "../src/auth/oauth-refresh-continuity.ts";
 import { createOpenAIChatGPTOAuth, openaiChatGPTOAuth } from "../src/auth/oauth/openai-chatgpt.ts";
 import { OpenAIIdTokenValidationError } from "../src/auth/oauth/openai-id-token.ts";
 import { resolveProviderAuth } from "../src/auth/resolve.ts";
@@ -830,7 +831,7 @@ describe("OpenAI ChatGPT OAuth", () => {
 			expect(refreshBody?.get("refresh_token")).toBe("old-refresh");
 			expect(refreshBody?.get("resource")).toBe("https://api.openai.com/v1");
 			expect(refreshBody?.has("scope")).toBe(false);
-			expect(await store.read("siwc-fixture")).toEqual({
+			const rotated: OAuthCredential = {
 				type: "oauth",
 				access: "new-access",
 				refresh: "new-refresh",
@@ -839,6 +840,11 @@ describe("OpenAI ChatGPT OAuth", () => {
 				scopes: scope.split(" "),
 				// W2 records whether the granted scopes allow direct token use.
 				planUsageEnabled: true,
+			};
+			// #3407: a rotated token set carries the continuity hash binding it to the token set it replaced.
+			expect(await store.read("siwc-fixture")).toEqual({
+				...rotated,
+				refreshContinuity: await refreshContinuity({ ...connectedCredential(), clientId }, rotated),
 			});
 		},
 	);

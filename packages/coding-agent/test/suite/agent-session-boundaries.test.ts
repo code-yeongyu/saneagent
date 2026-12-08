@@ -56,7 +56,7 @@ describe("AgentSession actionable boundaries", () => {
 			},
 		]);
 
-		await harness.session.prompt("discarded prompt");
+		await harness.session.prompt("pinned first prompt");
 
 		const compaction = (await harness.sessionManager.getEntries()).find((entry) => entry.type === "compaction");
 		expect(compaction).toMatchObject({ type: "compaction", summary: "exact handoff" });
@@ -64,7 +64,7 @@ describe("AgentSession actionable boundaries", () => {
 		expect(compaction.firstKeptEntryId).toBe(compaction.id);
 		expect(requests).toHaveLength(1);
 		expect(requests[0]).toContain("exact handoff");
-		expect(requests[0]).not.toContain("discarded prompt");
+		expect(requests[0]).toContain("pinned first prompt");
 		expect(requests[0]).not.toContain("discarded response");
 		expect(observedIds).toHaveLength(2);
 		expect(harness.eventsOfType("agent_settled")).toHaveLength(1);
@@ -822,6 +822,8 @@ describe("durable length recovery", () => {
 			() => fauxAssistantMessage("completed second recovery", { timestamp: Date.now() + 2_000 }),
 		]);
 
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		await harness.session.prompt("x".repeat(5000));
 
 		const lengthResponses = (await harness.sessionManager.getEntries()).filter(
@@ -872,6 +874,8 @@ describe("durable length recovery", () => {
 			() => fauxAssistantMessage("follow-up recovered", { timestamp: Date.now() + 2_000 }),
 		]);
 
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		await harness.session.prompt("x".repeat(5000));
 
 		const lengthIds = (await harness.sessionManager.getEntries()).flatMap((entry) =>
@@ -979,7 +983,7 @@ describe("durable length recovery", () => {
 			fauxAssistantMessage("recovered"),
 		]);
 
-		await harness.session.prompt("x".repeat(5_000));
+		await harness.session.prompt("overflowing prompt");
 
 		expect(harness.faux.state.callCount).toBe(2);
 		expect(overflowId).toBeDefined();

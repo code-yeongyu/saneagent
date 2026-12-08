@@ -43,7 +43,7 @@ export function lifecycleNeedsResume(facts: ResumeFacts): boolean {
 	if (
 		waits !== undefined &&
 		(waits.children > 0 ||
-			waits.background.length > 0 ||
+			waits.background.length + (waits.backgroundOmitted ?? 0) > 0 ||
 			(waits.childSources?.length ?? 0) > 0 ||
 			(waits.childReports?.length ?? 0) > 0)
 	)

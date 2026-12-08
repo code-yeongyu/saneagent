@@ -92,6 +92,8 @@ describe("favorite cycle rollback after model_select", () => {
 			session.setFavoriteModels([{ model: current }, { model: target }]);
 			session.setSessionThinkingLevel("high");
 			settingsManager.setModelThinkingLevel(target.provider, target.id, "low");
+			// A small first turn: the switch charges the first user message compaction keeps (senpi#8411).
+			sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() - 1 });
 			sessionManager.appendMessage({
 				role: "user",
 				content: "context ".repeat(21_000),

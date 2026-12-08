@@ -256,6 +256,13 @@ async function tryAccount(ctx: ExtensionCommandContext, name: string | undefined
 		);
 		return;
 	}
+	if (refresh === "timed_out") {
+		ctx.ui.notify(
+			`${label} stays blocked until ${until}: the usage re-read got no answer in time. Try again shortly, or run /gpt-account unblock ${name} if you know the limit reset.`,
+			"warning",
+		);
+		return;
+	}
 	ctx.ui.notify(
 		`${label} is still at its limit (no usage reading since the block shows capacity); it stays blocked until ${until}.`,
 		"warning",

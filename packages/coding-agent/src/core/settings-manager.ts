@@ -74,6 +74,7 @@ import {
 import { executableSettingPathsIn, savedProjectTrusted, withoutSettingPaths } from "./project-executable-settings.ts";
 import { parseSettingsJson } from "./settings-json.ts";
 import { withoutOverride } from "./settings-overrides.ts";
+import { misplacedSettingsKeyWarnings } from "./settings-misplaced-keys.ts";
 import { removeRetiredSettingsKeys, writeRawScopedSettings } from "./settings-retired-keys.ts";
 import {
 	ASK_USER_DEFAULT_TIMEOUT_MINUTES,
@@ -961,6 +962,10 @@ export class SettingsManager {
 		if (projectLoad.error) {
 			initialErrors.push(toSettingsError("project", projectLoad.error, settingsPaths.project));
 		}
+		for (const warning of globalLoad.warnings)
+			initialErrors.push(toSettingsError("global", warning, settingsPaths.global));
+		for (const warning of projectLoad.warnings)
+			initialErrors.push(toSettingsError("project", warning, settingsPaths.project));
 
 		const manager = new SettingsManager(
 			storage,
@@ -985,9 +990,9 @@ export class SettingsManager {
 	private static tryLoadProject(
 		storage: SettingsStorage,
 		projectTrusted: boolean | undefined,
-	): { settings: Settings; error: Error | null } {
+	): { settings: Settings; error: Error | null; warnings: Error[] } {
 		return projectTrusted === false
-			? { settings: {}, error: null }
+			? { settings: {}, error: null, warnings: [] }
 			: SettingsManager.tryLoadFromStorage(storage, "project");
 	}
 
@@ -1047,14 +1052,12 @@ export class SettingsManager {
 	private static tryLoadFromStorage(
 		storage: SettingsStorage,
 		scope: SettingsScope,
-	): { settings: Settings; error: Error | null } {
+	): { settings: Settings; error: Error | null; warnings: Error[] } {
 		try {
-			return {
-				settings: SettingsManager.loadFromStorage(storage, scope),
-				error: null,
-			};
+			const settings = SettingsManager.loadFromStorage(storage, scope);
+			return { settings, error: null, warnings: misplacedSettingsKeyWarnings(settings) };
 		} catch (error) {
-			return { settings: {}, error: error as Error };
+			return { settings: {}, error: error as Error, warnings: [] };
 		}
 	}
 
@@ -1441,6 +1444,7 @@ export class SettingsManager {
 		if (projectLoad.error) {
 			this.recordError("project", projectLoad.error);
 		}
+		for (const warning of projectLoad.warnings) this.recordError("project", warning);
 		this.dropUntrustedProjectKeys();
 		this.updateSettings(this.mergedSettings());
 	}
@@ -1452,6 +1456,7 @@ export class SettingsManager {
 		if (!globalLoad.error) {
 			this.globalSettings = globalLoad.settings;
 			this.globalSettingsLoadError = null;
+			for (const warning of globalLoad.warnings) this.recordError("global", warning);
 		} else {
 			this.globalSettingsLoadError = globalLoad.error;
 			this.recordError("global", globalLoad.error);
@@ -1467,6 +1472,7 @@ export class SettingsManager {
 		if (!projectLoad.error) {
 			this.projectSettings = projectLoad.settings;
 			this.projectSettingsLoadError = null;
+			for (const warning of projectLoad.warnings) this.recordError("project", warning);
 			this.dropUntrustedProjectKeys();
 		} else {
 			this.projectSettingsLoadError = projectLoad.error;

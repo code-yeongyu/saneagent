@@ -42,6 +42,7 @@ import {
 	CompactionAbortError,
 	ProviderRetryWatchdogAbortError,
 	prepareAgentToolCall,
+	providerTools,
 	resolveToolNameAlias,
 	runToolCall,
 } from "@earendil-works/pi-agent-core";
@@ -49,6 +50,7 @@ import { localDeviceFiles } from "@earendil-works/pi-agent-core/node";
 import {
 	type AssistantMessageEvent,
 	contentText,
+	isToolCallRecoveryStreamFailure,
 	type JsonObject,
 	providerNotConfiguredMessage,
 	SERVER_FALLBACK_ABORTED_DIAGNOSTIC,
@@ -490,6 +492,7 @@ import {
 	type SessionRecoveryCause,
 	sessionEntryToContextMessages,
 } from "./session-manager.ts";
+import { findSessionBrief } from "./session-brief.ts";
 import { PAGE_ID_MARK } from "./session-resident-store.ts";
 import { SessionThinkingMemory, type ThinkingLevelSource } from "./session-thinking-memory.ts";
 import { restoreMovedState } from "./session-move/extension-state.ts";
@@ -1652,6 +1655,8 @@ export class AgentSession {
 	private _sessionStartDispatching = false;
 	/** Waiters for the moment no prompt start is pending and no session start is dispatching (applyProjectTrustChange). */
 	private _admissionIdleWaiters: Array<() => void> = [];
+	/** The last runtime rebuild (reload or trust change) queued; the next one starts after it settles (senpi#2852). */
+	private _reloadRebuildTail: Promise<unknown> = Promise.resolve();
 	/** User-abort generation at the start of an idle trigger turn's awaited admission hooks. */
 	private _triggerTurnAdmissionAbortGeneration: number | undefined;
 	private _pendingCustomTurnHeaders = 0;
@@ -2528,7 +2533,7 @@ export class AgentSession {
 			override && slash > 0
 				? this._modelRuntime.getModel(override.slice(0, slash), override.slice(slash + 1))
 				: undefined;
-		const usable = (model: Model<any>): boolean => !this._retryFallback.isProviderSpent(model.provider);
+		const usable = (model: Model<any>): boolean => !this._retryFallback.isSpent(model);
 		// Preserve the explicit override and original-model geometry on healthy sessions.
 		// A held downswitch uses its target only when the original account cannot serve.
 		if (usable(sessionModel)) {
@@ -2570,7 +2575,7 @@ export class AgentSession {
 		if (available) return available;
 		throw new AccountUsageLimitError(
 			sessionModel.provider,
-			this._retryFallback.accountError(sessionModel.provider),
+			this._retryFallback.spentError(sessionModel),
 			this._retryFallback.accountResetAt(sessionModel.provider),
 			this._retryFallback.widenedFamiliesOf(sessionModel.provider),
 		);
@@ -3693,14 +3698,16 @@ export class AgentSession {
 	): ReturnType<typeof projectModelUsabilityBudget> | undefined {
 		if (model.contextWindow <= 0) return undefined;
 		const compaction = this._getCompactionSettings();
+		const liveContextTokens = this._getDownswitchLiveContextTokens(model);
 		const projection = projectModelUsabilityBudget({
 			model,
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
-			liveContextTokens: this._getDownswitchLiveContextTokens(model),
+			liveContextTokens,
 			compaction,
 			includeSpeculationLead: false,
 			admission: this._modelSwitchAdmission(),
+			keptFirstMessageTokens: this._keptFirstMessageTokens(this._switchTokenScale(liveContextTokens)),
 		});
 		if (projection.usable) return undefined;
 		if (compaction.enabled && projection.verdict === "fits-after-compaction") return undefined;
@@ -9613,13 +9620,19 @@ export class AgentSession {
 
 	/**
 	 * Removes one queued input before it reaches a turn, from the visible lists and the native queue alike.
-	 * An input already drained into a turn answers `already_delivered`.
+	 * An input already drained into a turn answers `already_delivered`. An input in durable custody (admitted
+	 * with a client id) is not changed here: its record is the authority, so this answers `conflict` and
+	 * leaves the copy untouched; change it through `changeQueuedInput` (senpi#4087).
 	 */
 	dequeueQueuedInput(queuedId: string, options?: QueuedInputChangeOptions): QueuedInputChange {
 		return this._changeQueuedInput(queuedId, undefined, options?.expectedRevision);
 	}
 
-	/** Replaces the text of one queued input in place, keeping its order and identity, and bumps its revision. */
+	/**
+	 * Replaces the text of one queued input in place, keeping its order and identity, and bumps its revision.
+	 * An input in durable custody (admitted with a client id) is not changed here: its record is the authority,
+	 * so this answers `conflict` and leaves the copy untouched; change it through `changeQueuedInput` (senpi#4087).
+	 */
 	editQueuedInput(queuedId: string, text: string, options?: QueuedInputChangeOptions): QueuedInputChange {
 		return this._changeQueuedInput(queuedId, text, options?.expectedRevision);
 	}
@@ -9645,16 +9658,19 @@ export class AgentSession {
 							...(options?.expectedRevision === undefined ? {} : { expectedRevision: options.expectedRevision }),
 							...(options?.effectId === undefined ? {} : { effectId: options.effectId }),
 						},
-						() => this._changeQueuedInput(queuedId, text, undefined),
+						() => this._changeQueuedInput(queuedId, text, undefined, true),
 					);
 		return durable ?? this._changeQueuedInput(queuedId, text, options?.expectedRevision);
 	}
 
 	// Synchronous from the revision check to the change: nothing else on the session loop can land in between.
+	// `viaStore` is a store-backed path applying the native half of a change its record already carries
+	// (`changeQueuedInput`, the #3131 hold refusal); the synchronous public methods call with it unset.
 	private _changeQueuedInput(
 		queuedId: string,
 		nextText: string | undefined,
 		expectedRevision: number | undefined,
+		viaStore = false,
 	): QueuedInputChange {
 		const index = this._queuedInputOrder.findIndex((input) => input.queuedId === queuedId);
 		if (index === -1) return this._deliveredQueuedIds.has(queuedId) ? "already_delivered" : "not_found";
@@ -9686,6 +9702,26 @@ export class AgentSession {
 				message !== undefined &&
 				(deferredIndex !== -1 ||
 					this.agent.replaceQueuedMessage(message, message) ||
+					this._pendingInputs.holdsRetained(message));
+			return queued ? "conflict" : "already_delivered";
+		}
+		// A durable copy changes only through the store-backed path (senpi#4087): the record is the authority,
+		// and a synchronous change would leave it behind, so a reopen would queue the input again. This check
+		// must run before the probe below: removing/replacing the message to test whether it is still queued
+		// already changes the native queue, so a refused durable change would still lose or rewrite it. The
+		// read here is non-destructive (`peekQueuedMessages`). An input the store never admitted (no client id,
+		// or a restored input whose store never opened) keeps the legacy sync answers, and the store-backed
+		// call itself passes `viaStore` and is not refused here. A drained durable copy still answers
+		// `already_delivered`, as before.
+		if (
+			!viaStore &&
+			record.clientMessageId !== undefined &&
+			this._pendingInputs.hasAdmitted(record.clientMessageId)
+		) {
+			const queued =
+				message !== undefined &&
+				(deferredIndex !== -1 ||
+					this.agent.peekQueuedMessages({ all: true }).includes(message) ||
 					this._pendingInputs.holdsRetained(message));
 			return queued ? "conflict" : "already_delivered";
 		}
@@ -9776,7 +9812,7 @@ export class AgentSession {
 				waited.flatMap((input) => (input.clientMessageId === undefined ? [] : [input.clientMessageId])),
 				{ type: "reject_before_dispatch", reason: error.message, code: error.code },
 				() => {
-					for (const input of waited) this._changeQueuedInput(input.queuedId, undefined, undefined);
+					for (const input of waited) this._changeQueuedInput(input.queuedId, undefined, undefined, true);
 				},
 			);
 		} catch (journalError) {
@@ -9799,7 +9835,7 @@ export class AgentSession {
 		const model = this.model;
 		const held =
 			!this._pendingModelSwitch &&
-			((model !== undefined && this._retryFallback.isProviderSpent(model.provider)) ||
+			((model !== undefined && this._retryFallback.isSpent(model)) ||
 				(model !== undefined && attribution !== "user" && this._retryFallback.heldFamily(model) !== undefined));
 		if (held) return this._guardHeldAccount(attribution);
 		return model?.provider === "anthropic-subscription" &&
@@ -9844,12 +9880,13 @@ export class AgentSession {
 			model &&
 			!this._pendingModelSwitch &&
 			claudeRecheckProvider !== model.provider &&
-			this._retryFallback.isProviderSpent(model.provider) &&
+			this._retryFallback.isSpent(model) &&
 			!(attribution === "user" && this._retryFallback.releaseGuessedAccountHold(model.provider))
 		) {
 			this._retryFallback.resetTurn();
 			this._fallbackTurnFailures = [];
-			const errorMessage = this._retryFallback.accountError(model.provider);
+			// The account hold, or a gateway upstream hold on this model's vendor (senpi#4577).
+			const errorMessage = this._retryFallback.spentError(model);
 			// Routing around a remembered failure did not observe another provider failure.
 			if (!(await this._retryFallback.tryFallback("transient", { errorMessage }, false))) {
 				throw new AccountUsageLimitError(
@@ -10222,7 +10259,11 @@ export class AgentSession {
 	assertModelUsable(
 		model: Model<Api> | undefined = this.model,
 		liveContextTokens = 0,
-		options?: { includeSpeculationLead?: boolean; admission?: ModelUsabilityAdmission },
+		options?: {
+			includeSpeculationLead?: boolean;
+			admission?: ModelUsabilityAdmission;
+			keptFirstMessageTokens?: number;
+		},
 	): void {
 		if (!model || model.contextWindow <= 0) return;
 		const projection = projectModelUsabilityBudget({
@@ -10233,6 +10274,7 @@ export class AgentSession {
 			compaction: this._getCompactionSettings(),
 			includeSpeculationLead: options?.includeSpeculationLead,
 			admission: options?.admission,
+			keptFirstMessageTokens: options?.keptFirstMessageTokens,
 		});
 		if (!projection.usable) throw new ModelUsabilityBudgetError(projection);
 	}
@@ -10265,6 +10307,7 @@ export class AgentSession {
 			compaction,
 			includeSpeculationLead: false,
 			admission: "switch",
+			keptFirstMessageTokens: this._keptFirstMessageTokens(this._switchTokenScale(liveContextTokens)),
 		});
 		return projection.verdict === "fits-after-compaction" ? projection : undefined;
 	}
@@ -10415,7 +10458,24 @@ export class AgentSession {
 			compaction: this._getCompactionSettings(),
 			includeSpeculationLead: false,
 			admission: "switch",
+			keptFirstMessageTokens: this._keptFirstMessageTokens(tokenScale),
 		});
+	}
+
+	/**
+	 * The session's first user message as the switch charges it: every compaction keeps it verbatim (#8305), so no
+	 * reduction can take the context below it (senpi#8411). Found the way compaction finds it, then measured on the
+	 * runtime's copy at the switch's token scale.
+	 */
+	private _keptFirstMessageTokens(tokenScale: number): number {
+		const located = findSessionBrief(
+			buildSessionProjection(this.sessionManager.getBranchStructure(), this.sessionManager.getLeafId()).entries,
+		);
+		if (!located) return 0;
+		const brief = this._switchContextMessages().find(
+			(message) => message.role === "user" && getSessionContextEntryId(message) === located.holder.id,
+		);
+		return brief ? chargeContextTokens([brief], tokenScale) : 0;
 	}
 
 	/**
@@ -10644,6 +10704,8 @@ export class AgentSession {
 			this.assertModelUsable(model, liveContextTokens, {
 				admission,
 				includeSpeculationLead: admission === "start",
+				keptFirstMessageTokens:
+					admission === "switch" ? this._keptFirstMessageTokens(this._switchTokenScale(liveContextTokens)) : 0,
 			});
 		} catch (error) {
 			this._recordRejectedModelChange(model, error);
@@ -12420,7 +12482,9 @@ export class AgentSession {
 
 	/** The system prompt and tool schemas the next provider request carries ahead of the transcript. */
 	private _requestPrefix(): RequestPrefix {
-		return { systemPrompt: this.agent.state.systemPrompt, tools: this.agent.state.tools };
+		// An allowed-tools route also sends declared-but-inactive schemas (senpi#2095); count what is sent.
+		const { tools } = providerTools(this.agent.state, this.model);
+		return { systemPrompt: this.agent.state.systemPrompt, tools: tools ?? [] };
 	}
 
 	/**
@@ -14125,7 +14189,24 @@ export class AgentSession {
 		for (const resolve of waiters) resolve();
 	}
 
-	private async _rebuildRuntimeForReload(options?: {
+	/**
+	 * One rebuild at a time per session (senpi#2852): a rebuild that overlapped another took the runner both started
+	 * from, so the runner the earlier one installed was replaced without a session_shutdown - leaked, with its
+	 * session "Always" answers unsaved. A later rebuild waits and retires the runner the earlier one installed.
+	 */
+	private _rebuildRuntimeForReload(options?: {
+		beforeSessionStart?: () => void | Promise<void>;
+	}): Promise<{ cancelled: false }> {
+		// A rebuild queued behind another must not run on a session disposed while it waited: nothing would ever retire
+		// the runner it installed (senpi#2852 review).
+		const rebuild = this._reloadRebuildTail.then(() =>
+			this._disposed ? { cancelled: false as const } : this._rebuildRuntimeNow(options),
+		);
+		this._reloadRebuildTail = rebuild.catch(() => undefined);
+		return rebuild;
+	}
+
+	private async _rebuildRuntimeNow(options?: {
 		beforeSessionStart?: () => void | Promise<void>;
 	}): Promise<{ cancelled: false }> {
 		resetTimings("reload");
@@ -14407,6 +14488,7 @@ export class AgentSession {
 			!this._isCursorPayloadOverflow(message) &&
 			!isCursorZeroTokenResourceExhausted(message) &&
 			!isClassifierRefusal(message) &&
+			!isToolCallRecoveryStreamFailure(message) &&
 			!message.content.some((content) => content.type === "toolCall") &&
 			this._retryFallback.canTryFallback(refusesProvider(message) ? message.provider : undefined)
 		);
