@@ -4,6 +4,8 @@ const SYNC_ONLY_IMPORT = /^\s*import\s+(\w+)\s+from\s+["']proper-lockfile["'];?\
 
 /** A lockSync-only file may hold one default import and use it only for the sync calls. */
 export function referenceViolations(source: string, lockSyncOnly: boolean): string[] {
+	// Tokenizing only removes text, so a file that never spells the name has nothing to find (and is not parsed).
+	if (!source.includes("proper-lockfile")) return [];
 	const code = withoutComments(source);
 	if (!code.includes("proper-lockfile")) return [];
 	if (!lockSyncOnly) return ["references proper-lockfile"];
@@ -53,15 +55,12 @@ export function functionSpans(code: string): FunctionSpan[] {
 	return spans;
 }
 
-/** The text between `openParen` and its matching `)`; parentheses inside string literals do not count. */
+/** The text between `openParen` and its matching `)` in `codeOnly` text, where no literal holds a parenthesis. */
 export function callArguments(code: string, openParen: number): string {
 	let depth = 0;
 	for (let i = openParen; i < code.length; i++) {
-		const char = code[i];
-		if (char === '"' || char === "'" || char === "`") {
-			for (i++; i < code.length && code[i] !== char; i += code[i] === "\\" ? 2 : 1);
-		} else if (char === "(") depth++;
-		else if (char === ")" && --depth === 0) return code.slice(openParen + 1, i);
+		if (code[i] === "(") depth++;
+		else if (code[i] === ")" && --depth === 0) return code.slice(openParen + 1, i);
 	}
 	return code.slice(openParen + 1);
 }
@@ -91,7 +90,8 @@ export function lockSiteProblems(
 	const problems: string[] = [];
 	const unlistedCalls = new Map<string, number>();
 	for (const [file, source] of sources) {
-		const code = withoutComments(source);
+		if (!source.includes("lockWithLossHandling")) continue;
+		const code = codeOnly(source);
 		const spans = functionSpans(code);
 		for (const call of code.matchAll(/\blockWithLossHandling\s*\(/g)) {
 			const at = call.index ?? 0;
@@ -121,7 +121,7 @@ function writeProblems(
 	const label = `${site} -> ${write.file}#${write.fn} ${write.op}`;
 	const source = sources.get(write.file);
 	if (source === undefined) return [`${label}: file not found`];
-	const code = withoutComments(source);
+	const code = codeOnly(source);
 	const span = functionSpans(code).find((candidate) => candidate.name === write.fn);
 	if (span === undefined) return [`${label}: function not found`];
 	const body = code.slice(span.start, span.end);
@@ -169,12 +169,11 @@ const DEFAULT_LOCKFILE_IMPORT = /^\s*import\s+(\w+)\s+from\s+["']proper-lockfile
 
 /**
  * A spread after `onCompromised` can replace it (later keys win); one before it, or `...` inside a string, cannot.
- * Strings and regex literals are emptied by the tokenizer, so a quote inside a regex opens no fake string.
+ * `args` is `codeOnly` text, so a quote inside a regex opens no fake string.
  */
 function spreadsAfterOnCompromised(args: string): boolean {
-	const code = codeOnly(args);
-	const handler = code.search(/\bonCompromised\s*:/);
-	return handler !== -1 && code.slice(handler).includes("...");
+	const handler = args.search(/\bonCompromised\s*:/);
+	return handler !== -1 && args.slice(handler).includes("...");
 }
 
 /**
@@ -202,7 +201,11 @@ export function vendoredSelfContainedViolations(source: string): string[] {
 		problems.push("needs exactly one plain default import of proper-lockfile");
 		return problems;
 	}
-	const rest = code.replace(importLine, "");
+	// The lock calls are read from code alone, with the import statement blanked at its own offsets.
+	const importAt = code.indexOf(importLine);
+	const masked = codeOnly(source);
+	const rest =
+		masked.slice(0, importAt) + importLine.replace(/[^\n]/g, " ") + masked.slice(importAt + importLine.length);
 	let lockCalls = 0;
 	for (const use of rest.matchAll(new RegExp(`(?<![\\w.$])${binding}\\b(\\s*\\.\\s*(\\w+)\\s*\\()?`, "g"))) {
 		const [whole, call, method] = use;

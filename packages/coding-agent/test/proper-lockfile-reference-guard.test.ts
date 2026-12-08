@@ -314,34 +314,7 @@ describe("proper-lockfile reference guard", () => {
 			expect(vendoredSelfContainedViolations(`${valid}${call}`)).toEqual([]);
 		});
 
-		it("RED: a /* inside a regular expression does not hide the code after it", () => {
-			const hidden = 'const pattern = /a/*x/;\nimport("../../../file-lock.ts");\nconst end = 1; // */\n';
-			expect(vendoredSelfContainedViolations(`${hidden}${valid}`)).toEqual(["imports ../../../file-lock.ts"]);
-		});
-
-		// #4035 review: a division after a postfix ++/-- or a closing bracket is not a regex, so nothing after it is hidden.
-		// #4035 item 4: a string or a keyword-named property is an operand too.
-		it.each(["x++ / y", "x-- / y", "(x) / y", "x[0] / y", "x / y", '"a" / y', "obj.in / y"])(
-			"RED: code after a division %s with a later // stays visible",
-			(division) => {
-				const hidden = `const q = ${division}; const s = "a/b//c"; import("../../../file-lock.ts");\n`;
-				expect(vendoredSelfContainedViolations(`${hidden}${valid}`)).toEqual(["imports ../../../file-lock.ts"]);
-			},
-		);
-
-		// #4035 item 4: a `}` that ends a block line is followed by a statement, so a `/` after it opens a regex.
-		it("RED: a // inside a regex after a block-closing } does not hide the code after it", () => {
-			const hidden = 'if (a) {}\n/\\//.test(p); import("../../../file-lock.ts");\n';
-			expect(vendoredSelfContainedViolations(`${hidden}${valid}`)).toEqual(["imports ../../../file-lock.ts"]);
-		});
-
-		it("RED: a quote inside a regex in the onCompromised handler does not hide a later spread", () => {
-			const call =
-				"export const other = (path: string, o: object) => lockfile.lock(path, { onCompromised: (e: Error) => /'/.test(e.message), ...o, tag: 'x' });\n";
-			expect(vendoredSelfContainedViolations(`${valid}${call}`)).toEqual([
-				"lockfile.lock( spreads options that can replace onCompromised",
-			]);
-		});
+		// Regex-versus-division and comment evasions of the tokenizer: test/lock-site-scan-tokenizer.test.ts.
 
 		it("accepts a spread before onCompromised and a handler whose text contains ...", () => {
 			const calls = [
