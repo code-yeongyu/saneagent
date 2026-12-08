@@ -18,10 +18,18 @@ let binding: { readonly config: HostWatchdogConfig | undefined } | undefined;
 /**
  * The supervisor binding, read once per process. The watch variables are removed as they are read (senpi#3815 review
  * L4), so no tool, shell or nested host this host starts inherits a binding to a supervisor that is not its own.
+ * On POSIX the binding belongs only to a host its supervisor bootstrapped with the internal key: a host without it
+ * inherited the variables from an ancestor that never removed them (one from before senpi#3815) and takes no public
+ * socket, handover target or watchdog from them (senpi#4176). Windows has no stdin bootstrap to prove it by.
  */
 export function hostWatchdogBinding(): HostWatchdogConfig | undefined {
-	binding ??= { config: consumeHostWatchdogEnv() };
+	binding ??= { config: supervisorBinding() };
 	return binding.config;
+}
+
+function supervisorBinding(): HostWatchdogConfig | undefined {
+	const inherited = consumeHostWatchdogEnv();
+	return process.platform === "win32" || getInternalHostBootstrap() !== undefined ? inherited : undefined;
 }
 
 export interface InternalHostTransport {
@@ -29,9 +37,13 @@ export interface InternalHostTransport {
 	/**
 	 * Authenticates and seals (POSIX key), authenticates (Windows secret), filters (public), or accepts as is, naming
 	 * how the accepted connection proves the launch key (senpi#5632): the supervisor's hop carries its filter's proof
-	 * in band, the Windows secret is the proof, the public filter delivers it in band, a plain socket has none.
+	 * in band, the Windows secret is the proof, the public filter delivers it in band, a plain socket has none. A hop also
+	 * names when its public client connected to the supervisor, when the supervisor sent it (senpi#5188).
 	 */
-	admit(socket: Socket, accept: (socket?: Duplex, launchProof?: LaunchProofSource) => void): void;
+	admit(
+		socket: Socket,
+		accept: (socket?: Duplex, launchProof?: LaunchProofSource, clientConnectedAt?: number) => void,
+	): void;
 	/** Publishes the public endpoint's key record after listening; a failure is logged and `onFailure` ends the host. */
 	publish(onFailure: () => Promise<void>): Promise<void>;
 	dispose(): Promise<void>;
@@ -57,9 +69,16 @@ export function internalHostTransport(
 	return {
 		watchdogConfig,
 		admit(socket, accept) {
-			if (bootstrap)
-				void acceptInternalConnection(socket, bootstrap.key, { protocolVersion: 1, serverVersion: VERSION })
-					.then((hop) => accept(hop, "in_band"))
+			if (bootstrap) {
+				let clientConnectedAt: number | undefined;
+				const observe = { clientConnectedAt: (at: number) => (clientConnectedAt = at) };
+				void acceptInternalConnection(
+					socket,
+					bootstrap.key,
+					{ protocolVersion: 1, serverVersion: VERSION },
+					observe,
+				)
+					.then((hop) => accept(hop, "in_band", clientConnectedAt))
 					.catch((cause: unknown) => {
 						// One line per refused connection: the refusal code only (auth_required, auth_failed, a timeout).
 						process.stderr.write(
@@ -67,7 +86,7 @@ export function internalHostTransport(
 						);
 						socket.destroy();
 					});
-			else if (secret) authenticateSocket(socket, secret, () => accept(undefined, "proven"));
+			} else if (secret) authenticateSocket(socket, secret, () => accept(undefined, "proven"));
 			else if (publicEndpoint) accept(new PublicRpcConnection(socket, publicEndpoint).stream, "in_band");
 			else accept();
 		},

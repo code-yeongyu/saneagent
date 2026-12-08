@@ -6,7 +6,7 @@ import {
 	TERMINAL_MONITOR_STATE_EVENT,
 	WAKE_SOURCE_STATE_EVENT,
 } from "../monitor-state-event.ts";
-import { countRunningChildTasks } from "./child-tasks.ts";
+import { countRunningChildTasks, withSharedListing } from "./child-tasks.ts";
 import { SESSION_LIVENESS_CONNECT_EVENT, type SessionLiveness, type SessionLivenessReply } from "./connect.ts";
 import {
 	type HerdrState,
@@ -27,10 +27,33 @@ export interface SessionLivenessDependencies {
 	readonly debug?: (message: string) => void;
 }
 
-function scheduleUnrefInterval(tick: () => void, intervalMs: number): () => void {
-	const handle = setInterval(tick, intervalMs);
-	handle.unref();
-	return () => clearInterval(handle);
+const sharedPolls = new Map<
+	number,
+	{ readonly ticks: Set<() => void>; readonly handle: ReturnType<typeof setInterval> }
+>();
+
+/** One unref'd interval per period for every session of the process, not one per session (senpi#8168). */
+function scheduleSharedInterval(tick: () => void, intervalMs: number): () => void {
+	let poll = sharedPolls.get(intervalMs);
+	if (poll === undefined) {
+		const ticks = new Set<() => void>();
+		const handle = setInterval(() => {
+			withSharedListing(() => {
+				for (const run of [...ticks]) run();
+			});
+		}, intervalMs);
+		handle.unref();
+		poll = { ticks, handle };
+		sharedPolls.set(intervalMs, poll);
+	}
+	const { ticks, handle } = poll;
+	const entry = () => tick();
+	ticks.add(entry);
+	return () => {
+		if (!ticks.delete(entry) || ticks.size > 0) return;
+		clearInterval(handle);
+		sharedPolls.delete(intervalMs);
+	};
 }
 
 /**
@@ -46,7 +69,7 @@ export function createSessionLivenessWatcher(
 	deps: SessionLivenessDependencies = {},
 ): void {
 	const debug = deps.debug ?? debuglog("senpi:session-liveness");
-	const schedulePoll = deps.schedulePoll ?? scheduleUnrefInterval;
+	const schedulePoll = deps.schedulePoll ?? scheduleSharedInterval;
 	let bound: ExtensionContext | undefined;
 	let state: HerdrState = initialHerdrState();
 	let teardown: Array<() => void> = [];

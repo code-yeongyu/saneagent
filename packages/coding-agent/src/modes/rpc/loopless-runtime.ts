@@ -35,6 +35,8 @@ export interface LooplessRuntime {
 		signal?: AbortSignal,
 		nested?: NestedRequest,
 		facts?: LooplessCallFacts,
+		/** The nested planes the loop serves to this call (S26b); dialogs reach the loop only when it serves `ui-dialog`. */
+		planes?: readonly string[],
 	): Promise<AgentToolResult<unknown>>;
 	/**
 	 * Runs this runtime's extensions' loop hooks for a loop that runs elsewhere, on the same runner as its tool calls

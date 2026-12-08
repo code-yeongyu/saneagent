@@ -152,6 +152,20 @@ describe("Check and test fan-in", () => {
 		assert.equal(verifyNeeds(needs({ ...skipped, "test-coding-agent": "failure" }), "true", "false").length, 1);
 	});
 
+	// senpi#8311: a pull request that changes prompt text its EQ goldens capture must run those cases.
+	it("refuses a skipped fused-equivalence run once prompt EQ cases were selected", () => {
+		const skipped = Object.fromEntries(HEAVY_JOBS.map((name) => [name, "skipped"]));
+		assert.deepEqual(verifyNeeds(needs(skipped), "false", "false", ""), []);
+		for (const cases of ["E27", "*"]) {
+			assert.deepEqual(verifyNeeds(needs(skipped), "false", "false", cases), ["fused-equivalence finished with result 'skipped'"], cases);
+			assert.deepEqual(verifyNeeds(needs({ ...skipped, "fused-equivalence": "success" }), "false", "false", cases), [], cases);
+		}
+		const run = (cases) => spawnSync(process.execPath, [script, "verify", "--full", "false", "--heavy", "false", "--eq-cases", cases],
+			{ encoding: "utf8", env: { ...process.env, NEEDS_JSON: JSON.stringify(needs(skipped)) } });
+		assert.equal(run("").status, 0);
+		assert.equal(run("E27").status, 1);
+	});
+
 	it("rejects a skipped non-platform job and any failed or cancelled job", () => {
 		assert.deepEqual(verifyNeeds(needs({ check: "skipped" }), "false"), ["check finished with result 'skipped'"]);
 		for (const result of ["failure", "cancelled"]) {
@@ -194,7 +208,7 @@ describe("ci.yml wiring", () => {
 
 	it("runs the heavy Linux jobs on every event but a pull request, and on catalog refresh pull requests (senpi#7904, senpi#8035)", () => {
 		assert.equal(jobs["platform-scope"].outputs.heavy, "${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'automation/') }}");
-		for (const name of ["build-coding-agent", "codemode-tests", "fused-equivalence"]) {
+		for (const name of ["build-coding-agent", "codemode-tests"]) {
 			assert.equal(jobs[name].if, "needs.platform-scope.outputs.heavy == 'true'", name);
 		}
 		for (const name of ["test-coding-agent", "test-workspaces"]) assert.deepEqual([jobs[name].needs].flat(), ["build-coding-agent"], name);

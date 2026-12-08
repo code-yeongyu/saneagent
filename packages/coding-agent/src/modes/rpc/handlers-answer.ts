@@ -4,6 +4,7 @@ import {
 	refusedExtensionUiResponse,
 	settleExtensionUiResponse,
 } from "./extension-ui-response.ts";
+import type { RpcRemoteOrigin } from "./remote-origin.ts";
 import type { RpcExtensionUIResponse } from "./rpc-types.ts";
 import type { SecretInputRequests } from "./secret-input-requests.ts";
 import type { UiAnswerLedger } from "./ui-answer-ledger.ts";
@@ -23,6 +24,8 @@ export type AnswerTargets = {
 	readonly routed: boolean;
 	readonly ledger: UiAnswerLedger;
 	readonly beforeAnswer: () => void;
+	/** The answering connection's declared origin (senpi#5638). */
+	readonly answeredBy?: RpcRemoteOrigin;
 };
 
 /**
@@ -53,5 +56,6 @@ export function answerExtensionUiResponse(
 		routed: targets.routed,
 		ledger: targets.ledger,
 		beforeAnswer: targets.beforeAnswer,
+		...(targets.answeredBy === undefined ? {} : { answeredBy: targets.answeredBy }),
 	});
 }
