@@ -99,10 +99,11 @@ export function fromConfig(config: PermissionConfig, onUnknown?: (entry: Unknown
 	};
 
 	for (const [permission, value] of Object.entries(config) as [string, unknown][]) {
+		// A `null` map is malformed, not an action: it throws, as it always did, so the permission setup fails closed.
+		if (value === null) throw new Error(`Invalid permission rules for "${permission}": null`);
 		if (typeof value !== "object") {
 			push(permission, "*", value);
 		} else {
-			// `null` throws here, as before: a malformed map fails the permission setup closed.
 			for (const [pattern, action] of Object.entries(value)) push(permission, expand(pattern), action);
 		}
 	}
