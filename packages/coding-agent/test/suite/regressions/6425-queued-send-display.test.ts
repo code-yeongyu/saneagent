@@ -11,7 +11,6 @@ import {
 	createLiveInteractiveMode,
 	disposeLiveModes,
 	ENTER,
-	type LiveInteractiveMode,
 } from "../live-interactive-mode-harness.ts";
 
 afterEach(disposeLiveModes);
@@ -55,5 +54,4 @@ describe("senpi#6425 queued send display", () => {
 		hold.release();
 		await tui.harness.session.waitForIdle();
 	});
-
 });
