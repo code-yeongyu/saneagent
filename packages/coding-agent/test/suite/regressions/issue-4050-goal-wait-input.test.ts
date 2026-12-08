@@ -23,7 +23,7 @@ afterEach(() => {
 	setKeybindings(originalKeybindings);
 });
 
-async function parkedSession() {
+async function goalSession({ liveMonitor }: { liveMonitor: boolean }) {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
 	const keybindings = new KeybindingsManager();
 	setKeybindings(keybindings);
@@ -36,7 +36,7 @@ async function parkedSession() {
 			goalExtension,
 			(pi) => {
 				pi.on("session_start", () => {
-					pi.events.emit("terminal_monitor_state", { activeCount: 1 });
+					if (liveMonitor) pi.events.emit("terminal_monitor_state", { activeCount: 1 });
 				});
 				pi.events.on("goal_continuation_timer_state", (state) => timerStates.push(state));
 			},
@@ -81,11 +81,17 @@ async function parkedSession() {
 	});
 	const ref = goalStoreRef(harness.sessionManager, harness.tempDir);
 	await createGoal(ref, "Wait for the monitored work");
+	return { harness, ref, timerStates, terminal, ui, goalUi, notify };
+}
+
+async function parkedSession() {
+	const session = await goalSession({ liveMonitor: true });
+	const { harness, timerStates } = session;
 	harness.setResponses([fauxAssistantMessage("Waiting for the event.")]);
 	await harness.session.prompt("Monitor the work", { source: "extension" });
 	expect(timerStates.at(-1)).toMatchObject({ armed: true, kind: "monitor" });
 	expect(harness.session.isIdle).toBe(true);
-	return { harness, ref, timerStates, terminal, ui, goalUi, notify };
+	return session;
 }
 
 // senpi#4050: exercise the real session, TUI dispatch, editor, and host Escape chain.
@@ -154,8 +160,9 @@ describe("input during a parked goal wait", () => {
 		expect(await readGoal(ref)).toMatchObject({ status: "active" });
 	});
 
+	// The grace only arms when no wake source is live: a user turn that ends with one parks on it (senpi#5160).
 	it("leaves the user-grace countdown to its existing controls", async () => {
-		const { harness, terminal, timerStates, goalUi } = await parkedSession();
+		const { harness, terminal, timerStates, goalUi, ref } = await goalSession({ liveMonitor: false });
 		harness.setResponses([fauxAssistantMessage("The user's update is handled.")]);
 		await harness.session.prompt("One more instruction", { source: "interactive" });
 		expect(timerStates.at(-1)).toMatchObject({ armed: true, kind: "userGrace" });
@@ -166,5 +173,6 @@ describe("input during a parked goal wait", () => {
 		if ((timerStates.at(-1) as { armed: boolean }).armed === false) await updated.promise;
 
 		expect(timerStates.at(-1)).toMatchObject({ armed: true, kind: "userGrace" });
+		expect(await readGoal(ref)).toMatchObject({ status: "active" });
 	});
 });
