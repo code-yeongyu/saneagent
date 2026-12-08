@@ -44,8 +44,14 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      # Lists the pull request's files for the docs-only decision (senpi#8348).
+      pull-requests: read
     outputs:
       full: ${{ steps.classify.outputs.full }}
+      # "true" only on a pull request whose every file is prose outside packages/, crates/, .agents/ and .github/ (senpi#8348):
+      # the light Linux jobs listed in DOCS_ONLY_JOBS skip, and `Check and test` accepts exactly those skips. Empty on
+      # every other event and whenever the listing failed, so everything runs.
+      docs_only: ${{ steps.classify.outputs.docs_only }}
       # A pull request runs the light checks only: the whole suite is the lane's own run before merge and the main push
       # run after it (senpi#7904). The heavy Linux jobs below run on every other event, and on the catalog refresh pull
       # requests (automation/* branches): those auto-merge with no lane run, so their PR CI must run the catalog tests.
@@ -57,15 +63,38 @@ jobs:
           sparse-checkout: scripts/ci-platform-scope.mjs
           sparse-checkout-cone-mode: false
 
+      # A failed or capped listing (the API returns at most 3000 files) leaves no list, so the run is not docs-only.
+      - name: List changed files
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          list="$RUNNER_TEMP/changed-files"
+          if ! gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --jq '.[].filename' > "$list" ||
+             [ "$(wc -l < "$list")" -ge 3000 ]; then
+            rm -f "$list"
+          fi
+
       - name: Classify
         id: classify
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-        run: node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME"
+        run: |
+          list="${RUNNER_TEMP:-/nonexistent}/changed-files"
+          if [ -f "$list" ]; then
+            node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME" --changed-files "$list"
+          else
+            node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME"
+          fi
 
   codemode-gate:
     name: codemode-gate
+    needs: platform-scope
+    if: needs.platform-scope.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -592,6 +621,8 @@ jobs:
 
 
   grep-native-contract:
+    needs: platform-scope
+    if: needs.platform-scope.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1285,6 +1316,7 @@ jobs:
   webview-kernel:
     name: Eval kernel WebView (${{ matrix.os }})
     needs: platform-scope
+    if: needs.platform-scope.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -1583,6 +1615,8 @@ jobs:
 
   test-scripts:
     name: Test (scripts)
+    needs: platform-scope
+    if: needs.platform-scope.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1745,7 +1779,7 @@ jobs:
         shell: bash
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: node scripts/ci-platform-scope.mjs verify --full "${{ needs.platform-scope.outputs.full }}" --heavy "${{ needs.platform-scope.outputs.heavy }}"
+        run: node scripts/ci-platform-scope.mjs verify --full "${{ needs.platform-scope.outputs.full }}" --heavy "${{ needs.platform-scope.outputs.heavy }}" --docs-only "${{ needs.platform-scope.outputs.docs_only }}"
 
       # Default-branch caches are available to PR runs. Save only after all gates succeed, never from a PR.
       - name: Save verified coding-agent timings

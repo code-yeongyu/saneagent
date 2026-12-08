@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
-import { classify, HEAVY_JOBS, PLATFORM_JOBS, verifyNeeds } from "./ci-platform-scope.mjs";
+import { classify, DOCS_ONLY_JOBS, HEAVY_JOBS, isDocsOnly, PLATFORM_JOBS, verifyNeeds } from "./ci-platform-scope.mjs";
 
 const workflowDir = new URL("../.github/workflows/", import.meta.url);
 const workflow = (file) => parse(readFileSync(new URL(file, workflowDir), "utf8"));
@@ -63,6 +63,48 @@ describe("platform scope classifier (senpi#6834)", () => {
 				assert.equal(result.status, 0, result.stderr);
 			}
 			assert.equal(readFileSync(output, "utf8"), "full=false\nfull=true\n");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+// senpi#8348: a pull request of prose outside the package, crate, skill and automation trees skips the docs-only jobs.
+describe("docs-only classifier", () => {
+	it("is docs-only only when every path is Markdown outside packages/, crates/, .agents/ and .github/", () => {
+		assert.equal(isDocsOnly(["README.md", "docs/guide.mdx", "changes/unreleased/1.md"]), true);
+		for (const path of ["packages/coding-agent/docs/x.md", "packages/ai/src/p.md", "crates/senpi-pty/README.md", ".agents/skills/senpi-qa/SKILL.md", ".github/agent/README.md", "scripts/x.mjs", "package.json"])
+			assert.equal(isDocsOnly(["README.md", path]), false, path);
+		assert.equal(isDocsOnly([]), false);
+		assert.equal(isDocsOnly(undefined), false);
+	});
+
+	it("never changes the platform set, and is never docs-only outside a pull request", () => {
+		assert.deepEqual(classify({ event: "pull_request", changedPaths: ["README.md"] }).full, false);
+		assert.equal(classify({ event: "pull_request", changedPaths: ["README.md"] }).docsOnly, true);
+		assert.equal(classify({ event: "pull_request", changedPaths: ["README.md", "packages/ai/src/a.ts"] }).docsOnly, false);
+		assert.equal(classify({ event: "pull_request" }).docsOnly, false);
+		for (const event of ["push", "workflow_dispatch", "schedule"]) {
+			const decision = classify({ event, changedPaths: ["README.md"] });
+			assert.deepEqual([decision.full, decision.docsOnly], [true, false], event);
+		}
+	});
+
+	it("writes docs_only from the CLI only when given a changed-file list", () => {
+		const dir = mkdtempSync(join(tmpdir(), "ci-platform-scope-"));
+		try {
+			const output = join(dir, "output");
+			const list = join(dir, "files");
+			writeFileSync(output, "");
+			const run = (files) => {
+				writeFileSync(list, files);
+				const result = spawnSync(process.execPath, [script, "classify", "--event", "pull_request", "--changed-files", list],
+					{ encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: output } });
+				assert.equal(result.status, 0, result.stderr);
+			};
+			run("README.md\ndocs/a.md\n");
+			run("README.md\npackages/ai/src/a.ts\n");
+			assert.equal(readFileSync(output, "utf8"), "full=false\ndocs_only=true\nfull=false\ndocs_only=false\n");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -124,7 +166,9 @@ describe("pull request runners across every workflow (senpi#6834)", () => {
 		for (const [file, job] of scoped) {
 			assert.equal(decide(file, job, { event: "pull_request" }), "full=false\n", file);
 			const steps = workflow(file).jobs[job].steps;
-			assert.ok(!steps.some((step) => /pulls\/.*\/files/.test(step.run ?? "")), `${file} reads no diff`);
+			// senpi#8348: ci.yml lists a pull request's files for the docs-only decision alone; `full` never reads them.
+			const diffReaders = steps.filter((step) => /pulls\/.*\/files/.test(step.run ?? "")).map((step) => step.name);
+			assert.deepEqual(diffReaders, file === "ci.yml" ? ["List changed files"] : [], `${file} reads no diff for the platform set`);
 			assert.ok(!steps.some((step) => /labels/.test(JSON.stringify(step.env ?? {}))), `${file} reads no label`);
 		}
 		for (const [file, job] of scoped.slice(0, 3)) assert.equal(decide(file, job, { event: "push" }), "full=true\n", file);
@@ -150,6 +194,17 @@ describe("Check and test fan-in", () => {
 		assert.equal(verifyNeeds(needs(skipped), "true", "true").length, HEAVY_JOBS.length);
 		assert.equal(verifyNeeds(needs(skipped), "true").length, HEAVY_JOBS.length);
 		assert.equal(verifyNeeds(needs({ ...skipped, "test-coding-agent": "failure" }), "true", "false").length, 1);
+	});
+
+	// senpi#8348: a docs-only pull request skips the docs-only jobs; any other run must run them.
+	it("accepts skipped docs-only jobs only when the run was decided docs-only", () => {
+		const all = (override) => ({ ...needs(override), ...Object.fromEntries(DOCS_ONLY_JOBS.map((name) => [name, { result: override[name] ?? "success" }])) });
+		const skipped = Object.fromEntries(DOCS_ONLY_JOBS.map((name) => [name, "skipped"]));
+		assert.deepEqual(verifyNeeds(all(skipped), "false", "false", "true"), []);
+		assert.equal(verifyNeeds(all(skipped), "false", "false", "false").length, DOCS_ONLY_JOBS.length);
+		assert.equal(verifyNeeds(all(skipped), "false", "false", "").length, DOCS_ONLY_JOBS.length);
+		assert.equal(verifyNeeds(all(skipped), "false", "false").length, DOCS_ONLY_JOBS.length);
+		assert.deepEqual(verifyNeeds(all({ ...skipped, check: "skipped" }), "false", "false", "true"), ["check finished with result 'skipped'"]);
 	});
 
 	it("rejects a skipped non-platform job and any failed or cancelled job", () => {
@@ -190,6 +245,18 @@ describe("ci.yml wiring", () => {
 		assert.equal(verify.env.NEEDS_JSON, "${{ toJSON(needs) }}");
 		assert.match(verify.run, /--full "\$\{\{ needs\.platform-scope\.outputs\.full \}\}"/);
 		assert.match(verify.run, /--heavy "\$\{\{ needs\.platform-scope\.outputs\.heavy \}\}"/);
+		assert.match(verify.run, /--docs-only "\$\{\{ needs\.platform-scope\.outputs\.docs_only \}\}"/);
+	});
+
+	it("skips exactly the docs-only jobs on a docs-only pull request and feeds them into the fan-in (senpi#8348)", () => {
+		const docsIf = "needs.platform-scope.outputs.docs_only != 'true'";
+		assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].if === docsIf).sort(), [...DOCS_ONLY_JOBS].sort());
+		for (const name of DOCS_ONLY_JOBS) {
+			assert.ok([jobs[name].needs].flat().includes("platform-scope"), name);
+			assert.ok(jobs["check-and-test"].needs.includes(name), name);
+		}
+		assert.equal(jobs.check.if, undefined);
+		assert.equal(jobs["platform-scope"].outputs.docs_only, "${{ steps.classify.outputs.docs_only }}");
 	});
 
 	it("runs the heavy Linux jobs on every event but a pull request, and on catalog refresh pull requests (senpi#7904, senpi#8035)", () => {

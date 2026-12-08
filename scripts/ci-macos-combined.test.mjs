@@ -126,7 +126,8 @@ test("suite conditions survive earlier failures but refuse failed installs, snap
 			[name, { result: name === "macos-combined" ? result : "success" }]));
 		const script = gate.run
 			.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.full\s*\}\}/, full)
-			.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.heavy\s*\}\}/, "true");
+			.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.heavy\s*\}\}/, "true")
+			.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.docs_only\s*\}\}/, "false");
 		const run = spawnSync("bash", ["-c", script], {
 			cwd: new URL("..", import.meta.url), encoding: "utf8", timeout: 5000,
 			env: { ...process.env, NEEDS_JSON: JSON.stringify(needs) },
