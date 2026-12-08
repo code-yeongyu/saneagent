@@ -85,6 +85,19 @@ describe("issue #8439 non-array resource list settings", () => {
 		expect(settingsManager.drainErrors()).toEqual([]);
 	});
 
+	it("diagnoses an invalid project list once the project is trusted later", async () => {
+		const path = writeSettings("project", { hooks: hookConfig });
+		const { settingsManager, packageManager } = start(false);
+		expect(settingsManager.drainErrors()).toEqual([]);
+
+		settingsManager.setProjectTrusted(true);
+
+		await expect(packageManager.resolve()).resolves.toBeDefined();
+		expect(settingsManager.drainErrors().map((entry) => entry.error.message)).toEqual([
+			`"hooks" in ${path} must be an array of path strings, got object; the setting is ignored`,
+		]);
+	});
+
 	it("rejects a string, a number and a mixed array as a whole while keeping valid siblings", async () => {
 		mkdirSync(join(projectDir, ".senpi", "prompts"), { recursive: true });
 		writeFileSync(join(projectDir, ".senpi", "prompts", "kept.md"), "# kept\n");

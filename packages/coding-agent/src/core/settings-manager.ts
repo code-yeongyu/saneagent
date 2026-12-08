@@ -1445,7 +1445,7 @@ export class SettingsManager {
 		}
 
 		this.selectAndPublishSource("project");
-		const projectLoad = SettingsManager.tryLoadProject(this.storage, trusted);
+		const projectLoad = SettingsManager.tryLoadProject(this.storage, trusted, this.selectedPath("project"));
 		this.projectSettings = projectLoad.settings;
 		this.projectSettingsLoadError = projectLoad.error;
 		if (projectLoad.error) {
@@ -1459,7 +1459,7 @@ export class SettingsManager {
 	async reload(): Promise<void> {
 		await this.writeQueue;
 		this.selectAndPublishSource("global");
-		const globalLoad = SettingsManager.tryLoadFromStorage(this.storage, "global", this.settingsPaths.global);
+		const globalLoad = SettingsManager.tryLoadFromStorage(this.storage, "global", this.selectedPath("global"));
 		if (!globalLoad.error) {
 			this.globalSettings = globalLoad.settings;
 			this.globalSettingsLoadError = null;
@@ -1475,7 +1475,11 @@ export class SettingsManager {
 		this.modifiedProjectNestedFields.clear();
 
 		if (this.projectTrusted !== false) this.selectAndPublishSource("project");
-		const projectLoad = SettingsManager.tryLoadProject(this.storage, this.projectTrusted, this.settingsPaths.project);
+		const projectLoad = SettingsManager.tryLoadProject(
+			this.storage,
+			this.projectTrusted,
+			this.selectedPath("project"),
+		);
 		if (!projectLoad.error) {
 			this.projectSettings = projectLoad.settings;
 			this.projectSettingsLoadError = null;
@@ -1499,6 +1503,10 @@ export class SettingsManager {
 			const index = this.sourceListeners.indexOf(listener);
 			if (index !== -1) this.sourceListeners.splice(index, 1);
 		};
+	}
+
+	private selectedPath(scope: SettingsScope): string | undefined {
+		return this.selectedSources.get(scope)?.path ?? this.settingsPaths[scope];
 	}
 
 	private selectAndPublishSource(scope: SettingsScope): void {
