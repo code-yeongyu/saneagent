@@ -7,8 +7,12 @@ export class OAuthTokenEndpointError extends Error {
 	/** The adapter itself decided that the endpoint refused this credential, so it needs a new login. */
 	readonly credentialRefused: boolean;
 
-	constructor(message: string, status: number, facts: { oauthError?: string; credentialRefused?: boolean } = {}) {
-		super(message);
+	constructor(
+		message: string,
+		status: number,
+		facts: { oauthError?: string; credentialRefused?: boolean; cause?: unknown } = {},
+	) {
+		super(message, facts.cause === undefined ? undefined : { cause: facts.cause });
 		this.status = status;
 		this.oauthError = facts.oauthError;
 		this.credentialRefused = facts.credentialRefused ?? false;
@@ -27,8 +31,13 @@ export type OAuthReauthorizationCode =
 export class OAuthReauthorizationRequiredError extends OAuthTokenEndpointError {
 	readonly code: OAuthReauthorizationCode;
 
-	constructor(code: OAuthReauthorizationCode, status: number) {
-		super(`OAuth refresh requires reauthorization (${code})`, status, { oauthError: code, credentialRefused: true });
+	/** `cause` keeps the endpoint's own response (status and diagnostic text) for debugging. */
+	constructor(code: OAuthReauthorizationCode, status: number, cause?: unknown) {
+		super(`OAuth refresh requires reauthorization (${code})`, status, {
+			oauthError: code,
+			credentialRefused: true,
+			cause,
+		});
 		this.name = "OAuthReauthorizationRequiredError";
 		this.code = code;
 	}
@@ -38,9 +47,10 @@ export class OAuthReauthorizationRequiredError extends OAuthTokenEndpointError {
 export class OAuthClientConfigurationError extends OAuthTokenEndpointError {
 	readonly code = "invalid_client";
 
-	constructor(status: number) {
+	constructor(status: number, cause?: unknown) {
 		super("OAuth refresh failed: invalid client configuration (invalid_client)", status, {
 			oauthError: "invalid_client",
+			cause,
 		});
 		this.name = "OAuthClientConfigurationError";
 	}

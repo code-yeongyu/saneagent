@@ -1320,6 +1320,9 @@ export function createRpcConnectionHandler(
 		try {
 			const callbacks: OAuthLoginCallbacks = {
 				onAuth: (info) => {
+					// The launch event keeps the full authorize URL, `id_token_hint` included, because the client opens
+					// the browser with it; it is the only place that URL goes. Clients must not log or render it, and
+					// every in-process display passes `redactOAuthUrl` (senpi#5107, the #5046 launch-channel decision).
 					outputEvent({ type: "auth_login_url", provider, url: info.url });
 				},
 				onDeviceCode: (info) => {

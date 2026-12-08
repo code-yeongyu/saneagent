@@ -231,7 +231,11 @@ export type AuthEvent =
 export interface AccountLoginReceipt {
 	readonly providerId: string;
 	readonly name: string;
-	readonly origin: "generated" | "provider";
+	/**
+	 * `generated`: a new account named by the store; `provider`: a new account the provider named; `replaced`: the
+	 * login signed a saved account in again, which keeps its name and display name (senpi#5107).
+	 */
+	readonly origin: "generated" | "provider" | "replaced";
 }
 
 /**
@@ -319,8 +323,11 @@ export interface LoginOptions {
 	 * the ID on first use and must return the same ID on every later call.
 	 */
 	getDeviceId?: () => string;
-	/** Explicitly enable ChatGPT plan usage for a saved SIWC registration. */
-	planUsageConsent?: { clientId: string };
+	/**
+	 * Ask the saved SIWC account in `reauthorize` to consent to ChatGPT plan usage. It is a reauthorization, so it
+	 * keeps that account's issued client, hints, and client and subject checks; without `reauthorize` it is refused.
+	 */
+	planUsageConsent?: boolean;
 }
 
 /**

@@ -20,6 +20,17 @@ function staleLogin(providerId: string): ModelsError {
 	);
 }
 
+/** A sign-out named an account the provider does not hold; nothing changed and nothing was revoked (senpi#5107). */
+export class UnknownCredentialAccountError extends ModelsError {
+	readonly slotId: string;
+
+	constructor(providerId: string, slotId: string) {
+		super("auth", `No ${providerId} account named '${slotId}'; nothing was signed out`);
+		this.name = "UnknownCredentialAccountError";
+		this.slotId = slotId;
+	}
+}
+
 /** Throw `stale_login` unless `current` is the sign-in `expectedLoginId` names; call it inside the store's write. */
 export function assertExpectedLogin(
 	providerId: string,
@@ -70,7 +81,10 @@ export async function revokeStoredOAuth(
 			const slots = listSlots(current).filter(
 				(slot) => options?.slotId === undefined || slot.name === options.slotId,
 			);
-			if (!slots.length) return undefined;
+			if (!slots.length) {
+				if (options?.slotId !== undefined) throw new UnknownCredentialAccountError(providerId, options.slotId);
+				return undefined;
+			}
 			for (const slot of slots) {
 				const projected = projectSlot(current, slot.name);
 				if (projected?.type === "oauth") targets.push({ ...projected, ...slot });
