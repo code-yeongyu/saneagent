@@ -48,7 +48,20 @@ function isCodeLikeUnit(unit: string): boolean {
 	return everyCodeUnit(unit, (code) => isAsciiWhitespace(code) || CODE_PUNCT_CODES.has(code));
 }
 
+function decodeJsonEscapedUnit(unit: string): string | undefined {
+	if (!unit.includes("\\")) return undefined;
+	for (let shift = 0; shift < unit.length; shift++) {
+		try {
+			return JSON.parse(`"${unit.slice(shift)}${unit.slice(0, shift)}"`) as string;
+		} catch {
+			continue;
+		}
+	}
+	return undefined;
+}
 function isEligibleUnit(unit: string): boolean {
+	const decoded = decodeJsonEscapedUnit(unit);
+	if (decoded !== undefined && !isWhitespaceOnlyUnit(decoded) && isDecorativeUnit(decoded)) return false;
 	return (
 		!isWhitespaceOnlyUnit(unit) &&
 		!isDecorativeUnit(unit) &&
@@ -78,7 +91,7 @@ function readUnit(ring: FixedRing<ScalarEntry>, period: number): { text: string;
 	for (let back = period - 1; back >= 0; back--) {
 		const scalar = ring.getBack(back);
 		if (scalar === undefined) break;
-		text = scalar.value + text;
+		text += scalar.value;
 		width += scalar.width;
 	}
 	return { text, width };

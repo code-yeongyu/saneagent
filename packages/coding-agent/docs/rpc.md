@@ -226,12 +226,14 @@ The shared `SessionLifecycle` type is exported by `@code-yeongyu/senpi`:
   start carries the same ID, not the next observed start. This field is additive and optional:
   older clients ignore it, and clients talking to older engines without it keep their existing
   association behavior.
-- Optional `waitingOn`: `{ children, background, human, childSources?, childReports?, childReportsOmitted? }`.
+- Optional `waitingOn`: `{ children, background, backgroundOmitted?, human, childSources?, childReports?, childReportsOmitted? }`.
   `children` and each source's `activeCount` are the authoritative counts; every named list below is
   supplemental and may be incomplete, so never derive a count from a list's length. `children` is the
   larger of the nonterminal child reports and the summed `childSources` counts.
-  Background entries carry `source`, `activeCount`, optional `items`, optional `omittedItems`, and
-  optional `retryAtMs`. `childSources` entries carry `source`, `activeCount`, optional `items`, and
+  `background` names at most 32 sources and `backgroundOmitted` counts the sources cut by that cap, so
+  `background.length + (backgroundOmitted ?? 0)` is the number of open background sources; the
+  `session-lifecycle` record carries the same capped list. Background entries carry `source`, `activeCount`,
+  optional `items`, optional `omittedItems`, and optional `retryAtMs`. `childSources` entries carry `source`, `activeCount`, optional `items`, and
   optional `omittedItems`. Each item is `{ id, label?, startedAt? }` (`startedAt` is ISO time), taken
   from the producer's `wake_source_state` snapshot: its `items`, or the legacy `monitors` list when
   `items` is missing or null. Terminal monitors are named by their stable `mon_` id, or by the runtime id for a snapshot without one. Each list is a
@@ -4220,7 +4222,9 @@ registrant opens no socket and writes no registry directory.
   - `get_protocol_info`: `mode: "tui"`, `endpoint_kind: "tui"`, `capabilities: ["tui_control", "session_status",
     "tui_observer", "observe_reads", "entries_tail", "stream_start_timeout_state", "snapshot_cursor", "ui_answer_ledger", "unload_graceful"]`
     (`tui_observer`: the observe-and-drive set below; `stream_start_timeout_state`: see [get_state](#get_state)), `generation: 0`, the endpoint's
-    `instanceId`, `commands`: every command this endpoint accepts, and `method_classes`: the same table and digest a
+    `instanceId`, `commands`: every command this endpoint accepts (the MCP presenter frames, `mcp_presenter_context`,
+    `mcp_form_presented`, `mcp_form_response`, `mcp_form_sync` and `mcp_presenter_secret_answer`, are listed only when
+    the terminal has a presenter surface, that is when MCP presenter enforcement is on), and `method_classes`: the same table and digest a
     host's answer carries (one builder serves both). A terminal from before the session controls below lists no
     `commands`; one from before senpi#6158 carries no `method_classes`.
   - `list_sessions`: exactly one row, `kind: "interactive"`, `surface: "tui"`, `attachments: 1`, plus the same
@@ -8895,6 +8899,17 @@ Expected response: `extension_ui_response` with `value` (the selected option str
 
 A permission prompt (title `Permission required: <permission>`) also carries `toolCallId`, the id of the tool call it approves, and `parentToolCallId` when another tool (for example a codemode script) issued that call. Clients bind the prompt to that call by id: the engine raises the prompts for every call of a message before any of them runs, so the order of `tool_execution_start` events does not say which call a prompt belongs to. The `input` that follows a "Deny with feedback" choice carries the same fields.
 
+A permission prompt also carries `permissionRequest`, the request as fields, so a client can render an approval card without parsing the title (the title and options stay as they are for older clients):
+
+- `permission`: what is asked for (`read`, `edit`, `bash`, `eval`, `external_directory`, or a tool's own name).
+- `patterns`: what "Allow once" approves; `always`: what "Allow always" approves. "Allow always" is remembered for the rest of the session and saved as an approved rule for the project.
+- `widerAlways` (optional): `{label, patterns}` for the extra wider option some tools get; its `label` is the option string to answer with.
+- `target`: `{kind, values}` with `kind` one of `file`, `path`, `pattern`, `command`, `query`, `directory`, `tool`. `values` is empty when the call did not name a target.
+- `description` (`bash`, optional): the description the call gave its command.
+- `requestedPaths` (`external_directory`, optional): the paths as the call spelled them, before resolving.
+- `preview` (`bash`, `eval`, optional): `{language, text}`, the command or code the call runs.
+- `pendingRejectCount`: how many other requests of the session were pending when the prompt was raised. Answering `Deny` refuses them too.
+
 ```json
 {
   "type": "extension_ui_request",
@@ -8902,7 +8917,14 @@ A permission prompt (title `Permission required: <permission>`) also carries `to
   "method": "select",
   "title": "Permission required: read\n\nPath: /project/a.txt\n\nPatterns:\n  - /project/a.txt",
   "options": ["Allow once", "Allow always", "Deny", "Deny with feedback"],
-  "toolCallId": "call-a"
+  "toolCallId": "call-a",
+  "permissionRequest": {
+    "permission": "read",
+    "patterns": ["/project/a.txt"],
+    "always": ["/project/a.txt"],
+    "target": {"kind": "path", "values": ["/project/a.txt"]},
+    "pendingRejectCount": 2
+  }
 }
 ```
 
