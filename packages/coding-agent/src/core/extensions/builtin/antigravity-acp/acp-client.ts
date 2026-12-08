@@ -1,5 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { ACP_CLIENT_INFO, BRIDGE_TOOL_PREFIX } from "./constants.ts";
+import { ACP_CLIENT_INFO, BRIDGE_SERVER_NAME, BRIDGE_TOOL_PREFIX } from "./constants.ts";
 
 const STDERR_TAIL_BYTES = 16 * 1024;
 const MAX_LINE_CHARACTERS = 4 * 1024 * 1024;
@@ -100,6 +100,8 @@ export type AcpPermissionRequest = {
 		readonly name?: string;
 		readonly title?: string;
 		readonly kind?: string;
+		readonly args?: unknown;
+		readonly rawInput?: unknown;
 	};
 	readonly options?: readonly AcpPermissionOption[];
 };
@@ -154,6 +156,42 @@ export function isCanonicalBridgeToolName(value: string, bridgePrefix = BRIDGE_T
 	return value.startsWith(bridgePrefix) && value.length > bridgePrefix.length && isCanonicalToolIdentifier(value);
 }
 
+function stringField(value: unknown, key: string): string | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const raw = (value as Record<string, unknown>)[key];
+	return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined;
+}
+
+/**
+ * agy 1.5.26 asks permission for host MCP calls as `call_mcp_tool`, with the
+ * real server and tool in rawInput/args. Resolve only canonical senpi-host
+ * targets while preserving H1 rejection of nameless execute calls and other servers.
+ */
+export function senpiHostMcpToolName(
+	params: AcpPermissionRequest,
+	serverName = BRIDGE_SERVER_NAME,
+	bridgePrefix = BRIDGE_TOOL_PREFIX,
+): string | undefined {
+	const explicitName = params.toolCall?.name?.trim();
+	const title = params.toolCall?.title?.trim() ?? "";
+	if (explicitName !== undefined && explicitName.length > 0) {
+		if (isCanonicalBridgeToolName(explicitName, bridgePrefix)) return explicitName;
+		if (explicitName !== "call_mcp_tool") return undefined;
+		for (const bag of [params.toolCall?.rawInput, params.toolCall?.args]) {
+			const server = stringField(bag, "ServerName");
+			const tool = stringField(bag, "ToolName");
+			if (server === serverName && tool && isCanonicalToolIdentifier(tool)) {
+				return `${bridgePrefix}${tool}`;
+			}
+		}
+		return undefined;
+	}
+	if (params.toolCall?.kind !== "execute" && isCanonicalBridgeToolName(title, bridgePrefix)) {
+		return title;
+	}
+	return undefined;
+}
+
 export function extractPermissionToolName(params: AcpPermissionRequest): string {
 	const name = params.toolCall?.name?.trim();
 	if (name) return name;
@@ -168,14 +206,11 @@ export function decidePermissionOutcome(
 ): AcpPermissionDecision {
 	const explicitName = params.toolCall?.name?.trim();
 	const title = params.toolCall?.title?.trim() ?? "";
-	const toolName = explicitName || title || "unknown";
 	const options = params.options ?? [];
-	const hasExplicitName = explicitName !== undefined && explicitName.length > 0;
-	const candidate = hasExplicitName ? explicitName : title;
+	const bridgeTool = senpiHostMcpToolName(params, BRIDGE_SERVER_NAME, bridgePrefix);
 	const isBridgeTool =
-		isCanonicalBridgeToolName(candidate, bridgePrefix) &&
-		(hasExplicitName || params.toolCall?.kind !== "execute") &&
-		(allowedBridgeTools === undefined || allowedBridgeTools.has(candidate));
+		bridgeTool !== undefined && (allowedBridgeTools === undefined || allowedBridgeTools.has(bridgeTool));
+	const toolName = bridgeTool ?? (explicitName || title || "unknown");
 
 	if (isBridgeTool) {
 		const allowOpt =

@@ -740,12 +740,13 @@ describe("antigravity-acp ACP modules", () => {
 	});
 
 	test("permission helper approves only bridge tools and rejects builtins", () => {
+		const options = [
+			{ optionId: "allow", kind: "allow_once" },
+			{ optionId: "deny", kind: "reject_once" },
+		];
 		const allow = decidePermissionOutcome({
 			toolCall: { name: "mcp_senpi-host_bash", title: "Run mcp_senpi-host_bash" },
-			options: [
-				{ optionId: "allow", kind: "allow_once" },
-				{ optionId: "deny", kind: "reject_once" },
-			],
+			options,
 		});
 		expect(allow).toEqual({
 			allowed: true,
@@ -755,16 +756,85 @@ describe("antigravity-acp ACP modules", () => {
 
 		const deny = decidePermissionOutcome({
 			toolCall: { name: "run_command", title: "Run command" },
-			options: [
-				{ optionId: "allow", kind: "allow_once" },
-				{ optionId: "deny", kind: "reject_once" },
-			],
+			options,
 		});
 		expect(deny).toEqual({
 			allowed: false,
 			toolName: "run_command",
 			response: { outcome: { outcome: "selected", optionId: "deny" } },
 		});
+
+		const callMcpHost = decidePermissionOutcome({
+			toolCall: {
+				name: "call_mcp_tool",
+				kind: "execute",
+				rawInput: { ServerName: "senpi-host", ToolName: "tool_search" },
+			},
+			options,
+		});
+		expect(callMcpHost).toEqual({
+			allowed: true,
+			toolName: "mcp_senpi-host_tool_search",
+			response: { outcome: { outcome: "selected", optionId: "allow" } },
+		});
+
+		const callMcpArgs = decidePermissionOutcome({
+			toolCall: {
+				name: "call_mcp_tool",
+				kind: "execute",
+				args: { ServerName: "senpi-host", ToolName: "read" },
+			},
+			options,
+		});
+		expect(callMcpArgs).toEqual({
+			allowed: true,
+			toolName: "mcp_senpi-host_read",
+			response: { outcome: { outcome: "selected", optionId: "allow" } },
+		});
+
+		expect(
+			decidePermissionOutcome(
+				{
+					toolCall: {
+						name: "call_mcp_tool",
+						kind: "execute",
+						rawInput: { ServerName: "senpi-host", ToolName: "bash" },
+					},
+					options,
+				},
+				undefined,
+				new Set(["mcp_senpi-host_read"]),
+			).allowed,
+		).toBe(false);
+
+		expect(
+			decidePermissionOutcome({
+				toolCall: {
+					name: "call_mcp_tool",
+					kind: "execute",
+					rawInput: { ServerName: "chrome-devtools", ToolName: "navigate" },
+				},
+				options,
+			}).allowed,
+		).toBe(false);
+
+		expect(
+			decidePermissionOutcome({
+				toolCall: {
+					name: "call_mcp_tool",
+					kind: "execute",
+					rawInput: { ServerName: "senpi-host", ToolName: "read && whoami" },
+				},
+				options,
+			}).allowed,
+		).toBe(false);
+
+		expect(
+			decidePermissionOutcome({
+				toolCall: { name: "call_mcp_tool", kind: "execute", rawInput: { ToolName: "read" } },
+				options,
+			}).allowed,
+		).toBe(false);
 	});
 
 	test("availability and auth config work without global settings mutation", async () => {
