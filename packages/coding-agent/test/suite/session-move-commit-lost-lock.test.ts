@@ -391,6 +391,30 @@ describe("a commit whose holder lost the move record's lock (senpi#6417)", () =>
 		}).toEqual({ answer: { refused: "ELOCKLOST" }, landed: false, rewrittenCopies: [] });
 	});
 
+	// senpi#6519: a holder that lost the lock no longer owns the move, so its ELOCKLOST must not settle the record;
+	// whoever took the lock (another import, or a later one into the same folder) still lands it.
+	it("#given a holder told during its commit's prepare that its lock was taken #then its ELOCKLOST does not settle the move: status still answers receiving and a later import lands it", async () => {
+		const world = await setup();
+		const lock = stallHolderOf(recordOf(world));
+		const holder = new HoldsCommitInPrepare(world.ledger.dir);
+		const importing = settled(importWith(world, holder));
+		await holder.preparing.promise;
+
+		lock.taken();
+		holder.gate.resolve();
+		const lost = await importing;
+		vi.restoreAllMocks();
+		const heard = (await answerMoveStatusAndLanding(ledgerOfAnotherProcess(world), MOVE, undefined)).answer;
+		const later = await settled(importWith(world, ledgerOfAnotherProcess(world)));
+
+		expect({ lost, heard, later: "value" in later, sender: await writable(world.source) }).toEqual({
+			lost: { refused: "ELOCKLOST" },
+			heard: { state: "receiving" },
+			later: true,
+			sender: false,
+		});
+	});
+
 	it("#given a holder told during its commit's prepare that its lock was taken #then it stamps nothing, lands nothing and its import fails", async () => {
 		const world = await setup();
 		const lock = stallHolderOf(recordOf(world));

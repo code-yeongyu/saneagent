@@ -106,7 +106,11 @@ export function activateControlEndpoint(parts: ActivationParts): ActiveControlEn
 	};
 	return {
 		socket: parts.entry.socket,
-		wake: (reason) => void wake(reason),
+		wake: (reason) => {
+			// A relayed delivery the editor's submission held enters at the same edge (senpi#6258).
+			session.externalAdmission.readmitKept();
+			void wake(reason);
+		},
 		noteState: () => feed.publish("state"),
 		noteQuestions: () => feed.publish("question", { pending: [...surface.pendingQuestionIds()] }),
 		dispose,

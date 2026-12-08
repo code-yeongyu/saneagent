@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { vitestMaxWorkers } from "../../../scripts/heavy-run-workers.mjs";
 
 const telemetryIndex = fileURLToPath(new URL("../../telemetry/src/index.ts", import.meta.url));
 const aiIndex = fileURLToPath(new URL("../../ai/src/index.ts", import.meta.url));
@@ -13,6 +14,8 @@ export default defineConfig({
 	test: {
 		globals: true,
 		environment: "node",
+		// Vitest's default pool size, with a heavy-run budget (HEAVY_RUN_WORKERS) as the worker bound.
+		maxWorkers: vitestMaxWorkers(),
 		reporters: process.env.GITHUB_ACTIONS ? ["dot", "github-actions"] : ["dot"],
 		coverage: {
 			provider: "v8",

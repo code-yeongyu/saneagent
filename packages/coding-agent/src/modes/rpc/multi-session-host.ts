@@ -58,6 +58,7 @@ import { attachJsonlLineReader, MAX_RPC_LINE_CHARACTERS } from "./jsonl.ts";
 import { MachineOpHandler } from "./machine-op/handler.ts";
 import { withOpenRetention } from "./open-retention.ts";
 import { hostGeneration, hostInstanceId, protocolIdentity } from "./protocol-identity.ts";
+import { remoteOriginRecordRefusal } from "./remote-origin-records.ts";
 import { rpcCommandShapeError } from "./rpc-input-validation.ts";
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 import { computeRuntimeBuildId, RUNTIME_IDENTITY_HANDOVER_CAPABILITY } from "./runtime-build-id.ts";
@@ -253,7 +254,7 @@ export function createHostCore(
 			router.setInheritedHandover(undefined);
 			process.stderr.write(`senpi rpc successor reopen parked set failed: ${String(cause)}\n`);
 		});
-	const gate = new HostCoreGate(registry, (command) => router.handle(command), {
+	const gate = new HostCoreGate((command) => router.handle(command), {
 		...hooks,
 		machineWork: machineOps,
 		conditionalDrain: (instanceId) => {
@@ -330,6 +331,16 @@ export function createHostCore(
 		// Read at line receipt, so a connection that ends before the open is dispatched still counts as delegated.
 		const delegated = writer.delegations.isDelegated(connection);
 		if (writer.handleMcpForm(parsed)) return;
+		// Before the gate's intercepts: `drain_if_idle` has an inbound schema and must not run unchecked (senpi#4324).
+		const remoteRefusal = remoteOriginRecordRefusal(
+			parsed,
+			connection === undefined ? undefined : writer.originOf?.(connection),
+			delegated,
+		);
+		if (remoteRefusal) {
+			await writer.enqueueControl(remoteRefusal);
+			return;
+		}
 		if (await gate.intercept(parsed, (answer) => writer.enqueueControl(answer))) return;
 		const shapeError = rpcCommandShapeError(parsed);
 		if (shapeError) {
@@ -433,6 +444,10 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 	// connection that has only sent observing reads (`status`) is not occupancy.
 	const occupancy = new ClientOccupancy(() => {}, hostInstanceId());
 	let draining = false;
+	/** Epoch ms the drain began, the clock a supervisor's `client_connected_at` is compared against (senpi#5188). */
+	let drainStartedAt: number | undefined;
+	const connectedBeforeDrain = (at: number | undefined): boolean =>
+		at !== undefined && drainStartedAt !== undefined && at < drainStartedAt;
 	let handoffAnnounced = false;
 	const handoff = new HandoffAnnouncement();
 	const hostContext = hostSessionContext(socketPath);
@@ -446,7 +461,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 	}
 	const canHandOver = runtimeBuildId !== undefined && process.platform !== "win32";
 	const trim = createZeroSessionTrim(writer, () => router.sessionCount);
-	const { router, handle, handover, handoverAnswered, warm, machineOps } = createHostCore(
+	const { router, handle, handoverAnswered, warm, machineOps } = createHostCore(
 		options,
 		writer,
 		[
@@ -639,6 +654,8 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			if (detached) return;
 			detached = true;
 			detachReader();
+			// The incarnation that left, read before its registration goes (senpi#4788).
+			const incarnation = writer.connectionContext.transportOf(id)?.ownerId;
 			writer.unregisterConnection(id);
 			connections.delete(id);
 			occupancy.release(socket);
@@ -647,7 +664,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			// and path reservations. Release them on the command chain so this runs after any
 			// in-flight command for this connection settles, otherwise the path stays pinned
 			// by a runtime whose client is gone and later resumes attach to that orphan.
-			void router.releaseConnection(id).catch((cause) => {
+			void router.releaseConnection(id, incarnation).catch((cause) => {
 				process.stderr.write(`senpi rpc connection ${id} release failed: ${errorMessage(cause)}\n`);
 			});
 		};
@@ -681,7 +698,10 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 		// Half-open: `serve()` ends a connection after its peer's FIN itself, once the replies it owes are out.
 		const listener = createServer({ allowHalfOpen: true }, (socket) => {
 			const arrivedBeforeDrain = !draining && !shuttingDown;
-			admit(socket, (stream = socket, proof) => serve(stream, arrivedBeforeDrain, proof));
+			// A supervisor's hop can land after the drain began for a client that connected before it (senpi#5188).
+			admit(socket, (stream = socket, proof, clientConnectedAt) =>
+				serve(stream, arrivedBeforeDrain || connectedBeforeDrain(clientConnectedAt), proof),
+			);
 		});
 		return logListenerLoss(listener, formatSocketAddress(socketPath), () => shuttingDown);
 	};
@@ -700,7 +720,6 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 		shuttingDown = true;
 		const startedAt = Date.now();
 		observers.stop();
-		handover?.dispose();
 		presenterControl?.dispose();
 		if (presenterDir) await rm(presenterDir, { recursive: true, force: true });
 		stopChildReaper();
@@ -758,6 +777,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			return;
 		}
 		draining = true;
+		drainStartedAt = Date.now();
 		crashCleanupPaths.length = 0;
 		hostLog("draining for a generation handoff");
 		const identity = { instanceId: hostInstanceId(), generation: hostGeneration(process.env) };
