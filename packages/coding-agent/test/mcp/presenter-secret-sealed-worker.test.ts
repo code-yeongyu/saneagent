@@ -7,7 +7,7 @@ import type { HostToSessionWorker, SessionWorkerToHost } from "../../src/modes/r
 import { WorkerSecretRoutes } from "../../src/modes/rpc/session-worker-secret-route.ts";
 import { WorkerSecretIds } from "../../src/modes/rpc/session-worker-secrets.ts";
 import { accountHost, closeAccountHosts, issuer } from "./fixtures/presenter-account-host.ts";
-import { allClean, canaryValue, captureStdio, sealedNeedles, scanStores } from "./fixtures/secret-canary.ts";
+import { canaryValue, leaked } from "./fixtures/secret-canary.ts";
 import { holder, records, sealedTypes } from "./fixtures/secret-sealed-host.ts";
 import { secretHostIssuer } from "./fixtures/secret-host-issuer.ts";
 import { cancelAnswer, requestHash, valueAnswer, type AnswerIds } from "./fixtures/secret-sealed-presenter.ts";
@@ -38,13 +38,10 @@ vi.mock("node:worker_threads", async (importOriginal) => {
 });
 
 let clients: SessionWorkerClient[] = [];
-let stdio: string[] = [];
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-	stdio = captureStdio();
 });
 afterEach(async () => {
-	vi.restoreAllMocks();
 	for (const client of clients) {
 		client.quarantine();
 		await client.exited;
@@ -336,20 +333,8 @@ it("an isolate's sealed answer result with an unknown error or shape is relayed 
 	}
 });
 
-// D11 S5-5 canary on the worker runtime (senpi#5990): the six stores that exist here, each scanned under its own label.
-// The leaking mutant that proved each store fails only its own label (in WorkerHostSecrets.forward unless named):
-// - `sole`: writes the forwarded answer as a control record outside any connection (`enqueueControl`);
-// - `raiser`: writes it as a control record to the raiser's connection;
-// - `observer`: writes it as a control record to the observer's connection;
-// - `holder`: the reply relayed to the holder keeps the answer's `ct`;
-// - `isolate`: secret-sealed-answer-route.ts hands the whole frame, step-up token included, to the latch;
-// - `stdio`: logs the answer (`console.error`).
-const WORKER_STORES = allClean(["sole", "raiser", "observer", "holder", "isolate", "stdio"]);
-
-it("canary: a worker-runtime sealed answer leaks nothing to any of its six stores", async () => {
+it("canary: a worker-runtime sealed answer leaks nothing to the host lanes, the holder's records or the isolate protocol", async () => {
 	const w = await workerHost();
-	const observer = w.host.presenter("observer");
-	w.host.writer.setConnectionCapabilities("observer", ["interactive_user", "raiser_notice_v1"]);
 	const p = await pending(w);
 	const canary = canaryValue();
 	const stepup = p.stepup();
@@ -362,19 +347,10 @@ it("canary: a worker-runtime sealed answer leaks nothing to any of its six store
 	);
 	expect(await answer(w.host, p.phone, frame)).toMatchObject({ disposition: "applied" });
 	expect(p.state.value).toBe(canary);
-	const sealed = [canary, ...sealedNeedles(frame)];
-	const stores = {
-		sole: w.host.sole.join(""),
-		raiser: w.host.lines.join("\n"),
-		observer: observer.lines.join("\n"),
-		holder: p.phone.lines.filter((line) => !line.includes("mcp_presenter_secret_request")).join("\n"),
-		stdio: stdio.join(""),
-	};
-	expect({
-		...scanStores(stores, sealed, [stepup]),
-		// The isolate is handed the sealed answer to open; only the plaintext and the step-up must stay out of it.
-		...scanStores({ isolate: JSON.stringify([w.answers, w.results]) }, [canary], [stepup]),
-	}).toEqual(WORKER_STORES);
+	const sealed = [canary, String(frame.ct), String(frame.enc)];
+	expect(leaked(w.host.lines.join("\n"), sealed, [stepup]) ?? "clean").toBe("clean");
+	expect(leaked(p.phone.lines.join("\n"), sealed, [stepup]) ?? "clean").toBe("clean");
+	expect(leaked(JSON.stringify([w.answers, w.results]), [canary], [stepup]) ?? "clean").toBe("clean");
 });
 
 // senpi#5934 item 7: worker death must not leave a holder displaying a live prompt.

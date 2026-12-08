@@ -68,6 +68,8 @@ export async function startHost(
 		/** The host core's idle policy (empty exit) and hooks (idle handover), as a socket host passes them. */
 		readonly idle?: HostIdleOverrides;
 		readonly hooks?: HostCoreHooks;
+		/** Global (agent dir) and project settings written before the host starts. */
+		readonly settings?: { readonly global?: object; readonly project?: object };
 	} = {},
 ) {
 	const scratch = await mkdtemp(join(tmpdir(), "x5632-"));
@@ -75,6 +77,12 @@ export async function startHost(
 	const agentDir = join(scratch, "agent");
 	await mkdir(cwd);
 	await mkdir(agentDir, { mode: 0o700 });
+	if (options.settings?.global)
+		await writeFile(join(agentDir, "settings.json"), JSON.stringify(options.settings.global));
+	if (options.settings?.project) {
+		await mkdir(join(cwd, ".senpi"));
+		await writeFile(join(cwd, ".senpi", "settings.json"), JSON.stringify(options.settings.project));
+	}
 	for (const name of ["SENPI_CODING_AGENT_DIR", "OMO_CODING_AGENT_DIR"]) vi.stubEnv(name, agentDir);
 	vi.stubEnv("SENPI_RPC_KEY_ROOT", agentDir);
 	const faux = fauxProvider({ models: [{ id: "faux-1", reasoning: false, contextWindow: 128_000 }] });

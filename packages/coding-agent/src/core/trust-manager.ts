@@ -270,6 +270,8 @@ export class ProjectTrustStore {
 	}
 
 	getNearestEntry(cwd: string): ProjectTrustNearestEntry | null {
+		// A store never written holds no decision; reading it creates nothing (the lock would create the agent dir).
+		if (!existsSync(this.trustPath)) return null;
 		return withTrustFileLock(this.trustPath, () => {
 			const data = readTrustFile(this.trustPath);
 			return findNearestTrustEntry(data, cwd);
