@@ -165,6 +165,8 @@ export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExec
 			if (admission.settled === undefined || replying.has(call.executionId)) return;
 			const outcome = await admission.settled;
 			if (replying.has(call.executionId)) return;
+			// The floor may have risen while this invoke waited: a fenced sender gets no outcome.
+			if (!admits(lane, call.epoch)) return refuse(lane, call.executionId, "epoch_fenced");
 			if (outcome !== undefined) return reply(lane, outcome);
 			admission = await ledger?.admit(call, () => admits(lane, call.epoch));
 		}
