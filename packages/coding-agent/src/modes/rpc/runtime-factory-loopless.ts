@@ -190,7 +190,7 @@ export function createLooplessRuntimeFactory(
 		const toolHandlers = looplessGrantRunsToolHandlers(local.executeGrant)
 			? extensionToolHandlers(runtime.extensionRunner, local.twoSidedHome)
 			: undefined;
-		execute = (name, toolCallId, params, signal, nested, facts) => {
+		execute = (name, toolCallId, params, signal, nested, facts, planes) => {
 			if (!isLooplessExecuteGranted(local.executeGrant))
 				return Promise.reject(
 					new LooplessExecuteRefusedError(
@@ -200,7 +200,7 @@ export function createLooplessRuntimeFactory(
 			const tool = registry.toolRegistry.get(name);
 			if (tool === undefined) return Promise.reject(new LooplessToolNotFoundError(name));
 			return brainCalls.run(toolCallId, facts, () =>
-				presentation.present(nested, () =>
+				presentation.present(nested, planes ?? [], () =>
 					runLooplessToolCall(
 						tool,
 						{
@@ -221,7 +221,7 @@ export function createLooplessRuntimeFactory(
 						// requester. It reaches the attached client only when the brain lets file operations host the presentation
 						// plane (`filePlanes`); by default it does not, so the UI stays on the hand and the refusal is reported.
 						beforeToolCall: (toolName, toolCallId, input, nested) =>
-							presentation.present(nested, () =>
+							presentation.present(nested, [], () =>
 								toolHandlers.beforeToolCall({ toolName, toolCallId, input, ...(nested ? { nested } : {}) }),
 							),
 						filesystemPolicy: () => runtime.filesystemPolicy,
@@ -234,8 +234,8 @@ export function createLooplessRuntimeFactory(
 			},
 			diagnostics,
 			fileGuards,
-			execute: (name, toolCallId, params, signal, nested, facts) =>
-				execute(name, toolCallId, params, signal, nested, facts),
+			execute: (name, toolCallId, params, signal, nested, facts, planes) =>
+				execute(name, toolCallId, params, signal, nested, facts, planes),
 			runLoopHooks: withToolCatalog(
 				extensionLoopHooks(runtime.extensionRunner, local.twoSidedHome ?? "loop", services.cwd, loopHookCall),
 				{

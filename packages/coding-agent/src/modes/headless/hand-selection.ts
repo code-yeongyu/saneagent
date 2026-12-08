@@ -14,6 +14,8 @@ import {
 	type Transport,
 } from "@earendil-works/pi-agent-core";
 import type { PromptSurface } from "../../core/dynamic-prompt/build.ts";
+import type { ExtensionRunner } from "../../core/extensions/runner.ts";
+import { sessionUiPlanes } from "../../core/extensions/ui-presentation.ts";
 import { withHandPageBudget } from "../../extensions/html-render/hand-page-budget.ts";
 import type { SessionManager } from "../../core/session-manager.ts";
 
@@ -53,6 +55,8 @@ export interface HandSession {
 	readonly promptSurface: PromptSurface;
 	/** Sent with each call too, so show_html_page on the hand says whether this session's client showed the page. */
 	readonly rendersHtmlInline: boolean;
+	/** Its UI presents what the hand's calls present and asks the dialogs they raise (S30, S26b). */
+	readonly extensionRunner: Pick<ExtensionRunner, "getUIContext">;
 }
 
 export interface HandSelection {
@@ -154,6 +158,7 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 					...directory.link(device),
 					promptSurface: () => session.promptSurface,
 					inlineHtml: () => session.rendersHtmlInline,
+					planes: sessionUiPlanes(session.extensionRunner),
 				}),
 				linked: true,
 			};
