@@ -34,13 +34,18 @@ export function loadPermissionSettings(
 	const globalRuleset = globalSettings.permission ? fromConfig(globalSettings.permission) : [];
 
 	const projectSettings = settingsManager.getProjectSettings() as Settings & PermissionSettings;
-	const { preset: projectPreset, notice } = honouredProjectPreset(
+	const { preset: projectPreset, notice: presetNotice } = honouredProjectPreset(
 		settingsManager,
 		parseSettingsPreset(projectSettings.permissionPreset, "project"),
 		globalPreset,
 	);
 	const projectPresetRuleset = projectPreset ? rulesForPreset(projectPreset) : [];
-	const projectRuleset = projectSettings.permission ? fromConfig(projectSettings.permission) : [];
+	const { rules: projectRuleset, notice: rulesNotice } = honouredProjectRules(
+		settingsManager,
+		projectSettings.permission ? fromConfig(projectSettings.permission) : [],
+	);
+	const notices = [presetNotice, rulesNotice].filter((notice) => notice !== undefined);
+	const notice = notices.length > 0 ? notices.join("\n") : undefined;
 
 	// The default already opens with full-access's wildcard allow, so a CLI full-access preset is
 	// redundant; re-appending it would only mask a user's explicit settings/CLI deny (senpi#2465).
@@ -81,6 +86,23 @@ function honouredProjectPreset(
 	return {
 		preset: undefined,
 		notice: `Project permission preset "${projectPreset}" ignored: the project is not trusted, and that preset allows more than your preset "${ownPreset}".`,
+	};
+}
+
+/**
+ * The project's own rules as honoured (senpi#8333): an untrusted project may only narrow, so its `allow` rules are
+ * ignored and the notice names them; its `ask` and `deny` rules still apply. Unknown trust is untrusted.
+ */
+function honouredProjectRules(
+	settingsManager: SettingsManager,
+	rules: Ruleset,
+): { rules: Ruleset; notice: string | undefined } {
+	const ignored = rules.filter((rule) => rule.action === "allow");
+	if (ignored.length === 0 || settingsManager.isProjectSettingsTrusted()) return { rules, notice: undefined };
+	const names = ignored.map((rule) => `${rule.permission}: ${JSON.stringify(rule.pattern)}`).join(", ");
+	return {
+		rules: rules.filter((rule) => rule.action !== "allow"),
+		notice: `Project permission rules ignored: the project is not trusted, so its allow rules (${names}) cannot run anything without a prompt.`,
 	};
 }
 
