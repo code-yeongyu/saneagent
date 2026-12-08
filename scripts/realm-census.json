@@ -3631,9 +3631,17 @@
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.lazy.ts#loading": {
+			"class": "per-copy-safe",
+			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.ts#SOURCE_COUNT": {
 			"class": "constant",
 			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.ts#toAnthropicMessageParams": {
+			"class": "per-copy-safe",
+			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/long-context.ts#expiryTimer": {
 			"class": "per-copy-safe",

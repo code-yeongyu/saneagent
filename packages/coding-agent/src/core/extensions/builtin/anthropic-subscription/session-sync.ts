@@ -70,7 +70,7 @@ export function sentMessages(context: Context): SentMessage[] {
  * context-derived hashes MUST share it: a content-less user message that only one
  * side skips shifts every later index and reports a false divergence.
  */
-function isTransmittedMessage(message: { role: string }): message is SentMessage {
+export function isTransmittedMessage(message: { role: string }): message is SentMessage {
 	if (message.role !== "user" && message.role !== "toolResult") return false;
 	return !isContentlessUserMessage(message as SentMessage);
 }
