@@ -166,7 +166,7 @@ describe("classic --mode rpc withdrawing question", () => {
 				client.records.filter((record) => record.type === "question_resolved" && record.id === question.id),
 			).toEqual([expect.objectContaining({ outcome: "cancelled" })]);
 		});
-	}, 60_000);
+	});
 
 	// senpi#4012: once `question` is withdrawn, a later question degrades to the plain select dialog.
 	it("a question asked after the withdraw degrades to select", async () => {
@@ -179,7 +179,7 @@ describe("classic --mode rpc withdrawing question", () => {
 
 			expect((await dialog).method).toBe("select");
 		});
-	}, 60_000);
+	});
 });
 
 type RpcExtensionApi = ExtensionAPI & { readonly rpc?: { emit(name: string, data: unknown): void } };
