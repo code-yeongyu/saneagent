@@ -31,17 +31,9 @@ export interface HandRig {
 	/** Faults the hand processes reported (a killed hand reports the kill). */
 	readonly faults: readonly unknown[];
 	readonly killed: Promise<void>;
-	/** `turn`: the durable identity of the assistant message that issued the calls (senpi#5867). */
-	execute(
-		scope: string,
-		calls: readonly AgentToolCall[],
-		mode?: ToolExecutionMode,
-		turn?: string,
-	): Promise<ToolHostResult>;
+	execute(scope: string, calls: readonly AgentToolCall[], mode?: ToolExecutionMode): Promise<ToolHostResult>;
 	/** Kills the hand process now, wherever its calls are (a body waiting on the session included): it writes nothing more. */
 	kill(): void;
-	/** Replaces the session's brain with a fresh instance on the same link: no pending call or id is shared with the old one. */
-	replaceSession(): void;
 	/** A new hand process on the reopened store and the same link; resolves once it announced itself. */
 	restart(): Promise<void>;
 	/** Hold every body until `release(toolCallId)`. */
@@ -209,32 +201,22 @@ export async function openHandRig(
 	};
 	let current = await adapters.store.open(medium, { onWritePoint: killing });
 	await startHand(current).ready;
-	const sessionHost = () =>
-		createRemoteToolHost({
-			transport: sessionSide,
-			placement: options.placement,
-			...(options.planes === undefined ? {} : { planes: options.planes }),
-		});
-	let host = sessionHost();
+	const host = createRemoteToolHost({
+		transport: sessionSide,
+		placement: options.placement,
+		...(options.planes === undefined ? {} : { planes: options.planes }),
+	});
 	const { advance, settle, runUntil, waitFor } = transportPump(timers);
 	return {
 		advance,
 		bodies,
 		faults,
 		killed: killed.promise,
-		execute: (scope, calls, mode = "parallel", turn) =>
-			host.execute(
-				{ scope: { id: scope, root: `/work/${scope}` }, calls, mode, ...(turn === undefined ? {} : { turn }) },
-				{ emit: () => {} },
-			),
+		execute: (scope, calls, mode = "parallel") =>
+			host.execute({ scope: { id: scope, root: `/work/${scope}` }, calls, mode }, { emit: () => {} }),
 		kill() {
 			dead = true;
 			killed.resolve();
-		},
-		replaceSession() {
-			// The transport endpoint outlives the brain process (S05); a new host takes over its frames, and nothing the
-			// old host held in memory (pending calls, ids it minted) reaches the new one.
-			host = sessionHost();
 		},
 		async restart() {
 			current = await adapters.store.open(medium);
