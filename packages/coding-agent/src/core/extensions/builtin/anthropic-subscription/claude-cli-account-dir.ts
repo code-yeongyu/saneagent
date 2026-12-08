@@ -88,6 +88,9 @@ export async function readClaudeCliLogin(accountDir: string, now: number): Promi
  * read: a link swapped in between must not be followed. The open refuses a final link where the platform can
  * (O_NOFOLLOW; Windows has none), and the opened handle must be the very file that was checked. O_NONBLOCK keeps a
  * FIFO swapped in from blocking the open, so the handle check refuses it (senpi#5768).
+ *
+ * Contract: `checked` MUST be the lstat of `file` taken immediately before this call, never a cached or earlier one.
+ * The opened handle's ino/dev are compared against it to detect a swap between lstat and open.
  */
 export async function readFileAsChecked(file: string, checked: Stats): Promise<string | undefined> {
 	const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));

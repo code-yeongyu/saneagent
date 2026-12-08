@@ -21,6 +21,7 @@ import { raceWithAbortSignal } from "../utils/abort.ts";
 import { oauthRefreshFailureCause } from "../utils/oauth-refresh-error.ts";
 import { compareOAuthAccounts, refreshContinuity } from "./oauth-refresh-continuity.ts";
 import { DEFAULT_SLOT_NAME, findFlatOAuthSlot, mergeRefreshed, mergeRefreshedSlot, projectSlot } from "./pool/slots.ts";
+import { forgetRefusedRefresh } from "./refused-refresh.ts";
 import type { Credential, CredentialStore, OAuthAuth, OAuthCredential } from "./types.ts";
 
 const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 15_000;
@@ -287,6 +288,7 @@ async function exchangeAndStore(
 				}),
 			);
 		}
+		await forgetRefusedRefresh(credentials, providerId, slotName, current, view, error);
 		throw new OAuthRefreshExchangeError(error);
 	}
 

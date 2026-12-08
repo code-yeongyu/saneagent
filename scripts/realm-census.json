@@ -3631,9 +3631,17 @@
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.lazy.ts#loading": {
+			"class": "per-copy-safe",
+			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.ts#SOURCE_COUNT": {
 			"class": "constant",
 			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.ts#toAnthropicMessageParams": {
+			"class": "per-copy-safe",
+			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/long-context.ts#expiryTimer": {
 			"class": "per-copy-safe",
@@ -4019,7 +4027,7 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/compaction/openai-remote.ts#OPENAI_RESPONSES_TOOL_CALL_PROVIDERS": {
+		"packages/coding-agent/src/core/extensions/builtin/compaction/openai-remote-replay.ts#OPENAI_RESPONSES_TOOL_CALL_PROVIDERS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
@@ -12321,6 +12329,18 @@
 		"packages/coding-agent/src/core/extensions/builtin/ask-user/typed-message.ts#typedMessageImages": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
+		"packages/coding-agent/src/modes/rpc/remote-origin-presenter-records.ts#PRESENTER_RECORD_SCHEMAS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/remote-origin-presenter-records.ts#dialog": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/remote-origin-presenter-records.ts#grantScope": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
 		},
 		"packages/coding-agent/src/modes/hand/hand-device-auth.ts#TRANSCRIPT_TAG": {
 			"class": "constant",

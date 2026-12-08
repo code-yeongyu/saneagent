@@ -33,6 +33,7 @@ function ownerExtension(pi: ExtensionAPI): void {
 
 function seedOverBudgetTranscript(harness: Harness): void {
 	const model = harness.getModel();
+	harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: 0 });
 	// About 89K tokens in a 100K window: over the resume budget, still inside the window.
 	harness.sessionManager.appendMessage({
 		role: "user",
