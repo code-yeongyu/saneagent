@@ -9,7 +9,9 @@ type SlotHeadroom = {
 	providerId: string;
 	limits: readonly AccountLimits[];
 	now: number;
-	/** The account an earlier headroom skip moved this session to. */
+	/** This session's round-robin turn: the account it holds, which leads the order. */
+	held?: string;
+	/** The account an earlier headroom skip moved this session to; it only breaks a headroom tie (senpi#5100). */
 	remembered?: string;
 };
 
@@ -28,6 +30,8 @@ export type SlotPickPolicy = {
 
 /** Only headroom-induced moves are remembered; ordinary HRW membership changes keep their existing behavior. */
 const headroomAffinities = new WeakMap<RotationSources["repository"], Map<string, string>>();
+/** Sessions one repository remembers a headroom move for; the least recently moved one is forgotten first. */
+export const MAX_HEADROOM_SESSIONS = 256;
 
 /** The account a headroom skip moved this session to, so the stream and auxiliary requests read the same one. */
 export function rememberedHeadroomAccount(
@@ -45,7 +49,13 @@ export function rememberHeadroomAccount(
 	account: string,
 ): void {
 	const sessions = headroomAffinities.get(repository) ?? new Map<string, string>();
-	sessions.set(`${providerId}\0${affinityKey}`, account);
+	const key = `${providerId}\0${affinityKey}`;
+	sessions.delete(key);
+	sessions.set(key, account);
+	for (const oldest of sessions.keys()) {
+		if (sessions.size <= MAX_HEADROOM_SESSIONS) break;
+		sessions.delete(oldest);
+	}
 	headroomAffinities.set(repository, sessions);
 }
 
@@ -71,7 +81,14 @@ export function pickRotationSlot<TSlot extends RotationSlot>(
 	const ordered = orderRotationSlots(candidates, policy);
 	const headroom = policy.headroom;
 	if (!headroom) return ordered[0];
-	return preferHeadroom(ordered, headroom.providerId, headroom.limits, headroom.now, headroom.remembered)[0];
+	return preferHeadroom(
+		ordered,
+		headroom.providerId,
+		headroom.limits,
+		headroom.now,
+		headroom.held,
+		headroom.remembered,
+	)[0];
 }
 
 /**
