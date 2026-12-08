@@ -62,6 +62,7 @@ import {
 	terminateFinalSessionLine,
 } from "./session-entry-file.ts";
 import { SessionBodyReader } from "./session-body-reader.ts";
+import { findSessionBrief, type SessionBrief } from "./session-brief.ts";
 import { EntryIdSet } from "./session-entry-id-set.ts";
 import { isSkeleton, overlaySkeleton, skeletonLine } from "./session-entry-skeleton.ts";
 import { SessionFilePages } from "./session-file-pages.ts";
@@ -360,6 +361,8 @@ export interface CompactionEntry<T = unknown> extends SessionEntryBase {
 	fromHook?: boolean;
 	/** Complete prompt and tool state at this compaction boundary. */
 	systemMessage?: SystemMessage;
+	/** The session's first user message, when it lies before the kept window (oh-my-openagent#9570). */
+	firstUserMessage?: SessionBrief;
 }
 
 export interface BranchSummaryEntry<T = unknown> extends SessionEntryBase {
@@ -864,7 +867,11 @@ export function sessionEntryToContextMessages(entry: SessionEntry): AgentMessage
 			entry.id,
 			createCompactionSummaryMessage(entry.summary, entry.tokensBefore, entry.timestamp, entry.details),
 		);
-		return entry.systemMessage ? [withContextEntryId(entry.id, entry.systemMessage), summary] : [summary];
+		return [
+			...(entry.systemMessage ? [withContextEntryId(entry.id, entry.systemMessage)] : []),
+			...(entry.firstUserMessage ? [withContextEntryId(entry.id, entry.firstUserMessage.message)] : []),
+			summary,
+		];
 	}
 	return [];
 }
@@ -2588,6 +2595,7 @@ export class SessionManager {
 		const systemMessage = getCurrentSystemMessage(
 			from.messages.map((message) => (message.role === "system" ? this.residentStore.materialize(message) : message)),
 		);
+		const firstUserMessage = this._briefBeforeKeptWindow(firstKeptEntryId);
 		const id = generateId(this.idsInUse);
 		const entry: CompactionEntry<T> = {
 			type: "compaction",
@@ -2601,6 +2609,7 @@ export class SessionManager {
 			usage,
 			fromHook,
 			...(systemMessage ? { systemMessage: { ...systemMessage, timestamp: new Date(timestamp).getTime() } } : {}),
+			...(firstUserMessage ? { firstUserMessage } : {}),
 		};
 		this._appendEntry(entry, undefined, undefined, () =>
 			compactionFlow(from.entries, this._structuralProjection().entries),
@@ -2642,6 +2651,29 @@ export class SessionManager {
 		try {
 			rmSync(dir, { force: true, recursive: true });
 		} catch {}
+	}
+
+	/**
+	 * The brief a compaction keeping `firstKeptEntryId` onward must pin (oh-my-openagent#9570): the one an earlier
+	 * compaction pinned, or the first user message when the new kept window starts after it. Resolved from the
+	 * entry's line, since a loaded entry is only a skeleton.
+	 */
+	private _briefBeforeKeptWindow(firstKeptEntryId: string | null): SessionBrief | undefined {
+		const path = this._structuralBranch();
+		const located = findSessionBrief(path);
+		if (!located) return undefined;
+		if (located.holder.type === "message" && firstKeptEntryId !== null) {
+			const keptIndex = path.findIndex((entry) => entry.id === firstKeptEntryId);
+			if (keptIndex >= 0 && path.findIndex((entry) => entry.id === located.holder.id) >= keptIndex) return undefined;
+		}
+		const [holder] = this._hydrate([located.holder]);
+		const brief =
+			holder.type === "compaction"
+				? holder.firstUserMessage
+				: holder.type === "message" && holder.message.role === "user"
+					? { entryId: holder.id, message: holder.message }
+					: undefined;
+		return brief && { entryId: brief.entryId, message: this.residentStore.materialize(brief.message) };
 	}
 
 	private _trimMirrorAfterCompaction(compaction: CompactionEntry): void {

@@ -46,6 +46,7 @@ import {
 	type SessionProjection,
 	sessionEntryToContextMessages,
 } from "../session-manager.ts";
+import { findSessionBrief } from "../session-brief.ts";
 import type { CompactionSettings as BaseCompactionSettings } from "./compaction-settings.ts";
 import { estimateCacheKey, isTransientMessage, serializeForEstimate } from "./estimate-cache-key.ts";
 
@@ -1298,6 +1299,41 @@ function findProjectedCutPoint(
 	};
 }
 
+/**
+ * The cut point once the compaction pins the session's first user message (oh-my-openagent#9570). A brief outside
+ * the kept window is charged against `keepRecentTokens`, but the charge never shrinks the window below the newest
+ * whole turn. A brief inside the window that alone reaches the budget is never dropped or cut at: the window moves
+ * past it (to the newest whole turn at most) so the brief is pinned and the rest summarized.
+ */
+function findCutPointWithPinnedBrief(
+	pathEntries: SessionEntry[],
+	entries: ProjectedSessionEntry[],
+	startIndex: number,
+	endIndex: number,
+	keepRecentTokens: number,
+): CutPointResult {
+	const cutPoint = findProjectedCutPoint(entries, startIndex, endIndex, keepRecentTokens);
+	const located = findSessionBrief(pathEntries);
+	if (!located) return cutPoint;
+	const briefTokens = estimateTokens(located.brief.message);
+	const briefIndex =
+		located.holder.type === "message" ? entries.findIndex((entry) => entry.sourceEntry.id === located.holder.id) : -1;
+	const briefInWindow = briefIndex >= cutPoint.firstKeptEntryIndex;
+	if (briefInWindow && briefTokens < keepRecentTokens) return cutPoint;
+	const windowStart = briefInWindow ? briefIndex + 1 : startIndex;
+	if (briefInWindow && findProjectedValidCutPoints(entries, windowStart, endIndex).length === 0) return cutPoint;
+	const charged = findProjectedCutPoint(entries, windowStart, endIndex, Math.max(0, keepRecentTokens - briefTokens));
+	const newestTurn = findProjectedTurnStartIndex(entries, endIndex - 1, windowStart);
+	const uncharged = briefInWindow ? undefined : cutPoint;
+	if (uncharged && uncharged.firstKeptEntryIndex >= newestTurn) {
+		return charged.firstKeptEntryIndex > uncharged.firstKeptEntryIndex ? uncharged : charged;
+	}
+	if (newestTurn >= windowStart && charged.firstKeptEntryIndex > newestTurn) {
+		return { firstKeptEntryIndex: newestTurn, turnStartIndex: -1, isSplitTurn: false };
+	}
+	return charged;
+}
+
 export function prepareCompaction(
 	pathEntries: SessionEntry[],
 	settings: CompactionSettings,
@@ -1326,7 +1362,13 @@ export function prepareCompaction(
 	}
 	const boundaryEnd = projectedEntries.length;
 	const tokensBefore = estimateProjectedContextTokens(projection, pathEntries).tokens;
-	let cutPoint = findProjectedCutPoint(projectedEntries, boundaryStart, boundaryEnd, settings.keepRecentTokens);
+	let cutPoint = findCutPointWithPinnedBrief(
+		pathEntries,
+		projectedEntries,
+		boundaryStart,
+		boundaryEnd,
+		settings.keepRecentTokens,
+	);
 
 	if (forceProgress && cutPoint.firstKeptEntryIndex === boundaryStart) {
 		const nextCutPoint = findProjectedValidCutPoints(projectedEntries, boundaryStart, boundaryEnd)[1];

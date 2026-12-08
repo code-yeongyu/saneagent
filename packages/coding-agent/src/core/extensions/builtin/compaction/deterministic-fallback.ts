@@ -7,6 +7,7 @@ import {
 } from "../../../compaction/stream-watchdog.ts";
 import { CredentialFailoverError, TURN_RETRY_SUPPRESSION_PREFIX } from "../../../credential-pool/failover.ts";
 import { filterContextExcludedMessages } from "../../../messages.ts";
+import { findSessionBrief } from "../../../session-brief.ts";
 import {
 	buildSessionContext,
 	type CompactionEntry,
@@ -351,6 +352,11 @@ export function createRequiredCompactionFallback(
 		if (entryId !== undefined) messageIndexesByEntryId.set(entryId, index);
 	}
 	const summaryIndex = messageIndexesByEntryId.get(syntheticCompaction.id);
+	// The checkpoint pins the session's first user message unless the retained suffix holds it (oh-my-openagent#9570).
+	const brief = findSessionBrief(branchEntries);
+	const briefTokens = brief ? estimateTokens(brief.brief.message) : 0;
+	const retainedBriefIndex =
+		brief?.holder.type === "message" ? messageIndexesByEntryId.get(brief.holder.id) : undefined;
 	const unsafeSuffix = new Array(projectedMessages.length + 1).fill(false);
 	const unsafeIndexSuffix = new Int32Array(projectedMessages.length + 1).fill(-1);
 	const tokenSuffix = new Array(projectedMessages.length + 1).fill(0);
@@ -509,7 +515,10 @@ export function createRequiredCompactionFallback(
 							timestamp: 0,
 						}),
 					);
-		const retainedTokens = (tokenSuffix[retainedStart] ?? Number.POSITIVE_INFINITY) + summaryTokens;
+		const pinnedBriefTokens =
+			retainedBriefIndex !== undefined && retainedBriefIndex >= retainedStart ? 0 : briefTokens;
+		const retainedTokens =
+			(tokenSuffix[retainedStart] ?? Number.POSITIVE_INFINITY) + summaryTokens + pinnedBriefTokens;
 		if (retainedTokens > budget) {
 			sawRetainedBudgetExceeded = true;
 			if (diagnostics) diagnostics.budgetExceeded = true;
