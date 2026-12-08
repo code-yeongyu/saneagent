@@ -87,18 +87,29 @@ export function serveLoopHooks(options: LoopHookHandOptions): LoopHookHand {
 		}
 	};
 
-	/** The fence's verdict on an epoch-bearing call; `taken`: the id is known to another sender, so an admitted call is refused too. */
-	const refusalFor = (call: LoopHookCall, taken: boolean): LoopHookRefused | undefined => {
+	/** The fence's verdict on a call; a fenced hand refuses a call without an epoch: an absent epoch never skips it. */
+	const fenceRefusal = (call: LoopHookCall): LoopHookRefused | undefined => {
 		const { fence } = options;
 		const { callId, epoch } = call;
-		if (fence === undefined || epoch === undefined) return undefined;
+		if (fence === undefined) return undefined;
+		if (epoch === undefined) return { kind: "hook.refused", callId, reason: "epoch_missing" };
 		const scopeId = scopeOf(call);
 		const floor = scopeId === undefined ? undefined : fence.floorOf(scopeId);
 		if (scopeId === undefined || floor === undefined)
 			return { kind: "hook.refused", callId, reason: "floor_missing", epoch };
 		if (!fence.admits(scopeId, epoch, sender))
 			return { kind: "hook.refused", callId, reason: "epoch_fenced", epoch, floor };
-		return taken ? { kind: "hook.refused", callId, reason: "callId_taken", epoch, floor } : undefined;
+		return undefined;
+	};
+
+	/** The id is known to another sender; it names the call's epoch and the floor when the hand has a fence to read. */
+	const takenRefusal = (call: LoopHookCall): LoopHookRefused => {
+		const { callId, epoch } = call;
+		const scopeId = scopeOf(call);
+		const floor = scopeId === undefined ? undefined : options.fence?.floorOf(scopeId);
+		return epoch === undefined || floor === undefined
+			? { kind: "hook.refused", callId, reason: "callId_taken" }
+			: { kind: "hook.refused", callId, reason: "callId_taken", epoch, floor };
 	};
 
 	const replay = async (record: LoopHookRecord, callId: string): Promise<void> => {
@@ -109,20 +120,22 @@ export function serveLoopHooks(options: LoopHookHandOptions): LoopHookHand {
 		else await send({ kind: "hook.started", callId, instance });
 	};
 
-	// A known call is replayed before the fence, so a re-send after a floor rise still gets its answer, but only to the
-	// sender that presented it or the scope's owner: anyone else falls through to the fence and is never answered.
+	// A known call is replayed before the floor check, so a re-send after a floor rise still gets its answer, but only to
+	// the sender that presented it or the scope's owner, and on a fenced hand only with an epoch. Anyone else is refused
+	// (the fence's reason, else callId_taken) and is never answered from the record.
 	const serveKnown = async (call: LoopHookCall, record: LoopHookRecord): Promise<void> => {
+		if (options.fence !== undefined && call.epoch === undefined)
+			return send({ kind: "hook.refused", callId: call.callId, reason: "epoch_missing" });
 		const scopeId = scopeOf(call);
 		const owner = scopeId === undefined ? undefined : options.ownerOf?.(scopeId);
 		if (record.sender === sender || owner === sender) return replay(record, call.callId);
-		const refused = refusalFor(call, true);
-		return refused === undefined ? replay(record, call.callId) : send(refused);
+		return send(fenceRefusal(call) ?? takenRefusal(call));
 	};
 
 	const serve = async (call: LoopHookCall): Promise<void> => {
 		const known = records.get(call.callId);
 		if (known !== undefined) return serveKnown(call, known);
-		const refused = refusalFor(call, false);
+		const refused = fenceRefusal(call);
 		if (refused !== undefined) return send(refused);
 		point("received", call.callId);
 		const record: LoopHookRecord = { sender, starter: instance };
