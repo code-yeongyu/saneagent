@@ -376,6 +376,7 @@ import { ModelRegistry } from "./model-registry.ts";
 import { type AvailableModelsSource, getModelNarrowingPatterns, resolveModelScope } from "./model-resolver.ts";
 import type { ModelRuntime } from "./model-runtime.ts";
 import { ModelSwitchAuthError } from "./model-switch-auth-error.ts";
+import { PendingModelSwitchMarkers } from "./model-switch-marker.ts";
 import { NestedToolCallRunner } from "./nested-tool-calls.ts";
 import {
 	holdsPendingInputTransition,
@@ -1754,6 +1755,7 @@ export class AgentSession {
 	/** Messages queued to be included with the next user prompt as context ("asides"). */
 	private _pendingNextTurnMessages: CustomMessage[] = [];
 	private _pendingCustomMessages: CustomMessage[] = [];
+	private readonly _modelSwitchMarkers = new PendingModelSwitchMarkers();
 	/** Deliveries from other sessions: admitted once into the queues below, tracked until their entry is written. */
 	readonly externalAdmission = new ExternalAdmission({
 		isBusy: () => this._isAgentRunActive || this._promptStartPending,
@@ -2276,6 +2278,7 @@ export class AgentSession {
 			circuits: this._fallbackCircuits,
 			logger: fallbackLogger,
 			switchModel: async (model, thinking, reason) => {
+				const from = this.model ? `${this.model.provider}/${this.model.id}` : undefined;
 				await this._switchActiveModel(model, {
 					persistDefault: false,
 					appendSessionEntry: true,
@@ -2288,6 +2291,7 @@ export class AgentSession {
 					allowDeferral: false,
 					repairWithSlice: true,
 				});
+				this._modelSwitchMarkers.record({ from, to: `${model.provider}/${model.id}`, reason });
 			},
 			isCandidateRefusal: (error) => error instanceof ModelUsabilityBudgetError,
 			emit: (event) => this._emit(event),
@@ -3957,6 +3961,7 @@ export class AgentSession {
 			}
 			this.agent.abortServerSideFallback =
 				this.settingsManager.getAbortServerSideFallback() && this._retryFallback.hasConfiguredChain();
+			if (!this.agent.state.isStreaming) this._flushModelSwitchMarkers();
 			await this.agent.prompt(messages);
 			// AgentSession's subscriber intentionally queues event work instead of
 			// blocking Agent core. Wait for this run's queued recovery decision
@@ -9343,6 +9348,11 @@ export class AgentSession {
 		return environmentContextMessageIfChanged(this.agent.state.messages, resolveEnvironmentContext(this._cwd));
 	}
 
+	/** Writes the fallback switch notes before a request starts, so the answering model reads which model it is. */
+	private _flushModelSwitchMarkers(): void {
+		this._modelSwitchMarkers.flush((message) => this._appendCustomMessage(message));
+	}
+
 	private _appendCustomMessage(appMessage: CustomMessage): void {
 		this.agent.state.messages.push(appMessage);
 		const start = { type: "message_start" as const, message: appMessage };
@@ -12992,6 +13002,7 @@ export class AgentSession {
 				if (this._continueWithQueuedInput) {
 					// Joined input of a start that never ran: the transcript tail may be anything, even empty.
 					this._continueWithQueuedInput = false;
+					this._flushModelSwitchMarkers();
 					await this.agent.continueWithQueuedMessages(options);
 				} else if (this._scheduledContinuationRecompacted) {
 					const tail = this.agent.state.messages.at(-1);
@@ -13002,8 +13013,10 @@ export class AgentSession {
 							this._incrementMessageRevision();
 						}
 					}
+					this._flushModelSwitchMarkers();
 					await this.agent.continueWithQueuedMessages(options);
 				} else {
+					this._flushModelSwitchMarkers();
 					await this.agent.continue(options);
 				}
 			},
