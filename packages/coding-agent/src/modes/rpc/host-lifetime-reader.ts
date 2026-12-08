@@ -30,7 +30,15 @@ export function watchHostLifetime(fd: number, gone: () => void, unavailable: () 
 			void reader
 				.cancel()
 				.catch(() => undefined)
-				.finally(() => closeSync(fd));
+				.finally(() => {
+					// Detached, so a throw here is an unhandled rejection on the shutdown path. Only EBADF (a future Bun that
+					// closes the descriptor itself) is expected and ignored (senpi#4170).
+					try {
+						closeSync(fd);
+					} catch (cause) {
+						if ((cause as NodeJS.ErrnoException).code !== "EBADF") throw cause;
+					}
+				});
 		};
 	}
 	const socket = new Socket({ fd, readable: true, writable: false });

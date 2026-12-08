@@ -198,6 +198,8 @@ export interface EvalKernelRunInput {
 	readonly envRoot?: () => string;
 	/** The file a `%load` cell runs: tracebacks name it and its relative imports resolve from its directory. */
 	readonly sourceFile?: string;
+	/** User-facing `%load` path remembered for loss notices when the cell succeeds. */
+	readonly loadedPath?: string;
 	/**
 	 * JavaScript only: the session's managed package revision; bare imports that do not resolve from cwd fall back to
 	 * it. Read when the cell starts running (not when it was queued), so a cell queued behind `%bun add` resolves the

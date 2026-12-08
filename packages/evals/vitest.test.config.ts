@@ -1,4 +1,5 @@
 import { defineConfig, mergeConfig } from "vitest/config";
+import { vitestMaxWorkers } from "../../scripts/heavy-run-workers.mjs";
 import baseConfig, { workspaceSourcePaths } from "../../vitest.base.ts";
 
 export default mergeConfig(
@@ -6,6 +7,7 @@ export default mergeConfig(
 	defineConfig({
 		test: {
 			include: ["test/**/*.test.ts"],
+			maxWorkers: vitestMaxWorkers(),
 		},
 		resolve: {
 			alias: [

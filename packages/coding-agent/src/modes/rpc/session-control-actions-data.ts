@@ -66,7 +66,9 @@ export async function interruptRunningTurn(
 		return { interrupted: true, turnId };
 	}
 	// The turn's jobs are taken before its abort begins: the abort also ends the eval cells the turn detached, and a cell
-	// it ended first would go unnamed in the answer (senpi#7984). Both stops then run at once.
+	// it ended first would go unnamed in the answer (senpi#7984). Both stops then run at once. A job of the turn whose stop
+	// failed is not tried again by the whole-set stop: it is named once, as failed, and the next interrupt retries it.
 	const [turnJobs] = await Promise.all([session.stopRunBackgroundJobs(turnId), stop()]);
-	return { interrupted: true, turnId, background: mergeStopOutcomes(turnJobs, await stopBackgroundSet(session)) };
+	const rest = await stopBackgroundSet(session, turnJobs.failed);
+	return { interrupted: true, turnId, background: mergeStopOutcomes(turnJobs, rest) };
 }

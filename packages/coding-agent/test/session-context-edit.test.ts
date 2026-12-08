@@ -140,13 +140,15 @@ describe("session context edits", () => {
 
 	it("uses a self-referencing compaction to retain no preceding entries", async () => {
 		const session = SessionManager.inMemory();
-		session.appendMessage({ role: "user", content: "discarded", timestamp: Date.now() });
+		session.appendMessage({ role: "user", content: "pinned brief", timestamp: Date.now() });
+		session.appendMessage(assistant("discarded"));
 		const compactionId = session.appendCompaction("exact handoff", null, 100);
 		session.appendMessage({ role: "user", content: "after", timestamp: Date.now() });
 
 		const compaction = await session.getEntry(compactionId);
 		expect(compaction).toMatchObject({ type: "compaction", firstKeptEntryId: compactionId });
 		expect((await session.buildSessionProjection()).messages.map((message) => message.role)).toEqual([
+			"user",
 			"compactionSummary",
 			"user",
 		]);
@@ -154,12 +156,12 @@ describe("session context edits", () => {
 			(await session.buildSessionProjection()).messages.map((message) =>
 				"summary" in message ? message.summary : text(message as { content: string }),
 			),
-		).toEqual(["exact handoff", "after"]);
+		).toEqual(["pinned brief", "exact handoff", "after"]);
 	});
 
 	it("applies post-compaction edits to retained pre-compaction entries", async () => {
 		const session = SessionManager.inMemory();
-		session.appendMessage({ role: "user", content: "summarized", timestamp: Date.now() });
+		session.appendMessage({ role: "user", content: "pinned brief", timestamp: Date.now() });
 		const retainedId = session.appendMessage({ role: "user", content: "original retained", timestamp: Date.now() });
 		session.appendCompaction("summary", retainedId, 100);
 		session.appendContextEdit(retainedId, { content: "edited retained" });
@@ -168,7 +170,7 @@ describe("session context edits", () => {
 			(await session.buildSessionProjection()).messages.map((message) =>
 				"summary" in message ? message.summary : text(message as { content: string }),
 			),
-		).toEqual(["summary", "edited retained"]);
+		).toEqual(["pinned brief", "summary", "edited retained"]);
 	});
 
 	it("uses only the newest summary when a repeated compaction retains entries before the older compaction", async () => {
@@ -193,7 +195,7 @@ describe("session context edits", () => {
 
 	it("supports repeated retain-none compactions", async () => {
 		const session = SessionManager.inMemory();
-		session.appendMessage({ role: "user", content: "discarded", timestamp: Date.now() });
+		session.appendMessage({ role: "user", content: "pinned brief", timestamp: Date.now() });
 		session.appendCompaction("first handoff", null, 100);
 		session.appendMessage({ role: "user", content: "also discarded", timestamp: Date.now() });
 		const secondId = session.appendCompaction("second handoff", null, 50);
@@ -201,9 +203,9 @@ describe("session context edits", () => {
 		expect(await session.getEntry(secondId)).toMatchObject({ firstKeptEntryId: secondId });
 		expect(
 			(await session.buildSessionProjection()).messages.map((message) =>
-				"summary" in message ? message.summary : "",
+				"summary" in message ? message.summary : text(message as { content: string }),
 			),
-		).toEqual(["second handoff"]);
+		).toEqual(["pinned brief", "second handoff"]);
 	});
 
 	it("does not trust pre-edit assistant usage for projected context estimates", async () => {
