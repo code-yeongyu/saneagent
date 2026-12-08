@@ -5,7 +5,7 @@ import { createRpcConnectionHandler } from "../../../src/modes/rpc/connection-ha
 import {
 	ENTRY_WALK_HOLD_MS,
 	entryPageBounds,
-	pageEntries,
+	ForwardEntryPage,
 	RPC_RESPONSE_BYTE_BUDGET,
 	setResponseByteBudgetForTesting,
 } from "../../../src/modes/rpc/get-entries-page.ts";
@@ -69,7 +69,7 @@ describe("#3534 get_entries in bounded pages", () => {
 		// given a session with several turns
 		const { harness, handler, ask } = await connectedSession(4);
 		try {
-			const all = harness.sessionManager.getEntries().map((entry) => entry.id);
+			const all = (await harness.sessionManager.getEntries()).map((entry) => entry.id);
 
 			// when the client pages three entries at a time
 			const seen: string[] = [];
@@ -98,7 +98,7 @@ describe("#3534 get_entries in bounded pages", () => {
 
 			expect(answer.success).toBe(true);
 			expect(answer.data!.entries.map((entry) => entry.id)).toEqual(
-				harness.sessionManager.getEntries().map((entry) => entry.id),
+				(await harness.sessionManager.getEntries()).map((entry) => entry.id),
 			);
 			expect(answer.data).not.toHaveProperty("hasMore");
 			expect(answer.data).not.toHaveProperty("nextSince");
@@ -130,7 +130,7 @@ describe("#3534 get_entries in bounded pages", () => {
 
 	it("refuses an unpaged read past the budget with response_too_large and keeps the connection", async () => {
 		const { harness, handler, ask } = await connectedSession(4);
-		const entryCount = harness.sessionManager.getEntries().length;
+		const entryCount = (await harness.sessionManager.getEntries()).length;
 		const restore = setResponseByteBudgetForTesting(1024);
 		try {
 			const refused = await ask({ type: "get_entries" });
@@ -172,24 +172,30 @@ describe("#3534 get_entries in bounded pages", () => {
 
 describe("#3534 page bounds", () => {
 	const entries = Array.from({ length: 5 }, (_, index) => ({ id: `e${index}`, text: "x".repeat(100) }));
+	/** Streams `entries` into a forward page the way get_entries does, stopping once the page is settled. */
+	const pageEntries = (bounds: { readonly limit?: number; readonly maxBytes: number }) => {
+		const page = new ForwardEntryPage((entry: (typeof entries)[number]) => entry, bounds);
+		for (const entry of entries) if (!page.add(entry)) break;
+		return page.result();
+	};
 	const entryBytes = Buffer.byteLength(JSON.stringify(entries[0])) + 1;
 
 	it("stops before the byte budget and names the cursor for the rest", () => {
-		const page = pageEntries(entries, (entry) => entry, { maxBytes: entryBytes * 2 });
+		const page = pageEntries({ maxBytes: entryBytes * 2 });
 
 		expect(page.entries.map((entry) => entry.id)).toEqual(["e0", "e1"]);
 		expect(page).toMatchObject({ hasMore: true, nextSince: "e1" });
 	});
 
 	it("always takes the first entry so a page larger than the budget still moves forward", () => {
-		const page = pageEntries(entries, (entry) => entry, { maxBytes: 1 });
+		const page = pageEntries({ maxBytes: 1 });
 
 		expect(page.entries.map((entry) => entry.id)).toEqual(["e0"]);
 		expect(page.nextSince).toBe("e0");
 	});
 
 	it("marks the last page without a cursor", () => {
-		const page = pageEntries(entries, (entry) => entry, { limit: 10, maxBytes: entryBytes * 10 });
+		const page = pageEntries({ limit: 10, maxBytes: entryBytes * 10 });
 
 		expect(page).toEqual({ entries, hasMore: false, firstEntryBytes: entryBytes });
 	});

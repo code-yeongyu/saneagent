@@ -72,7 +72,12 @@ export function registerModelRuntimeRecoveryRetryBoundaryCase(tools: Context["to
 			request.on("end", () => {
 				requests.push({ headers: request.headers, body: parseRequestBody(Buffer.concat(chunks).toString("utf8")) });
 				if (requests.length === 1) {
-					response.writeHead(500, { "content-type": "application/json", "x-retry-fixture": "first" });
+					// The SDK retries at once when told to (senpi#8226); its default backoff would be real wall time here.
+					response.writeHead(500, {
+						"content-type": "application/json",
+						"retry-after-ms": "0",
+						"x-retry-fixture": "first",
+					});
 					response.end('{"error":{"message":"retry me"}}');
 					return;
 				}

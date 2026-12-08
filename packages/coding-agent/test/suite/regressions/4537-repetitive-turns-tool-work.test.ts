@@ -3,8 +3,9 @@ import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import ttsrExtension from "../../../src/core/extensions/builtin/ttsr/index.ts";
-import { ruleAlreadyCorrected } from "../../../src/core/extensions/builtin/ttsr/follow-up-limit.ts";
-import { readPersistedAssistantTexts } from "../../../src/core/extensions/builtin/ttsr/repetitive-turns-lane.ts";
+import { correctedRules } from "../../../src/core/extensions/builtin/ttsr/follow-up-limit.ts";
+import { persistedAssistantTexts } from "../../../src/core/extensions/builtin/ttsr/repetitive-turns-lane.ts";
+import type { HistoryReducer } from "../../../src/core/session-history-reduce.ts";
 import type { SessionEntry } from "../../../src/core/session-manager.ts";
 import { createHarness, type Harness } from "../harness.ts";
 
@@ -31,18 +32,18 @@ interface AssistantView {
 	readonly text: string;
 }
 
-function assistantViews(harness: Harness): AssistantView[] {
-	return harness.sessionManager.getEntries().flatMap((entry) => {
+async function assistantViews(harness: Harness): Promise<AssistantView[]> {
+	return (await harness.sessionManager.getEntries()).flatMap((entry) => {
 		if (entry.type !== "message" || entry.message.role !== "assistant") return [];
 		const text = entry.message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
 		return [{ stopReason: entry.message.stopReason, text }];
 	});
 }
 
-function customEntries(harness: Harness, customType: string): SessionEntry[] {
-	return harness.sessionManager
-		.getEntries()
-		.filter((entry) => entry.type === "custom" && entry.customType === customType);
+async function customEntries(harness: Harness, customType: string): Promise<SessionEntry[]> {
+	return (await harness.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom" && entry.customType === customType,
+	);
 }
 
 /** Resolves at the session's final idle, after any automatic follow-up turns, bounded by a timeout. */
@@ -61,10 +62,10 @@ function nextIdle(harness: Harness): Promise<void> {
 	});
 }
 
-function corrections(harness: Harness): SessionEntry[] {
-	return harness.sessionManager
-		.getEntries()
-		.filter((entry) => entry.type === "custom_message" && entry.customType === "ttsr-injection");
+async function corrections(harness: Harness): Promise<SessionEntry[]> {
+	return (await harness.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom_message" && entry.customType === "ttsr-injection",
+	);
 }
 
 describe("senpi#4537 repetitive-turns in a long working session", () => {
@@ -88,14 +89,14 @@ describe("senpi#4537 repetitive-turns in a long working session", () => {
 		await harness.session.prompt("continue");
 
 		// then the second summary is kept whole, with no correction, activation or pause
-		expect(assistantViews(harness)).toEqual([
+		expect(await assistantViews(harness)).toEqual([
 			{ stopReason: "stop", text: SUMMARY_A },
 			{ stopReason: "toolUse", text: "" },
 			{ stopReason: "stop", text: SUMMARY_B },
 		]);
-		expect(corrections(harness)).toEqual([]);
-		expect(customEntries(harness, "rule-activation")).toEqual([]);
-		expect(customEntries(harness, "engine-paused")).toEqual([]);
+		expect(await corrections(harness)).toEqual([]);
+		expect(await customEntries(harness, "rule-activation")).toEqual([]);
+		expect(await customEntries(harness, "engine-paused")).toEqual([]);
 	});
 
 	it("still corrects a text-only repeat, after the reply has completed instead of cutting it off", async () => {
@@ -113,9 +114,9 @@ describe("senpi#4537 repetitive-turns in a long working session", () => {
 		await harness.session.prompt("continue");
 
 		// then one correction follows the complete repeated reply
-		expect(corrections(harness)).toHaveLength(1);
-		expect(assistantViews(harness)[1]).toEqual({ stopReason: "stop", text: STATUS });
-		expect(customEntries(harness, "ttsr-loop-stopped")).toEqual([]);
+		expect(await corrections(harness)).toHaveLength(1);
+		expect((await assistantViews(harness))[1]).toEqual({ stopReason: "stop", text: STATUS });
+		expect(await customEntries(harness, "ttsr-loop-stopped")).toEqual([]);
 	});
 
 	it("stops a repeat right after the correction", async () => {
@@ -134,8 +135,8 @@ describe("senpi#4537 repetitive-turns in a long working session", () => {
 
 		// then the loop ends after one correction
 		expect(harness.faux.getCallLog()).toHaveLength(3);
-		expect(corrections(harness)).toHaveLength(1);
-		expect(customEntries(harness, "ttsr-loop-stopped")).toHaveLength(1);
+		expect(await corrections(harness)).toHaveLength(1);
+		expect(await customEntries(harness, "ttsr-loop-stopped")).toHaveLength(1);
 	});
 
 	it("writes no 'nudge queued' activation for a correction it suppresses", async () => {
@@ -183,11 +184,16 @@ describe("senpi#4537 repetitive-turns in a long working session", () => {
 
 		// then the second hit is stopped, and only the correction actually sent has an activation notice
 		expect(harness.faux.getCallLog()).toHaveLength(4);
-		expect(corrections(harness)).toHaveLength(1);
-		expect(customEntries(harness, "ttsr-loop-stopped")).toHaveLength(1);
-		expect(customEntries(harness, "rule-activation")).toHaveLength(1);
+		expect(await corrections(harness)).toHaveLength(1);
+		expect(await customEntries(harness, "ttsr-loop-stopped")).toHaveLength(1);
+		expect(await customEntries(harness, "rule-activation")).toHaveLength(1);
 	});
 });
+
+/** Folds entries through a history reducer the way the session does, in append order. */
+function fold<S>(reducer: HistoryReducer<S>, entries: readonly SessionEntry[]): S {
+	return entries.reduce(reducer.add, reducer.initial());
+}
 
 describe("senpi#4537 the one-correction bound is scoped to one repetition episode", () => {
 	const injection = {
@@ -218,8 +224,8 @@ describe("senpi#4537 the one-correction bound is scoped to one repetition episod
 			message: fauxAssistantMessage([fauxToolCall("echo", { text: "incomplete" })], { stopReason }),
 		} as const;
 		const entries = [statusOnly, injection, partial];
-		expect(ruleAlreadyCorrected(entries, "repetitive-turns")).toBe(true);
-		expect(readPersistedAssistantTexts({ sessionManager: { getEntries: () => entries } })).toEqual([STATUS]);
+		expect(fold(correctedRules, entries).has("repetitive-turns")).toBe(true);
+		expect(fold(persistedAssistantTexts, entries)).toEqual([STATUS]);
 	});
 
 	it.each([
@@ -236,6 +242,6 @@ describe("senpi#4537 the one-correction bound is scoped to one repetition episod
 			spent: true,
 		},
 	])("treats the correction as spent only for $name -> $spent", ({ entries, spent }) => {
-		expect(ruleAlreadyCorrected(entries, "repetitive-turns")).toBe(spent);
+		expect(fold(correctedRules, entries).has("repetitive-turns")).toBe(spent);
 	});
 });

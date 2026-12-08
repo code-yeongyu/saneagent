@@ -149,4 +149,39 @@ describe("TerminalSession", () => {
 		expect(exit).toEqual({ ...nativeExit, cancelled: true });
 		expect(session.rawTail.toString("utf8")).toBe("native-data");
 	});
+
+	// Addon contract: napi drops an `undefined` property, so an env name to unset must reach the addon as `null`
+	// (the addon then removes it from the inherited environment; engine-only names rely on it).
+	it("hands the native addon an unset env name as null", async () => {
+		const passed: unknown[] = [];
+		const handle: TerminalSessionHandle = {
+			write: () => ok("write"),
+			resize: () => ok("resize"),
+			kill: () => ok("kill"),
+			waitExit: async () => ({ exitCode: 0, signal: null, cancelled: false, timedOut: false }),
+		};
+		const session = new TerminalSession(
+			{ command: "native-command", env: { KEEP: "1", GONE: undefined } },
+			{
+				env: {},
+				nativeLoadResult: {
+					native: {
+						PtySession: class NativePtySessionPlaceholder {},
+						startPtySession: (options: { readonly env?: unknown }) => {
+							passed.push(options.env);
+							return handle;
+						},
+						version: () => "0.0.0",
+					},
+					diagnostic: null,
+				},
+			},
+		);
+
+		session.start();
+		await session.waitExit();
+
+		expect(session.backend).toBe("native");
+		expect(passed).toEqual([{ KEEP: "1", GONE: null }]);
+	});
 });

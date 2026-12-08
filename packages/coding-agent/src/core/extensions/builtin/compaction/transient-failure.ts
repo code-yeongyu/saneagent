@@ -20,7 +20,7 @@ import {
 	StreamIdleTimeoutError,
 	SummarizationTotalBudgetError,
 } from "../../../compaction/stream-watchdog.ts";
-import { SummarizationOverflowExhaustedError } from "./overflow-retry.ts";
+import { SummarizationOverflowExhaustedError } from "../../../compaction/overflow-retry.ts";
 import { SummaryRequestError } from "./speculative.ts";
 
 export function isTransientSummarizationFailure(error: unknown, message: string): boolean {

@@ -1,35 +1,22 @@
 import { describe, expect, it } from "vitest";
+import {
+	CHATGPT_SUBSCRIPTION_PRIORITY_TIER_MODEL_IDS,
+	OPENAI_PRIORITY_TIER_MODEL_IDS,
+} from "../scripts/openai-priority-tier.ts";
 import { getModel, getModels } from "../src/compat.ts";
 
 /**
  * `-fast` catalog variants mirror OpenAI Priority processing: same upstream model,
- * `serviceTier: "priority"` requested by default. Eligibility follows the OpenAI
- * pricing page "Priority pricing" table (2026-07); entries keep base cost rates
- * because the openai-responses adapter applies the service-tier cost multiplier
- * at usage-accounting time (doubling here would double-count).
+ * `serviceTier: "priority"` requested by default. Eligibility is the generator's priority-tier policy
+ * (the OpenAI pricing page "Priority pricing" table); a policy id the refreshed catalog no longer ships
+ * simply has no base row to clone. Entries keep base cost rates because the openai-responses adapter
+ * applies the service-tier cost multiplier at usage-accounting time (doubling here would double-count).
  */
-const PRIORITY_TIER_MODEL_IDS = [
-	"gpt-5.6-sol",
-	"gpt-5.6-terra",
-	"gpt-5.6-luna",
-	"gpt-5.5",
-	"gpt-5.4",
-	"gpt-5.4-mini",
-	"gpt-5.2",
-	"gpt-5.1",
-	"gpt-5",
-	"gpt-5-mini",
-	"gpt-4.1",
-	"gpt-4.1-mini",
-	"gpt-4.1-nano",
-	"gpt-4o",
-	"gpt-4o-2024-05-13",
-	"gpt-4o-mini",
-	"o3",
-	"o4-mini",
+const PRIORITY_TIERS = [
+	["openai", OPENAI_PRIORITY_TIER_MODEL_IDS],
+	["chatgpt-subscription", CHATGPT_SUBSCRIPTION_PRIORITY_TIER_MODEL_IDS],
 ] as const;
 
-const CHATGPT_SUBSCRIPTION_PRIORITY_TIER_MODEL_IDS = ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"] as const;
 const GPT_56_SOL_MODEL_IDS = ["gpt-5.6-sol", "gpt-5.6-sol-fast"] as const;
 const GPT_6_ASTRA_MODEL_IDS = ["gpt-6-astra", "gpt-6-astra-fast"] as const;
 const GPT_6_ASTRA_THINKING_LEVEL_MAP = {
@@ -86,32 +73,36 @@ describe("OpenAI -fast priority-tier catalog variants", () => {
 	});
 
 	it("ships a -fast variant for every priority-eligible model in the catalog", () => {
-		const catalogIds = getModels("openai").map((model) => model.id);
-		for (const id of PRIORITY_TIER_MODEL_IDS) {
-			expect(catalogIds, `base model ${id} should exist`).toContain(id);
-			expect(catalogIds, `${id}-fast should exist`).toContain(`${id}-fast`);
+		for (const [provider, eligible] of PRIORITY_TIERS) {
+			const catalogIds = getModels(provider).map((model) => model.id);
+			const bases = catalogIds.filter((id) => eligible.has(id));
+			expect(bases.length, `${provider} ships a priority-eligible model`).toBeGreaterThan(0);
+			for (const id of bases) {
+				expect(catalogIds, `${provider}/${id}-fast should exist`).toContain(`${id}-fast`);
+			}
 		}
 	});
 
 	it("clones the base model with upstreamModelId, priority tier, and base cost rates", () => {
-		for (const id of PRIORITY_TIER_MODEL_IDS) {
-			const base = getModel("openai", id);
-			const fast = getModel("openai", `${id}-fast`);
-			expect(base, `${id} should exist`).toBeDefined();
-			expect(fast, `${id}-fast should exist`).toBeDefined();
-			expect(fast!.name).toBe(`${base!.name} Fast`);
-			expect(fast!.upstreamModelId).toBe(id);
-			expect(fast!.serviceTier).toBe("priority");
-			expect(fast!.api).toBe(base!.api);
-			expect(fast!.provider).toBe("openai");
-			expect(fast!.baseUrl).toBe(base!.baseUrl);
-			expect(fast!.reasoning).toBe(base!.reasoning);
-			expect(fast!.input).toEqual(base!.input);
-			expect(fast!.contextWindow).toBe(base!.contextWindow);
-			expect(fast!.maxTokens).toBe(base!.maxTokens);
-			expect(fast!.thinkingLevelMap).toEqual(base!.thinkingLevelMap);
-			expect(fast!.compat).toEqual(base!.compat);
-			expect(fast!.cost).toEqual(base!.cost);
+		for (const [provider, eligible] of PRIORITY_TIERS) {
+			const catalog = getModels(provider);
+			for (const base of catalog.filter((model) => eligible.has(model.id))) {
+				const fast = catalog.find((model) => model.id === `${base.id}-fast`);
+				expect(fast, `${provider}/${base.id}-fast should exist`).toBeDefined();
+				expect(fast!.name).toBe(`${base.name} Fast`);
+				expect(fast!.upstreamModelId).toBe(base.id);
+				expect(fast!.serviceTier).toBe("priority");
+				expect(fast!.api).toBe(base.api);
+				expect(fast!.provider).toBe(provider);
+				expect(fast!.baseUrl).toBe(base.baseUrl);
+				expect(fast!.reasoning).toBe(base.reasoning);
+				expect(fast!.input).toEqual(base.input);
+				expect(fast!.contextWindow).toBe(base.contextWindow);
+				expect(fast!.maxTokens).toBe(base.maxTokens);
+				expect(fast!.thinkingLevelMap).toEqual(base.thinkingLevelMap);
+				expect(fast!.compat).toEqual(base.compat);
+				expect(fast!.cost).toEqual(base.cost);
+			}
 		}
 	});
 
@@ -126,35 +117,5 @@ describe("OpenAI -fast priority-tier catalog variants", () => {
 		const catalogIds = getModels("openai").map((model) => model.id);
 		expect(catalogIds.some((id) => id.endsWith("-fast-fast"))).toBe(false);
 		expect(getModels("azure-openai-responses").some((model) => model.id.endsWith("-fast"))).toBe(false);
-	});
-
-	it("ships a -fast variant for openai-codex priority-eligible models", () => {
-		const codexCatalogIds = getModels("chatgpt-subscription").map((model) => model.id);
-		for (const id of CHATGPT_SUBSCRIPTION_PRIORITY_TIER_MODEL_IDS) {
-			expect(codexCatalogIds, `codex base model ${id} should exist`).toContain(id);
-			expect(codexCatalogIds, `codex ${id}-fast should exist`).toContain(`${id}-fast`);
-		}
-	});
-
-	it("clones the codex base model with upstreamModelId, priority tier, and base cost rates", () => {
-		for (const id of CHATGPT_SUBSCRIPTION_PRIORITY_TIER_MODEL_IDS) {
-			const base = getModel("chatgpt-subscription", id);
-			const fast = getModel("chatgpt-subscription", `${id}-fast`);
-			expect(base, `${id} should exist`).toBeDefined();
-			expect(fast, `${id}-fast should exist`).toBeDefined();
-			expect(fast!.name).toBe(`${base!.name} Fast`);
-			expect(fast!.upstreamModelId).toBe(id);
-			expect(fast!.serviceTier).toBe("priority");
-			expect(fast!.api).toBe(base!.api);
-			expect(fast!.provider).toBe("chatgpt-subscription");
-			expect(fast!.baseUrl).toBe(base!.baseUrl);
-			expect(fast!.reasoning).toBe(base!.reasoning);
-			expect(fast!.input).toEqual(base!.input);
-			expect(fast!.contextWindow).toBe(base!.contextWindow);
-			expect(fast!.maxTokens).toBe(base!.maxTokens);
-			expect(fast!.thinkingLevelMap).toEqual(base!.thinkingLevelMap);
-			expect(fast!.compat).toEqual(base!.compat);
-			expect(fast!.cost).toEqual(base!.cost);
-		}
 	});
 });

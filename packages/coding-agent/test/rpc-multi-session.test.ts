@@ -1,4 +1,8 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
+import { createRpcConnectionHandler } from "../src/modes/rpc/connection-handler.ts";
 import {
 	RPC_ERROR_MISSING_SESSION_ID,
 	RPC_ERROR_MULTI_SESSION_DISABLED,
@@ -7,6 +11,7 @@ import {
 } from "../src/modes/rpc/rpc-types.ts";
 import { SessionCommandRouter } from "../src/modes/rpc/session-command-router.ts";
 import { SessionEventWriter } from "../src/modes/rpc/session-event-writer.ts";
+import { makeHarness, makeSink } from "./suite/rpc-connection-harness.ts";
 
 function routerFor(state: "open" | "closing" = "open") {
 	const registry = {
@@ -239,7 +244,26 @@ describe("multi-session RPC routing", () => {
 		});
 	});
 
-	test("keeps the classic-only open error code stable", () => {
-		expect(RPC_ERROR_MULTI_SESSION_DISABLED).toBe("multi_session_disabled");
+	// The classic host answers the session-lifecycle commands with a literal code; the exported constant clients
+	// match on must stay the same string the wire carries.
+	test("a classic host refuses session-lifecycle commands with the stable multi_session_disabled code", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "rpc-classic-open-"));
+		const harness = makeHarness(dir);
+		const collected = makeSink();
+		const handler = createRpcConnectionHandler(harness.runtimeHost, collected.sink);
+		try {
+			for (const type of ["open_session", "park_session", "claim_session"]) {
+				await handler.handleInputLine(JSON.stringify({ id: type, type, cwd: dir }));
+				const response = await collected.waitFor((message) => message.id === type);
+				expect({ response, constant: RPC_ERROR_MULTI_SESSION_DISABLED }).toMatchObject({
+					response: { type: "response", command: type, success: false, error: "multi_session_disabled" },
+					constant: "multi_session_disabled",
+				});
+			}
+		} finally {
+			await handler.dispose();
+			harness.cleanup();
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

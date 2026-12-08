@@ -10,7 +10,7 @@ import { createHarness, type Harness } from "../harness.ts";
 
 const WIDTH = 200;
 
-function seedLiveContext(harness: Harness, tokens: number): void {
+async function seedLiveContext(harness: Harness, tokens: number): Promise<void> {
 	const timestamp = Date.now();
 	const model = harness.getModel();
 	harness.sessionManager.appendMessage({
@@ -35,7 +35,7 @@ function seedLiveContext(harness: Harness, tokens: number): void {
 		},
 		timestamp,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 async function createSwitchHarness(): Promise<Harness> {
@@ -84,7 +84,7 @@ describe("#6092 footer follows a model switch without waiting for the compaction
 		// given a transcript the target cannot hold yet
 		const harness = await createSwitchHarness();
 		harnesses.push(harness);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing held switch fixture");
 		expect(footerText(harness)).toMatch(/million$/);
@@ -102,7 +102,7 @@ describe("#6092 footer follows a model switch without waiting for the compaction
 		// given a held switch
 		const harness = await createSwitchHarness();
 		harnesses.push(harness);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing applied switch fixture");
 		await harness.session.setModel(target);
@@ -140,7 +140,7 @@ describe("#6092 footer follows a model switch without waiting for the compaction
 		// given a held switch
 		const harness = await createSwitchHarness();
 		harnesses.push(harness);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 		const held = harness.getModel("372k");
 		const roomy = harness.getModel("900k");
 		if (!held || !roomy) throw new Error("missing supersede fixture");

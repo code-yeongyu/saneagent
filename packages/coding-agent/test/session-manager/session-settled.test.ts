@@ -39,11 +39,11 @@ describe("a session's settled (Done) flag", () => {
 		return { session, tip, file: persisted(session.getSessionFile()) };
 	}
 
-	it("writes { settled, by, at, sessionId } and reads back with its by after a reopen, without the history", () => {
+	it("writes { settled, by, at, sessionId } and reads back with its by after a reopen, without the history", async () => {
 		const { session, file } = settledCompactedSession();
-		const entry = session
-			.getEntries()
-			.find((candidate) => candidate.type === "custom" && candidate.customType === "session_settled");
+		const entry = (await session.getEntries()).find(
+			(candidate) => candidate.type === "custom" && candidate.customType === "session_settled",
+		);
 		expect(entry?.type === "custom" ? entry.data : undefined).toEqual({
 			settled: true,
 			by: { kind: "pr-merged", pullRequestNumber: 42 },
@@ -68,7 +68,7 @@ describe("a session's settled (Done) flag", () => {
 		expect(readSessionSettled(SessionManager.open(file, dir))).toEqual({ settled: false });
 	});
 
-	it("is not inherited by a fork or a branch, and the source keeps it", () => {
+	it("is not inherited by a fork or a branch, and the source keeps it", async () => {
 		const { session, tip, file } = settledCompactedSession();
 
 		const fork = SessionManager.forkFrom(file, dir, dir);
@@ -79,7 +79,7 @@ describe("a session's settled (Done) flag", () => {
 			by: { kind: "agent" },
 		});
 
-		const branchFile = session.createBranchedSession(tip);
+		const branchFile = await session.createBranchedSession(tip);
 		expect(readSessionSettled(SessionManager.open(persisted(branchFile), dir))).toEqual({ settled: false });
 		expect(readSessionSettled(SessionManager.open(file, dir))).toMatchObject({ settled: true });
 	});
