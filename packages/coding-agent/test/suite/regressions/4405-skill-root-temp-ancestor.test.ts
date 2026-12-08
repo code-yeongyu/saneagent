@@ -1,35 +1,52 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getSkillReadPath } from "../../../src/core/tools/renderers/skill-read-path.ts";
 
-// senpi#4405: the skill-root walk must not adopt a SKILL.md that sits above the OS temp root when the
+// senpi#4405: the skill-root walk must not adopt a SKILL.md that sits at or above the OS temp root when the
 // read file lives inside the temp tree; it stops at the temp root as it already stopped at the home.
-describe("getSkillReadPath never adopts an ancestor of the OS temp root (senpi#4405)", () => {
+describe("getSkillReadPath never adopts the OS temp root or an ancestor of it (senpi#4405)", () => {
 	const created: string[] = [];
 	afterEach(() => {
+		vi.unstubAllEnvs();
 		for (const dir of created.splice(0)) rmSync(dir, { recursive: true, force: true });
 	});
 
-	it("returns undefined for a temp-tree file when a stray SKILL.md sits above the temp root", () => {
-		const strayRoot = mkdtempSync(join(tmpdir(), "senpi-4405-stray-"));
+	// os.tmpdir() reads TMPDIR on POSIX and TEMP/TMP on Windows, so all three move the temp root.
+	function useTempRoot(tempRoot: string): void {
+		for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, tempRoot);
+	}
+
+	function tempTreeFile(prefix: string, skillAt: "above" | "temp-root"): { tempRoot: string; file: string } {
+		const strayRoot = mkdtempSync(join(tmpdir(), prefix));
 		created.push(strayRoot);
-		writeFileSync(join(strayRoot, "SKILL.md"), "# stray\n");
 		const tempRoot = join(strayRoot, "job-tmp");
 		const work = join(tempRoot, "work");
 		mkdirSync(work, { recursive: true });
+		writeFileSync(join(skillAt === "above" ? strayRoot : tempRoot, "SKILL.md"), "# stray\n");
 		const file = join(work, "sample.ts");
 		writeFileSync(file, "export const answer = 42;\n");
+		return { tempRoot, file };
+	}
 
-		const previousTemp = process.env.TMPDIR;
-		process.env.TMPDIR = tempRoot;
-		try {
-			expect(getSkillReadPath(file, process.cwd())).toBeUndefined();
-		} finally {
-			if (previousTemp === undefined) delete process.env.TMPDIR;
-			else process.env.TMPDIR = previousTemp;
-		}
+	it("returns undefined for a temp-tree file when a stray SKILL.md sits above the temp root", () => {
+		const { tempRoot, file } = tempTreeFile("senpi-4405-stray-", "above");
+		useTempRoot(tempRoot);
+		expect(getSkillReadPath(file, process.cwd())).toBeUndefined();
+	});
+
+	it("returns undefined for a temp-tree file when a stray SKILL.md sits directly in the temp root", () => {
+		const { tempRoot, file } = tempTreeFile("senpi-4405-root-", "temp-root");
+		useTempRoot(tempRoot);
+		expect(getSkillReadPath(file, process.cwd())).toBeUndefined();
+	});
+
+	it("does not reuse a skill root found under an earlier temp root", () => {
+		const { tempRoot, file } = tempTreeFile("senpi-4405-moved-", "above");
+		expect(getSkillReadPath(file, process.cwd())).toMatch(/^senpi-4405-moved-[^/]+\/job-tmp\/work\/sample\.ts$/);
+		useTempRoot(tempRoot);
+		expect(getSkillReadPath(file, process.cwd())).toBeUndefined();
 	});
 
 	it("still labels a file inside a genuine skill directory under the temp root", () => {

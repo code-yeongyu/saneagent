@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 
-/** Transcript projection asks on every frame, so each directory is probed at most once per cwd. */
+/** Transcript projection asks on every frame, so each directory is probed at most once per cwd and temp root. */
 const skillRootByDirectory = new Map<string, string | null>();
 const SKILL_ROOT_CACHE_LIMIT = 2048;
 
@@ -29,7 +29,7 @@ function findSkillRoot(absolutePath: string, cwd: string): string | undefined {
 	const visited: string[] = [];
 	let skillRoot: string | null = null;
 	for (let directory = dirname(absolutePath); ; directory = dirname(directory)) {
-		const key = `${cwd}\0${directory}`;
+		const key = `${cwd}\0${tempRoot}\0${directory}`;
 		const cached = skillRootByDirectory.get(key);
 		if (cached !== undefined) {
 			skillRoot = cached;
@@ -39,7 +39,7 @@ function findSkillRoot(absolutePath: string, cwd: string): string | undefined {
 			directory === dirname(directory) ||
 			directory === home ||
 			isSameOrInside(directory, cwd) ||
-			(insideTemp && !isSameOrInside(tempRoot, directory))
+			(insideTemp && (directory === tempRoot || !isSameOrInside(tempRoot, directory)))
 		)
 			break;
 		visited.push(key);
