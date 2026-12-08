@@ -232,6 +232,10 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 			await writer.flush();
 			const answer = records.find((record) => record.id === id) ?? (await answered);
 			answerWaiters.delete(id);
+			// This open_session attached the connection: its later session commands must not attach it a second time,
+			// or one close_session would leave it holding the session (senpi#6245).
+			const sessionId = (answer.data as { sessionId?: unknown } | undefined)?.sessionId;
+			if (answer.success === true && typeof sessionId === "string") attached.add(`${connection}\0${sessionId}`);
 			return answer;
 		},
 		/** The seeding driver lets go of `sessionId`, so the clients a test attaches are its only holders. */
