@@ -24,6 +24,7 @@ it("refuses sealed reattach and answers old-handle commands instead of silently 
 					isStreaming: false,
 					activitySnapshot: {},
 					activeWakeSources: [],
+					unrestorableWakeSources: [],
 					externalAdmission: { list: () => ({ pending: [] }), close: () => {} },
 					getContextUsage: () => undefined,
 					favoriteModels: [],

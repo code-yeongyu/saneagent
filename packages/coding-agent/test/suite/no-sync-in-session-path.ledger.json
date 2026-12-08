@@ -298,18 +298,18 @@
 			"note": "whole file hashed for a content revision (file-scale)"
 		},
 		{
-			"file": "src/core/auth-storage.ts",
+			"file": "src/core/auth-notices.ts",
 			"api": "readFileSync",
-			"symbol": "seenNoticeIds",
+			"symbol": "readRecord",
 			"count": 1,
-			"note": "auth-notices-seen.json beside auth.json, read when credential notices are listed at startup (senpi#3486; a few hundred bytes)"
+			"note": "auth-notices-seen.json beside auth.json, read when credential notices are listed at startup (senpi#3486, #3499; a few hundred bytes)"
 		},
 		{
-			"file": "src/core/auth-storage.ts",
+			"file": "src/core/auth-notices.ts",
 			"api": "writeFileSync",
-			"symbol": "markNoticesSeen",
+			"symbol": "writeRecord",
 			"count": 1,
-			"note": "auth-notices-seen.json, written once when a credential notice is first shown at startup (senpi#3486; a few hundred bytes, 0600)"
+			"note": "auth-notices-seen.json, written when its salt is first needed and when the seen ids change (senpi#3486, #3499; a few hundred bytes, 0600)"
 		}
 	]
 }

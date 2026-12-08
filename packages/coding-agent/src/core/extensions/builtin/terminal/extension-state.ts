@@ -1,5 +1,6 @@
 /** The terminal extension's per-generation state, the bundle event sinks it binds, and the tool context over it. */
 
+import type { ExecutionScope } from "@earendil-works/pi-agent-core";
 import { getShellEnv } from "../../../../utils/shell.ts";
 import type { ExtensionRpcEvent } from "../../../event-bus.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../types.ts";
@@ -11,13 +12,15 @@ import {
 } from "../monitor-state-event.ts";
 import { withTerminalContext } from "./context-lifetime.ts";
 import { tapBackgroundSession, untapBackgroundSession } from "./job-widget-tap.ts";
+import type { TerminalManagerOptions } from "./manager.ts";
 import type { MonitorNotifier } from "./monitor-notify.ts";
 import type { MonitorSnapshotEntry } from "./monitor-registry.ts";
 import { removeMonitorStateDir, terminalStateDir } from "./monitor-state-dir.ts";
+import { emitMonitorWakeState, monitorsDurable, monitorWakeState } from "./monitor-wake-state.ts";
 import type { MonitorStatusTicker } from "./monitor-status-ticker.ts";
 import { describeBackgroundAge, type TerminalNotifier } from "./notify.ts";
 import type { PersistenceState } from "./restore-session.ts";
-import { type TerminalEventSinks, TerminalSessionBundle } from "./session-bundle.ts";
+import { ScopedTerminalBundles, type TerminalEventSinks, TerminalSessionBundle } from "./session-bundle.ts";
 import type { ResolvedTerminalSettings } from "./settings.ts";
 import type { TerminalExitView, TerminalToolContext } from "./tools/context.ts";
 
@@ -75,26 +78,18 @@ function monitorState(snapshot: readonly MonitorSnapshotEntry[]) {
 	};
 }
 
-function monitorWakeState(snapshot: readonly MonitorSnapshotEntry[]) {
-	return {
-		source: "terminal-monitors",
-		activeCount: snapshot.length,
-		monitors: snapshot.map((entry) => ({
-			id: entry.monitorId ?? entry.id,
-			description: entry.description,
-			startedAtMs: entry.startedAtMs,
-		})),
-	};
-}
-
 function backgroundWakeState(items: ReturnType<TerminalSessionBundle["backgroundSnapshot"]>) {
 	return { source: "terminal-background-sessions", activeCount: items.length, items };
 }
 
-export function replayTerminalState(bundle: TerminalSessionBundle, reply: (event: ExtensionRpcEvent) => void): void {
+export function replayTerminalState(
+	bundle: TerminalSessionBundle,
+	durable: boolean,
+	reply: (event: ExtensionRpcEvent) => void,
+): void {
 	const monitors = bundle.monitors.snapshot();
 	reply({ name: TERMINAL_MONITOR_STATE_EVENT, data: monitorState(monitors) });
-	reply({ name: WAKE_SOURCE_STATE_EVENT, data: monitorWakeState(monitors) });
+	reply({ name: WAKE_SOURCE_STATE_EVENT, data: monitorWakeState(monitors, durable) });
 	reply({ name: WAKE_SOURCE_STATE_EVENT, data: backgroundWakeState(bundle.backgroundSnapshot()) });
 }
 
@@ -136,9 +131,7 @@ export function bundleSinks(pi: ExtensionAPI, state: TerminalExtensionState): Te
 			pi.events?.emit(TERMINAL_MONITOR_STATE_EVENT, payload);
 			pi.rpc?.emit(TERMINAL_MONITOR_STATE_EVENT, payload);
 			if (!transition) return;
-			const wake = monitorWakeState(snapshot);
-			pi.events?.emit(WAKE_SOURCE_STATE_EVENT, wake);
-			pi.rpc?.emit(WAKE_SOURCE_STATE_EVENT, wake);
+			emitMonitorWakeState(pi, snapshot, monitorsDurable(state));
 			if (state.manifestWriter) void state.manifestWriter.observeMonitorState(snapshot);
 		},
 		onBackgroundState: (snapshot) => {
@@ -180,9 +173,13 @@ export function bundleSinks(pi: ExtensionAPI, state: TerminalExtensionState): Te
 }
 
 /** A background session belongs to the turn that started it, so interrupting that turn with `background: "stop"` stops it. */
-function recordRunJob(state: TerminalExtensionState, id: string, description: string): void {
-	const bundle = state.bundle;
-	if (bundle === null) return;
+function recordRunJob(
+	state: ToolContextState,
+	bundle: TerminalSessionBundle | null | undefined,
+	id: string,
+	description: string,
+): void {
+	if (bundle == null) return;
 	const release = withTerminalContext(
 		() =>
 			state.ctx?.registerRunBackgroundJob?.({
@@ -194,6 +191,20 @@ function recordRunJob(state: TerminalExtensionState, id: string, description: st
 		() => {},
 	);
 	if (release !== undefined) bundle.trackRunJob(id, release);
+}
+
+/** What a tool context reads from the extension state besides its bundle. */
+type ToolContextState = Pick<
+	TerminalExtensionState,
+	"settings" | "ctx" | "shellPath" | "monitorNotifier" | "ensurePersistence"
+>;
+
+/** Which bundle a tool context drives, where its sessions start, and the session key its job widgets use. */
+interface BundleRoute {
+	readonly require: () => TerminalSessionBundle;
+	readonly current: () => TerminalSessionBundle | null | undefined;
+	readonly cwd: () => string;
+	readonly sessionKey: () => string | undefined;
 }
 
 export function buildToolContext(pi: ExtensionAPI, state: TerminalExtensionState): TerminalToolContext {
@@ -208,12 +219,59 @@ export function buildToolContext(pi: ExtensionAPI, state: TerminalExtensionState
 		}
 		return state.bundle;
 	};
+	return toolContextOver(state, {
+		require: requireBundle,
+		current: () => state.bundle,
+		cwd: () => state.ctx?.cwd ?? process.cwd(),
+		sessionKey: () =>
+			withTerminalContext(
+				() => sessionKeyOf(state.ctx),
+				() => {},
+			),
+	});
+}
+
+/**
+ * Terminal bundles per execution scope (senpi brain/hand S16a), sized by this extension's settings: `maxSessions`
+ * applies per scope. `sinks` routes each scope's events; `manager` overrides how each scope's manager spawns. Inert
+ * until the multi-scope runtime wires it.
+ */
+export function createScopedBundles(
+	state: Pick<TerminalExtensionState, "settings" | "parked">,
+	sinks: (scopeId: string) => TerminalEventSinks,
+	manager: Pick<TerminalManagerOptions, "readBootAtMs"> = {},
+): ScopedTerminalBundles {
+	return new ScopedTerminalBundles(
+		{ ...manager, maxSessions: state.settings.maxSessions, scrollback: state.settings.scrollback },
+		(scopeId, bundle) => {
+			bundle.monitors.setParked(state.parked);
+			bundle.monitors.setRunawayGuard(state.settings.monitorRunaway);
+			return sinks(scopeId);
+		},
+	);
+}
+
+/** One execution scope's tool context: its tools reach only that scope's bundle, and its sessions start in the scope root. */
+export function buildScopeToolContext(
+	state: ToolContextState,
+	scopes: ScopedTerminalBundles,
+	scope: ExecutionScope,
+): TerminalToolContext {
+	return toolContextOver(state, {
+		require: () => scopes.forScope(scope.id),
+		current: () => scopes.peek(scope.id),
+		cwd: () => (scope.root === "" ? (state.ctx?.cwd ?? process.cwd()) : scope.root),
+		sessionKey: () => scope.id,
+	});
+}
+
+function toolContextOver(state: ToolContextState, route: BundleRoute): TerminalToolContext {
 	return {
 		get manager() {
-			return requireBundle().manager;
+			return route.require().manager;
 		},
 		get cwd() {
-			return state.ctx?.cwd ?? process.cwd();
+			return route.cwd();
 		},
 		get shellPath() {
 			return state.shellPath;
@@ -237,7 +295,7 @@ export function buildToolContext(pi: ExtensionAPI, state: TerminalExtensionState
 			return state.settings.backgroundAutoReapMinutes;
 		},
 		get monitorRegistry() {
-			return requireBundle().monitors;
+			return route.require().monitors;
 		},
 		getEnv: () => getShellEnv(),
 		getSessionContext: () => state.ctx,
@@ -250,29 +308,26 @@ export function buildToolContext(pi: ExtensionAPI, state: TerminalExtensionState
 			command?: string,
 			autoReapMinutes?: number,
 		) => {
-			state.bundle?.notifyBackgroundStart(id, description, startedAtMs, {
+			const bundle = route.current();
+			bundle?.notifyBackgroundStart(id, description, startedAtMs, {
 				...(command === undefined ? {} : { command }),
 				...(autoReapMinutes === undefined ? {} : { autoReapMinutes }),
 			});
-			recordRunJob(state, id, description);
-			const runtime = state.bundle?.manager.get(id);
+			recordRunJob(state, bundle, id, description);
+			const runtime = bundle?.manager.get(id);
 			if (runtime) {
-				const key = withTerminalContext(
-					() => sessionKeyOf(state.ctx),
-					() => {},
-				);
-				tapBackgroundSession(key, id, runtime, {
+				tapBackgroundSession(route.sessionKey(), id, runtime, {
 					command: command ?? description,
 					description,
 				});
 			}
 		},
-		onSessionInput: (id: string) => untapBackgroundSession(state.bundle?.manager.get(id)),
+		onSessionInput: (id: string) => untapBackgroundSession(route.current()?.manager.get(id)),
 		onBackgroundExit: (id: string, runtime: TerminalExitView) => {
-			state.bundle?.notifyBackgroundExit(id, runtime);
+			route.current()?.notifyBackgroundExit(id, runtime);
 		},
 		onBackgroundReapFailed: (id: string, autoReapMinutes: number, reason: string) => {
-			state.bundle?.notifyBackgroundReapFailed(id, autoReapMinutes, reason);
+			route.current()?.notifyBackgroundReapFailed(id, autoReapMinutes, reason);
 		},
 		onMonitorRearmed: (id: string) => state.monitorNotifier?.rearm(id),
 		onMonitorsResumed: (ids: readonly string[]) => state.monitorNotifier?.resume(ids),
