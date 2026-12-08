@@ -156,13 +156,13 @@ describe("CI concurrency (senpi#2960)", () => {
 		assert.notEqual(evaluate(group, pullRequest("c1")), evaluate(group, mainPush("c1")));
 	});
 
-	// senpi#8348: a newer dispatch on the same branch replaces the older run, started or not; the checkpoint (schedule or a
-	// dispatch on main) is never cancelled.
-	it("cancels a superseded branch dispatch but never the checkpoint", () => {
+	// senpi#8348: only a pull request run is cancelled; a newer dispatch on a branch shares the older one's group, so it
+	// replaces it only while it waits in the queue.
+	it("never cancels a started dispatch, on a branch or on main", () => {
 		const { group, "cancel-in-progress": cancel } = workflow.concurrency;
 		const branchDispatch = (sha) => ({ event: "workflow_dispatch", ref: "refs/heads/fix/x", sha });
 		assert.equal(evaluate(group, branchDispatch("b1")), evaluate(group, branchDispatch("b2")));
-		assert.equal(evaluate(cancel, branchDispatch("b1")), true);
+		assert.equal(evaluate(cancel, branchDispatch("b1")), false);
 		assert.equal(evaluate(cancel, { event: "workflow_dispatch", ref: "refs/heads/main", sha: "c1" }), false);
 	});
 });
