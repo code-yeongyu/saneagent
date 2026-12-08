@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { pinMtime, untilFilesystemClockPasses } from "./source-clock.ts";
 
 const importerPath = fileURLToPath(new URL("../../src/core/extensions/bun-extension-importer.ts", import.meta.url));
@@ -192,8 +192,8 @@ assert.equal((await importer.import(entry, { default: true }))(), "first");`,
 		writeFileSync(entry, 'export default () => "other";');
 		pinMtime(entry);
 		const after = statSync(entry, { bigint: true });
-		assert.deepEqual([after.size, after.ino, after.mtimeNs], [before.size, before.ino, before.mtimeNs]);
-		assert.notEqual(after.ctimeNs, before.ctimeNs);
+		expect([after.size, after.ino, after.mtimeNs]).toEqual([before.size, before.ino, before.mtimeNs]);
+		expect(after.ctimeNs).not.toBe(before.ctimeNs);
 
 		// Then: only the moved ctime tells the edit apart; it misses the fast path and the new source loads.
 		run(root, `${later}\nassert.equal((await importer.import(entry, { default: true }))(), "other");`);
