@@ -107,6 +107,41 @@ export function isPresetRule(rule: Rule): boolean {
 	return presetRules.has(rule);
 }
 
+const narrowOnlyRules = new WeakSet<Rule>();
+
+/** Copies of an untrusted project's own rules, marked so they can only narrow the layers before them (senpi#8333). */
+export function narrowOnly(rules: Ruleset): Ruleset {
+	return rules.map((rule) => {
+		const copy = { ...rule };
+		narrowOnlyRules.add(copy);
+		return copy;
+	});
+}
+
+/** deny > ask > allow. */
+export const RESTRICTIVENESS: Readonly<Record<Rule["action"], number>> = { allow: 0, ask: 1, deny: 2 };
+
+/**
+ * Last match wins over `ruleset`, except that a narrow-only rule takes effect only where it is stricter than what the
+ * rules before it decide (or where none of them matched); rules after it (the CLI's) still override it as before.
+ */
+export function lastMatchNarrowed<R extends Rule | undefined>(ruleset: Ruleset, decide: (rules: Ruleset) => R): R {
+	const marks = ruleset.map((rule) => narrowOnlyRules.has(rule));
+	const first = marks.indexOf(true);
+	if (first === -1) return decide(ruleset);
+	const last = marks.lastIndexOf(true);
+	const after = ruleset.filter((_, index) => index > last && !marks[index]);
+	const later = decide(after);
+	if (later !== undefined && after.includes(later)) return later;
+	const before = ruleset.filter((_, index) => index < first);
+	const narrowing = ruleset.filter((_, index) => marks[index]);
+	const earlier = decide(before);
+	const project = decide(narrowing);
+	if (project === undefined || !narrowing.includes(project)) return earlier;
+	if (earlier === undefined || !before.includes(earlier)) return project;
+	return RESTRICTIVENESS[project.action] > RESTRICTIVENESS[earlier.action] ? project : earlier;
+}
+
 export function merge(...rulesets: Ruleset[]): Ruleset {
 	return rulesets.flat();
 }
@@ -117,9 +152,9 @@ export function disabled(tools: string[], ruleset: Ruleset): Set<string> {
 	for (const tool of tools) {
 		const permission = EDIT_TOOLS.includes(tool) ? "edit" : tool;
 
-		const rule = ruleset.findLast((rule) => {
-			return rulePermissionMatches(permission, rule.permission);
-		});
+		const rule = lastMatchNarrowed(ruleset, (rules) =>
+			rules.findLast((rule) => rulePermissionMatches(permission, rule.permission)),
+		);
 
 		if (rule && rule.pattern === "*" && rule.action === "deny") {
 			result.add(tool);

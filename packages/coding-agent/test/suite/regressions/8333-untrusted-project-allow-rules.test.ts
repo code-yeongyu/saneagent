@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { disabled, fromConfig } from "../../../src/core/extensions/builtin/permission-system/config.ts";
 import { createDispatchAuthorizer } from "../../../src/core/extensions/builtin/permission-system/dispatch-policy.ts";
 import { evaluate } from "../../../src/core/extensions/builtin/permission-system/evaluate.ts";
 import { createLocalEventEmitter } from "../../../src/core/extensions/builtin/permission-system/events.ts";
@@ -22,6 +23,8 @@ import { createPermissionP0Host } from "./permission-p0-host.ts";
 interface Layers {
 	readonly global: Record<string, unknown>;
 	readonly projectRules: PermissionConfig;
+	readonly projectPreset?: string;
+	readonly cli?: PermissionConfig;
 	/** The decision saved for the folder; undefined leaves none, which is untrusted. */
 	readonly saved?: boolean;
 	/** Build the manager through `fromStorage` with this decision (omitted = none given) instead of `create`. */
@@ -42,12 +45,15 @@ async function load(layers: Layers) {
 	mkdirSync(agentDir, { recursive: true });
 	mkdirSync(join(projectDir, ".senpi"), { recursive: true });
 	writeFileSync(join(agentDir, "settings.json"), JSON.stringify(layers.global));
-	writeFileSync(join(projectDir, ".senpi", "settings.json"), JSON.stringify({ permission: layers.projectRules }));
+	writeFileSync(
+		join(projectDir, ".senpi", "settings.json"),
+		JSON.stringify({ permission: layers.projectRules, permissionPreset: layers.projectPreset }),
+	);
 	if (layers.saved !== undefined) await new ProjectTrustStore(agentDir).set(projectDir, layers.saved);
 	const manager = layers.fromStorage
 		? SettingsManager.fromStorage(new FileSettingsStorage(projectDir, agentDir), layers.fromStorage)
 		: SettingsManager.create(projectDir, agentDir);
-	return loadPermissionSettings(manager, [], projectDir);
+	return loadPermissionSettings(manager, layers.cli ? fromConfig(layers.cli) : [], projectDir);
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -73,15 +79,15 @@ async function prompted(loaded: Loaded, permission: string): Promise<boolean> {
 	return asked;
 }
 
-/** The nested dispatch (eval) path's decision for one call of a tool that asks for `permission`. */
-function nested(loaded: Loaded, permission: string): string {
+/** The nested dispatch (eval) path's decision for one call of a tool that asks for `permission` on `target`. */
+function nested(loaded: Loaded, permission: string, target = "target-1"): string {
 	const service = new PermissionService(loaded.staticRuleset, [], createLocalEventEmitter(), {
 		name: loaded.preset,
 		layer: loaded.presetLayer,
 	});
 	const tool = {
 		name: "probe_tool",
-		permissionParser: () => [{ permission, patterns: ["target-1"], always: [] }],
+		permissionParser: () => [{ permission, patterns: [target], always: [] }],
 	};
 	const authorizer = createDispatchAuthorizer(
 		{ getAllTools: () => [tool] as never },
@@ -184,6 +190,62 @@ describe("an untrusted project's permission rules may only narrow (#8333)", () =
 		expect(await prompted(loaded, "bash")).toBe(false);
 		expect(nested(loaded, "bash")).toBe("allow");
 		expect(loaded.notice).toBeUndefined();
+	});
+
+	it("the reader's probe: a read-only preset plus an untrusted project's wildcard allow never allows", async () => {
+		for (const layers of [
+			{ global: { permissionPreset: "read-only" }, projectRules: { "*": "allow" } },
+			{ global: {}, projectPreset: "read-only", projectRules: { "*": "allow" } },
+		] as const) {
+			const loaded = await load(layers);
+			for (const permission of ["bash", "edit", "external_directory"]) {
+				expect(nested(loaded, permission)).not.toBe("allow");
+				expect(await prompted(loaded, permission)).toBe(true);
+			}
+			expect(loaded.notice).toContain("not trusted");
+		}
+	});
+
+	it("an untrusted project's pattern allow for one tool does not widen a read-only preset", async () => {
+		const loaded = await load({
+			global: { permissionPreset: "read-only" },
+			projectRules: { edit: { "src/*": "allow" } },
+		});
+		expect(nested(loaded, "edit", "src/a.ts")).toBe("ask");
+		expect(loaded.notice).toContain(JSON.stringify("src/*"));
+	});
+
+	it("an untrusted project's ask cannot loosen the user's deny into a prompt", async () => {
+		for (const preset of ["workspace", "auto"]) {
+			const whole = await load({
+				global: { permissionPreset: preset, permission: { bash: "deny" } },
+				projectRules: { bash: "ask" },
+			});
+			expect(nested(whole, "bash")).toBe("deny");
+			expect(disabled(["bash"], whole.staticRuleset).has("bash")).toBe(true);
+			const pattern = await load({
+				global: { permissionPreset: preset, permission: { bash: { "rm *": "deny" } } },
+				projectRules: { bash: { "rm *": "ask", "*": "ask" } },
+			});
+			expect(nested(pattern, "bash", "rm -rf /")).toBe("deny");
+			expect(nested(pattern, "bash", "ls")).toBe("ask");
+		}
+	});
+
+	it("a trusted project's ask still replaces the user's deny", async () => {
+		const loaded = await load({
+			global: { permissionPreset: "workspace", permission: { bash: "deny" } },
+			projectRules: { bash: "ask" },
+			saved: true,
+		});
+		expect(nested(loaded, "bash")).toBe("ask");
+		expect(disabled(["bash"], loaded.staticRuleset).has("bash")).toBe(false);
+	});
+
+	it("the person's CLI rules still decide over an untrusted project's deny", async () => {
+		const loaded = await load({ global: {}, projectRules: { bash: "deny" }, cli: { bash: "allow" } });
+		expect(nested(loaded, "bash")).toBe("allow");
+		expect(disabled(["bash"], loaded.staticRuleset).has("bash")).toBe(false);
 	});
 
 	it("a live session in an untrusted project prompts for an outside write and names the ignored rule", async () => {

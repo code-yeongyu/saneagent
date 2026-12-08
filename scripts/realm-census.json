@@ -5351,13 +5351,17 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#presetRules": {
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#RESTRICTIVENESS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#narrowOnlyRules": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/permission-system/decide-target.ts#RESTRICTIVENESS": {
-			"class": "constant",
-			"reason": "lookup data literal; never written after load"
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#presetRules": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/permission-system/dispatch-metadata.ts#identities": {
 			"class": "per-copy-safe",

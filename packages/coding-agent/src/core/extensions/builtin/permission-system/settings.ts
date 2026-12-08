@@ -1,6 +1,6 @@
 import type { Settings, SettingsManager } from "../../../settings-manager.ts";
 import { PERMISSION_PRESET_NAMES, parsePermissionPresetName } from "./cli.ts";
-import { DEFAULT_PERMISSION_PRESET, fromConfig, merge, presetWithin, rulesForPreset } from "./config.ts";
+import { DEFAULT_PERMISSION_PRESET, fromConfig, merge, narrowOnly, presetWithin, rulesForPreset } from "./config.ts";
 import { loadApproved } from "./storage.ts";
 import type { PermissionConfig, PermissionPresetLayer, PermissionPresetName, Ruleset } from "./types.ts";
 
@@ -95,14 +95,17 @@ function honouredProjectPreset(
 
 /**
  * The project's own rules as honoured (senpi#8333): an untrusted project may only narrow, so its `allow` rules are
- * ignored and the notice names them; its `ask` and `deny` rules still apply. Unknown trust is untrusted.
+ * ignored and the notice names them, and its `ask` and `deny` rules are `narrowOnly`: they apply only where they are
+ * stricter than the person's own layers (an `ask` never loosens a user's `deny`). Unknown trust is untrusted.
  */
 function honouredProjectRules(projectTrusted: boolean, rules: Ruleset): { rules: Ruleset; notice: string | undefined } {
+	if (projectTrusted) return { rules, notice: undefined };
+	const narrowing = narrowOnly(rules.filter((rule) => rule.action !== "allow"));
 	const ignored = rules.filter((rule) => rule.action === "allow");
-	if (ignored.length === 0 || projectTrusted) return { rules, notice: undefined };
+	if (ignored.length === 0) return { rules: narrowing, notice: undefined };
 	const names = ignored.map((rule) => `${rule.permission}: ${JSON.stringify(rule.pattern)}`).join(", ");
 	return {
-		rules: rules.filter((rule) => rule.action !== "allow"),
+		rules: narrowing,
 		notice: `Project permission rules ignored: the project is not trusted, so its allow rules (${names}) cannot run anything without a prompt.`,
 	};
 }
