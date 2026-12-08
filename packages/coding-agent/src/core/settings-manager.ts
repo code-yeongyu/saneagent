@@ -995,8 +995,9 @@ export class SettingsManager {
 	 * read of the project file by a manager given no trust decision (senpi#7635, #8324); true when it dropped any.
 	 */
 	private dropUntrustedProjectKeys(): boolean {
-		if (this.projectTrusted !== undefined) return false;
 		const folder = this.savedTrustFolder;
+		// A folder reader keeps following the saved decision for these keys even after `setProjectTrusted` (senpi#7635).
+		if (folder === undefined && this.projectTrusted !== undefined) return false;
 		this.savedTrust = folder !== undefined && savedProjectTrusted(folder.cwd, folder.agentDir);
 		const keys = executableSettingPathsIn(this.projectSettings);
 		if (keys.length === 0 || this.savedTrust) return false;
@@ -1531,8 +1532,10 @@ export class SettingsManager {
 		}
 	}
 
+	// Writing is the person's own action in the session, not trust in the file's contents: only a declined project refuses
+	// it, as before (senpi#7635).
 	private assertProjectTrustedForWrite(): void {
-		if (!this.isProjectTrusted()) {
+		if (this.projectTrusted === false) {
 			throw new Error("Project is not trusted; refusing to write project settings");
 		}
 	}
