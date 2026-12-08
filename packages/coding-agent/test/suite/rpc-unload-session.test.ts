@@ -242,6 +242,35 @@ describe("unload_session", () => {
 		await host.stop();
 	});
 
+	it("dry run: a standing blocker names nothing interruptible, as the real call interrupts nothing (senpi#6443)", async () => {
+		await using world = await effectHostWorld();
+		const host = await world.start();
+		const owner = await host.connect();
+		const other = await host.connect();
+		const opened = await openSession(owner, { cwd: world.cwd, ...MODEL });
+		await openSession(other, { sessionPath: opened.sessionPath });
+		const started = owner.wait((record) => record.type === "agent_start" && record.sessionId === opened.sessionId);
+		await owner.request({ type: "prompt", sessionId: opened.sessionId, message: "keep running" });
+		await started;
+
+		const dry = await owner.request({
+			type: "unload_session",
+			sessionId: opened.sessionId,
+			dryRun: true,
+			interrupt: true,
+		});
+		const real = await owner.request({ type: "unload_session", sessionId: opened.sessionId, interrupt: true });
+		const state = await owner.request({ type: "get_state", sessionId: opened.sessionId });
+
+		expect(dry).toMatchObject({
+			data: { dry_run: true, outcome: "refused", reason: "attached", interruptible: [] },
+		});
+		expect(real).toMatchObject({ data: { outcome: "refused", reason: "attached" } });
+		// The refused real call left the turn running, as the empty `interruptible` said it would.
+		expect(state.data?.isStreaming).toBe(true);
+		await host.stop();
+	});
+
 	it("dry run: records no effect, so the same effectId still drives the real unload (senpi#6443)", async () => {
 		await using world = await effectHostWorld();
 		const host = await world.start();

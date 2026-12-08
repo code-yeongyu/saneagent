@@ -261,7 +261,8 @@ function replayed(recorded: EffectStatus, sessionId: string): RpcUnloadAnswer {
  * What the real call would do now, from the same blockers and the same decisions, in the same order: `deliveries:
  * "refuse"` with a running turn refuses on the unread deliveries first; a graceful close waits for the interruptible
  * blockers and interrupts nothing; otherwise an interruptible blocker is interrupted with `interrupt` (a run parked on an
- * unanswered dialog needs none) and the first standing one refuses.
+ * unanswered dialog needs none) and the first standing one refuses. A standing blocker refuses before the interrupt
+ * step, so a refused answer names nothing in `interruptible`: the real call leaves that work running.
  */
 function dryRunAnswer(command: UnloadSessionCommand, blocked: readonly Refusal[]): RpcResponse {
 	const unread = blocked.find((refusal) => refusal.deliveries !== undefined);
@@ -284,7 +285,7 @@ function dryRunAnswer(command: UnloadSessionCommand, blocked: readonly Refusal[]
 	return answer(command, {
 		...(first === undefined ? { outcome: "ready" as const } : refused(first)),
 		blockers: standing,
-		interruptible: blocked.filter(stops),
+		interruptible: first === undefined ? blocked.filter(stops) : [],
 	});
 }
 
