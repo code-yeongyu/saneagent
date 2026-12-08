@@ -7475,6 +7475,10 @@
 			"class": "per-copy-safe",
 			"reason": "install-once guard or handle for a hook this copy installs; holds no A1-A3 asset"
 		},
+		"packages/coding-agent/src/core/subscription-limits/usage-poller.ts#served": {
+			"class": "per-copy-safe",
+			"reason": "install-once guard or handle for a hook this copy installs; holds no A1-A3 asset"
+		},
 		"packages/coding-agent/src/core/timings.ts#ENABLED": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
@@ -9757,6 +9761,10 @@
 			"reason": "session-worker isolate state; the isolate evaluates one copy of this module"
 		},
 		"packages/coding-agent/src/modes/rpc/session-worker.ts#prepared": {
+			"class": "per-copy-safe",
+			"reason": "session-worker isolate state; the isolate evaluates one copy of this module"
+		},
+		"packages/coding-agent/src/modes/rpc/session-worker.ts#usageRefresh": {
 			"class": "per-copy-safe",
 			"reason": "session-worker isolate state; the isolate evaluates one copy of this module"
 		},
