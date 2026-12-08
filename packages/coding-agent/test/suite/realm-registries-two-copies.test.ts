@@ -245,6 +245,24 @@ describe.skipIf(process.platform === "win32")("T-B kill-guard runtimes across tw
 		expect(b.activeKillGuardEnvironment({ PATH: "" })).toEqual({});
 	});
 
+	// senpi#5369: the copy that builds a kernel's env may hold no record for the session's agent dir itself.
+	it("gives an agent dir its own layer in a copy that holds none, while another dir activated later", async () => {
+		const [a, b] = await twoCopies(load);
+		const first = tempDir("x5369-kg-1-");
+		const second = tempDir("x5369-kg-2-");
+		const [h1, h2] = [{}, {}];
+
+		const r1 = a.activateKillGuardRuntime({ holder: h1, agentDir: first, protectedPids });
+		const r2 = a.activateKillGuardRuntime({ holder: h2, agentDir: second, protectedPids });
+
+		expect(r1?.bashEnv.startsWith(join(first, "kill-guard"))).toBe(true);
+		expect(b.activeKillGuardEnvironment({ PATH: "" }, first).BASH_ENV).toBe(r1?.bashEnv);
+		expect(b.activeKillGuardEnvironment({ PATH: "" }).BASH_ENV).toBe(r2?.bashEnv);
+		a.releaseKillGuardRuntime(h1);
+		expect(b.activeKillGuardEnvironment({ PATH: "" }, first).BASH_ENV).toBe(r2?.bashEnv);
+		a.releaseKillGuardRuntime(h2);
+	});
+
 	it("(payload) an unreadable shared record keeps the guard on with this copy's own record and says so", async () => {
 		const [, b] = await twoCopies(load);
 		const dir = tempDir("x12965-kg-bad-");

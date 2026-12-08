@@ -171,6 +171,11 @@ interface KillGuardRuntimes {
 	activate(holder: object, agentDir: string, make: (first: unknown) => unknown): unknown;
 	release(holder: object): void;
 	active(): unknown;
+	/**
+	 * The record installed for `agentDir` while a live holder in any copy holds it (senpi#5369). Optional: a registry an
+	 * older copy created lacks it, and callers then fall back to their own copy's holders.
+	 */
+	held?(agentDir: string): unknown;
 }
 
 const killGuardRuntimes = realmRegistry(
@@ -196,6 +201,12 @@ const killGuardRuntimes = realmRegistry(
 				let active: unknown;
 				for (const runtime of holders.values()) active = runtime;
 				return active;
+			},
+			held: (agentDir) => {
+				const runtime = installed.get(agentDir);
+				if (runtime === undefined) return undefined;
+				for (const held of holders.values()) if (held === runtime) return runtime;
+				return undefined;
 			},
 		};
 	},
@@ -374,8 +385,16 @@ export function withKillGuardRuntime(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 	return active === undefined ? env : { ...env, ...killGuardEnvironment(env, active) };
 }
 
-/** The newest of this copy's held records installed under `agentDir` (senpi#5369). */
+/**
+ * The record a live holder in any copy holds for `agentDir`, read from the shared registry (senpi#5369). When the
+ * registry predates `held` or its record is unreadable, the newest of this copy's held records installed under
+ * `agentDir`.
+ */
 function heldKillGuardRuntime(agentDir: string): KillGuardRuntime | undefined {
+	if (hasFunctions(killGuardRuntimes, ["held"])) {
+		const shared: unknown = killGuardRuntimes.held?.(agentDir);
+		if (isKillGuardRuntime(shared)) return shared;
+	}
 	const root = `${join(agentDir, "kill-guard")}${sep}`;
 	let held: KillGuardRuntime | undefined;
 	for (const record of ownRecords.values()) if (record.dir.startsWith(root)) held = record;
