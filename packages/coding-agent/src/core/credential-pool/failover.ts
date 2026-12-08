@@ -1,6 +1,8 @@
 import { TURN_RETRY_SUPPRESSION_PREFIX } from "@earendil-works/pi-ai/auth/pool/failover";
 import { attachProviderDiagnostic } from "@earendil-works/pi-ai/utils/provider-diagnostic-carrier";
+import { appendRetryAfterMsMarker } from "@earendil-works/pi-ai/utils/retry-hint";
 import { credentialPoolBlockedDiagnostic } from "@earendil-works/pi-ai/utils/provider-diagnostic-vocabulary";
+import { coolingProbe, noSlotsMessage, soonestRetryAt } from "./all-blocked.ts";
 import { hasRefusedGrant } from "./auth-reprobe.ts";
 import { type CredentialAction, type CredentialBlock, classifyCredentialFailure } from "./classify.ts";
 
@@ -76,6 +78,8 @@ export type RunCredentialFailoverOptions<TEvent, TSlot extends RunSlot> = {
 	 * have reserved it, and a slot this request never tries must not stay reserved (senpi#5894).
 	 */
 	releaseSlot?: (slot: TSlot) => void | Promise<void>;
+	/** The provider the slots belong to; a refusal names its `/account` reset step (senpi#5963). */
+	providerId?: string;
 	now?: () => number;
 };
 
@@ -113,23 +117,6 @@ export function isAvailable(
 }
 
 /**
- * When every slot is cooling and this request has tried none, the rate-limited slot due back first
- * still gets the request (senpi#3771). A cooldown only predicts when a limit lifts: the provider can
- * lift it earlier (a usage reset the user redeemed), and refusing locally would fail every turn with
- * no provider answer until the prediction expires, even across a restart. A slot still limited
- * answers at once and is blocked again; one that recovered serves the turn and is cleared.
- */
-function coolingProbe<TSlot extends RunSlot>(slots: readonly TSlot[], attempted: ReadonlySet<string>): TSlot[] {
-	if (attempted.size > 0) return [];
-	const cooling = slots.filter((slot) => slot.blockReason === "rate_limit" && slot.blockedUntil !== undefined);
-	const soonest = cooling.reduce<TSlot | undefined>(
-		(best, slot) => (best === undefined || (slot.blockedUntil ?? 0) < (best.blockedUntil ?? 0) ? slot : best),
-		undefined,
-	);
-	return soonest === undefined ? [] : [soonest];
-}
-
-/**
  * The slots a request's next attempt may pick from: the untried, unblocked ones, else the cooling
  * probe. Empty means the request is refused. Shared by the stream and by auxiliary callers that
  * resolve the session's account outside it (senpi#3924), so both treat an all-blocked pool alike.
@@ -140,62 +127,23 @@ export function attemptCandidates<TSlot extends RunSlot>(
 	now: number,
 ): TSlot[] {
 	const available = slots.filter((slot) => !attempted.has(slot.name) && isAvailable(slot, now));
-	return available.length > 0 ? available : coolingProbe(slots, attempted);
+	return available.length > 0 ? available : coolingProbe(slots, attempted, now);
 }
 
-/** The refusal a request gets when {@link attemptCandidates} is empty before any attempt ran. */
-export function noSlotsError(slots: readonly RunSlot[], now: number): CredentialFailoverError {
+/**
+ * The refusal a request gets when {@link attemptCandidates} is empty before any attempt ran. A pool waiting only on
+ * rate limits names its reset as the retry-after marker the session's retry reads, so a reset hours away ends the
+ * turn or falls back at once instead of spending the retry budget on local refusals (senpi#5963, as senpi#6727).
+ */
+export function noSlotsError(slots: readonly RunSlot[], now: number, providerId?: string): CredentialFailoverError {
 	const retryAt = soonestRetryAt(slots, now);
+	const limited = limitedUntil(slots, now);
+	const message = noSlotsMessage(slots, now, providerId);
 	return new CredentialFailoverError(
 		{ kind: "fail_request" },
-		new Error(noSlotsMessage(slots, now)),
+		new Error(limited === undefined ? message : appendRetryAfterMsMarker(message, limited - now)),
 		retryAt === undefined ? {} : { retryAt },
 	);
-}
-
-/**
- * A slot's due-back time as the reader's local clock shows it, followed by the ISO instant that the goal
- * provider-retry scan (`providerRetryAt`) and turn-end liveness read from this text (senpi#4329).
- */
-function dueBack(epochMs: number): string {
-	return `${localTime(epochMs)} (${new Date(epochMs).toISOString()})`;
-}
-
-function localTime(epochMs: number): string {
-	return new Date(epochMs).toLocaleString("en-US", {
-		year: "numeric",
-		month: "short",
-		day: "numeric",
-		hour: "numeric",
-		minute: "2-digit",
-		timeZoneName: "short",
-	});
-}
-
-/**
- * Why the request had nowhere to go: each slot it could not use, with its reason and the time it is
- * due back, so a refusal is never a bare "no slots" that only a re-login seemed to fix (senpi#2081).
- * It ends with the one step that works: wait for the first slot due back, or reconnect when none is
- * due back on its own (senpi#4329).
- */
-function noSlotsMessage(slots: readonly RunSlot[], now: number): string {
-	const blocked = slots.map((slot) => {
-		const reason = slot.blockReason ?? "blocked";
-		if (slot.blockedUntil !== undefined && slot.blockedUntil > now) {
-			return `${slot.name} (${reason} until ${dueBack(slot.blockedUntil)})`;
-		}
-		return reason === "account_disabled"
-			? `${slot.name} (account_disabled until re-login)`
-			: `${slot.name} (${reason})`;
-	});
-	const firstBack = soonestRetryAt(slots, now);
-	const step =
-		firstBack === undefined
-			? "Sign in again or add a new API key for this provider, or choose another model."
-			: `Wait until ${localTime(firstBack)}, or choose another model.`;
-	return blocked.length === 0
-		? `No credential slots available. ${step}`
-		: `No credential slots available: ${blocked.join(", ")}. ${step}`;
 }
 
 function isRateLimitBlock(action: CredentialAction): boolean {
@@ -221,13 +169,6 @@ function limitedUntil(slots: readonly RunSlot[], now: number): number | undefine
 		resets.push(slot.blockedUntil);
 	}
 	return resets.length === 0 ? undefined : Math.min(...resets);
-}
-
-function soonestRetryAt(slots: readonly RunSlot[], now: number): number | undefined {
-	const deadlines = slots
-		.map((slot) => slot.blockedUntil)
-		.filter((value): value is number => value !== undefined && value > now);
-	return deadlines.length === 0 ? undefined : Math.min(...deadlines);
 }
 
 async function settle<TEvent>(stream: AsyncIterable<TEvent>): Promise<void> {
@@ -310,7 +251,7 @@ export async function* runCredentialFailover<TEvent, TSlot extends RunSlot>(
 				const retryAt = soonestRetryAt(slots, now());
 				const refusal =
 					lastError === undefined || lastOriginal === undefined
-						? noSlotsError(slots, now())
+						? noSlotsError(slots, now(), options.providerId)
 						: new CredentialFailoverError(
 								lastError.action,
 								lastOriginal,
