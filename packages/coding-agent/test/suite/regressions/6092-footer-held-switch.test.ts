@@ -13,6 +13,9 @@ const WIDTH = 200;
 async function seedLiveContext(harness: Harness, tokens: number): Promise<void> {
 	const timestamp = Date.now();
 	const model = harness.getModel();
+	// The large live context is what the compaction summarizes, not the session's brief: compaction pins the first
+	// user message verbatim (oh-my-openagent#9570), so a small brief leads.
+	harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: timestamp - 2 });
 	harness.sessionManager.appendMessage({
 		role: "user",
 		content: [{ type: "text", text: "large live context ".repeat(30_000) }],

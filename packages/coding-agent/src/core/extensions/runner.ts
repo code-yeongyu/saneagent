@@ -708,7 +708,8 @@ export class ExtensionRunner {
 	private registerRunBackgroundJobFn: ExtensionContextActions["registerRunBackgroundJob"];
 	private questionInput: ExtensionContextActions["questionInput"];
 	private personAnswerPending = false;
-	private isProjectTrustedFn: () => boolean = () => true;
+	// No bound session means no trust decision, which is untrusted (senpi#8324).
+	private isProjectTrustedFn: () => boolean = () => false;
 	private getSignalFn: () => AbortSignal | undefined = () => undefined;
 	private waitForIdleFn: () => Promise<void> = async () => {};
 	private abortFn: ExtensionContextActions["abort"] = () => {};

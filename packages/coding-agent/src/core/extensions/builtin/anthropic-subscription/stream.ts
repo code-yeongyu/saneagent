@@ -34,8 +34,8 @@ import { refusalError, sdkRefusalOf } from "./refusal.ts";
 import { getSdkBoundary, loadClaudeAgentSdk, type SDKMessage, type SdkQueryHandle } from "./sdk-boundary.ts";
 import { createSessionUuid } from "./session-registry.ts";
 import { type ContinuityObservation, emitContinuityObservation } from "./session-observability.ts";
-import { forgetBinding } from "./session-reattach.ts";
-import { closeSession } from "./session-registry.ts";
+import { forgetBinding, getBinding } from "./session-reattach.ts";
+import { closeSession, getSession } from "./session-registry.ts";
 import { anthropicSubscriptionDiagnostic } from "./provider-diagnostic.ts";
 import { requireAnthropicSubscriptionCwd } from "./session-cwd.ts";
 import { residentSessionMessages } from "./session-stream.ts";
@@ -243,6 +243,15 @@ export function streamAnthropicSubscription(
 					sessionId: affinityKey,
 					model: model.id,
 					pinnedAccount: getSessionClaudeAccountPin(options?.sessionId),
+					// This branch serves non-main requests (summary/compact and every other non-main request) as well as
+					// main turns with no resident session (resumeMode "off" or no session id): prefer the live session's
+					// account, or a restored binding's, exactly like the resident path does (senpi#2987).
+					...(options?.sessionId === undefined
+						? {}
+						: {
+								preferredAccount:
+									getSession(options.sessionId)?.accountName ?? getBinding(options.sessionId)?.accountName,
+							}),
 					onQuery: (query) => {
 						sdkQuery = query;
 						if (wasAborted) requestAbort();

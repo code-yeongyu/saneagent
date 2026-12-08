@@ -7,7 +7,7 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { access, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
-import { basename, delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hasFunctions, realmRegistry } from "@earendil-works/pi-realm-registry";
 import { isBunBinary, VERSION } from "../../config.ts";
@@ -171,6 +171,11 @@ interface KillGuardRuntimes {
 	activate(holder: object, agentDir: string, make: (first: unknown) => unknown): unknown;
 	release(holder: object): void;
 	active(): unknown;
+	/**
+	 * The record installed for `agentDir` while a live holder in any copy holds it (senpi#5369). Optional: a registry an
+	 * older copy created lacks it, and callers then use their own copy's record for that dir or refuse.
+	 */
+	held?(agentDir: string): unknown;
 }
 
 const killGuardRuntimes = realmRegistry(
@@ -196,6 +201,12 @@ const killGuardRuntimes = realmRegistry(
 				let active: unknown;
 				for (const runtime of holders.values()) active = runtime;
 				return active;
+			},
+			held: (agentDir) => {
+				const runtime = installed.get(agentDir);
+				if (runtime === undefined) return undefined;
+				for (const held of holders.values()) if (held === runtime) return runtime;
+				return undefined;
 			},
 		};
 	},
@@ -374,8 +385,36 @@ export function withKillGuardRuntime(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 	return active === undefined ? env : { ...env, ...killGuardEnvironment(env, active) };
 }
 
-/** The runtime layer's variables for a kernel session environment built on `base`; empty when none is active. */
-export function activeKillGuardEnvironment(base: NodeJS.ProcessEnv): Record<string, string> {
-	const active = activeKillGuardRuntime();
+/**
+ * The record a live holder in any copy holds for `agentDir`, read from the shared registry (senpi#5369); `undefined`
+ * only when that registry answers that no holder holds one. When the registry predates `held` (an older copy created
+ * it) or its record is unreadable, the newest of this copy's held records installed under `agentDir`. Fails closed:
+ * when neither names this dir's layer, it says why on stderr and throws, and never hands out another session's layer.
+ */
+function heldKillGuardRuntime(agentDir: string): KillGuardRuntime | undefined {
+	const answers = hasFunctions(killGuardRuntimes, ["held"]);
+	const shared: unknown = answers ? killGuardRuntimes.held?.(agentDir) : undefined;
+	if (answers && shared === undefined) return undefined;
+	if (isKillGuardRuntime(shared)) return shared;
+	const root = `${join(agentDir, "kill-guard")}${sep}`;
+	let own: KillGuardRuntime | undefined;
+	for (const record of ownRecords.values()) if (record.dir.startsWith(root)) own = record;
+	if (own !== undefined) return own;
+	const why = answers
+		? "its shared record is unreadable"
+		: "the shared registry predates held() (an older senpi copy)";
+	const message = `[senpi:kill-guard] refusing the runtime layer for ${agentDir}: ${why} and this copy holds none for it; another session's layer is never used in its place`;
+	process.stderr.write(`${message}\n`);
+	throw new Error(message);
+}
+
+/**
+ * The runtime layer's variables for a kernel session environment built on `base`; empty when none is active. With
+ * `agentDir`, the session's own layer when a holder holds one for that dir, else the active one when no holder does
+ * (senpi#5369); throws when the holder's layer for that dir cannot be resolved.
+ */
+export function activeKillGuardEnvironment(base: NodeJS.ProcessEnv, agentDir?: string): Record<string, string> {
+	const held = agentDir === undefined ? undefined : heldKillGuardRuntime(agentDir);
+	const active = held === undefined ? activeKillGuardRuntime() : withShimsPresent(held);
 	return active === undefined ? {} : killGuardEnvironment(base, active);
 }

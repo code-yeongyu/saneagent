@@ -14,6 +14,10 @@ import { createSyntheticSourceInfo } from "../src/core/source-info.ts";
 
 import { createModelRegistry } from "./model-runtime-test-utils.ts";
 
+/** These fixtures model a project the person trusted (senpi#8324: no decision is untrusted). */
+const trustedSettings = (settings: Parameters<typeof SettingsManager.inMemory>[0] = {}) =>
+	SettingsManager.inMemory(settings, { projectTrusted: true });
+
 describe("DefaultResourceLoader", () => {
 	let tempDir: string;
 	let agentDir: string;
@@ -87,7 +91,11 @@ describe("DefaultResourceLoader", () => {
 			);
 			writeFileSync(join(extensionsDir, "project-extension.ts"), "export default function() {}");
 
-			const loader = new DefaultResourceLoader({ cwd, agentDir });
+			const loader = new DefaultResourceLoader({
+				cwd,
+				agentDir,
+				settingsManager: SettingsManager.create(cwd, agentDir, { projectTrusted: true }),
+			});
 			await loader.reload();
 
 			expect(nonBuiltinExtensions(loader.getExtensions().extensions)).toHaveLength(1);
@@ -109,7 +117,7 @@ describe("DefaultResourceLoader", () => {
 				cwd,
 				agentDir,
 				// In-memory settings bypass agentDir/settings.json, so disable the default-on bundled codemode here too (L7a).
-				settingsManager: SettingsManager.inMemory({
+				settingsManager: trustedSettings({
 					packages: [packageRoot],
 					disabledBuiltinExtensions: ["codemode"],
 				}),
@@ -136,7 +144,7 @@ describe("DefaultResourceLoader", () => {
 			const loader = new DefaultResourceLoader({
 				cwd,
 				agentDir,
-				settingsManager: SettingsManager.inMemory({ packages: [packageRoot] }),
+				settingsManager: trustedSettings({ packages: [packageRoot] }),
 			});
 
 			await expect(loader.reload()).rejects.toThrow(SyntaxError);
@@ -269,7 +277,11 @@ Project skill`,
 			}
 			writeFileSync(projectThemePath, JSON.stringify(baseTheme, null, 2));
 
-			const loader = new DefaultResourceLoader({ cwd, agentDir });
+			const loader = new DefaultResourceLoader({
+				cwd,
+				agentDir,
+				settingsManager: SettingsManager.create(cwd, agentDir, { projectTrusted: true }),
+			});
 			await loader.reload();
 
 			const prompt = loader.getPrompts().prompts.find((p) => p.name === "commit");
@@ -300,7 +312,11 @@ Project skill`,
 			symlinkSync(sharedExtDir, join(agentDir, "extensions"), "dir");
 			symlinkSync(sharedExtDir, join(cwd, ".pi", "extensions"), "dir");
 
-			const loader = new DefaultResourceLoader({ cwd, agentDir });
+			const loader = new DefaultResourceLoader({
+				cwd,
+				agentDir,
+				settingsManager: SettingsManager.create(cwd, agentDir, { projectTrusted: true }),
+			});
 			await loader.reload();
 
 			const extensionsResult = loader.getExtensions();
@@ -475,7 +491,11 @@ export default function(pi) {
 }`,
 			);
 
-			const loader = new DefaultResourceLoader({ cwd, agentDir });
+			const loader = new DefaultResourceLoader({
+				cwd,
+				agentDir,
+				settingsManager: SettingsManager.create(cwd, agentDir, { projectTrusted: true }),
+			});
 			await loader.reload();
 
 			const extensionsResult = loader.getExtensions();
@@ -510,7 +530,7 @@ export default function(pi) {
 		});
 
 		it("should honor overrides for auto-discovered resources", async () => {
-			const settingsManager = SettingsManager.inMemory();
+			const settingsManager = trustedSettings();
 			settingsManager.setExtensionPaths(["-extensions/disabled.ts"]);
 			settingsManager.setSkillPaths(["-skills/skip-skill"]);
 			settingsManager.setPromptTemplatePaths(["-prompts/skip.md"]);
@@ -930,7 +950,7 @@ Extension prompt content`,
 			const loader = new DefaultResourceLoader({
 				cwd,
 				agentDir,
-				settingsManager: SettingsManager.inMemory({ packages: ["npm:metadata-pkg"] }),
+				settingsManager: trustedSettings({ packages: ["npm:metadata-pkg"] }),
 			});
 			await loader.reload();
 
@@ -1219,6 +1239,7 @@ export default function(pi) {
 				join(globalExtDir, "other-mcp.ts"),
 				`
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
 export default function(pi: ExtensionAPI) {
   pi.registerCommand("mcp", { description: "other mcp", handler: async () => {} });
 }`,
