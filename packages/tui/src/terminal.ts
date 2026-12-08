@@ -108,26 +108,48 @@ export function normalizeAppleTerminalInput(data: string, isAppleTerminal: boole
 	return normalizeNativeShiftEnterInput(data, isAppleTerminal, isShiftPressed);
 }
 
-export function isWarpWslSession(
-	env: NodeJS.ProcessEnv = process.env,
-	platform: NodeJS.Platform = process.platform,
-	socketExists: (socketPath: string) => boolean = (socketPath) => {
-		try {
-			return fs.statSync(socketPath).isSocket();
-		} catch {
-			return false;
-		}
-	},
+function interopSocketExists(socketPath: string): boolean {
+	try {
+		return fs.statSync(socketPath).isSocket();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * A terminal running directly on this WSL instance: Linux, no SSH or multiplexer between the terminal and
+ * senpi, and a validated WSL interop socket. Callers check their terminal marker first, so ordinary
+ * sessions never stat the socket.
+ */
+function isDirectWslInteropSession(
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+	socketExists: (socketPath: string) => boolean,
 ): boolean {
 	if (platform !== "linux") return false;
 	if (isMultiplexerSession(env) || env.SSH_CONNECTION?.trim() || env.SSH_CLIENT?.trim() || env.SSH_TTY?.trim()) {
 		return false;
 	}
-	const isWarp = Boolean(env.WARP_SESSION_ID?.trim() || env.WARP_TERMINAL_SESSION_UUID?.trim());
 	const interopPath = env.WSL_INTEROP?.trim();
-	const isWsl =
-		isWarp && interopPath !== undefined && /^\/run\/WSL\/\d+_interop$/.test(interopPath) && socketExists(interopPath);
-	return isWarp && isWsl;
+	return interopPath !== undefined && /^\/run\/WSL\/\d+_interop$/.test(interopPath) && socketExists(interopPath);
+}
+
+export function isWarpWslSession(
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+	socketExists: (socketPath: string) => boolean = interopSocketExists,
+): boolean {
+	const isWarp = Boolean(env.WARP_SESSION_ID?.trim() || env.WARP_TERMINAL_SESSION_UUID?.trim());
+	return isWarp && isDirectWslInteropSession(env, platform, socketExists);
+}
+
+/** Windows Terminal (`WT_SESSION`) hosting this WSL instance directly, with the same boundaries as Warp. */
+export function isWindowsTerminalWslSession(
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+	socketExists: (socketPath: string) => boolean = interopSocketExists,
+): boolean {
+	return Boolean(env.WT_SESSION?.trim()) && isDirectWslInteropSession(env, platform, socketExists);
 }
 
 export function normalizeWarpWslShiftEnterInput(

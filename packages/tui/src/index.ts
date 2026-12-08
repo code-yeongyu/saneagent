@@ -160,6 +160,7 @@ export {
 	type CursorPosition,
 	isAppleTerminalSession,
 	isWarpWslSession,
+	isWindowsTerminalWslSession,
 	ProcessTerminal,
 	type ProcessTerminalOptions,
 	type Terminal,
