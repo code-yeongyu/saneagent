@@ -1,7 +1,8 @@
 name: CI checkpoint
 
 # Every 30 minutes, dispatch ci.yml on main when the main head has no CI run that is queued, running or finished
-# without being cancelled (senpi#7914, senpi#8348). scripts/ci-checkpoint.mjs decides; the dispatched run lands in
+# without being cancelled (senpi#7914, senpi#8348); a push run still pending for its concurrency group does not count,
+# since the next main push replaces it before it starts. scripts/ci-checkpoint.mjs decides; the dispatched run lands in
 # ci.yml's main-checkpoint group, which main pushes never replace.
 on:
   schedule:

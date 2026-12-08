@@ -30,6 +30,26 @@ describe("CI checkpoint decision", () => {
 			assert.match(decision.reason, /run 2 /);
 		}
 	});
+
+	// senpi#7914 via senpi#8355 review: a push run still `pending` waits for ci.yml's main group, so the next main push
+	// replaces it before any job starts. It is no coverage; a protected checkpoint run waiting the same way is.
+	it("dispatches when the head's only run is a push still waiting for its concurrency group", () => {
+		assert.equal(decideCheckpoint(SHA, [run(1, "push", "pending")]).dispatch, true);
+		for (const event of ["schedule", "workflow_dispatch"]) {
+			assert.equal(decideCheckpoint(SHA, [run(1, "push", "pending"), run(2, event, "pending")]).dispatch, false, event);
+		}
+	});
+
+	it("dispatches on every tick while each new main head's pending push replaces its predecessor's before it starts", () => {
+		const heads = ["1", "2", "3"].map((digit) => digit.repeat(40));
+		let dispatches = 0;
+		for (const [tick, head] of heads.entries()) {
+			// At tick N the head's push is pending; the previous head's push was cancelled before starting.
+			if (decideCheckpoint(head, [run(tick + 1, "push", "pending")]).dispatch) dispatches += 1;
+			if (tick > 0) assert.equal(decideCheckpoint(heads[tick - 1], [run(tick, "push", "completed", "cancelled")]).dispatch, true);
+		}
+		assert.equal(dispatches, heads.length);
+	});
 });
 
 describe("ci-checkpoint.yml", () => {
