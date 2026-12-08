@@ -96,6 +96,7 @@ function createRunner(): FakeRunner {
 		setActiveTools: (next: string[]) => {
 			activeTools = next;
 		},
+		isLoopRemote: () => false,
 	} as unknown as ExtensionAPI;
 
 	return {
@@ -199,6 +200,7 @@ describe("terminal wake source state", () => {
 		expect(channel).toEqual({
 			source: "terminal-monitors",
 			activeCount: legacy?.activeCount,
+			restorableCount: 0,
 			monitors: [{ id: monitorId, description: "dual emit monitor", startedAtMs: expect.any(Number) }],
 		});
 	});

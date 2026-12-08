@@ -218,3 +218,26 @@ export function delay(ms: number): Promise<void> {
 export function isNodeErrorCode(error: unknown, code: string): boolean {
 	return error instanceof Error && "code" in error && error.code === code;
 }
+
+/** A start that failed before its registration: SIGTERM, a 2 s grace, SIGKILL, and the record of it. */
+export async function stopUnregisteredStart(
+	child: ChildProcess,
+	childExit: Promise<ChildExit>,
+	target: StopTarget,
+): Promise<void> {
+	const pid = child.pid;
+	const running = () => child.exitCode === null && child.signalCode === null;
+	if (pid === undefined || !running()) return;
+	const announced = await announceStop(target, pid);
+	try {
+		signalPid(pid, "SIGTERM");
+	} catch {}
+	await Promise.race([childExit, delay(2_000)]);
+	if (!running()) return;
+	try {
+		signalPid(pid, "SIGKILL");
+	} catch {}
+	const gone = await Promise.race([childExit.then(() => true), delay(SIGKILL_GRACE_MS).then(() => false)]);
+	if (!gone) throw new Error(`RPC socket host pid ${pid} remained alive after SIGKILL`);
+	await recordEscalation(target, announced);
+}

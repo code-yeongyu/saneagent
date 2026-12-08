@@ -78,6 +78,7 @@ function createGeneration(cwd: string, sessionId: string): Generation {
 		setActiveTools: (next: string[]) => {
 			activeTools = next;
 		},
+		isLoopRemote: () => false,
 	} as unknown as ExtensionAPI;
 
 	// Match builtin/index.ts: terminal registers before goal, so lifecycle handlers run in that order.
@@ -91,7 +92,13 @@ function createGeneration(cwd: string, sessionId: string): Generation {
 		model: undefined,
 		isIdle: () => true,
 		hasPendingMessages: () => false,
-		ui: { notify: () => {}, select: async () => undefined, setStatus: () => {}, theme },
+		ui: {
+			notify: () => {},
+			select: async () => undefined,
+			setStatus: () => {},
+			onTerminalInput: () => () => {},
+			theme,
+		},
 		sessionManager: {
 			getSessionId: () => sessionId,
 			getSessionFile: () => join(cwd, "session.jsonl"),

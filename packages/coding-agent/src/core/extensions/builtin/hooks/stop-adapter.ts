@@ -9,7 +9,7 @@ import type { HookDiagnostic, HookInputWire } from "./types.ts";
 
 export const STOP_STATE_CUSTOM_TYPE = "senpi.hooks.stop-state";
 export const STOP_DIAGNOSTICS_CUSTOM_TYPE = "senpi.hooks.stop-diagnostics";
-export const STOP_OUTPUT_CUSTOM_TYPE = "senpi.hooks.stop-output";
+const STOP_OUTPUT_CUSTOM_TYPE = "senpi.hooks.stop-output";
 
 const STOP_REENTRY_LIMIT = 8;
 
@@ -21,7 +21,10 @@ type StopState = {
 
 type StopRuntime = Pick<ExtensionAPI, "appendEntry" | "sendUserMessage">;
 
-/** The session and turn a Stop reports, read when the turn ended. */
+/**
+ * The session and turn a Stop reports: the session id is read when the turn ended, the turn key when the Stop
+ * dispatches.
+ */
 export type StopTurn = {
 	readonly sessionId: string;
 	readonly turnKey: string;
@@ -45,7 +48,8 @@ export function buildStopHookInput(
 
 export function createStopTurnTracker(): {
 	readonly reset: () => void;
-	readonly turnKey: (ctx: ExtensionContext) => string;
+	/** The current turn's key; with no leaf it names `sessionId`, the id the caller read when the turn ended. */
+	readonly turnKey: (ctx: ExtensionContext, sessionId: string) => string;
 } {
 	let activeTurnKey: string | undefined;
 	let turnIndex = 0;
@@ -54,22 +58,23 @@ export function createStopTurnTracker(): {
 			turnIndex += 1;
 			activeTurnKey = undefined;
 		},
-		turnKey(ctx) {
+		turnKey(ctx, sessionId) {
 			if (activeTurnKey !== undefined) return activeTurnKey;
-			const leafId = ctx.sessionManager.getLeafId() ?? ctx.sessionManager.getSessionId();
+			// A held Stop dispatches after a hand's call ended, where the session id is bound to the call only.
+			const leafId = ctx.sessionManager.getLeafId() ?? sessionId;
 			activeTurnKey = `${turnIndex}:${leafId}`;
 			return activeTurnKey;
 		},
 	};
 }
 
-export function applyStopHookResult(
+export async function applyStopHookResult(
 	pi: StopRuntime,
 	ctx: ExtensionContext,
 	result: HookDispatchResult,
 	{ sessionId, turnKey }: StopTurn,
 ): Promise<void> {
-	const previous = latestStopState(ctx, sessionId, turnKey);
+	const previous = await latestStopState(ctx, sessionId, turnKey);
 	if (previous.count >= STOP_REENTRY_LIMIT) {
 		appendStopState(pi, { count: previous.count, sessionId, turnKey });
 		appendStopDiagnostics(pi, [
@@ -84,7 +89,7 @@ export function applyStopHookResult(
 				limitDiagnosticSource(result),
 			),
 		]);
-		return Promise.resolve();
+		return;
 	}
 
 	const unsupportedDiagnostics = unsupportedStopOutputDiagnostics(result);
@@ -95,7 +100,7 @@ export function applyStopHookResult(
 
 	if (result.decision.kind !== "block") {
 		appendStopState(pi, { count: previous.count, sessionId, turnKey });
-		return Promise.resolve();
+		return;
 	}
 
 	const count = previous.count + 1;
@@ -114,7 +119,7 @@ export function applyStopHookResult(
 				result.decision.source,
 			),
 		]);
-		return Promise.resolve();
+		return;
 	}
 	pi.sendUserMessage(followUp, { deliverAs: "followUp" });
 	return waitForFollowUpQueue(ctx);
@@ -142,9 +147,9 @@ function stopStateKey(sessionId: string, turnKey: string): string {
 	return `${sessionId}\u0000${turnKey}`;
 }
 
-function latestStopState(ctx: ExtensionContext, sessionId: string, turnKey: string): StopState {
+async function latestStopState(ctx: ExtensionContext, sessionId: string, turnKey: string): Promise<StopState> {
 	return (
-		ctx.sessionManager.reduceHistory(latestStopStates).get(stopStateKey(sessionId, turnKey)) ?? {
+		(await ctx.sessionManager.reduceHistory(latestStopStates)).get(stopStateKey(sessionId, turnKey)) ?? {
 			count: 0,
 			sessionId,
 			turnKey,

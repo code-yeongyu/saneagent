@@ -26,14 +26,19 @@ cell grid. Prefixes encode role:
   `packages/ai` lazy loaders it reaches). `packages/coding-agent`'s `build:bundle` script runs it as
   the last step of that package's `build`, so every root build emits
   `packages/coding-agent/dist/bundle/` — the tree both `bin.pi` and `bin.senpi` resolve to and the
-  npm tarball ships. The unbundled `dist/` tree is still published for library consumers, the RPC
-  supervisor re-entry and this directory's profiler. It consumes compiled `dist/` output from
+  npm tarball ships. Every `exports` entry loads the bundle too; the unbundled `dist/` tree is a build input
+  that ships only its `.d.ts` (and the HTML export's text assets), and this directory's profiler still runs it
+  from a checkout. It consumes compiled `dist/` output from
   `packages/ai` and `packages/coding-agent`, so it runs after those builds, never before them.
   `node-bundle-smoke.test.ts` rebuilds it and runs the bundled CLI under both Node and Bun.
 - `run-workspaces.mjs`: root -> workspace script runner
   (`node scripts/run-workspaces.mjs [--if-present] [--workspace <name|path>]... <script> [-- <args>]`):
   resolves the root `workspaces` field, runs `<pm> run <script>` per workspace sequentially in path
   order with the invoking manager, never re-enters the root, and prints a PASS / SKIP / FAIL summary.
+  `--parallel` starts every selected workspace at once; `--alongside <workspace>` runs that one workspace in
+  its own lane next to the others (still sequential among themselves) when `run-workspaces-lanes.mjs` finds room
+  (`os.availableParallelism()` >= 8 or `RUN_WORKSPACES_PARALLELISM`), else sequentially. The root `test` script
+  runs coding-agent alongside; `test:serial` keeps the strictly sequential run.
   Every root `package.json` delegation into a workspace goes through it (`root-workspace-scripts.test.mjs`).
 - `release.mjs`: CalVer release composing `calver.mjs` and
   `release-{packages,artifacts,changelog,git,test-gate}.mjs`. Preflight: on `main`, clean tree

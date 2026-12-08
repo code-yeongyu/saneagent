@@ -72,12 +72,6 @@ async function viewPhases(harness: Harness): Promise<TodoPhase[]> {
 }
 
 describe("todo on a split session (S39)", () => {
-	it("declares the todo tool loop-side", async () => {
-		const extension = await loadTodotools(undefined);
-
-		expect(extension.tools.get("todo")?.definition.runs).toBe("brain");
-	});
-
 	it("a split-local hand's generation registers none of todotools' loop handlers; a hosted hand and a fused session register them all", async () => {
 		const hand = await loadTodotools("hand");
 		const hostedHand = await loadTodotools("hosted-hand");

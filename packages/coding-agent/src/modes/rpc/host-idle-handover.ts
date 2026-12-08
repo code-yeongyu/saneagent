@@ -11,8 +11,11 @@
  *      compaction, edits and wake deliveries are answered with a `handover_pending` error, while
  *      every turn already running keeps running and keeps its control traffic;
  *   3. it waits for its next safe idle point - no open session busy, no request in flight. An idle
- *      session that is merely retained is not work. The wait has NO deadline: a long turn delays the
- *      handover, it is never aborted for it;
+ *      session that is merely retained is not work. A long turn delays the handover, it is never
+ *      aborted for it; but the wait is bounded (`IDLE_HANDOVER_WAIT_LIMIT_MS`, senpi#7427): a host
+ *      that is not idle by then abandons the operation as `handover_blocked { reason:
+ *      "idle_wait_expired" }` and admits input again, so work that never stops cannot keep the host
+ *      refusing everything;
  *   4. it starts the successor through the ordinary generation handoff (successor proven on the
  *      public socket, then this generation drains and parks its idle sessions for the successor to
  *      reopen by path). A successor that does not come up leaves this generation serving and admits
@@ -24,6 +27,9 @@
  * the pending operation and is answered with ITS id; another target is refused
  * (`handover_in_progress`) until the pending operation ends.
  */
+import { type EngineBuildIdentity, olderEngineDetail } from "../../core/engine-build-identity.ts";
+import { installGoneReplaces } from "./host-install-rule.ts";
+import { rpcMethodEffect } from "./method-effects.ts";
 import type { HostLifecyclePolicyInput } from "./host-lifecycle.ts";
 
 /**
@@ -56,6 +62,13 @@ export interface IdleHandoverRequest {
 	readonly policy?: HostLifecyclePolicyInput;
 	/** The agent dir of the CLI that asked; absent from CLIs before #3560. Another dir than the host's is refused. */
 	readonly agentDir?: string;
+	/**
+	 * The engine of the CLI that asked, which is the engine the successor runs. Absent from CLIs before senpi#7018:
+	 * such a CLI predates the downgrade guard, so its engine is older than any host that enforces it.
+	 */
+	readonly targetEngine?: EngineBuildIdentity;
+	/** The requester's explicit consent to hand this host down to an older engine. */
+	readonly allowDowngrade?: boolean;
 }
 
 export interface HandoverSuccessor {
@@ -85,6 +98,10 @@ export interface HostIdentityView {
 	readonly instanceId: string;
 	readonly generation: number;
 	readonly runtimeBuildId: string | undefined;
+	/** This host's own engine; a request for an older one is refused `older_engine` (senpi#7018). */
+	readonly engine?: EngineBuildIdentity;
+	/** Whether the runtime this host runs is still on disk; a request for its own build replaces it only when not (senpi#7086). */
+	readonly installPresent?: boolean;
 }
 
 export interface HostIdleHandoverOptions {
@@ -100,27 +117,14 @@ export interface HostIdleHandoverOptions {
 	readonly releaseNewWork?: () => void;
 	/** How often a pending operation re-checks for idle between request settlements. */
 	readonly pollMs?: number;
+	/** How long a pending operation waits for idle before it is abandoned; `IDLE_HANDOVER_WAIT_LIMIT_MS` when absent. */
+	readonly waitLimitMs?: number;
 	readonly log?: (line: string) => void;
 }
 
-/** Commands that would start, extend or queue model work. Everything else stays admitted. */
-const NEW_WORK_COMMANDS: ReadonlySet<string> = new Set([
-	"prompt",
-	"steer",
-	"follow_up",
-	"send_custom_message",
-	"continue_from_leaf",
-	"resume_session",
-	"append_user_message",
-	"bash",
-	"compact",
-	"wake",
-	"admit_external_message",
-	"edit_assistant_message",
-	"edit_user_message",
-]);
-
 const DEFAULT_POLL_MS = 200;
+/** senpi#7427: a pending handover that has not found an idle point by then is abandoned and admits work again. */
+export const IDLE_HANDOVER_WAIT_LIMIT_MS = 10 * 60_000;
 
 interface Operation {
 	readonly request: IdleHandoverRequest;
@@ -131,6 +135,7 @@ export class HostIdleHandover {
 	private readonly options: HostIdleHandoverOptions;
 	private operation: Operation | undefined;
 	private timer: ReturnType<typeof setInterval> | undefined;
+	private deadline: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(options: HostIdleHandoverOptions) {
 		this.options = options;
@@ -144,7 +149,7 @@ export class HostIdleHandover {
 	/** False while a handover holds new work back; a blocked one admits again. */
 	admits(commandType: string): boolean {
 		const state = this.operation?.view.state;
-		return state === undefined || state === "handover_blocked" || !NEW_WORK_COMMANDS.has(commandType);
+		return state === undefined || state === "handover_blocked" || rpcMethodEffect(commandType) !== "new_work";
 	}
 
 	async begin(request: IdleHandoverRequest): Promise<HandoverAnswer> {
@@ -168,9 +173,11 @@ export class HostIdleHandover {
 				detail: `this host is ${self.instanceId} generation ${self.generation}`,
 			};
 		}
-		if (self.runtimeBuildId === request.targetRuntimeBuildId) {
+		if (self.runtimeBuildId === request.targetRuntimeBuildId && !installGoneReplaces(self.installPresent)) {
 			return { kind: "refused", reason: "already_current", detail: self.runtimeBuildId };
 		}
+		const downgrade = downgradeDetail(request, self.engine);
+		if (downgrade !== undefined) return { kind: "refused", reason: "older_engine", detail: downgrade };
 		const operation: Operation = {
 			request,
 			view: {
@@ -187,6 +194,9 @@ export class HostIdleHandover {
 		}
 		this.timer = setInterval(() => this.observe(), this.options.pollMs ?? DEFAULT_POLL_MS);
 		this.timer.unref?.();
+		const limit = this.options.waitLimitMs ?? IDLE_HANDOVER_WAIT_LIMIT_MS;
+		this.deadline = setTimeout(() => this.abandon(operation, limit), limit);
+		this.deadline.unref?.();
 		return answer(operation);
 	}
 
@@ -226,9 +236,23 @@ export class HostIdleHandover {
 		this.options.log?.(`handover ${operation.view.operationId} ${operation.view.state}`);
 	}
 
+	/** Nothing was handed over and nothing was held by the switch, so the host only admits work again. */
+	private abandon(operation: Operation, limitMs: number): void {
+		if (operation.view.state !== "handover_pending") return;
+		this.stopTimer();
+		operation.view = {
+			...operation.view,
+			state: "handover_blocked",
+			reason: `idle_wait_expired: the host found no idle point within ${limitMs} ms; it keeps serving and admits new work`,
+		};
+		this.options.log?.(`handover ${operation.view.operationId} ${operation.view.state}: idle_wait_expired`);
+	}
+
 	private stopTimer(): void {
 		if (this.timer !== undefined) clearInterval(this.timer);
+		if (this.deadline !== undefined) clearTimeout(this.deadline);
 		this.timer = undefined;
+		this.deadline = undefined;
 	}
 }
 
@@ -239,6 +263,14 @@ function sameTerms(a: IdleHandoverRequest, b: IdleHandoverRequest): boolean {
 		a.ifInstanceId === b.ifInstanceId &&
 		a.ifGeneration === b.ifGeneration
 	);
+}
+
+function downgradeDetail(request: IdleHandoverRequest, engine: EngineBuildIdentity | undefined): string | undefined {
+	if (request.allowDowngrade === true || engine === undefined) return undefined;
+	if (request.targetEngine === undefined) {
+		return `the requesting CLI did not state its engine, so it predates the downgrade guard and is older than this host's ${engine.text}`;
+	}
+	return olderEngineDetail(request.targetEngine, engine);
 }
 
 function answer(operation: Operation): HandoverAnswer {

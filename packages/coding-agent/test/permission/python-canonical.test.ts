@@ -79,11 +79,12 @@ it("enforces a path deny on a Python symlink read while the resolver is unavaila
 			const canonical = { v: PATH_IDENTITY_VERSION, path: rule.pattern, foldCase: false };
 			for (const [candidate, action] of [
 				[canonical, "deny"],
-				[{ ...canonical, v: PATH_IDENTITY_VERSION + 1 }, "pass"],
-				[{ ...canonical, v: String(PATH_IDENTITY_VERSION) }, "pass"],
-				[{ ...canonical, path: 42 }, "pass"],
-				[{ ...canonical, foldCase: "false" }, "pass"],
-				[null, "pass"],
+				// An invalid kernel canonical is ignored; the host then resolves the link itself and fails closed.
+				[{ ...canonical, v: PATH_IDENTITY_VERSION + 1 }, "deny"],
+				[{ ...canonical, v: String(PATH_IDENTITY_VERSION) }, "deny"],
+				[{ ...canonical, path: 42 }, "deny"],
+				[{ ...canonical, foldCase: "false" }, "deny"],
+				[null, "deny"],
 			]) {
 				expect(
 					await permissionCheck({

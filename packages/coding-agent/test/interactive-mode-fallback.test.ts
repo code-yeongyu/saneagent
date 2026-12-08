@@ -46,27 +46,16 @@ function createFixture(): FallbackLifecycleFixture {
 const handleEvent = (InteractiveMode.prototype as unknown as InteractiveEventHandler).handleEvent;
 
 describe("InteractiveMode fallback lifecycle", () => {
-	it("explains a server-side fallback abort and points at /fallback without a chain", async () => {
-		const withChain = createFixture();
-		await handleEvent.call(withChain, {
+	it("explains a server-side fallback abort", async () => {
+		const fixture = createFixture();
+		await handleEvent.call(fixture, {
 			type: "server_fallback_aborted",
 			from: "claude-fable-5",
 			to: "claude-opus-4-8",
 			chainConfigured: true,
 		});
-		expect(withChain.showNoticeBox).toHaveBeenCalledWith(
+		expect(fixture.showNoticeBox).toHaveBeenCalledWith(
 			expect.objectContaining({ tone: "warning", title: expect.stringContaining("claude-fable-5") }),
-		);
-
-		const withoutChain = createFixture();
-		await handleEvent.call(withoutChain, {
-			type: "server_fallback_aborted",
-			from: "claude-opus-5",
-			to: "claude-opus-4-6",
-			chainConfigured: false,
-		});
-		expect(withoutChain.showNoticeBox).toHaveBeenCalledWith(
-			expect.objectContaining({ tone: "warning", why: expect.stringContaining("/fallback") }),
 		);
 	});
 
@@ -105,6 +94,7 @@ describe("InteractiveMode fallback lifecycle", () => {
 			to: "faux/faux-2",
 			chainKey: "faux/faux-1",
 			reason: "transient",
+			scope: "turn",
 		});
 		await handleEvent.call(fixture, {
 			type: "retry_fallback_succeeded",

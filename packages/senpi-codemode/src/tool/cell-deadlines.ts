@@ -15,7 +15,7 @@ export interface CellDeadlinesOptions {
 	readonly onExpire: (expiry: CellDeadlineExpiry) => void;
 }
 
-export function hardLimitError(cellId: string, hardLimitSeconds: number): Error {
+function hardLimitError(cellId: string, hardLimitSeconds: number): Error {
 	const error = new Error(`Eval cell ${cellId} was killed at the ${hardLimitSeconds}s hard limit.`);
 	error.name = "TimeoutError";
 	return error;

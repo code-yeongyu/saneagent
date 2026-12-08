@@ -23,7 +23,7 @@ it.each([1, 2])("delivers all four boundaries but persists only two records on p
 	h.setResponses(Array.from({ length: turn }, () => fauxAssistantMessage("Reply.")));
 	for (let index = 1; index < turn; index++) await runToAgentIdle(h, () => h.session.prompt("Earlier"));
 	const offset = h.events.length;
-	const saved = h.sessionManager.getEntries().length;
+	const saved = (await h.sessionManager.getEntries()).length;
 	await runToAgentIdle(h, () => h.session.prompt("Request"));
 	const snapshots = h.events
 		.slice(offset)
@@ -39,8 +39,7 @@ it.each([1, 2])("delivers all four boundaries but persists only two records on p
 	expect(snapshots.map((snapshot) => snapshot.seq)).toEqual([seq, seq, seq, seq + 1]);
 	expect(snapshots.map((snapshot) => snapshot.activityRevision?.revision)).toEqual([0, 1, 2, 0]);
 	expect(new Set(snapshots.map((snapshot) => snapshot.activityRevision?.instanceId)).size).toBe(1);
-	const records = h.sessionManager
-		.getEntries()
+	const records = (await h.sessionManager.getEntries())
 		.slice(saved)
 		.filter((entry) => entry.type === "custom" && entry.customType === "session-lifecycle");
 	expect(records).toHaveLength(2);
@@ -65,19 +64,21 @@ function fixture(entries: readonly SessionEntry[] = []) {
 	const events: SessionLifecycleEvent[] = [];
 	const order: string[] = [];
 	let fail = false;
-	const ledger = new LifecycleLedger({
-		sessionId: "ordering",
+	const ledger = new LifecycleLedger(
+		{
+			sessionId: "ordering",
+			append: (record) => {
+				order.push("append");
+				if (fail) throw new Error("refused");
+				records.push(record);
+			},
+			emit: (event) => {
+				order.push("emit");
+				events.push(event);
+			},
+		},
 		entries,
-		append: (record) => {
-			order.push("append");
-			if (fail) throw new Error("refused");
-			records.push(record);
-		},
-		emit: (event) => {
-			order.push("emit");
-			events.push(event);
-		},
-	});
+	);
 	ledger.releaseRestoreBarrier();
 	const update = (input: Partial<Parameters<LifecycleLedger["update"]>[0]> = {}) =>
 		ledger.update({ state: "running", waits, holds: [], ...input });
@@ -216,12 +217,14 @@ it("restores with a fresh owner before the barrier and ignores both durable acti
 	expect(readLifecycleRecord(tainted)).not.toHaveProperty("activity");
 	expect(readLifecycleRecord(tainted)).not.toHaveProperty("activityRevision");
 	const records: LifecycleRecord[] = [];
-	const restored = new LifecycleLedger({
-		sessionId: "ordering",
-		entries: [entry(tainted)],
-		append: (r) => records.push(r),
-		emit: () => {},
-	});
+	const restored = new LifecycleLedger(
+		{
+			sessionId: "ordering",
+			append: (r) => records.push(r),
+			emit: () => {},
+		},
+		[entry(tainted)],
+	);
 	expect(restored.snapshot).toMatchObject({ seq: old.seq, restoring: true, activityRevision: { revision: 0 } });
 	expect(restored.snapshot.activityRevision?.instanceId).not.toBe(old.activityRevision?.instanceId);
 	expect(restored.snapshot.activity).toBeUndefined();

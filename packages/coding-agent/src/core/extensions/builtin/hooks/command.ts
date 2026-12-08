@@ -34,6 +34,7 @@ type HookCommand =
 export function registerHooksCommand(
 	pi: ExtensionAPI,
 	refreshState: (ctx: ExtensionContext) => HookCommandRuntimeState,
+	onMutate?: () => void,
 ): void {
 	pi.registerCommand("hooks", {
 		description: "Inspect loaded builtin hook sources and diagnostics.",
@@ -66,6 +67,7 @@ export function registerHooksCommand(
 				case "disable":
 				case "enable":
 					mutateHookTrust(command.kind, command.id, state, ctx);
+					onMutate?.();
 					return;
 			}
 		},
@@ -164,7 +166,7 @@ function pastTenseAction(action: "trust" | "disable" | "enable"): string {
 	}
 }
 
-export function formatHookStatus(state: HookCommandRuntimeState): string {
+function formatHookStatus(state: HookCommandRuntimeState): string {
 	const parsed = state.parsed;
 	const counts = eventCounts(parsed);
 	const summary =

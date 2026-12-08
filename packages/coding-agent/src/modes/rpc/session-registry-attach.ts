@@ -7,7 +7,9 @@
  * {reason: "open_in_progress", retry_after_ms} naming an attached current owner, and the in-flight
  * open keeps running untouched.
  */
+import { recordOpenerRefusal, refusesApprovals } from "../../core/opener-approvals.ts";
 import { clientNamedPreset, withClientPreset } from "../../core/permission-mode.ts";
+import { attachPersonaMismatch } from "../../core/session-persona.ts";
 import type { SessionPathOwner, SessionPathReservations } from "./host-reservations.ts";
 import { hostInstanceId } from "./protocol-identity.ts";
 import {
@@ -110,6 +112,30 @@ export async function attachToOpenSession(
 		});
 	}
 	const [handle, entry] = existing;
+	const personaMismatch = attachPersonaMismatch(profile.persona, entry.profile.persona);
+	if (personaMismatch !== undefined)
+		throw new RpcSessionRegistryError(
+			"session_path_in_use",
+			"the session runs under another persona",
+			personaMismatch,
+		);
+	// An open entry always carries its durable id (set before `state = "open"`). Refused before any
+	// attachment is counted, and never bare, so the caller always knows to retry (senpi#3491).
+	if (!entry.durableSessionId)
+		throw new RpcSessionRegistryError("session_path_in_use", "the session is still opening", {
+			reason: "open_in_progress",
+			retry_after_ms: OPEN_IN_PROGRESS_WAIT_RETRY_MS,
+		});
+	if (options?.unattached === true) {
+		// A restore that finds the session already open has nothing to add: no client, no attachment.
+		return {
+			sessionId: handle,
+			durableSessionId: entry.durableSessionId,
+			sessionPath: entry.sessionPath,
+			attached: true,
+		};
+	}
+	if (refusesApprovals(profile.sessionContext)) await recordAttachRefusal(entry);
 	const wasParked = entry.retainOnDisconnect === true && entry.attachments === 0;
 	entry.attachments += 1;
 	entry.detachedAt = undefined;
@@ -119,7 +145,6 @@ export async function attachToOpenSession(
 	// Retention is a property of the live session: any attach may ask for it, and
 	// no attach may revoke it for the clients that already rely on it.
 	if (options?.retainOnDisconnect) entry.retainOnDisconnect = true;
-	if (!entry.durableSessionId) throw new RpcSessionRegistryError("session_path_in_use");
 	applyAttachedProfile(entry, profile);
 	entry.lastCommandAt = now;
 	if (wasParked) {
@@ -155,4 +180,22 @@ export function applyAttachedProfile(entry: RpcSessionEntry, profile: RpcSession
 		entry.profile = frozenProfile(withClientPreset(entry.profile, namedPreset));
 		entry.runtime?.setPermissionPreset(namedPreset);
 	}
+}
+
+/**
+ * A labelled open of a session this host already runs declares nobody answers it from now on: the refusal is written
+ * and synced before the attach is answered, and the live permission system reads it at its next ask. A session
+ * running in a worker cannot be reached from here, so such an attach is refused instead of answered without it.
+ */
+async function recordAttachRefusal(entry: RpcSessionEntry): Promise<void> {
+	const manager = entry.runtime?.session.sessionManager;
+	if (manager === undefined)
+		throw new RpcSessionRegistryError(
+			"session_path_in_use",
+			"a labelled open cannot attach to a session in a worker",
+			{
+				reason: "approvals_label_unsupported",
+			},
+		);
+	await recordOpenerRefusal(manager);
 }

@@ -12,14 +12,13 @@
  *   1. Pre-flight: branch must be `main`; working tree must be clean (--dry-run warns
  *      and continues so the preview is usable during development).
  *   2. Resolve version: `--version` override or `computeNextVersion()` from calver.mjs.
- *   3. Test evidence (senpi#2943): regenerate the AI model catalog and check the bundled
- *      provider defaults against it. If the catalog changed, commit it on the release only and
- *      require --force-tests, so this job tests that tree before anything reaches `main`. Then wait for that commit's
- *      green "Check and test" run, the fan-in of every CI shard and required job. A red run
+ *   3. Test evidence (senpi#2943): wait for the release commit's green "Check and test" run, the fan-in of every
+ *      CI shard and required job. The release ships the model catalog that commit carries and CI tested; it never
+ *      regenerates it (catalog changes land through the refresh workflows' pull requests, senpi#2287). A red run
  *      stops the release; a run superseded by a newer `main` push moves the release onto
  *      that commit. The suite is never re-run here unless `--force-tests` asks for it.
- *      With `--tested-sha` (senpi#6642) the forced-suite matrix jobs of publish-npm.yml already regenerated the
- *      catalog and ran the suite on HEAD: this step only verifies HEAD's lineage from `--sha` and their result files.
+ *      With `--shard-results` (senpi#6642) the forced-suite matrix jobs of publish-npm.yml already ran the suite on
+ *      `--sha`: this step only verifies HEAD is that commit and reads their result files.
  *   4. Write `version` into all release workspace package.json files directly (TAB indent,
  *      trailing newline). `npm version` is intentionally NOT used; the `-N` suffix on
  *      same-day re-releases looks like a prerelease tag to npm.
@@ -62,6 +61,7 @@ import { assertLiveRunOnMain } from "./release-ref-guard.mjs";
 import { assertHeadOnOriginMain } from "./release-tested-lineage.mjs";
 import { applyWorkspaceVersions, runSyncVersions } from "./release-packages.mjs";
 import { preparePinnedRelease, syncPinnedReleaseIntoMain } from "./release-pin.mjs";
+import { finishHotfix, prepareHotfixCheckout } from "./release-hotfix-run.mjs";
 import {
 	FORCED_CODING_AGENT_SHARDS,
 	FORCED_TEST_SUITE_TIMEOUT_MS,
@@ -79,10 +79,9 @@ function preflight(dryRun) {
 		process.stderr.write(`[release] error: must be on main branch, currently on "${branch || "<detached>"}"\n`);
 		process.exit(1);
 	}
-	// The name alone proves nothing (`git checkout -B main` names any commit main): HEAD must be on origin/main, or the
-	// release-only catalog commit on top of a commit that is (senpi#6645).
-	const onMain = assertHeadOnOriginMain({ runCommand, capture: captureCommand, log });
-	log(onMain === "on-main" ? "on branch main, at a commit origin/main reaches" : "on branch main, at the release-only catalog commit on origin/main");
+	// The name alone proves nothing (`git checkout -B main` names any commit main): HEAD must be on origin/main (senpi#6645).
+	assertHeadOnOriginMain({ runCommand, capture: captureCommand, log });
+	log("on branch main, at a commit origin/main reaches");
 
 	const status = captureCommand("git", ["status", "--porcelain"]);
 	if (status.trim().length === 0) {
@@ -203,11 +202,28 @@ async function main() {
 	log("every publish-set package is known to the npm registry");
 
 	const capture = (bin, cmdArgs) => captureCommand(bin, cmdArgs);
-	if (args.testedSha !== null) {
-		// The forced-suite matrix jobs tested this commit and the release job checked it out (senpi#6642).
-		verifyTestedRelease({ sha: args.sha, testedSha: args.testedSha, shardResults: args.shardResults });
+	const driftPaths = ["packages/ai/src/models.generated.ts", "package-lock.json"];
+	// senpi#7839: a hotfix releases its base tag plus the picks, never main's tip, so main's checks below do not apply.
+	const hotfix =
+		args.hotfixBase === null
+			? null
+			: prepareHotfixCheckout({
+					base: args.hotfixBase,
+					picksText: args.hotfixPicks,
+					version: args.version,
+					dryRun: args.dryRun,
+					runCommand,
+					capture,
+					build: () => runBuild(false),
+					driftPaths,
+					log,
+				});
+	if (hotfix !== null) {
+		log(`hotfix: skipping main's branch and CI evidence checks (${hotfix.base} is already released)`);
+	} else if (args.shardResults !== null) {
+		// The forced-suite matrix jobs tested --sha and the release job checked it out (senpi#6642).
+		verifyTestedRelease({ sha: args.sha, shardResults: args.shardResults });
 	} else if (args.sha !== null) {
-		const driftPaths = ["packages/ai/src/models.generated.ts", "package-lock.json"];
 		preparePinnedRelease({
 			sha: args.sha,
 			dryRun: args.dryRun,
@@ -219,7 +235,7 @@ async function main() {
 			dryRunLog,
 		});
 	}
-	preflight(args.dryRun);
+	if (hotfix === null) preflight(args.dryRun);
 
 	const version = resolveVersion(args);
 	assertShippedCheckerOrders(version);
@@ -230,9 +246,11 @@ async function main() {
 		dryRunLog("preview mode; no files, commits, tags, or npm state will be modified");
 	}
 
-	if (args.testedSha === null) {
-		secureCiEvidence(version, args.dryRun, args.forceTests, args.sha);
-		await runForcedTests(args.dryRun, args.forceTests);
+	if (hotfix === null) {
+		if (args.shardResults === null) {
+			secureCiEvidence(args.dryRun, args.forceTests, args.sha);
+			await runForcedTests(args.dryRun, args.forceTests);
+		}
 	}
 	applyWorkspaceVersions(version, args.dryRun, log, dryRunLog);
 	runSyncVersions(args.dryRun, runCommand, log, dryRunLog);
@@ -254,6 +272,15 @@ async function main() {
 	stageChangedFiles(args.dryRun);
 	gitCommit("Add [Unreleased] section for next cycle", args.dryRun);
 
+	if (hotfix !== null) {
+		finishHotfix({ hotfix, version, dryRun: args.dryRun, runCommand, capture, gitPush, log, dryRunLog, env: process.env });
+		log(
+			args.dryRun
+				? `dry-run complete; would have pushed ${hotfix.branch} and v${version}`
+				: `pushed ${hotfix.branch} and v${version}; the tag's Build Binaries run builds, smokes and publishes it, and CI runs the full matrix on ${hotfix.branch}`,
+		);
+		return;
+	}
 	if (args.sha !== null) {
 		const files = {
 			readFile: (file) => readFileSync(file, "utf-8"),
@@ -278,7 +305,7 @@ async function main() {
 		log(`dry-run complete; would have prepared v${version}`);
 	} else {
 		log(
-			`prepared v${version}; publish with: gh workflow run publish-npm.yml -f version=${version} -f publish-only=true`,
+			`prepared v${version}; the tag's Build Binaries run publishes it (it dispatches publish-npm.yml publish-only itself). If that publish-only run fails, re-run it (gh run rerun <its run id> --failed), which keeps build_run_id so finalize runs again; dispatch publish-only by hand only when Build Binaries itself failed (senpi#7469).`,
 		);
 	}
 }

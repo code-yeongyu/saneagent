@@ -16,13 +16,32 @@ export function describeExit(code: number | null, signal: string | null): string
 	return code === null ? "an exit with no status" : `exit code ${code}`;
 }
 
-/** Globals a lost kernel held, as its last result reported them: their names and how many there were in all. */
+/** Globals and recent `%load` paths a lost kernel held, as its settled results reported them. */
 export interface LostGlobals {
 	readonly names: readonly string[];
 	readonly count: number;
+	readonly loadedPaths?: readonly string[];
 }
 
-const NAMED_LOST_GLOBALS = 20;
+export const NAMED_LOST_GLOBALS = 50;
+export const MAX_LOST_LOADED_PATHS = 12;
+
+export function hasLostState(lost: LostGlobals | undefined): boolean {
+	return lost !== undefined && (lost.count > 0 || (lost.loadedPaths?.length ?? 0) > 0);
+}
+
+export function appendLoadedPath(existing: readonly string[] | undefined, path: string | undefined): readonly string[] {
+	const current = existing ?? [];
+	if (path === undefined || path.length === 0) return current;
+	const next = current.filter((item) => item !== path);
+	next.push(path);
+	return next.length > MAX_LOST_LOADED_PATHS ? next.slice(-MAX_LOST_LOADED_PATHS) : next;
+}
+
+export function lostGlobalNames(lost: LostGlobals | undefined): readonly string[] {
+	if (lost === undefined || lost.count === 0) return [];
+	return lost.names.slice(0, NAMED_LOST_GLOBALS);
+}
 
 export function restartNotice(language: EvalLanguage, reason: string, lost?: LostGlobals): string {
 	return `[${language} kernel was restarted after ${reason}; every global is lost${lostPhrase(lost)}]`;
@@ -33,14 +52,30 @@ export function replacedKernelNotice(language: EvalLanguage, lost: LostGlobals):
 	return `[${language} kernel is new: this session's previous ${language} kernel ended (session reload, host restart, or resume), so every global it held is gone${lostPhrase(lost)}]`;
 }
 
-function lostPhrase(lost: LostGlobals | undefined): string {
-	if (lost === undefined || lost.count === 0) return "";
-	const named = lost.names.slice(0, NAMED_LOST_GLOBALS);
-	const more = lost.count - named.length;
-	return `. Lost: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+export function isReplacedKernelNotice(language: EvalLanguage, notice: string): boolean {
+	return notice.startsWith(`[${language} kernel is new: this session's previous ${language} kernel ended `);
 }
 
-export const EVAL_KERNEL_UNAVAILABLE = "eval_kernel_unavailable";
+function lostPhrase(lost: LostGlobals | undefined): string {
+	if (!hasLostState(lost) || lost === undefined) return "";
+	const parts: string[] = [];
+	if (lost.count > 0) {
+		const named = lostGlobalNames(lost);
+		if (named.length === 0) {
+			parts.push(`Lost: ${lost.count} globals`);
+		} else {
+			const more = lost.count - named.length;
+			parts.push(`Lost: ${named.join(", ")}${more > 0 ? ` and ${more} more (${lost.count} total)` : ""}`);
+		}
+	}
+	const loaded = (lost.loadedPaths ?? []).slice(-MAX_LOST_LOADED_PATHS);
+	if (loaded.length > 0) {
+		parts.push(`Loaded: ${loaded.join(", ")}`);
+	}
+	return parts.length === 0 ? "" : `. ${parts.join(". ")}`;
+}
+
+const EVAL_KERNEL_UNAVAILABLE = "eval_kernel_unavailable";
 
 /** A queued cell that never ran: its kernel died again before the replacement finished one cell. */
 export class KernelUnavailableError extends Error {

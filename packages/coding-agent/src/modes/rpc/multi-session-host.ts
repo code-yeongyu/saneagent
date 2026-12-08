@@ -1,3 +1,4 @@
+import { engineBuildIdentity } from "../../core/engine-build-identity.ts";
 import { reportStartupMilestone } from "./host-startup-beacon.ts";
 import { createServer, type Server } from "node:net";
 import { rm } from "node:fs/promises";
@@ -25,20 +26,31 @@ import type { LaunchProofSource } from "./delegated-connection.ts";
 import { parseClientCapabilities } from "./custom-capability.ts";
 import { ClientOccupancy } from "./host-client-occupancy.ts";
 import { HostCoreGate, type HostCoreHooks } from "./host-core-gate.ts";
+import { answerLine } from "./host-line-answer.ts";
 import { bindRegisteredEndpoint } from "./host-bare-endpoint-registration.ts";
 import { createHostDaemonPaths } from "./host-daemon-paths.ts";
 import { ENDPOINT_OWNER_FENCE_CAPABILITY, GENERATION_HANDOFF_CAPABILITY } from "./host-decision.ts";
 import { HandoffAnnouncement } from "./host-handoff-announcement.ts";
 import { reopenHandoverParkedSessions } from "./host-handover-reopen.ts";
 import { performIdleHandover } from "./host-handover-wire.ts";
+import { publishHostInstanceId } from "./host-identity-env.ts";
+import { listenForSuccessor } from "./predecessor-endpoint.ts";
+import { authRecord } from "./rpc-auth-proof.ts";
 import { EXPECTED_RUNTIME_BUILD_ID_ENV } from "./host-idle-handover.ts";
+import { runningInstallPath } from "./host-install.ts";
 import { type HostIdleOverrides, RPC_CLOSE_GRACE_MS_ENV, resolveHostIdlePolicy } from "./host-idle-policy.ts";
+import { guardInternalHop } from "./host-internal-hop-guard.ts";
 import { hostWatchdogBinding, internalHostTransport } from "./host-internal-transport.ts";
 import { parseIdleExitMs } from "./host-lifecycle.ts";
+import { handoffGraceMs } from "./host-lifecycle-policy.ts";
 import { prepareSocketPath } from "./host-lifecycle-proxy.ts";
+import { isHostOccupancyWatch } from "./host-observe-request.ts";
 import { createZeroSessionTrim, startHostObservers } from "./host-observers.ts";
+import { HostOccupancyWatch } from "./host-occupancy-watch.ts";
 import { closeHostConnections, type HostConnection } from "./host-shutdown-connections.ts";
+import { endAfterPeerFin, PendingReplies } from "./host-peer-end.ts";
 import { runAsHostGenerationProcess } from "./host-process-role.ts";
+import { normalizeHostSystemPath } from "./host-system-path.ts";
 import { createEndpointReservations } from "./host-reservations.ts";
 import { hostChildDrainRequestFile, watchDrainRequest } from "./host-stop-intent.ts";
 import { armHostWatchdog, type HostWatchdogConfig } from "./host-watchdog.ts";
@@ -52,6 +64,7 @@ import { computeRuntimeBuildId, RUNTIME_IDENTITY_HANDOVER_CAPABILITY } from "./r
 import { type RpcBindingFactory, SessionCommandRouter } from "./session-command-router.ts";
 import { SessionEventWriter } from "./session-event-writer.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import { RpcSessionRegistry, RpcSessionRegistryError } from "./session-registry.ts";
 import {
 	PUBLIC_SOCKET_IDENTITY_FILE,
@@ -61,7 +74,9 @@ import {
 	waitForSocketIdentityFile,
 } from "./socket-ownership.ts";
 import { closeShieldedEndpoint, unlinkOwnedEndpoint } from "./host-endpoint-owner.ts";
+import { logListenerLoss } from "./host-listener-log.ts";
 import { formatSocketAddress, listen, resolveSocketPath } from "./host-socket-bind.ts";
+import { closeRouteForHandoff } from "./route-handoff-close.ts";
 import { socketSink } from "./socket-sink.ts";
 import type { SocketClosingCode } from "./socket-closing.ts";
 import { ensureSocketSecret, SOCKET_SECRET_FILE_ENV, socketSecretPath } from "./socket-transport.ts";
@@ -112,14 +127,6 @@ export interface MultiSessionHostOptions {
 	handSelection?: HandSelection;
 }
 
-export {
-	DEFAULT_HOST_EMPTY_EXIT_MS,
-	DEFAULT_SESSION_IDLE_EVICTION_MS,
-	RPC_HOST_EMPTY_EXIT_MS_ENV,
-	RPC_SESSION_IDLE_EVICTION_MS_ENV,
-	resolveHostIdlePolicy,
-} from "./host-idle-policy.ts";
-
 /** Win32 named-pipe close can leave libuv's server callback pending after handles are destroyed. */
 const WINDOWS_SHUTDOWN_HARD_EXIT_MS = 2_000;
 /**
@@ -138,6 +145,8 @@ const WINDOWS_SHUTDOWN_DISPOSE_BOUND_MS = 10_000;
  */
 
 export async function runMultiSessionHost(options: MultiSessionHostOptions): Promise<never> {
+	// Before any session exists, so every child the host ever starts inherits the system directories (senpi#8027).
+	await normalizeHostSystemPath();
 	return runAsHostGenerationProcess(() =>
 		options.listen === undefined || options.listen === "stdio://"
 			? runStdioHost(options)
@@ -205,6 +214,8 @@ export function createHostCore(
 							idle.onEmptyExit?.();
 						},
 			onHandoffParked: idle.onHandoffParked,
+			// The supervisor's grace, read from the same environment it hands this child (senpi#8061).
+			handoffGraceMs: handoffGraceMs(process.env),
 			...(endpointSocket === undefined
 				? {}
 				: {
@@ -236,13 +247,29 @@ export function createHostCore(
 				hostInstance: hostInstanceId(),
 				hostSocket: endpointSocket,
 				...(hooks.shouldReopenParked !== undefined ? { shouldReopen: hooks.shouldReopenParked } : {}),
+				onProgress: (state) => router.setInheritedHandover(state),
 			},
 		).catch((cause: unknown) => {
+			router.setInheritedHandover(undefined);
 			process.stderr.write(`senpi rpc successor reopen parked set failed: ${String(cause)}\n`);
 		});
 	const gate = new HostCoreGate(registry, (command) => router.handle(command), {
 		...hooks,
 		machineWork: machineOps,
+		conditionalDrain: (instanceId) => {
+			const decision = router.closeIdleDrainAdmission(instanceId);
+			switch (decision.action) {
+				case "drained":
+					machineOps.hold();
+					if (hooks.onConditionalDrain) hooks.onConditionalDrain();
+					else router.beginDrain();
+					return decision;
+				case "refuse":
+					return decision;
+				default:
+					throw new Error("Unknown conditional drain decision", { cause: decision satisfies never });
+			}
+		},
 	});
 	const handle = async (line: string): Promise<void> => {
 		const connection = writer.currentConnection();
@@ -269,6 +296,17 @@ export function createHostCore(
 		);
 	};
 	const handleParsed = async (connection: string | undefined, parsed: unknown): Promise<void> => {
+		if (connection?.startsWith("generation-route-") && !router.admitsRoutedRecord(connection, parsed)) {
+			const record = authRecord(parsed);
+			await writer.enqueueControl({
+				type: "response",
+				id: record?.id,
+				command: record?.type,
+				success: false,
+				error: "host_draining",
+			});
+			return;
+		}
 		// Before any await: a declaration takes effect for the very next line of its connection (senpi#5632).
 		const delegation = writer.delegations.inspect(connection, parsed);
 		if (delegation.kind === "machine_op") {
@@ -276,6 +314,14 @@ export function createHostCore(
 			return;
 		}
 		if (delegation.kind !== "pass") {
+			const declaration = authRecord(parsed);
+			if (
+				connection &&
+				declaration?.type === "declare_delegation" &&
+				delegation.kind === "reply" &&
+				delegation.response.success
+			)
+				await router.configureRoutes(connection, declaration);
 			await answerDelegation(writer, delegation, parsed);
 			return;
 		}
@@ -291,9 +337,23 @@ export function createHostCore(
 			return;
 		}
 		const command = parsed as RpcCommand;
-		const response = await gate.dispatch(withOpenRetention(command, delegated, machineOwned));
-		if (response) await writer.enqueueControl(response);
-		writer.delegations.lineAnswered(connection);
+		const retained = withOpenRetention(command, delegated, machineOwned);
+		if (connection && command.type === "set_client_info" && !command.sessionId) {
+			await answerLine(
+				writer,
+				connection,
+				{
+					dispatch: async (input) => {
+						const response = await gate.dispatch(input);
+						if (authRecord(response)?.success === true) await router.configureRoutes(connection, command);
+						return response;
+					},
+				},
+				retained,
+			);
+		} else {
+			await answerLine(writer, connection, gate, retained);
+		}
 	};
 	return {
 		router,
@@ -329,6 +389,7 @@ async function runStdioHost(options: MultiSessionHostOptions): Promise<never> {
 		undefined,
 		{
 			...(runtimeBuildId === undefined ? {} : { runtimeBuildId }),
+			installPath: runningInstallPath(),
 			onSessionCountChange: (size) => trim.observe(size),
 		},
 	);
@@ -365,12 +426,17 @@ async function runStdioHost(options: MultiSessionHostOptions): Promise<never> {
 
 async function runSocketHost(options: MultiSessionHostOptions, socketPath: string): Promise<never> {
 	await prepareSocketPath(socketPath);
+	publishHostInstanceId(hostInstanceId());
 	const writer = new SessionEventWriter(() => {});
 	const connections = new Map<string, HostConnection>();
 	// The supervisor's rule for which clients hold a host open (host-client-occupancy.ts): a
 	// connection that has only sent observing reads (`status`) is not occupancy.
 	const occupancy = new ClientOccupancy(() => {}, hostInstanceId());
 	let draining = false;
+	/** Epoch ms the drain began, the clock a supervisor's `client_connected_at` is compared against (senpi#5188). */
+	let drainStartedAt: number | undefined;
+	const connectedBeforeDrain = (at: number | undefined): boolean =>
+		at !== undefined && drainStartedAt !== undefined && at < drainStartedAt;
 	let handoffAnnounced = false;
 	const handoff = new HandoffAnnouncement();
 	const hostContext = hostSessionContext(socketPath);
@@ -407,7 +473,10 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 		// sessionless connection must not hold this host open.
 		{
 			onEmptyExit: () => void shutdown(0),
-			canExitWhenEmpty: () => draining || (occupancy.attachedCount === 0 && occupancy.unclassifiedCount === 0),
+			// A watching supervisor owns the idle exit: its observer link never ends this host from here.
+			canExitWhenEmpty: () =>
+				draining ||
+				(occupancy.attachedCount === 0 && occupancy.unclassifiedCount === 0 && !occupancyWatch.watching),
 			onHandoffParked: async (ids) => {
 				await Promise.all(
 					ids.map(async (id) => {
@@ -419,11 +488,17 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 		},
 		hostContext,
 		{
-			onSessionCountChange: (size) => trim.observe(size),
+			onSessionCountChange: (size) => {
+				trim.observe(size);
+				// A session the host closed itself (eviction, park) has left its owners' records by now.
+				occupancyWatch.refresh();
+			},
+			onConditionalDrain: () => drainForHandoff(),
 			// A draining predecessor parks its retained sessions for the successor and must not reopen
 			// them into its own registry (senpi#3282). Gate the reopen watch on not draining.
 			shouldReopenParked: () => !draining,
 			...(runtimeBuildId !== undefined && { runtimeBuildId }),
+			installPath: runningInstallPath(),
 			...(canHandOver && {
 				endpoint: {
 					agentDir: options.agentDir,
@@ -434,6 +509,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 						instanceId: hostInstanceId(),
 						generation: hostGeneration(process.env),
 						runtimeBuildId,
+						engine: engineBuildIdentity(),
 					}),
 					perform: async (request) =>
 						performIdleHandover({
@@ -448,6 +524,18 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			}),
 		},
 	);
+	const occupancyWatch = new HostOccupancyWatch({
+		connections: () => connections.keys(),
+		attached: (id) => {
+			const socket = connections.get(id)?.socket;
+			return socket !== undefined && occupancy.isAttached(socket);
+		},
+		holdsSessions: (id) => router.holdsSessions(id),
+		send: (id, record) =>
+			void writer
+				.enqueueControl(record, id)
+				.catch((cause) => hostLog(`host_occupancy to ${id} failed: ${errorMessage(cause)}`)),
+	});
 	const presenter = await startMcpPresenterControl(writer, {
 		enforcement: options.mcpPresenterEnforcement,
 		bootstrap:
@@ -502,68 +590,113 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			: undefined;
 	let boundIdentity: SocketFileIdentity | undefined;
 	let supervisorPublicIdentity: SocketFileIdentity | undefined;
-	const server = createServer((rawSocket) => {
-		const arrivedBeforeDrain = !draining && !shuttingDown;
-		const accept = (socket: Duplex = rawSocket, launchProof?: LaunchProofSource): void => {
-			if (draining && !shuttingDown && handoff.deliverLate(socket, arrivedBeforeDrain)) return;
-			if (draining || shuttingDown) {
-				socket.destroy();
-				return;
-			}
-			const id = `socket-${++nextConnection}`;
-			const sink = socketSink(socket);
-			writer.registerConnection(id, sink, launchProof === undefined ? {} : { launchProof });
-			occupancy.admit(socket);
-			const detachReader = attachJsonlLineReader(
-				socket,
-				(line) => {
-					// Do not serialize awaited commands: extension_ui_response and other
-					// re-entrant frames must be able to resolve a command already awaiting them.
-					void writer
+	const serve = (
+		socket: Duplex,
+		arrivedBeforeDrain: boolean,
+		launchProof?: LaunchProofSource,
+		routed = false,
+	): void => {
+		if (!routed && draining && !shuttingDown && handoff.deliverLate(socket, arrivedBeforeDrain)) return;
+		if ((!routed && draining) || shuttingDown) {
+			socket.destroy();
+			return;
+		}
+		const id = `${routed ? "generation-route" : "socket"}-${++nextConnection}`;
+		const sink = socketSink(socket);
+		const replies = new PendingReplies();
+		writer.registerConnection(id, sink, launchProof === undefined ? {} : { launchProof });
+		occupancy.admit(socket);
+		const detachReader = attachJsonlLineReader(
+			socket,
+			(line) => {
+				if (isHostOccupancyWatch(line)) {
+					occupancyWatch.watch(id);
+					return;
+				}
+				// Do not serialize awaited commands: extension_ui_response and other
+				// re-entrant frames must be able to resolve a command already awaiting them.
+				occupancyWatch.begin(id);
+				replies.track(
+					writer
 						.withConnection(id, () => handle(line))
 						.catch((cause) => {
 							process.stderr.write(`senpi rpc connection ${id} failed: ${errorMessage(cause)}\n`);
-						});
-				},
-				{
-					maxLineLength: MAX_RPC_LINE_CHARACTERS,
-					onOversizedLine: () => {
-						void writer
+						})
+						.finally(() => occupancyWatch.end(id)),
+				);
+			},
+			{
+				maxLineLength: MAX_RPC_LINE_CHARACTERS,
+				onOversizedLine: () => {
+					replies.track(
+						writer
 							.withConnection(id, () => writer.enqueueControl(parseError(oversizedLineError())))
 							.catch((cause) =>
 								process.stderr.write(`senpi rpc connection ${id} failed: ${errorMessage(cause)}\n`),
-							);
-					},
+							),
+					);
 				},
-			);
-			let detached = false;
-			const detach = () => {
-				if (detached) return;
-				detached = true;
-				detachReader();
-				writer.unregisterConnection(id);
-				connections.delete(id);
-				occupancy.release(socket);
-				// A socket that dies without close_session still owns its sessions' attachments
-				// and path reservations. Release them on the command chain so this runs after any
-				// in-flight command for this connection settles, otherwise the path stays pinned
-				// by a runtime whose client is gone and later resumes attach to that orphan.
-				void router.releaseConnection(id).catch((cause) => {
-					process.stderr.write(`senpi rpc connection ${id} release failed: ${errorMessage(cause)}\n`);
-				});
-			};
-			// An announced close half-closes so `socket_closing` is flushed first (SOCKET_CUT_GRACE_MS bounds it).
-			const close = (code: SocketClosingCode) =>
-				writer.closeConnection(id, code, (announced) => (announced ? sink.close?.() : socket.destroy()));
-			connections.set(id, { id, sink, socket, detach, close });
-			socket.once("close", detach);
-			socket.once("error", () => detach());
+			},
+		);
+		let detached = false;
+		const detach = () => {
+			if (detached) return;
+			detached = true;
+			detachReader();
+			writer.unregisterConnection(id);
+			connections.delete(id);
+			occupancy.release(socket);
+			occupancyWatch.forget(id);
+			// A socket that dies without close_session still owns its sessions' attachments
+			// and path reservations. Release them on the command chain so this runs after any
+			// in-flight command for this connection settles, otherwise the path stays pinned
+			// by a runtime whose client is gone and later resumes attach to that orphan.
+			void router.releaseConnection(id).catch((cause) => {
+				process.stderr.write(`senpi rpc connection ${id} release failed: ${errorMessage(cause)}\n`);
+			});
 		};
-		admit(rawSocket, accept);
-	});
-	server.on("error", (cause) => {
-		if (!shuttingDown) process.stderr.write(`senpi rpc socket listener failed: ${errorMessage(cause)}\n`);
-	});
+		// An announced close half-closes so `socket_closing` is flushed first (SOCKET_CUT_GRACE_MS bounds it).
+		// A successor's route is closed the ordered way whatever ends it (handoff or the shutdown after the drain), and
+		// once: a shutdown that meets a handoff close still settling waits for it instead of cutting it (senpi#8043).
+		let routeClose: Promise<void> | undefined;
+		const close = (code: SocketClosingCode) =>
+			routed
+				? (routeClose ??= closeRouteForHandoff({
+						stopReading: detachReader,
+						answered: () => replies.settled(),
+						flush: () => writer.flushConnection(id),
+						writeRaw: (chunk) => sink.writeRaw(chunk),
+						halfClose: () => sink.close?.(),
+					}))
+				: writer.closeConnection(id, code, (announced) => (announced ? sink.close?.() : socket.destroy()));
+		connections.set(id, { id, sink, socket, detach, close });
+		socket.once("close", detach);
+		socket.once("error", () => detach());
+		// After the reader's last line: from the FIN on, the peer's extension effects are refused (#4728 owner fence).
+		socket.once("end", () => writer.connectionContext.transportOf(id)?.endEffects());
+		endAfterPeerFin(
+			socket,
+			replies,
+			() => writer.flushConnection(id),
+			() => sink.close?.(),
+		);
+	};
+	const createListener = (): Server => {
+		// Half-open: `serve()` ends a connection after its peer's FIN itself, once the replies it owes are out.
+		const listener = createServer({ allowHalfOpen: true }, (socket) => {
+			const arrivedBeforeDrain = !draining && !shuttingDown;
+			// A supervisor's hop can land after the drain began for a client that connected before it (senpi#5188).
+			admit(socket, (stream = socket, proof, clientConnectedAt) =>
+				serve(stream, arrivedBeforeDrain || connectedBeforeDrain(clientConnectedAt), proof),
+			);
+		});
+		return logListenerLoss(listener, formatSocketAddress(socketPath), () => shuttingDown);
+	};
+	const server = createListener();
+	// Listeners the hop guard bound after the hop entry vanished (senpi#7452); each still holds its own inode.
+	const reboundServers: Server[] = [];
+	let stopRoute: (() => Promise<void>) | undefined;
+	let stopHopGuard: (() => void) | undefined;
 	// Long-lived hosts outlive many session workers, and a terminated worker thread
 	// takes its children's exit watchers with it (measured: every spawn API leaks
 	// that way). The reaper claims those abandoned children; it never touches one a
@@ -578,6 +711,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 		presenterControl?.dispose();
 		if (presenterDir) await rm(presenterDir, { recursive: true, force: true });
 		stopChildReaper();
+		stopHopGuard?.();
 		// A handover that completed at once drains this host; its caller still gets the answer.
 		await handoverAnswered();
 		// On Windows, destroying named-pipe sockets does not always make libuv's
@@ -599,7 +733,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			await closeShieldedEndpoint(socketPath, () =>
 				process.platform === "win32"
 					? Promise.race([closeServer(server), delay(WINDOWS_SHUTDOWN_HARD_EXIT_MS)])
-					: closeServer(server),
+					: Promise.all([server, ...reboundServers].map(closeServer)).then(() => undefined),
 			);
 			cancelForce();
 			// Ownership-checked: unlink only the entry THIS process bound. After a
@@ -611,6 +745,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			}
 			if (watchdogCleanup) await watchdogCleanup;
 		} finally {
+			await stopRoute?.();
 			await transport.dispose();
 			// Explicitly terminate after every shutdown trigger. Windows named-pipe
 			// handles are not fully controllable from JS, and an unresolved cleanup
@@ -626,10 +761,11 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 	const drainForHandoff = (): void => {
 		if (shuttingDown) return;
 		if (draining) {
-			if (handoffAnnounced) router.beginDrain();
+			if (handoffAnnounced) void router.beginDrain();
 			return;
 		}
 		draining = true;
+		drainStartedAt = Date.now();
 		crashCleanupPaths.length = 0;
 		hostLog("draining for a generation handoff");
 		const identity = { instanceId: hostInstanceId(), generation: hostGeneration(process.env) };
@@ -639,7 +775,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			// A failed announcement still drains: parking is what lets this generation exit (senpi#2285).
 			.finally(() => {
 				handoffAnnounced = true;
-				router.beginDrain();
+				void router.beginDrain();
 			});
 	};
 	/**
@@ -668,10 +804,16 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 					// shutdown's ownership check has nothing to prove with and leaves the
 					// public socket behind.
 					beforeCleanup: async () => {
+						stopHopGuard?.();
 						supervisorPublicIdentity ??= await readSocketIdentityFile(supervisorPublicOwnerFile);
 					},
 				}
-			: watchdogConfig && { ...watchdogConfig, cleanupPaths: crashCleanupPaths };
+			: watchdogConfig && {
+					...watchdogConfig,
+					cleanupPaths: crashCleanupPaths,
+					// The guard must not re-create the scratch directory the watchdog is about to remove (senpi#7452).
+					beforeCleanup: async () => stopHopGuard?.(),
+				};
 	armHostWatchdog(watchdog, (reason, cleanup) => {
 		process.stderr.write(`senpi rpc host: ${reason}; shutting down\n`);
 		// Enter shutdown before killing session-owned child processes. The Windows
@@ -687,8 +829,35 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 	boundIdentity = await (hostWatchdogBinding() === undefined
 		? bindRegisteredEndpoint({ agentDir: options.agentDir, socket: socketPath, log: hostLog }, bind)
 		: bind());
+	if (process.platform !== "win32" && watchdogConfig?.scratchDir === dirname(socketPath))
+		stopHopGuard = guardInternalHop({
+			socketPath,
+			identity: boundIdentity,
+			...(watchdogConfig.ppid === undefined
+				? {}
+				: { owner: { pid: watchdogConfig.ppid, processStartTime: watchdogConfig.processStartTime } }),
+			bind: async () => {
+				const listener = createListener();
+				const identity = await listen(listener, socketPath, secret);
+				reboundServers.push(listener);
+				return identity;
+			},
+			onRebound: (identity) => {
+				boundIdentity = identity;
+				hostLog(`internal hop ${socketPath} was gone; re-bound it`);
+			},
+			onLost: (reason) => {
+				hostLog(`${reason}; draining so the supervisor can be replaced`);
+				drainForHandoff();
+			},
+		});
 	// A key record that cannot be published safely ends this host: held connections are refused, never served keyless.
 	await transport.publish(() => shutdown(1));
+	const drainFile = hostChildDrainRequestFile();
+	if (watchdogConfig && drainFile && process.platform !== "win32")
+		stopRoute = await listenForSuccessor(options.agentDir, socketPath, dirname(drainFile), (stream) =>
+			serve(stream, false, "in_band", true),
+		);
 	if (supervisorPublicOwnerFile) {
 		// The supervisor publishes its public-socket token after this internal
 		// listener is ready, so a short bounded wait keeps the lifecycles in step
@@ -751,7 +920,7 @@ export function hostSessionContext(
 ): SessionContext {
 	const endpoint = supervised === undefined ? socketPath : supervised.publicSocket;
 	if (endpoint === undefined || endpoint.startsWith("\0")) return { host_instance: hostInstanceId() };
-	const directory = canonicalSessionPath(dirname(endpoint));
+	const directory = canonicalSessionPath(dirname(endpoint), outsideThisMachine);
 	return { host_socket: join(directory, basename(endpoint)), host_instance: hostInstanceId() };
 }
 

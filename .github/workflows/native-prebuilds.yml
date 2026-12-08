@@ -59,9 +59,12 @@ on:
 permissions:
   contents: read
 
+# A newer head of a pull request cancels its superseded run. Every other run (a push to main, a release calling this
+# workflow, a dispatch) keys on its own commit and is never cancelled, so each merge keeps its own macOS/Windows build
+# result.
 concurrency:
-  group: native-prebuilds-${{ github.ref }}
-  cancel-in-progress: true
+  group: native-prebuilds-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_ZIGBUILD_VERSION: 0.23.0
@@ -163,9 +166,20 @@ jobs:
           path: .native-prebuild-cache/native-prebuild-linux-arm64
           key: ${{ fromJSON(steps.keys.outputs.keys)['native-prebuild-linux-arm64'] }}
 
+      # A pull request builds the Linux targets only (scripts/ci-platform-scope.mjs, senpi#6834); the darwin/win32 targets
+      # build on the push to main after the merge. Only a pull request runs the classifier: a release checks out its tag,
+      # whose copy may predate it, and always builds every target.
+      - name: Platform scope
+        id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME"
+
       - name: Select targets to reuse or build
         id: select
         env:
+          FULL: ${{ steps.scope.outputs.full || 'true' }}
           KEYS: ${{ steps.keys.outputs.keys }}
           RUSTC: ${{ steps.keys.outputs.rustc }}
           # actions/cache can match the primary key as a prefix; only an entry stored under exactly the
@@ -455,10 +469,11 @@ jobs:
             exit 1
           fi
 
-          # The PTY addon lands at the loader-relative path the publish-only job stages
-          # straight into packages/pty; the grep addon stays flat for its own consumers.
+          # Both addons land at their loader-relative paths, renamed from the napi tag (linux-x64-gnu)
+          # to <platform>-<arch>; the publish-only job stages the PTY addon into packages/pty and the
+          # grep addon into packages/coding-agent (senpi#3513).
           cp "${pty_file}" "${prebuild_dir}/senpi_pty.${host}.node"
-          cp "${grep_file}" "${artifact_dir}/"
+          cp "${grep_file}" "${prebuild_dir}/senpi_grep.${host}.node"
           secret_line=""
           if [[ "${NODE_PLATFORM}" == "win32" ]]; then
             secret_file=""
@@ -491,7 +506,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          export RUSTC_VV="$(rustc -vV)"
+          RUSTC_VV="$(rustc -vV)"
+          export RUSTC_VV
           node scripts/native-prebuild-reuse.mjs record --artifact-dir "${RUNNER_TEMP}/native-prebuild-artifact"
 
       - name: Upload native prebuild

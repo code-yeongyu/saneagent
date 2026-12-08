@@ -13,6 +13,7 @@ import {
 	renameSlotDisplayName,
 } from "@earendil-works/pi-ai/auth/pool/slots";
 import type { AuthStorage } from "./auth-storage.ts";
+import { CredentialAccountRemoveError } from "./credential-account-remove-error.ts";
 import { getAgentDir } from "../config.ts";
 import { discoverEnvSlots } from "./credential-pool/env-slots.ts";
 import { isAvailable } from "./credential-pool/failover.ts";
@@ -24,6 +25,7 @@ import {
 } from "./credential-pool/state-store.ts";
 import { emitProviderAccountsChanged } from "./extensions/builtin/anthropic-subscription/account-events.ts";
 import {
+	type AccountSlot,
 	isForeignAuthBlock,
 	isListedStoredSlot,
 	SENTINEL_OAUTH_FIELDS,
@@ -34,6 +36,7 @@ import {
 	isValidAccountDirId,
 	removeAccountDir,
 } from "./extensions/builtin/anthropic-subscription/claude-cli-account-dir.ts";
+import { renameAccountLink } from "./extensions/builtin/anthropic-subscription/claude-cli-account-link.ts";
 import {
 	defaultExecutableDeps,
 	resolveClaudeCodeExecutable,
@@ -86,6 +89,8 @@ export type CredentialAccountSummary = {
 	/** Epoch ms when the block lifts (the re-probe time for `auth_error`); absent for `disabled`. */
 	readonly blockedUntil?: number;
 	readonly pinned: boolean;
+	/** Epoch ms of the account's last request the pool saw succeed; absent when none is recorded (senpi#4092). */
+	readonly lastSuccessAt?: number;
 	/** Usage limits binding one model (family) while the account serves the rest (senpi#2555). */
 	readonly blockedModels?: readonly { readonly model: string; readonly until: number }[];
 	/** A slot of the other kind than the stored credential: kept, never used, cannot be pinned (senpi#3486). */
@@ -240,6 +245,8 @@ function liveBlock(reason: string | undefined, blockedUntil: number | undefined,
 function sidecarBlock(sidecar: CredentialSlotState | undefined, now: number): SlotBlock {
 	if (sidecar?.usageLimit) return { blocked: true, paused: true, usageUrl: "https://chatgpt.com/settings/usage" };
 	if (sidecar === undefined || isAvailable(sidecar, now)) return UNBLOCKED;
+	if (sidecar.blockReason === "auth_error" && sidecar.blockedUntil === undefined)
+		return { blocked: true, blockedReason: "auth_error" };
 	return liveBlock(sidecar?.blockReason, sidecar?.blockedUntil, now);
 }
 
@@ -292,6 +299,10 @@ function slotBlocked(provider: string, slot: object, sidecar: CredentialSlotStat
 	const later = (fromSlot.blockedUntil ?? 0) > (fromSidecar.blockedUntil ?? 0) ? fromSlot : fromSidecar;
 	const rejected = [fromSidecar, fromSlot].some((block) => block.blockedReason === "auth_error");
 	return rejected ? { ...later, blockedReason: "auth_error" } : later;
+}
+
+function lastSuccess(state: CredentialSlotState | undefined): Pick<CredentialAccountSummary, "lastSuccessAt"> {
+	return state?.lastSuccessAt === undefined ? {} : { lastSuccessAt: state.lastSuccessAt };
 }
 
 function storedModelBlocks(slot: object): ModelBlocks | undefined {
@@ -405,6 +416,7 @@ async function summarizeInStoredOrder(
 				source: slot.source ?? "login",
 				...slotBlocked(provider, slot, applicable, now),
 				pinned: pinned === slot.name,
+				...lastSuccess(applicable),
 				...blockedModels(now, applicable?.modelBlocks, storedModelBlocks(slot)),
 				...(usable.has(slot.name) ? {} : { unused: true as const }),
 				...(isClaudeSubscription ? claudeCliSlotFields(slot) : {}),
@@ -424,6 +436,7 @@ async function summarizeInStoredOrder(
 			source: "env",
 			...sidecarBlock(applicable, now),
 			pinned: pinned === slot.name,
+			...lastSuccess(applicable),
 			...blockedModels(now, applicable?.modelBlocks),
 		});
 	}
@@ -449,7 +462,12 @@ export async function renameCredentialAccount(
 		) {
 			throw new Error(`Stored provider account not found: ${name}`);
 		}
-		return renameSlotDisplayName(current, name, displayName);
+		const renamed = renameSlotDisplayName(current, name, displayName);
+		await renameAccountLink(
+			claudeCliAgentDir(storage),
+			(renamed.accounts as AccountSlot[] | undefined)?.find((slot) => slot.name === name),
+		);
+		return renamed;
 	});
 	emitProviderAccountsChanged(provider);
 }
@@ -510,9 +528,9 @@ export async function removeCredentialAccount(
 	const repo = repository ?? credentialPoolRepository(storage);
 	const accounts = await getCredentialAccounts(storage, provider, env, repo);
 	const account = accounts.find((candidate) => candidate.name === name);
-	if (!account) throw new Error(`Provider account not found: ${name}`);
+	if (!account) throw new CredentialAccountRemoveError("account_not_found", `Provider account not found: ${name}`);
 	if (account.source === "env") {
-		throw new Error(`Environment provider account cannot be removed: ${name}`);
+		throw new CredentialAccountRemoveError("env_account", `Environment provider account cannot be removed: ${name}`);
 	}
 	const notice = await signOutAndDropSlot(storage, provider, name, env, repo);
 	emitProviderAccountsChanged(provider);

@@ -1,12 +1,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
+import { join } from "node:path";
 import { getAgentDir } from "../../config.ts";
 import { ORIGIN_HOST_INSTANCE_FIELD, originHostInstance } from "./host-observe-request.ts";
 import { attachJsonlLineReader, serializeJsonLine } from "./jsonl.ts";
 import {
 	authRecord,
 	RPC_AUTH_HEX,
+	RPC_HOST_OVERLOADED,
 	RPC_LAUNCH_ID,
 	RpcEndpointAuthError,
 	rpcAuthProof,
@@ -18,6 +20,8 @@ import { SOCKET_HANDSHAKE_TIMEOUT_MS } from "./socket-transport.ts";
 export interface RpcKeyOptions {
 	/** Credential lookup only; never selects the session's configuration profile. */
 	readonly keyRoot?: string;
+	/** Generation-private routes must prove this exact launch; legacy grace is not a route credential. */
+	readonly expectedLaunchId?: string;
 }
 
 const keyRoots = new AsyncLocalStorage<string>();
@@ -63,12 +67,19 @@ export async function connectAuthenticatedRpcSocket(
 				first,
 				rpcKeyRoot(options),
 				Math.max(1, deadline - Date.now()),
+				options.expectedLaunchId,
 			);
 			socket.off("error", ignoreLateError);
 			return { socket, protocol };
 		} catch (cause) {
 			socket.destroy();
 			if (attempt === 0 && cause instanceof RpcEndpointAuthError && cause.code === "auth_failed") continue;
+			// An overloaded host names when to come back; a retry that still fits the caller's deadline is taken.
+			const retryAfterMs = cause instanceof RpcEndpointAuthError ? cause.retryAfterMs : undefined;
+			if (retryAfterMs !== undefined && Date.now() + retryAfterMs < deadline) {
+				await new Promise<void>((resolve) => setTimeout(resolve, retryAfterMs));
+				continue;
+			}
 			// The socket's own failure (ENOENT, ECONNREFUSED) is how callers tell an unreachable endpoint apart.
 			const failure = !(cause instanceof RpcEndpointAuthError) && earlyError !== undefined ? earlyError : cause;
 			if (failure instanceof Error) Object.assign(failure, { rpcSocketConnected: connected });
@@ -83,6 +94,7 @@ async function authenticate(
 	first: Readonly<Record<string, unknown>>,
 	root: string,
 	timeoutMs: number,
+	expectedLaunchId?: string,
 ): Promise<Readonly<Record<string, unknown>>> {
 	let pending:
 		| {
@@ -120,7 +132,9 @@ async function authenticate(
 				reject(
 					code === "auth_failed" || code === "auth_required"
 						? new RpcEndpointAuthError(code, `${path}; set SENPI_RPC_KEY_ROOT to the host's agent dir (${root})`)
-						: new Error(`RPC authentication probe refused on ${path}: ${String(response.error)}`),
+						: code === RPC_HOST_OVERLOADED
+							? new RpcEndpointAuthError(code, path, { retryAfterMs: retryAfter(response.errorData) })
+							: new Error(`RPC authentication probe refused on ${path}: ${String(response.error)}`),
 				);
 			}
 		},
@@ -145,6 +159,8 @@ async function authenticate(
 		const nonce = randomBytes(32).toString("hex");
 		const response = await exchange({ ...first, auth: { client_nonce: nonce } });
 		const data = authRecord(response.data);
+		if (expectedLaunchId !== undefined && authRecord(data?.auth)?.launch_id !== expectedLaunchId)
+			throw new RpcEndpointAuthError("host_identity_unproven", path);
 		if (data?.auth === undefined) return response;
 		const auth = authRecord(data.auth);
 		if (
@@ -156,12 +172,12 @@ async function authenticate(
 			throw new RpcEndpointAuthError("host_identity_unproven", path);
 		const record = await readRpcKeyRecord(root, auth.launch_id);
 		if (socket.destroyed) throw new Error(`RPC authentication timed out on ${path}`);
-		if (record === undefined) {
-			process.stderr.write(
-				`senpi rpc client: no key record for launch ${auth.launch_id} under ${root}; continuing unauthenticated (refused from the next release; set SENPI_RPC_KEY_ROOT to the host's agent dir)\n`,
+		// A host that challenges proves itself only through its launch's key record; without one it stays unproven (omo#15197).
+		if (record === undefined)
+			throw new RpcEndpointAuthError(
+				"host_identity_unproven",
+				`${path}: no key record ${join(root, "rpc", "keys", auth.launch_id)}; set SENPI_RPC_KEY_ROOT to the host's agent dir`,
 			);
-			return response;
-		}
 		// readRpcKeyRecord validates this field at the file boundary.
 		if (typeof record.key !== "string") throw new RpcEndpointAuthError("unsafe_key_record", root);
 		const key = Buffer.from(record.key, "hex");
@@ -179,4 +195,9 @@ async function authenticate(
 		socket.off("error", onError);
 		socket.off("close", onClose);
 	}
+}
+
+function retryAfter(errorData: unknown): number | undefined {
+	const value = authRecord(errorData)?.retry_after_ms;
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }

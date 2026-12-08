@@ -3,7 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from "../../types.ts";
 import { isStaleExtensionContextError } from "../goal/stale-context.ts";
 import { isWakeSourceStateEvent, WAKE_SOURCE_STATE_EVENT } from "../monitor-state-event.ts";
 import { dispatchHookEvent } from "./dispatcher.ts";
-import { applyStopHookResult, buildStopHookInput, createStopTurnTracker, type StopTurn } from "./stop-adapter.ts";
+import { applyStopHookResult, buildStopHookInput, createStopTurnTracker } from "./stop-adapter.ts";
 import type { HookInputWire, HookTrustState, ParsedHookConfig } from "./types.ts";
 
 /**
@@ -19,8 +19,12 @@ const USER_TURN_WAKE_SOURCE = "ask-user";
 type PendingStop = {
 	readonly ctx: ExtensionContext;
 	readonly input: HookInputWire;
-	/** The session and turn that ended, read when it ended: a held Stop reports that turn, whatever runs later. */
-	readonly turn: StopTurn;
+	/**
+	 * The session's id, read when the turn ended (on a hand it is bound to that call only; locally it is the same id). The
+	 * turn key is read when the Stop dispatches, so a held Stop counts reentries against the entry the session's leaf has
+	 * reached by then, as it always has; on a hand the held Stop reads it in its call's own work, from the carried leaf.
+	 */
+	readonly sessionId: string;
 	/**
 	 * Runs a held Stop in the async context of the `agent_end` that held it, so its writes go where that turn's would
 	 * (on a hand, to the loop session whose call it was, as late effects), not to whatever work drained the wake source.
@@ -52,7 +56,7 @@ export function registerStopLifecycle(pi: ExtensionAPI, deps: StopLifecycleDeps)
 	let pending: PendingStop | undefined;
 	let drainTimer: ReturnType<typeof setTimeout> | undefined;
 
-	async function dispatchStop({ ctx, input, turn }: PendingStop, signal: AbortSignal | undefined): Promise<void> {
+	async function dispatchStop({ ctx, input, sessionId }: PendingStop, signal: AbortSignal | undefined): Promise<void> {
 		const state = deps.refreshState(ctx);
 		const result = await dispatchHookEvent({
 			cwd: ctx.cwd,
@@ -62,7 +66,7 @@ export function registerStopLifecycle(pi: ExtensionAPI, deps: StopLifecycleDeps)
 			trustOptions: { platform: process.platform },
 			trustState: state.trust,
 		});
-		await applyStopHookResult(pi, ctx, result, turn);
+		await applyStopHookResult(pi, ctx, result, { sessionId, turnKey: turnTracker.turnKey(ctx, sessionId) });
 	}
 
 	function clearDrainTimer(): void {
@@ -109,7 +113,7 @@ export function registerStopLifecycle(pi: ExtensionAPI, deps: StopLifecycleDeps)
 		const stop: PendingStop = {
 			ctx,
 			input: buildStopHookInput(event, ctx),
-			turn: { sessionId: ctx.sessionManager.getSessionId(), turnKey: turnTracker.turnKey(ctx) },
+			sessionId: ctx.sessionManager.getSessionId(),
 			resume: AsyncLocalStorage.snapshot(),
 		};
 		if (backgroundWork.size > 0) {

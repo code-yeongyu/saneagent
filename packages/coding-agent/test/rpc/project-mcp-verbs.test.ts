@@ -7,7 +7,6 @@ import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFile
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProjectTrustStore } from "../../src/core/trust-manager.ts";
-import { classifyRpcMethod } from "../../src/modes/rpc/method-classes.ts";
 import {
 	disposeFolderHosts,
 	type FolderHost,
@@ -42,25 +41,17 @@ async function trustedWithServer(host: FolderHost): Promise<McpData> {
 
 afterEach(disposeFolderHosts);
 
-describe("project MCP verbs: classes and session", () => {
-	it("classes both verbs as device_admin", () => {
-		expect(classifyRpcMethod({ type: "get_project_mcp_servers", sessionId: "a" })).toBe("device_admin");
-		expect(classifyRpcMethod({ type: "set_project_mcp_servers", sessionId: "a", patch: {}, ifEtag: null })).toBe(
-			"device_admin",
-		);
-	});
-
+describe("project MCP verbs: session", () => {
 	it("refuses both verbs for a session the host does not have", async () => {
 		const host = await startFolderHost();
-		const commands: WireRecord[] = [
-			{ type: "get_project_mcp_servers" },
-			{ type: "set_project_mcp_servers", patch: { alpha: SERVER }, ifEtag: null },
+		const commands: [WireRecord, string][] = [
+			[{ type: "get_project_mcp_servers" }, "unknown_session"],
+			[{ type: "set_project_mcp_servers", patch: { alpha: SERVER }, ifEtag: null }, "session_not_attached"],
 		];
-		for (const command of commands) {
-			expect(await host.send({ ...command, sessionId: "no-such-session" })).toMatchObject({
-				success: false,
-				error: "unknown_session",
-			});
+		for (const [command, error] of commands) {
+			// The read is on the gate's reviewed exempt list, so its handler answers for the missing session; the write is
+			// gated, and an unattached connection gets the gate's one refusal whether the session exists or not (senpi#6245).
+			expect(await host.send({ ...command, sessionId: "no-such-session" })).toMatchObject({ success: false, error });
 		}
 		expect(existsSync(join(host.cwd, MCP_PATH))).toBe(false);
 	});
@@ -124,7 +115,7 @@ describe("set_project_mcp_servers: refusals", () => {
 	it("checks trust on every write: a 'do not trust' saved by another session refuses the next write", async () => {
 		const host = await startFolderHost();
 		const first = await trustedWithServer(host);
-		new ProjectTrustStore(host.agentDir).set(host.cwd, false);
+		await new ProjectTrustStore(host.agentDir).set(host.cwd, false);
 		expect(await set(host, { beta: SERVER }, first.etag)).toMatchObject({
 			success: false,
 			errorCode: "project_not_trusted",

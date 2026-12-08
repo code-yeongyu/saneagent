@@ -30,7 +30,13 @@ describe("senpi#2660: a model's free-tier limit moves the turn to the next model
 			],
 			settings: {
 				compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 16_384 },
-				retry: { enabled: true, maxRetries: 3, baseDelayMs: 1, fallbackChains: { [LIMITED]: [FALLBACK] } },
+				retry: {
+					enabled: true,
+					maxRetries: 3,
+					baseDelayMs: 1,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [LIMITED]: [FALLBACK] },
+				},
 			},
 			extensionFactories: [compactionExtension],
 		});
@@ -48,7 +54,7 @@ describe("senpi#2660: a model's free-tier limit moves the turn to the next model
 							timestamp: Date.now() - 2_000,
 						});
 					}
-					harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+					harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 				}
 				return originalStream(...args);
 			};

@@ -16,9 +16,10 @@ import type { EffectStatus } from "./effect-record.ts";
 import type { RpcProjectFile } from "./project-file-commands.ts";
 import type { RpcProjectMcpServers } from "./project-mcp-commands.ts";
 import type { RpcProjectSkillFile } from "./project-skill-commands.ts";
+import type { RpcUserSkillFile } from "./user-skill-commands.ts";
 import type { RpcProjectSettings, RpcProjectTrust } from "./project-workspace-commands.ts";
 import type { RpcSlashCommand } from "./rpc-command-surface.ts";
-import type { RpcEvalCell, RpcEvalCellSnapshot } from "./rpc-result-types.ts";
+import type { RpcBackgroundSet, RpcEvalCell, RpcEvalCellSnapshot } from "./rpc-result-types.ts";
 import type {
 	RpcAuthProvider,
 	RpcAuthStoreError,
@@ -108,6 +109,7 @@ export type RpcReadResponse =
 				next_before?: string;
 			};
 	  }
+	| { id?: string; type: "response"; command: "read_extension_state"; success: true; data: unknown }
 	| {
 			id?: string;
 			type: "response";
@@ -157,7 +159,9 @@ export type RpcReadResponse =
 	| { id?: string; type: "response"; command: "read_project_file"; success: true; data: RpcProjectFile }
 	| { id?: string; type: "response"; command: "get_project_mcp_servers"; success: true; data: RpcProjectMcpServers }
 	| { id?: string; type: "response"; command: "read_project_skill_file"; success: true; data: RpcProjectSkillFile }
+	| { id?: string; type: "response"; command: "read_user_skill_file"; success: true; data: RpcUserSkillFile }
 	| { id?: string; type: "response"; command: "eval_cells.list"; success: true; data: RpcEvalCell[] }
+	| { id?: string; type: "response"; command: "list_background"; success: true; data: RpcBackgroundSet }
 	| {
 			id?: string;
 			type: "response";
@@ -170,12 +174,18 @@ export type RpcReadResponse =
 			type: "response";
 			command: "get_auth_providers";
 			success: true;
-			data: { providers: RpcAuthProvider[]; storeError?: RpcAuthStoreError };
+			data: {
+				providers: RpcAuthProvider[];
+				storeError?: RpcAuthStoreError;
+				/** Another process holds auth.json's lock: rows come from the file read without it (#6841). */
+				storeBusy?: true;
+			};
 	  }
 	| {
 			id?: string;
 			type: "response";
 			command: "get_provider_accounts";
 			success: true;
-			data: { accounts: RpcProviderAccount[]; ordered: boolean };
+			/** `soonestUnblockAt`: the earliest `blockedUntil` among the accounts, absent when none has one (senpi#4092). */
+			data: { accounts: RpcProviderAccount[]; ordered: boolean; soonestUnblockAt?: number };
 	  };

@@ -13,6 +13,8 @@ import {
 	type ToolHost,
 	type Transport,
 } from "@earendil-works/pi-agent-core";
+import type { PromptSurface } from "../../core/dynamic-prompt/build.ts";
+import { withHandPageBudget } from "../../extensions/html-render/hand-page-budget.ts";
 import type { SessionManager } from "../../core/session-manager.ts";
 
 export interface HandRow {
@@ -36,29 +38,39 @@ export interface HandDirectory {
 /** The session-file entry that records a session's choice; `device: null` is local. */
 export const HAND_SELECTION_ENTRY = "hand_selection";
 
-export type HandRefusal = "hand_not_listed" | "hand_unreachable" | "session_busy";
+/**
+ * `persona_not_supported_on_hand`: the session was opened with `open_session.persona`, which its own runtime applies, but a
+ * hand runs every call (and every nested call its tools make) on a runtime of its own that never receives it (omo#13057).
+ */
+export type HandRefusal = "hand_not_listed" | "hand_unreachable" | "session_busy" | "persona_not_supported_on_hand";
 
 export interface HandSession {
-	readonly agent: Pick<Agent, "toolHost">;
+	readonly agent: Pick<Agent, "toolHost" | "subscribe">;
 	/** A run copies its ToolHost when it starts, so the choice changes only between runs. */
 	readonly isStreaming: boolean;
-	readonly sessionManager: Pick<SessionManager, "appendCustomEntry" | "getEntries">;
+	readonly sessionManager: Pick<SessionManager, "appendCustomEntry" | "entries">;
+	/** Sent with each call to the hand, so a tool there reports what this session's host does (senpi#6921). */
+	readonly promptSurface: PromptSurface;
+	/** Sent with each call too, so show_html_page on the hand says whether this session's client showed the page. */
+	readonly rendersHtmlInline: boolean;
 }
 
 export interface HandSelection {
 	readonly hands: () => readonly HandRow[];
 	/** The recorded hand of a session (by durable id), `null` when local. */
 	readonly selected: (durableSessionId: string) => string | null;
+	/** `personaBound`: the session's launch profile carries a persona, so no hand may run its calls. */
 	readonly select: (
 		durableSessionId: string,
 		session: HandSession,
 		device: string | null,
+		personaBound?: boolean,
 	) => { readonly ok: true } | { readonly ok: false; readonly refusal: HandRefusal };
 	/**
 	 * Starts tracking a session that just opened and re-applies the choice its file recorded; a hand that cannot be
 	 * linked now fails the session's calls. Nothing from an earlier runtime of the same id is kept.
 	 */
-	readonly restore: (durableSessionId: string, session: HandSession) => void;
+	readonly restore: (durableSessionId: string, session: HandSession, personaBound?: boolean) => Promise<void>;
 	/** Forgets a session that ended and closes its link to the hand. */
 	readonly release: (durableSessionId: string) => void;
 }
@@ -96,9 +108,9 @@ function unreachableHost(): ToolHost & { close(): void } {
 	return createRemoteToolHost({ transport, placement: "cross-machine" });
 }
 
-function recordedDevice(session: HandSession): string | null {
+async function recordedDevice(session: HandSession): Promise<string | null> {
 	let device: string | null = null;
-	for (const entry of session.sessionManager.getEntries()) {
+	for await (const entry of session.sessionManager.entries()) {
 		if (entry.type !== "custom" || entry.customType !== HAND_SELECTION_ENTRY) continue;
 		const recorded: unknown = Reflect.get(Object(entry.data), "device");
 		device = typeof recorded === "string" ? recorded : null;
@@ -126,15 +138,25 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 	) => {
 		const state = stateOf(durableSessionId, session);
 		state.remote?.close();
-		sessions.set(durableSessionId, { own: state.own, device, remote: remote?.host, linked: remote?.linked ?? false });
-		session.agent.toolHost = remote === undefined ? state.own : gate(durableSessionId, remote.host);
+		// The hand cannot see this session's transcript, so the session's page budget is applied here (senpi#6921). The
+		// budget is what the session keeps and closes, so it stops listening for the session's runs with the link (senpi#6932).
+		const host = remote === undefined ? undefined : withHandPageBudget(remote.host, session);
+		sessions.set(durableSessionId, { own: state.own, device, remote: host, linked: remote?.linked ?? false });
+		session.agent.toolHost = host === undefined ? state.own : gate(durableSessionId, host);
 		options.onChange?.(durableSessionId, device);
 	};
 
 	const unreachable = (): Remote => ({ host: unreachableHost(), linked: false });
-	const linkTo = (device: string): Remote => {
+	const linkTo = (device: string, session: HandSession): Remote => {
 		try {
-			return { host: createRemoteToolHost(directory.link(device)), linked: true };
+			return {
+				host: createRemoteToolHost({
+					...directory.link(device),
+					promptSurface: () => session.promptSurface,
+					inlineHtml: () => session.rendersHtmlInline,
+				}),
+				linked: true,
+			};
 		} catch {
 			return unreachable();
 		}
@@ -143,7 +165,8 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 	return {
 		hands: () => directory.list(),
 		selected: (durableSessionId) => sessions.get(durableSessionId)?.device ?? null,
-		select: (durableSessionId, session, device) => {
+		select: (durableSessionId, session, device, personaBound) => {
+			if (device !== null && personaBound === true) return { ok: false, refusal: "persona_not_supported_on_hand" };
 			const current = stateOf(durableSessionId, session);
 			// Already on it: nothing to do. A recorded hand that was not linked (gone at reopen) is linked again below.
 			if (current.device === device && (device === null || current.linked)) return { ok: true };
@@ -154,7 +177,7 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 				const row = directory.list().find((hand) => hand.device === device);
 				if (row === undefined) return { ok: false, refusal: "hand_not_listed" };
 				if (!row.reachable) return { ok: false, refusal: "hand_unreachable" };
-				remote = linkTo(device);
+				remote = linkTo(device, session);
 				if (!remote.linked) {
 					remote.host.close();
 					return { ok: false, refusal: "hand_unreachable" };
@@ -170,14 +193,18 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 			install(durableSessionId, session, device, remote);
 			return { ok: true };
 		},
-		restore: (durableSessionId, session) => {
+		restore: async (durableSessionId, session, personaBound) => {
+			// Read first: the state below is replaced in one step, never left half-reset across the read.
+			const device = await recordedDevice(session);
 			sessions.get(durableSessionId)?.remote?.close();
 			sessions.delete(durableSessionId);
 			stateOf(durableSessionId, session);
-			const device = recordedDevice(session);
 			if (device === null) return;
 			const row = directory.list().find((hand) => hand.device === device);
-			install(durableSessionId, session, device, row?.reachable === true ? linkTo(device) : unreachable());
+			// A persona session reopened on a file that recorded a hand never runs there: its calls fail visibly instead of
+			// running on a runtime without its tool policy, or silently moving to this machine (omo#13057).
+			const linkable = row?.reachable === true && personaBound !== true;
+			install(durableSessionId, session, device, linkable ? linkTo(device, session) : unreachable());
 		},
 		release: (durableSessionId) => {
 			sessions.get(durableSessionId)?.remote?.close();
