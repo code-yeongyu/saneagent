@@ -14,8 +14,13 @@ import {
 
 /** How a dispatched call or file operation ended, as the session saw it. */
 export type HandReply =
-	| { readonly kind: "settled"; readonly result: RemoteToolResult }
-	| { readonly kind: "terminal"; readonly terminal: RemoteTerminal }
+	/**
+	 * `ack`: tells the hand the session accepted this outcome, so it may drop its record (senpi#5867). The receiver calls
+	 * it once the outcome is durably taken, never on receipt: an outcome a session lost before taking it stays with the
+	 * hand for the next session to recover.
+	 */
+	| { readonly kind: "settled"; readonly result: RemoteToolResult; readonly ack: () => void }
+	| { readonly kind: "terminal"; readonly terminal: RemoteTerminal; readonly ack: () => void }
 	| { readonly kind: "refused"; readonly reason: string }
 	| { readonly kind: "aborted"; readonly sent: boolean }
 	| { readonly kind: "unreachable"; readonly reason: string }
@@ -43,6 +48,7 @@ export interface HandLink {
 
 const OPEN: OpenScopeResult = { kind: "open" };
 const ABORTED: OpenScopeResult = { kind: "refused", reason: "aborted" };
+const CLOSED: OpenScopeResult = { kind: "refused", reason: "hand_closed" };
 
 interface Pending {
 	readonly message: RemoteInvoke | RemoteFile;
@@ -68,6 +74,8 @@ export function createHandLink(
 	const stamp = epoch === undefined ? {} : { epoch };
 	/** Messages handed to the transport: a hand's `hello` re-sends only these, never one still waiting on its floor. */
 	const sent = new Set<string>();
+	/** Outcomes the receiver took (`ack` called): a replay of one of them is acknowledged again, never kept. */
+	const taken = new Set<string>();
 	// Nested requests (S31) are admitted only while their parent CALL is live on its lane. A pending file operation
 	// (S40) hosts only the planes in `filePlanes` (a two-sided extension's forwarded tool events, S29); every other
 	// plane under it is refused as if it had no live parent. An abort names no plane and reaches what was admitted.
@@ -97,20 +105,24 @@ export function createHandLink(
 	const send = (lane: string, message: RemoteHandMessage): Promise<void> =>
 		transport.send(lane, encodeRemoteMessage(message));
 	const gate = epoch === undefined ? undefined : createEpochGate(epoch, (lane, floor) => send(lane, floor));
+	/** Every openScope still waiting for its lane's answer: close() ends them, since no answer can arrive after it. */
+	const opening = new Set<(result: OpenScopeResult) => void>();
 	const openScope = (scopeId: string, signal?: AbortSignal): Promise<OpenScopeResult> => {
+		if (closed) return Promise.resolve(CLOSED);
 		if (gate === undefined) return Promise.resolve(OPEN);
 		if (signal?.aborted) return Promise.resolve(ABORTED);
-		const opened = gate
-			.open(scopeId)
-			.then((refusal): OpenScopeResult => (refusal === undefined ? OPEN : { kind: "refused", reason: refusal }));
-		if (signal === undefined) return opened;
 		return new Promise((resolve) => {
-			const onAbort = (): void => resolve(ABORTED);
-			signal.addEventListener("abort", onAbort, { once: true });
-			void opened.then((result) => {
-				signal.removeEventListener("abort", onAbort);
+			const done = (result: OpenScopeResult): void => {
+				if (!opening.delete(done)) return;
+				signal?.removeEventListener("abort", onAbort);
 				resolve(result);
-			});
+			};
+			const onAbort = (): void => done(ABORTED);
+			opening.add(done);
+			signal?.addEventListener("abort", onAbort, { once: true });
+			void gate
+				.open(scopeId)
+				.then((refusal) => done(refusal === undefined ? OPEN : { kind: "refused", reason: refusal }));
 		});
 	};
 	/** Runs `go` once the lane's floor is acked at this epoch (at once without an epoch); a refusal ends the message. */
@@ -153,18 +165,34 @@ export function createHandLink(
 			return;
 		}
 		if (message.kind === "floor_ack" || message.kind === "floor_refused") return gate?.answer(frame.lane, message);
-		if (message.kind === "settled") {
-			settle(message.executionId, { kind: "settled", result: message.result });
-			ack(message.executionId);
-		} else if (message.kind === "terminal") {
-			settle(message.executionId, { kind: "terminal", terminal: message });
-			ack(message.executionId);
+		if (message.kind === "settled" || message.kind === "terminal") {
+			const { executionId } = message;
+			if (!pending.has(executionId)) {
+				// A replay of an outcome this link already took (its ack was lost, say to a hand restart) is acknowledged
+				// again. Any other outcome nobody here waits for was never taken, and no waiter is not consumption: the hand
+				// keeps it for a later dispatch of the same call or a later session to recover.
+				if (taken.has(executionId)) ack(executionId);
+				return;
+			}
+			const accepted = (): void => {
+				taken.add(executionId);
+				if (!closed) ack(executionId);
+			};
+			settle(
+				executionId,
+				message.kind === "settled"
+					? { kind: "settled", result: message.result, ack: accepted }
+					: { kind: "terminal", terminal: message, ack: accepted },
+			);
 		} else if (message.kind === "refused") settle(message.executionId, { kind: "refused", reason: message.reason });
 	});
 
+	const served = Object.keys(planeHandlers);
 	return {
 		dispatch(unstamped, signal) {
-			const message: RemoteInvoke | RemoteFile = { ...unstamped, ...stamp };
+			const stamped: RemoteInvoke | RemoteFile = { ...unstamped, ...stamp };
+			const message: RemoteInvoke | RemoteFile =
+				stamped.kind === "invoke" && served.length > 0 ? { ...stamped, planes: served } : stamped;
 			const { executionId } = message;
 			const replied = new Promise<HandReply>((resolve) => {
 				pending.set(executionId, { message, resolve });
@@ -219,6 +247,8 @@ export function createHandLink(
 			closed = true;
 			for (const executionId of [...pending.keys()])
 				settle(executionId, { kind: "closed", sent: sent.has(executionId) });
+			// After the dispatches: their whenOpen continuations then find nothing pending and send nothing.
+			for (const done of [...opening]) done(CLOSED);
 			transport.close();
 		},
 	};

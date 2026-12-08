@@ -99,6 +99,9 @@ describe("session floor gate", () => {
 // reach a hand with no floor for the scope, where an old owner's late call would still be admitted.
 describe("opening a scope's floor before the first call", () => {
 	const pendingOr = <T>(promise: Promise<T>) => Promise.race([promise, Promise.resolve("pending" as const)]);
+	/** The promise's outcome once every queued microtask ran, or "pending": a closed link answers without the hand. */
+	const settledOr = <T>(promise: Promise<T>) =>
+		Promise.race([promise, new Promise<"pending">((resolve) => setImmediate(() => resolve("pending")))]);
 	const fakeHand = () => {
 		const frames: string[] = [];
 		let handler: FrameHandler | undefined;
@@ -121,6 +124,40 @@ describe("opening a scope's floor before the first call", () => {
 		expect(await pendingOr(opened)).toBe("pending");
 		await answer("s", { kind: "floor_ack", floor: 2 });
 		expect([await opened, frames]).toEqual([{ kind: "open" }, ["s:floor"]]);
+	});
+
+	it("refuses a floor_ack at another epoch through openScope", async () => {
+		const { answer, host } = fakeHand();
+		const opened = host.openScope("s");
+		await answer("s", { kind: "floor_ack", floor: 1 });
+		expect(await opened).toEqual({ kind: "refused", reason: "epoch_floor_mismatch" });
+	});
+
+	// senpi#8146 review: a closed link sends nothing more, and nothing waits on it forever.
+	it("refuses openScope after close() without sending the floor", async () => {
+		const { frames, host } = fakeHand();
+		host.close();
+		expect(await settledOr(host.openScope("s"))).toEqual({ kind: "refused", reason: "hand_closed" });
+		expect(frames).toEqual([]);
+		const unfenced = createRemoteToolHost({
+			transport: { send: async () => {}, onFrame: () => {}, inFlight: () => 0, close: () => {} },
+			placement: "cross-machine",
+		});
+		unfenced.close();
+		expect(await settledOr(unfenced.openScope("s"))).toEqual({ kind: "refused", reason: "hand_closed" });
+	});
+
+	it("settles every openScope still waiting when close() runs, with or without a signal", async () => {
+		const { host } = fakeHand();
+		const plain = host.openScope("s");
+		const controller = new AbortController();
+		const signalled = host.openScope("t", controller.signal);
+		expect(await settledOr(plain)).toBe("pending");
+		host.close();
+		expect([await settledOr(plain), await settledOr(signalled)]).toEqual([
+			{ kind: "refused", reason: "hand_closed" },
+			{ kind: "refused", reason: "hand_closed" },
+		]);
 	});
 
 	it("answers a hand without a fence epoch_unsupported, and a hand that never answers through the signal", async () => {
