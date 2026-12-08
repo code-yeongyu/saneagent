@@ -86,6 +86,11 @@ async function renderExpandedPersistedCompactionSummary(sessionManager: SessionM
 			getShowCacheMissNotices: () => false,
 		},
 		ui: { requestRender: () => {} },
+		// The rebuild also renders the compaction's pinned first user message (oh-my-openagent#9570).
+		outputPad: 1,
+		askUserAnswerHeaders: new Map(),
+		editor: { addToHistory: () => {} },
+		getUserMessageText: Reflect.get(InteractiveMode.prototype, "getUserMessageText"),
 		getMarkdownThemeWithSettings: () => getMarkdownTheme(),
 		getMarkdownTransformers: () => [],
 		addMessageToChat: (..._args: unknown[]) => {},
@@ -760,7 +765,7 @@ describe("InteractiveMode compaction events", () => {
 			expect(rebuiltOutput).not.toContain("stolen title");
 
 			const reloaded = SessionManager.open(sessionFile);
-			const reloadedSummary = (await reloaded.buildSessionContext()).messages[0];
+			const reloadedSummary = (await reloaded.buildSessionContext()).messages[1];
 			expect(reloadedSummary).toMatchObject({
 				role: "compactionSummary",
 				summary: hostileSummary,
