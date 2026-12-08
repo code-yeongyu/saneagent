@@ -17,7 +17,6 @@ import {
 	closeSync,
 	constants,
 	existsSync,
-	fstatSync,
 	mkdirSync,
 	openSync,
 	readdirSync,
@@ -26,7 +25,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "fs";
-import { appendFile, type FileHandle, mkdir, open, readdir, rm } from "fs/promises";
+import { appendFile, type FileHandle, mkdir, open, readdir, rm, truncate } from "fs/promises";
 import { basename, join, resolve } from "path";
 import { StringDecoder } from "string_decoder";
 import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.ts";
@@ -1126,24 +1125,6 @@ function readSessionHeader(filePath: string): SessionHeader | null {
 	}
 }
 
-/** A second manager may have published just the minted header. Never adopt an existing conversation. */
-function openMatchingHeader(path: string, id: string, collision: unknown): { fd: number; header: SessionHeader } {
-	const fd = openSync(path, constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-	try {
-		const stat = fstatSync(fd);
-		if (!stat.isFile() || !stat.size || stat.size > MAX_SESSION_HEADER_SCAN_BYTES) throw collision;
-		const bytes = Buffer.alloc(stat.size);
-		if (readSync(fd, bytes, 0, bytes.length, 0) !== bytes.length || bytes.indexOf(10) !== bytes.length - 1)
-			throw collision;
-		const header = parseSessionHeaderCandidate(bytes.toString("utf8"));
-		if (header?.id !== id) throw collision;
-		return { fd, header };
-	} catch (error) {
-		closeSync(fd);
-		throw error;
-	}
-}
-
 function readSessionHeaderForDiscovery(filePath: string): SessionHeader | null {
 	try {
 		return readSessionHeader(filePath);
@@ -1301,8 +1282,8 @@ export class SessionManager {
 	private readonly pendingRecoveries: SessionRecovery[] = [];
 	private recoveryListener: ((recovery: SessionRecovery) => void) | undefined;
 	private fileEntries: FileEntry[] = [];
-	// After a partial adoption, only the setup entries not yet on disk are owed by this transcript.
-	private readonly unflushedSetup = new WeakMap<FileEntry[], FileEntry[]>();
+	// Why the last first flush that adopted another manager's header did not land (senpi#3904).
+	private adoptionFailure: unknown;
 	// Runtime-only identity tracking lets AgentSession compare messages to a
 	// compaction boundary by append order rather than provider timestamps.
 	// Materialized persisted messages are bound as they are read; only pending
@@ -2039,7 +2020,11 @@ export class SessionManager {
 		if (!this.persist || !this.sessionFile) return;
 		// The header write appends everything buffered behind it before it counts as flushed; it rejects when it failed.
 		while (this.headerWrite !== undefined) await this.headerWrite;
-		if (!this.flushed) throw new Error("transcript_not_committed: the session file holds none of these entries yet");
+		if (!this.flushed) {
+			throw new Error("transcript_not_committed: the session file holds none of these entries yet", {
+				cause: this.adoptionFailure,
+			});
+		}
 	}
 
 	/**
@@ -2100,6 +2085,65 @@ export class SessionManager {
 		if (this.sessionFile === sessionFile && this.fileEntries === entries && written === entries.length) {
 			this.flushed = true;
 			this.ownedHeaderFile = sessionFile;
+			this.transcriptBytes = new WeakMap();
+			const persistence = this.transcriptJournal && this._transcriptPersistence();
+			if (persistence) this.transcriptJournal?.record({ kind: "persisted", persistence });
+		}
+	}
+
+	/**
+	 * The first flush found the minted file holding this session's header, written by a second manager that opened the
+	 * path first (senpi#3904). Appends every buffered entry after that header, all or nothing: a file holding anything
+	 * beyond the one header line is never touched, and a failed append cuts the file back to the header it found, so the
+	 * next conversation entry retries. Never rejects: a failure stays readable through transcriptCommitted().
+	 */
+	private async _adoptHeaderAsync(sessionFile: string, adopted: SessionHeader, collision: unknown): Promise<void> {
+		this.writeFence.assertOwned(sessionFile);
+		const entries = this.fileEntries;
+		const serialize = (batch: readonly FileEntry[]): string =>
+			batch.map((e) => `${this._transcriptEntryBytes(e)}\n`).join("");
+		let headerBytes: number | undefined;
+		try {
+			const handle = await open(sessionFile, constants.O_RDONLY | constants.O_NOFOLLOW);
+			try {
+				const { size } = await handle.stat();
+				if (size === 0 || size > MAX_SESSION_HEADER_SCAN_BYTES) throw collision;
+				const bytes = Buffer.alloc(size);
+				const { bytesRead } = await handle.read(bytes, 0, size, 0);
+				if (bytesRead !== size || bytes.indexOf(10) !== size - 1) throw collision;
+				if (parseSessionHeaderCandidate(bytes.toString("utf8"))?.id !== adopted.id) throw collision;
+				if (this.capturesTranscriptBase && this.sessionFile === sessionFile && this.fileEntries === entries) {
+					this._captureTranscriptBase(captureFileIdentity(handle.fd, sessionFile));
+					await this.transcriptFile.ready;
+				}
+				headerBytes = size;
+			} finally {
+				await handle.close();
+			}
+			// entries[0] is this manager's own header; the file keeps the one it found. Entries persisted while an append
+			// runs are picked up by the next pass, until a pass finds nothing new.
+			let written = 1;
+			while (written < entries.length && this.sessionFile === sessionFile && this.fileEntries === entries) {
+				const batch = entries.slice(written);
+				written += batch.length;
+				await appendFile(sessionFile, serialize(batch));
+			}
+		} catch (error) {
+			this.adoptionFailure = error;
+			if (headerBytes === undefined) return;
+			try {
+				await truncate(sessionFile, headerBytes);
+			} catch (restore) {
+				// The file now holds more than the header, so every later adoption refuses it rather than appending again.
+				this.adoptionFailure = new AggregateError([error, restore], "session_adoption_failed: header not restored");
+			}
+			return;
+		}
+		// Synchronous with the last check above: no entry can land between it and the flag.
+		if (this.sessionFile === sessionFile && this.fileEntries === entries) {
+			entries[0] = adopted;
+			this.adoptionFailure = undefined;
+			this.flushed = true;
 			this.transcriptBytes = new WeakMap();
 			const persistence = this.transcriptJournal && this._transcriptPersistence();
 			if (persistence) this.transcriptJournal?.record({ kind: "persisted", persistence });
@@ -2178,14 +2222,6 @@ export class SessionManager {
 			}
 			const bytes = bound?.line ?? this._transcriptEntryBytes(entry);
 			try {
-				const pending = this.unflushedSetup.get(this.fileEntries);
-				if (pending) {
-					while (pending.length) {
-						appendFileSync(this.sessionFile, `${this._transcriptEntryBytes(pending[0])}\n`);
-						pending.shift();
-					}
-					this.unflushedSetup.delete(this.fileEntries);
-				}
 				appendFileSync(this.sessionFile, `${bytes}\n`);
 			} catch (error) {
 				this.tailMayBeTorn = true;
@@ -2217,7 +2253,6 @@ export class SessionManager {
 		// An asynchronous header write owns the file until it finishes, and appends this entry.
 		if (this.headerWrite) return;
 		let fd: number;
-		let existingHeader: SessionHeader | undefined;
 		try {
 			fd = openSync(this.sessionFile, "wx");
 		} catch (error) {
@@ -2227,28 +2262,25 @@ export class SessionManager {
 				return this._transcriptEntryBytes(entry);
 			}
 			if (!(error instanceof Error) || !("code" in error) || error.code !== "EEXIST") throw error;
-			({ fd, header: existingHeader } = openMatchingHeader(this.sessionFile, this.sessionId, error));
+			// A second manager that opened the minted path may have written just this session's header (senpi#3904).
+			// Another id refuses here, file untouched; the same id is adopted asynchronously, and the adoption appends
+			// this entry once the caller has buffered it.
+			const adopted = readSessionHeader(this.sessionFile);
+			if (adopted?.id !== this.sessionId) throw error;
+			const sessionFile = this.sessionFile;
+			this.headerWrite = this._adoptHeaderAsync(sessionFile, adopted, error).finally(() => {
+				this.headerWrite = undefined;
+			});
+			return;
 		}
 		let bytes: string | undefined;
-		let setupWritten = 0;
 		try {
 			for (const e of [...this.fileEntries, entry]) {
-				if (existingHeader && e.type === "session") continue;
 				const serialized = this._transcriptEntryBytes(e);
 				writeFileSync(fd, `${serialized}\n`);
 				if (e === entry) bytes = serialized;
-				else if (existingHeader) setupWritten++;
 			}
 		} catch (error) {
-			if (existingHeader) {
-				this.fileEntries[0] = existingHeader;
-				this.unflushedSetup.set(this.fileEntries, this.fileEntries.slice(1 + setupWritten));
-				this.flushed = true;
-				this.tailMayBeTorn = true;
-				this.tornTailCause = sessionRecoveryCause(error);
-				closeSync(fd);
-				throw error;
-			}
 			if (!durable) discardFailedFirstFlush(this.sessionFile, fd, error);
 			// Bound: the store holds every entry, so the half-written file is discarded and the failure is a warning.
 			let failure: unknown = error;
@@ -2261,13 +2293,12 @@ export class SessionManager {
 			durable.projectionFailed(this.sessionFile, failure);
 			return this._transcriptEntryBytes(entry);
 		}
-		if (existingHeader) this.fileEntries[0] = existingHeader;
 		if (this.capturesTranscriptBase) this._captureTranscriptBase(captureAndCloseFileIdentity(fd, this.sessionFile));
 		else closeSync(fd);
 		this.flushed = true;
 		if (!this.capturesTranscriptBase) this.transcriptBytes = new WeakMap();
 		// Lifecycle bookkeeping created this file before any conversation, so an empty session can still discard it.
-		if (!existingHeader && !isConversationEntry(entry) && !this._hasConversation()) this.ownedHeaderFile = this.sessionFile;
+		if (!isConversationEntry(entry) && !this._hasConversation()) this.ownedHeaderFile = this.sessionFile;
 		durable?.recordWhole(this.sessionFile);
 		return bytes;
 	}
