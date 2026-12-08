@@ -1086,9 +1086,9 @@ export async function generateSummaryWithUsage(
 	// that is close to the window by construction (an overflow, a required pre-prompt compaction) must not make the
 	// summary request overflow the same window, or the compaction - and with it overflow recovery - never succeeds.
 	const boundsHistory = !sourceContext && model.contextWindow > 0;
-	const promptTokens = Math.ceil(
-		`${SUMMARIZATION_SYSTEM_PROMPT}${basePrompt}${transformedSource.previousSummary ?? ""}${SUMMARY_PROMPT_WRAPPERS}`
-			.length / 4,
+	// Weighed like the history (senpi#4079): a CJK previous summary or focus is part of what is sent.
+	const promptTokens = estimateSerializedTokens(
+		`${SUMMARIZATION_SYSTEM_PROMPT}${basePrompt}${transformedSource.previousSummary ?? ""}${SUMMARY_PROMPT_WRAPPERS}`,
 	);
 	// Measured on what is sent (serialization already truncates long tool results), so a fitting request is unchanged.
 	const serializedFits = (messages: AgentMessage[]): boolean =>

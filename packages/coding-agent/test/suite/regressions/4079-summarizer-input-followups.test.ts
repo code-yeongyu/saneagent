@@ -97,6 +97,53 @@ describe("#4079 summarizer input follow-ups", () => {
 		expect(rejectedSummaries).toBe(0);
 	});
 
+	it("#given a Korean previous summary that fits by characters but not by tokens #when the session is compacted again #then the first summary request already fits", async () => {
+		// given: by chars/4 the previous summary plus the ten summarized messages fit with the output budget; weighted for
+		// CJK they do not (the eleventh turn is the one compaction keeps)
+		const harness = await createHarness({
+			models: [{ id: "small-window", contextWindow: CONTEXT_WINDOW, maxTokens: MAX_TOKENS }],
+			settings: { compaction: { keepRecentTokens: 1, reserveTokens: 5_000 } },
+		});
+		harnesses.push(harness);
+		const model = harness.getModel();
+		harness.sessionManager.appendCompaction("한".repeat(8_000), null, 30_000);
+		let timestamp = 1;
+		for (let turn = 0; turn < 11; turn++) {
+			harness.sessionManager.appendMessage({
+				role: "user",
+				content: [{ type: "text", text: "a".repeat(4_000) }],
+				timestamp: timestamp++,
+			});
+			harness.sessionManager.appendMessage({
+				...fauxAssistantMessage(`answer ${turn}`, { timestamp: timestamp++ }),
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+			});
+		}
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
+		let rejectedSummaries = 0;
+		let acceptedSummaries = 0;
+		harness.faux.setResponses(
+			Array.from({ length: 12 }, () => (context: TranscriptContext, options: { maxTokens?: number } | undefined) => {
+				const summary = isSummaryRequest(context);
+				if (providerInputTokens(context) + (options?.maxTokens ?? MAX_TOKENS) > CONTEXT_WINDOW) {
+					if (summary) rejectedSummaries += 1;
+					return fauxOverflowError("faux", "Your input exceeds the context window of this model.");
+				}
+				if (summary) acceptedSummaries += 1;
+				return fauxAssistantMessage(summary ? "summary" : "continued after compaction");
+			}),
+		);
+
+		// when
+		await harness.session.compact();
+
+		// then
+		expect(acceptedSummaries).toBeGreaterThan(0);
+		expect(rejectedSummaries).toBe(0);
+	});
+
 	it("#given a bashExecution request that alone is over the budget #when the input is bounded #then its output is cut so the input fits", () => {
 		// given
 		const request: AgentMessage = {
