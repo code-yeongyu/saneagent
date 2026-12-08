@@ -91,10 +91,7 @@ function honouredProjectPreset(
  * The project's own rules as honoured (senpi#8333): an untrusted project may only narrow, so its `allow` rules are
  * ignored and the notice names them; its `ask` and `deny` rules still apply. Unknown trust is untrusted.
  */
-function honouredProjectRules(
-	projectTrusted: boolean,
-	rules: Ruleset,
-): { rules: Ruleset; notice: string | undefined } {
+function honouredProjectRules(projectTrusted: boolean, rules: Ruleset): { rules: Ruleset; notice: string | undefined } {
 	const ignored = rules.filter((rule) => rule.action === "allow");
 	if (ignored.length === 0 || projectTrusted) return { rules, notice: undefined };
 	const names = ignored.map((rule) => `${rule.permission}: ${JSON.stringify(rule.pattern)}`).join(", ");

@@ -9,12 +9,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDispatchAuthorizer } from "../../../src/core/extensions/builtin/permission-system/dispatch-policy.ts";
+import { evaluate } from "../../../src/core/extensions/builtin/permission-system/evaluate.ts";
 import { createLocalEventEmitter } from "../../../src/core/extensions/builtin/permission-system/events.ts";
 import { createBuiltinParserRegistry } from "../../../src/core/extensions/builtin/permission-system/parsers.ts";
 import { PermissionService } from "../../../src/core/extensions/builtin/permission-system/service.ts";
 import { loadPermissionSettings } from "../../../src/core/extensions/builtin/permission-system/settings.ts";
 import type { PermissionConfig } from "../../../src/core/extensions/builtin/permission-system/types.ts";
-import { SettingsManager } from "../../../src/core/settings-manager.ts";
+import { FileSettingsStorage, SettingsManager } from "../../../src/core/settings-manager.ts";
 import { ProjectTrustStore } from "../../../src/core/trust-manager.ts";
 import { createPermissionP0Host } from "./permission-p0-host.ts";
 
@@ -23,6 +24,8 @@ interface Layers {
 	readonly projectRules: PermissionConfig;
 	/** The decision saved for the folder; undefined leaves none, which is untrusted. */
 	readonly saved?: boolean;
+	/** Build the manager through `fromStorage` with this decision (omitted = none given) instead of `create`. */
+	readonly fromStorage?: { readonly projectTrusted?: boolean };
 }
 
 const dirs: string[] = [];
@@ -41,7 +44,10 @@ async function load(layers: Layers) {
 	writeFileSync(join(agentDir, "settings.json"), JSON.stringify(layers.global));
 	writeFileSync(join(projectDir, ".senpi", "settings.json"), JSON.stringify({ permission: layers.projectRules }));
 	if (layers.saved !== undefined) await new ProjectTrustStore(agentDir).set(projectDir, layers.saved);
-	return loadPermissionSettings(SettingsManager.create(projectDir, agentDir), [], projectDir);
+	const manager = layers.fromStorage
+		? SettingsManager.fromStorage(new FileSettingsStorage(projectDir, agentDir), layers.fromStorage)
+		: SettingsManager.create(projectDir, agentDir);
+	return loadPermissionSettings(manager, [], projectDir);
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -108,6 +114,46 @@ describe("an untrusted project's permission rules may only narrow (#8333)", () =
 		expect(await prompted(loaded, "bash")).toBe(true);
 		expect(nested(loaded, "bash")).toBe("ask");
 		expect(loaded.notice).toContain("bash");
+	});
+
+	it("a manager built through fromStorage with no trust decision ignores the allow", async () => {
+		const loaded = await load({
+			global: { permissionPreset: "read-only" },
+			projectRules: { bash: "allow" },
+			fromStorage: {},
+		});
+		expect(await prompted(loaded, "bash")).toBe(true);
+		expect(nested(loaded, "bash")).toBe("ask");
+		expect(loaded.notice).toContain("bash");
+	});
+
+	it("a manager built through fromStorage with a trust decision keeps the allow", async () => {
+		const loaded = await load({
+			global: { permissionPreset: "read-only" },
+			projectRules: { bash: "allow" },
+			fromStorage: { projectTrusted: true },
+		});
+		expect(nested(loaded, "bash")).toBe("allow");
+		expect(loaded.notice).toBeUndefined();
+	});
+
+	it("a mixed map drops only its allow entries and keeps the overlapping deny and ask in order", async () => {
+		const loaded = await load({
+			global: userBashAsk,
+			projectRules: { bash: { "*": "allow", "git *": "deny", "git status": "ask", "ls *": "allow" } },
+		});
+		const bash = loaded.staticRuleset.filter((rule) => rule.permission === "bash");
+		expect(bash.slice(-2)).toMatchObject([
+			{ pattern: "git *", action: "deny" },
+			{ pattern: "git status", action: "ask" },
+		]);
+		expect(evaluate("bash", "git status", loaded.staticRuleset).action).toBe("ask");
+		expect(evaluate("bash", "git push", loaded.staticRuleset).action).toBe("deny");
+		expect(evaluate("bash", "ls -la", loaded.staticRuleset).action).toBe("ask");
+		expect(evaluate("bash", "cat notes", loaded.staticRuleset).action).toBe("ask");
+		expect(loaded.notice).toContain("bash");
+		expect(loaded.notice).toContain(JSON.stringify("*"));
+		expect(loaded.notice).toContain(JSON.stringify("ls *"));
 	});
 
 	it("an untrusted project's deny still narrows", async () => {
