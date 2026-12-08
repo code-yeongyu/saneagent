@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { loadEntriesFromFileAsync, SessionManager } from "../session-manager.ts";
 import { pathExists } from "../tools/path-utils.ts";
-import { readKeptBundle } from "./bundle.ts";
+import { parsePlainId, readKeptBundle } from "./bundle.ts";
 import { readDroppedInputRecord, removeDroppedInputRecord } from "./dropped-input-record.ts";
 import { outgoingStateDir } from "./extension-state.ts";
 import type { MoveAnswer } from "./move-ledger.ts";
@@ -91,10 +91,11 @@ async function settleMove(options: FinishMoveOptions): Promise<FinishOutcome> {
 		await discardMoveFiles(sessionFile, bundleDir, moveId);
 		return { heldThisMove: true };
 	}
-	const sessionId = headerSessionId(entries) ?? "";
+	if (answer.state === "receiving") return { heldThisMove: true };
+	// Both sealing paths checked this id before `session_released` (senpi#3662); a header that lost it since is refused
+	// before any entry names the session (senpi#3680).
+	const sessionId = parsePlainId(headerSessionId(entries), "session id");
 	switch (answer.state) {
-		case "receiving":
-			return { heldThisMove: true };
 		case "accepted":
 			if ("revoked" in answer) {
 				await takeBack(sessionFile, bundleDir, moveId, {

@@ -40,6 +40,38 @@ upstream.json  Accepted upstream baseline recorded by merges (read by scripts)
   audit passes on that tip, and `scripts/upstream-release-worthy.mjs` finds package entries
   in `[Unreleased]` or pending fragments (a read-only compile preview).
 
+## FULL RUNS WITHOUT HOSTED DISPATCH (senpi#8348)
+
+The hosted runner pool is shared with other repositories and is full most of the day. In one measured day, `CI`
+dispatched on pull-request branches that already had PR CI was 43% of this repository's runner minutes and 38% of the
+waiting queue, so a pull request's own CI waited a median 18 min (p90 59 min). A lane that wants more than PR CI runs it
+off the hosted pool:
+
+- **Linux legs (full EQ, Node smoke, the whole suite, static checks):** run them at the exact head on E2B, one sandbox
+  per shard, deleted after the run, with the unibox `whole-run.ts` script (from the unibox agent skill; the commit
+  is fetched with your own git access and the boxes get no credential). The EQ shard below is the CI
+  `Fused equivalence` job's own commands; E29 reports `SKIPPED(host-capability)` there unless the box has QEMU and a
+  gondolin image store:
+
+  ```bash
+  bun ~/.agents/skills/unibox/scripts/whole-run.ts --repo code-yeongyu/senpi --ref "$(git rev-parse HEAD)" \
+    --shard "eq=bun run build && node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --compare --placement fused --evidence eq-box && node .agents/skills/senpi-qa/scripts/scenarios/node-smoke-qa.mjs --compare --runtimes node,bun --evidence node-smoke"
+  ```
+
+  Every further Linux leg is one more `--shard <name>=<command>` carrying that `ci.yml` job's own commands; the box
+  runs `bun install --frozen-lockfile` before each shard (its bun may be newer than CI's pinned 1.4.4). Exit 0 means
+  every shard passed; 1 a shard failed; 78 the run was refused before any box started (read its line).
+  The same EQ command runs on any Linux machine of your own; the harness builds its own sandbox and fake model server
+  (`.agents/skills/senpi-qa`).
+- **macOS and Windows legs:** do not dispatch them for a pull request. They run on the push to `main` after the merge,
+  and `auto-revert.yml` reverts the culprit when that run is red. A platform-specific change is checked on a machine of
+  that platform with the job's own commands.
+- **A rerun of a red hosted job:** rerun only the failed jobs of the PR's own run (`gh run rerun <id> --failed`), never a
+  new dispatch of the whole workflow.
+
+A `workflow_dispatch` of `CI` on a branch other than `main` is for diagnosing CI itself. A newer dispatch on the same
+branch cancels the older one (senpi#8348).
+
 ## ANTI-PATTERNS
 
 - NEVER rebase, force-push, or rewrite history; never bypass hooks (`--no-verify`).

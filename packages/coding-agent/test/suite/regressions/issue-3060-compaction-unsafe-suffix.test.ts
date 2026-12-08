@@ -17,6 +17,7 @@ import { hasUnsafeRetainedContent } from "../../../src/core/extensions/builtin/c
 import { convertToLlm } from "../../../src/core/messages.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import { createHarness, type Harness } from "../harness.ts";
+import { createHarnessWithMinimalRequestPrefix } from "../minimal-request-prefix.ts";
 
 const settings = {
 	...DEFAULT_COMPACTION_SETTINGS,
@@ -262,7 +263,7 @@ describe("issue #3060: unsafe newest retained message", () => {
 
 	it("retries automatic compaction after a transient summary failure and rejected fallback", async () => {
 		// #3061 Given: a short real summary fits, but the deterministic marker does not.
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "faux-3061", contextWindow: 400_000, maxTokens: 1_000 }],
 			settings: { compaction: settings, retry: { enabled: false } },
 			extensionFactories: [compactionExtension],

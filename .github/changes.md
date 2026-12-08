@@ -1,3 +1,21 @@
+## 2026-12-05 - The CI check step's heap-cap comment describes the current command (senpi#4783)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `Check` step's comment now says `NODE_OPTIONS` caps the heap of each Node process `npm run check` starts, and that the type check runs in `bun check`, outside that cap. The value itself is unchanged.
+
+### Why
+
+- The comment still said it capped "each sequential tsc heap", but the type check moved from Node `tsc` to `bun check` (#4770).
+
+### Why an extension could not handle it
+
+- CI workflow files are repository tooling, outside the extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the `Check` step's `env` comment in `.github/workflows/ci.yml`.
+
 ## 2026-12-04 - Branch CI dispatches no longer share the main checkpoint's concurrency group (senpi#8047)
 
 ### What changed

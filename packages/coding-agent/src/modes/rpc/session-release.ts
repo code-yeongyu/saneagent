@@ -226,6 +226,11 @@ async function claimAndRelease(
 			...taken,
 		});
 	}
+	// The seal records the id of the session it seals, which an interrupt's awaits may have replaced since the
+	// first check: a move seals only a plain id (senpi#3680).
+	if (command.reason === "move" && !isPlainId(ready.session.sessionManager.getSessionId())) {
+		return refusal(command.id, RPC_ERROR_RELEASE_UNSUPPORTED, { detail: "session_id_not_plain", ...taken });
+	}
 	// From here to the close claim nothing awaits: a drain pass still running admits nothing more, so a
 	// delivery it had not admitted stays with its sender and reaches the next owner.
 	const admission = ready.session.externalAdmission;

@@ -1,6 +1,6 @@
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it } from "vitest";
 import { clampThinkingLevelToModel } from "../../src/core/sdk.ts";
+import { anthropicHighCeiling, anthropicLegacyMax, openaiXhighCeiling } from "./thinking-level-fixtures.ts";
 
 const THINKING_LEVELS_WITH_XHIGH = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
 const THINKING_LEVELS_WITH_MAX = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -49,18 +49,15 @@ describe("AgentSession _clampThinkingLevel contract on model switch", () => {
 });
 
 describe("clampThinkingLevelToModel covers real-world model switches", () => {
-	it("Opus 4.7 max -> GPT-5.2 (xhigh-only) clamps to xhigh", () => {
-		const gpt52 = getModel("openai", "gpt-5.2");
-		expect(clampThinkingLevelToModel("max", gpt52)).toBe("xhigh");
+	it("max -> an xhigh-only OpenAI model clamps to xhigh", () => {
+		expect(clampThinkingLevelToModel("max", openaiXhighCeiling())).toBe("xhigh");
 	});
 
-	it("Opus 4.7 max -> Sonnet 4.5 (basic reasoning) clamps to high", () => {
-		const sonnet45 = getModel("anthropic", "claude-sonnet-4-5");
-		expect(clampThinkingLevelToModel("max", sonnet45)).toBe("high");
+	it("max -> an Anthropic model with basic reasoning clamps to high", () => {
+		expect(clampThinkingLevelToModel("max", anthropicHighCeiling())).toBe("high");
 	});
 
-	it("Opus 4.7 max -> Opus 4.6 (native max) preserves max", () => {
-		const opus46 = getModel("anthropic", "claude-opus-4-6");
-		expect(clampThinkingLevelToModel("max", opus46)).toBe("max");
+	it("max -> an Anthropic model with native max and no xhigh preserves max", () => {
+		expect(clampThinkingLevelToModel("max", anthropicLegacyMax())).toBe("max");
 	});
 });
