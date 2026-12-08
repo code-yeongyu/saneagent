@@ -70,4 +70,4 @@ it("a spawned --hand loads its extensions as hosted-hand and runs a runs: brain 
 		await stopChild(child);
 		rmSync(agentDir, { recursive: true, force: true });
 	}
-}, 90_000);
+});
