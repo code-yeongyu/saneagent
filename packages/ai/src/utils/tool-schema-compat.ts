@@ -316,13 +316,15 @@ export function normalizeToolParametersForObjectRoot(schema: Record<string, unkn
 	for (const combiner of COMBINER_KEYS) {
 		const branches = normalized[combiner];
 		if (!Array.isArray(branches)) continue;
-		const objectBranches = branches.map((branch) => (branch === true ? {} : branch)).filter(
-			(branch): branch is Record<string, unknown> =>
-				isJsonObject(branch) &&
-				(branch.type === undefined ||
-					branch.type === "object" ||
-					(Array.isArray(branch.type) && branch.type.includes("object"))),
-		);
+		const objectBranches = branches
+			.map((branch) => (branch === true ? {} : branch))
+			.filter(
+				(branch): branch is Record<string, unknown> =>
+					isJsonObject(branch) &&
+					(branch.type === undefined ||
+						branch.type === "object" ||
+						(Array.isArray(branch.type) && branch.type.includes("object"))),
+			);
 		if (objectBranches.length === 0) {
 			delete normalized[combiner];
 			continue;
