@@ -105,12 +105,19 @@ export const MCP_FORM_CONTENT_MAX_DEPTH = 8;
  * or serialization. The walk is iterative, so a deeply nested answer cannot overflow the stack.
  */
 export function mcpFormContentWithinLimits(content: unknown): boolean {
-	const pending: Array<[unknown, number]> = [[content, 1]];
+	// Every child is at least one character of JSON, so more children than the byte cap is refused before any is read.
+	let children = MCP_FORM_CONTENT_MAX_BYTES;
+	const pending: Array<[object, number]> = typeof content === "object" && content !== null ? [[content, 1]] : [];
 	for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
 		const [value, depth] = next;
-		if (typeof value !== "object" || value === null) continue;
 		if (depth > MCP_FORM_CONTENT_MAX_DEPTH) return false;
-		for (const child of Object.values(value)) pending.push([child, depth + 1]);
+		const entries: readonly unknown[] = Array.isArray(value) ? value : Object.values(value);
+		children -= entries.length;
+		if (children < 0) return false;
+		for (let index = 0; index < entries.length; index++) {
+			const child = entries[index];
+			if (typeof child === "object" && child !== null) pending.push([child, depth + 1]);
+		}
 	}
 	const json = JSON.stringify(content);
 	return json === undefined || Buffer.byteLength(json) <= MCP_FORM_CONTENT_MAX_BYTES;

@@ -5,6 +5,10 @@
 // violates the schema or the cap is refused with `invalid_form_response` and settles nothing; a valid one is
 // forwarded unchanged.
 import { afterEach, expect, it, vi } from "vitest";
+import {
+	MCP_FORM_CONTENT_MAX_BYTES,
+	mcpFormContentWithinLimits,
+} from "../../../src/core/extensions/builtin/mcp/modern/form-schema.ts";
 import { markMcpFormPresented, type McpFormRequest } from "../../../src/core/mcp-form-types.ts";
 import { registerLocalMcpPresenter } from "../../../src/modes/interactive/mcp-local-presenter.ts";
 import { mrtrTui } from "../../mcp/fixtures/mrtr-presentation.ts";
@@ -58,6 +62,19 @@ it.each<[string, unknown]>([
 		}),
 	]);
 	expect(form).not.toHaveBeenCalled();
+});
+
+it("refuses an answer with more entries than the byte cap without reading any of them", () => {
+	let reads = 0;
+	const wide = new Proxy(new Array<number>(MCP_FORM_CONTENT_MAX_BYTES + 1).fill(0), {
+		get(target, key, receiver) {
+			if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+			return Reflect.get(target, key, receiver);
+		},
+	});
+	expect(mcpFormContentWithinLimits({ value: wide })).toBe(false);
+	expect(reads).toBe(0);
+	expect(mcpFormContentWithinLimits({ value: new Array<number>(1024).fill(0) })).toBe(true);
 });
 
 it("hands a remote-origin connection's bounded answer to the handler, which owns the schema check", async () => {
