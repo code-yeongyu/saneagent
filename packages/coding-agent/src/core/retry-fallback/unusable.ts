@@ -113,16 +113,21 @@ export class UnusableEntries {
 	/**
 	 * A response served on `model` disproves its account hold, its upstream's hold, its family's hold and its own
 	 * exhaustion mark (senpi#4577); holds on other providers and on the provider's other upstreams, families and models
-	 * stay. A pending family probe on another family resolves as served (senpi#5596).
+	 * stay. A pending family probe on another family resolves as served (senpi#5596); one on the served family itself is
+	 * retired, since that family's hold is released.
 	 */
 	noteServed(model: ModelRef): UsageLimitScopeProbe | undefined {
 		const held = this.pendingProbes.get(model.provider);
 		const family = modelFamilyOf(model.id);
+		if (held === undefined || family === undefined) {
+			this.releaseServed(model, family);
+			return undefined;
+		}
+		this.pendingProbes.delete(model.provider);
 		const probe =
-			held === undefined || family === undefined || family === held
+			family === held
 				? undefined
 				: ({ provider: model.provider, heldFamily: held, probeFamily: family, outcome: "served" } as const);
-		if (probe) this.pendingProbes.delete(model.provider);
 		this.releaseServed(model, family);
 		return probe;
 	}
@@ -260,9 +265,12 @@ export class UnusableEntries {
 	private upstreamOf(model: ModelRef, errorMessage: string | undefined): string | undefined {
 		const named = errorMessage === undefined ? undefined : failureUpstream(errorMessage);
 		if (named === undefined || modelUpstream(model.id) !== named) return undefined;
-		const served = this.registry
-			.getAll()
-			.some((entry) => entry.provider === model.provider && modelUpstream(entry.id) !== named);
+		// Only a model positively identified as another vendor's proves a gateway; an unrecognized id may share the account.
+		const served = this.registry.getAll().some((entry) => {
+			if (entry.provider !== model.provider) return false;
+			const upstream = modelUpstream(entry.id);
+			return upstream !== undefined && upstream !== named;
+		});
 		return served ? named : undefined;
 	}
 

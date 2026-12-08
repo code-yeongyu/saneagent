@@ -252,4 +252,38 @@ describe("#4577 hold scope and reconciliation", () => {
 			canTry: false,
 		});
 	});
+
+	it("keeps the account-wide hold for a vendor-named billing error when the provider's other models name no known vendor", () => {
+		const custom = model("gw", "custom-deployment");
+		const { controller } = createController(
+			[opus, custom],
+			{ "gw/anthropic/claude-opus-5-5": ["gw/custom-deployment"] },
+			opus,
+		);
+
+		controller.noteHealthFailure(opus, undefined, { errorMessage: upstreamBilling });
+
+		expect({ spent: controller.isProviderSpent("gw"), canTry: controller.canTryFallback() }).toEqual({
+			spent: true,
+			canTry: false,
+		});
+	});
+
+	it("retires the pending family probe when the held family itself serves again", () => {
+		const weekly = '429 {"type":"rate_limit_error","message":"You have hit your weekly limit"}';
+		const { controller } = createController(
+			gateway,
+			{ "gw/anthropic/claude-sonnet-5": ["gw/anthropic/claude-opus-5-5"] },
+			sonnet,
+		);
+		controller.noteHealthFailure(opus, undefined, { errorMessage: weekly });
+		controller.noteServed("gw/anthropic/claude-opus-5-5");
+
+		controller.noteHealthFailure(sonnet, undefined, { errorMessage: weekly });
+
+		expect({ spent: controller.isProviderSpent("gw"), opusRecovered: controller.canTryFallback() }).toEqual({
+			spent: false,
+			opusRecovered: true,
+		});
+	});
 });
