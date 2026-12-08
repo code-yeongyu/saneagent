@@ -103,6 +103,7 @@ function handoverWire(view: HandoverView): Record<string, unknown> {
 		target_runtime_build_id: view.targetRuntimeBuildId,
 		...(view.reason !== undefined && { reason: view.reason }),
 		...(view.successor !== undefined && { successor: view.successor }),
+		...(view.admitsAgainAt !== undefined && { admits_again_at: new Date(view.admitsAgainAt).toISOString() }),
 	};
 }
 
@@ -113,8 +114,36 @@ export function handoverRefusal(command: { readonly id?: string; readonly type: 
 		type: "response",
 		command: command.type,
 		success: false,
-		error: `handover_pending: this host is handing over to runtime ${view.targetRuntimeBuildId} (operation ${view.operationId}); new work is admitted by its successor`,
+		error: `handover_pending: ${refusalDetail(view)}`,
+		errorCode: "handover_pending",
+		errorData: {
+			state: view.state,
+			operationId: view.operationId,
+			targetRuntimeBuildId: view.targetRuntimeBuildId,
+			successor: view.successor ?? null,
+			...(view.admitsAgainAt !== undefined && { admitsAgainAt: new Date(view.admitsAgainAt).toISOString() }),
+		},
 	};
+}
+
+/** Only a completed handover has a successor that admits work; before that, say when this host admits it again. */
+function refusalDetail(view: HandoverView): string {
+	const handover = `runtime ${view.targetRuntimeBuildId} (operation ${view.operationId})`;
+	switch (view.state) {
+		case "handover_pending": {
+			const reopens =
+				view.admitsAgainAt === undefined
+					? "when the handover ends"
+					: `when the handover ends, at the latest at ${new Date(view.admitsAgainAt).toISOString()}`;
+			return `this host waits for its running work to finish before it hands over to ${handover}; no successor runs yet, and this host admits new work again ${reopens}`;
+		}
+		case "handover_switching":
+			return `this host is starting its successor for ${handover}; retry once the handover completes`;
+		case "handover_completed":
+			return `this host handed over to ${handover}; new work is admitted by its successor`;
+		case "handover_blocked":
+			return `the handover to ${handover} was abandoned; retry`;
+	}
 }
 
 export function withHostIdentity(

@@ -84,6 +84,8 @@ export interface HandoverView {
 	readonly targetRuntimeBuildId: string;
 	readonly reason?: string;
 	readonly successor?: HandoverSuccessor;
+	/** While pending: when the wait limit abandons the operation and this host admits new work again (epoch ms). */
+	readonly admitsAgainAt?: number;
 }
 
 export type HandoverAnswer =
@@ -178,12 +180,14 @@ export class HostIdleHandover {
 		}
 		const downgrade = downgradeDetail(request, self.engine);
 		if (downgrade !== undefined) return { kind: "refused", reason: "older_engine", detail: downgrade };
+		const limit = this.options.waitLimitMs ?? IDLE_HANDOVER_WAIT_LIMIT_MS;
 		const operation: Operation = {
 			request,
 			view: {
 				operationId: request.operationId,
 				state: "handover_pending",
 				targetRuntimeBuildId: request.targetRuntimeBuildId,
+				admitsAgainAt: Date.now() + limit,
 			},
 		};
 		this.operation = operation;
@@ -194,7 +198,6 @@ export class HostIdleHandover {
 		}
 		this.timer = setInterval(() => this.observe(), this.options.pollMs ?? DEFAULT_POLL_MS);
 		this.timer.unref?.();
-		const limit = this.options.waitLimitMs ?? IDLE_HANDOVER_WAIT_LIMIT_MS;
 		this.deadline = setTimeout(() => this.abandon(operation, limit), limit);
 		this.deadline.unref?.();
 		return answer(operation);
@@ -222,7 +225,7 @@ export class HostIdleHandover {
 	private async switchOver(operation: Operation): Promise<void> {
 		if (operation.view.state !== "handover_pending") return;
 		this.stopTimer();
-		operation.view = { ...operation.view, state: "handover_switching" };
+		operation.view = { ...settledView(operation.view), state: "handover_switching" };
 		this.options.holdNewWork?.();
 		const outcome = await this.options
 			.perform(operation.request)
@@ -241,7 +244,7 @@ export class HostIdleHandover {
 		if (operation.view.state !== "handover_pending") return;
 		this.stopTimer();
 		operation.view = {
-			...operation.view,
+			...settledView(operation.view),
 			state: "handover_blocked",
 			reason: `idle_wait_expired: the host found no idle point within ${limitMs} ms; it keeps serving and admits new work`,
 		};
@@ -271,6 +274,17 @@ function downgradeDetail(request: IdleHandoverRequest, engine: EngineBuildIdenti
 		return `the requesting CLI did not state its engine, so it predates the downgrade guard and is older than this host's ${engine.text}`;
 	}
 	return olderEngineDetail(request.targetEngine, engine);
+}
+
+/** The view once the pending wait is over: its admission deadline no longer applies. */
+function settledView(view: HandoverView): HandoverView {
+	return {
+		operationId: view.operationId,
+		state: view.state,
+		targetRuntimeBuildId: view.targetRuntimeBuildId,
+		...(view.reason !== undefined && { reason: view.reason }),
+		...(view.successor !== undefined && { successor: view.successor }),
+	};
 }
 
 function answer(operation: Operation): HandoverAnswer {

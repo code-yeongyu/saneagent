@@ -115,11 +115,28 @@ reached inside that region, and everything it calls (an implementation entry
 point such as `subprocess.run` included), is checked as usual, and a rebound
 helper refuses the operation. A spawn's environment, standard handles and
 `pass_fds` are copied to plain values before the region is entered, so none of
-their methods runs inside it. A bare program name is looked up once on the PATH
-the primitive would use, and that absolute path runs (`program_path.py`); the
-host is shown the name the cell wrote while it finds the same file on the
-kernel's own PATH, and the found path otherwise. A shell Popen finds elsewhere
-on PATH is refused.
+their methods runs inside it. On POSIX, a bare program name is looked up once
+on the PATH the primitive would use, and that absolute path runs
+(`program_path.py`); the host is shown the name the cell wrote while it finds
+the same file on the kernel's own PATH, and the found path otherwise. A shell
+Popen finds elsewhere on PATH is refused. Windows (`os.name == "nt"`) Popen
+does not yet pin that PATH resolution; Windows parity is tracked in #8370.
+
+The PATH pin fixes the pathname, not the file's identity or contents. A file
+replaced between the lookup's `isfile`/`X_OK` checks and exec is not caught.
+The class-4 working-directory lock stabilizes the directory from check to run;
+it does not lock the executable file or prevent another actor from replacing
+it. These checks do not provide filesystem-level atomic check-and-exec.
+The executed path string never changes, so a path rule still matches what the
+OS is asked to run; a rule matched on the resolved canonical identity can be
+outrun by swapping a symlink in one of the path's directories. The window is
+accepted because it is bounded: a swap is a write to the path or one of its
+ancestors, and a cell's own writes, renames and symlinks are checked like any
+other operation, so only an actor that already holds that write authority (an
+authorized child, or a process outside the kernel) can use it. Closing it would
+mean executing from a held descriptor (`fexecve`), which `posix_spawn`, Popen
+and Windows do not offer and macOS does not have. Every path the layer checks
+before handing it to its original has the same window.
 
 The whole module registry is checked, not only the names present at install
 (senpi#4507). The layer first makes the imports its own guarded paths would

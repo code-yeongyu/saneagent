@@ -320,10 +320,7 @@ Use `completionId` to deduplicate root completion/failure, not `agent_settled` o
 `agent_idle`: a queued result or background source can still own unfinished work.
 An ordinary reply completing is not itself a request to mark a thread Done.
 
-Clients order lifecycle content by session + `seq`, never by wall clock. An equal lifecycle
-`seq` may refresh receipt information and, under the activity ordering rule, the activity projection.
-It never re-runs ordinary state or completion effects. Activity revisions and `observedAt` never
-authorize replacing ordinary lifecycle content at an equal or older lifecycle `seq`.
+Clients order lifecycle content by session + `seq` (the equal-`seq` rules above), never by wall clock.
 An older `seq` never replaces a newer one. Measure "last seen" age on the client's own receipt clock,
 not from `observedAt`. A disconnect never infers a terminal state and never erases a known
 `done`, `failed`, or `cancelled`. An old `running` means "last known running".
@@ -2264,7 +2261,11 @@ owns the operation:
    `older_engine` too. `allow_downgrade: true` (`--allow-downgrade`) skips the check;
 2. it stops admitting new work: `prompt`, `steer`, `follow_up`, `send_custom_message`, `append_user_message`,
    `bash`, `compact`, `wake` and the two message edits answer `success: false` with an error starting
-   `handover_pending:`. Running turns keep running and keep their control traffic (`abort` included);
+   `handover_pending:`, `errorCode: "handover_pending"` and `errorData { state, operationId,
+   targetRuntimeBuildId, successor, admitsAgainAt? }`. `successor` is `null` until a handover completes (no
+   successor runs while one is pending), and `admitsAgainAt` (ISO time, pending only) is when the wait limit
+   below reopens admission on this host at the latest. Running turns keep running and keep their control
+   traffic (`abort` included);
 3. it waits for its next safe idle point: no request in flight and no open session busy by the same activity
    judgement a drain parks by. A retained session with no work is idle. A long turn delays the handover and is
    never aborted for it, but the wait is bounded at 10 minutes (senpi#7427): a host that finds no idle point by
@@ -2283,7 +2284,8 @@ already exists; another id for the same target joins the pending operation (the 
 one for another target while one is pending refuses `handover_in_progress`. A
 blocked operation refuses `handover_blocked` with the successor's failure in `detail`; a lost reply exits 1
 `handover_reply_lost` after checking whether the target now serves the socket. `host status` shows the
-operation as `handover: { operation_id, state, target_runtime_build_id, reason?, successor? }` with `state`
+operation as `handover: { operation_id, state, target_runtime_build_id, reason?, successor?, admits_again_at? }`
+(`admits_again_at` while pending) with `state`
 `handover_pending`, `handover_switching`, `handover_completed` or `handover_blocked`.
 
 #### Daemon state directory (layout 2)
@@ -2532,13 +2534,17 @@ which prints the bare socket path).
 
   `pointer` (additive) says which generation the daemon directory names as the one serving the socket:
   `{ state: "current", instanceId, candidates: [] }` normally. When the pruned pointer named a dead generation
-  (or none exists), the read gives it back to the ONE generation whose record proves it still serves this socket
-  (its own instance id and this public socket path, a live pid with the recorded start time, and no stop intent or
-  drain request), reported as `{ state: "elected", instanceId, candidates: [instanceId] }`. With zero or several
+  (or none exists), the read gives it back to the ONE generation whose record names this socket and whose process is
+  alive (its own instance id and this public socket path, a live pid with the recorded start time, and no stop intent
+  or drain request). The socket itself is not probed, so a successor that registered but is not serving yet can be
+  elected; its own registration replaces the pointer when it is ready, and a failed start releases it. It is reported as `{ state: "elected", instanceId, candidates: [instanceId] }`. With zero or several
   such generations nothing is elected: `{ state: "missing", instanceId: null, candidates }` lists the ones it saw,
   and `host stop` / `host handoff` then refuse `unknown_owner`. `host stop` and `host handoff` run the same
   election under the ensure lock; `status --all` only reports it. An election never replaces a pointer another
   writer created meanwhile, and a prune never removes a pointer a registration replaced after the prune read it.
+  A prune moves the pointer aside before it decides, so a reader can briefly find no pointer; a prune or election
+  that dies in that window leaves `host.pid.prune-*.tmp` / `host.pid.elect-*.tmp`, which the next prune settles: a
+  parked pointer goes back when none stands, and every staging file of a dead writer is removed.
 
   The last five fields and `memory_pressure` are additive (a client that does not know them ignores them):
   - `memory_pressure`: whether the ANSWERING generation's memory sampler currently reads its footprint above
@@ -3070,7 +3076,9 @@ reaches the wire.
 In classic `--mode rpc` (one client over stdio), `SENPI_RPC_CLIENT_CAPABILITIES` is the initial set and a
 `set_client_info` that carries `capabilities` replaces it, after the `interactive_user` role check; one without
 `capabilities` keeps it. Withdrawing `question` settles each pending structured question once as `question_resolved` with
-outcome `cancelled`, and withdrawing or declaring `extension_events` stops or starts extension events.
+outcome `cancelled`; the withdraw passes no abort signal, so a question whose own extension signal aborts with `timed_out`
+in the same tick settles `timed_out` instead. A second withdraw finds nothing pending, and a question asked after the
+withdraw degrades to `select`. Withdrawing or declaring `extension_events` stops or starts extension events.
 
 ### Session kind and context (`open_session`)
 
@@ -3264,10 +3272,13 @@ declares keeps the ordinary rule: closed with its last connection unless `open_s
 
 Private MCP presenter records are the exception: on a delegated connection, every record whose `type` starts with
 `mcp_form_` or `mcp_presenter_` is answered in the private reply shape `{ "type": "mcp_form_reply", "id"?, ... }`,
-never with `type: "response"`, so a forwarder can route the answer by its type alone. The four presenter client
-records (`mcp_presenter_context`, `mcp_form_presented`, `mcp_form_response`, `mcp_form_sync`) reach the presenter
-authority exactly as on a local connection when the declaration granted `answer`; that authority still decides
-every form. Otherwise the reply is `{ "type": "mcp_form_reply", "id": "...", "error": "<code>" }`:
+never with `type: "response"`, so a forwarder can route the answer by its type alone. The presenter client
+records (`mcp_presenter_context`, `mcp_form_presented`, `mcp_form_response`, `mcp_form_sync`, and the sealed
+`mcp_presenter_secret_answer`) reach the presenter authority exactly as on a local connection when the declaration
+granted `answer`; that authority still decides every form. Otherwise the reply is
+`{ "type": "mcp_form_reply", "id": "...", "error": "<code>" }`, except that a refused `mcp_presenter_secret_answer`
+is answered as `{ "type": "mcp_presenter_secret_reply", "id": "...", "error": "<code>" }`, the type its sealed-secret
+holder routes:
 
 | Record | `error` |
 |---|---|
@@ -4420,7 +4431,7 @@ A move hands a session to another host under the same id (capability `move_sessi
 
 | `op` | Side | Fields | `data` |
 |---|---|---|---|
-| `prepare` | receiver | `moveId`, `cwd?` (absolute), `repository?` | `{ state: "ready", expires_at }` (or `receiving` / `accepted` if it already is); the move must see its bundle within 10 minutes. With `cwd` it first checks that folder's repository and then holds the move to it; capability `move_session_prepare_repository` |
+| `prepare` | receiver | `moveId`, `cwd?` (absolute), `repository?`, `session?` (`{ id, fileName }`), `sessionDir?` (absolute) | `{ state: "ready", expires_at }` (or `receiving` / `accepted` if it already is); the move must see its bundle within 10 minutes. With `cwd` it first checks that folder's repository and then holds the move to it; capability `move_session_prepare_repository`. With `session` it also refuses a landing file that is already taken (`move_target_occupied`); capability `move_session_prepare_occupied` |
 | `cancel` | receiver | `moveId` | the record: `declined` with reason `cancelled`, unless already `receiving` or `accepted` |
 | `export` | sender | `sessionPath`, `moveId`, `target`, `droppedUserMessages?`, `inline?`, `inlineMaxBytes?` | `{ move_id, session_id, bundle_dir, files }`; `bundle_dir` is the folder to send, kept until `finish`. With `inline`, also `inline_files` when the bundle is small: see "Moving without a bundle folder" |
 | `import` | receiver | `cwd` (absolute), `bundleDir` (absolute) or `files`, `from?`, `sessionDir?` (absolute), `open?` | `{ session_id, session_path }`; the session lands in this host's session folder for `cwd`, or in `sessionDir`. With `open`, the opened session's data sits beside it. A move lands in one file only: see below |
@@ -4478,6 +4489,28 @@ A `prepare` with neither `cwd` nor `repository` behaves exactly as it always did
 The order is: the sender reads the session's repository (`identity`, alongside its `get_state`) and the receiver reads the target folder's; the receiver `prepare`s with both, which refuses a folder of another repository before anything is released; the sender releases the session with `release_session` reason `move` (usually with `interrupt: true`) and passes its `dropped.user_messages` to `export`; the transport carries `bundle_dir` to the receiver, which `import`s it; the sender asks `status` (on start, on reconnect, and when the session is opened) and `finish`es with the answer. `accepted` leaves the sender's copy read-only for good; `declined`, `failed`, or `accepted` with `revoked: true` makes it writable again with its queued input back. `receiving` changes nothing.
 
 Refusals carry `errorData.detail` (the reason and what to do): `invalid_move_request` (a field does not parse), `session_open_here` (export or finish of a session this host has open), `move_not_released` (export of a file not sealed for that move), `move_fenced` (a move already answered, a bundle for a move the receiver never readied, or an `import` or `prepare` naming a folder other than the one the move was readied for), `move_bundle_invalid`, `move_repository_mismatch` (`cwd` is not a checkout of the same repository: from `prepare` before the release, and from `import`), `workspace_missing` (`cwd` does not exist on this host, from the same two steps; an `import` declines the move `repository` exactly as for a mismatch, so only the code tells the two apart), `move_target_occupied`, `move_mismatch`, `move_already_moved` (a revoked answer for a sender already marked moved), `session_moved_away`, `session_held`, and `move_failed` for anything else. `move_failed` also refuses an `export` whose sealing `release_session` staged extension state that is no longer on disk: the session is never bundled without it, and `finish` with a `declined` answer takes it back.
+
+
+#### Checking the landing file before the release
+
+One more reason a move cannot land was, until senpi#6471, found only by the `import`: the file the session would land in is already taken. `prepare` can look first when the caller names the session. A host that does this advertises `move_session_prepare_occupied`.
+
+`prepare { moveId, cwd, repository, session: { id, fileName }, sessionDir? }`: `id` is the moved session's id and `fileName` is its file's own name, with no folder. The landing file is `fileName` inside `sessionDir` when that is sent, and inside the default session folder of `cwd` otherwise, exactly as `import` picks it. Send `sessionDir` here whenever the import will carry one. The repository check comes first and is unchanged. Then:
+
+- no file there, or a sealed earlier copy of the same session: the move is readied. `prepare` removes nothing and creates nothing, not even the session folder; replacing that earlier copy stays the import's job, and so does making the folder.
+- another session, or a copy of the same session that can still be written: refused `move_target_occupied`, and nothing is readied, so the sender never releases.
+- anything else by that name that is not this session's sealed file keeps the place as well: a file that holds no session (empty, or other text), or a link, even one that leads nowhere. It is refused `move_target_occupied` and left as it was.
+- a landing place that cannot be looked at (the look fails for any reason other than "nothing by that name"): `prepare` fails with `move_failed` and readies nothing. Such a place is never taken for free. The import gives the same two answers.
+
+`session` without `cwd`, a `session` that is not `{ id, fileName }`, an `id` that is not a plain id, a `fileName` with a folder in it, a relative `sessionDir`, a `sessionDir` that is a file, or a `sessionDir` with no `session` is refused `invalid_move_request`, and nothing is readied.
+
+What this check does not settle:
+
+- The folder can change between `prepare` and `import`. The import makes the same check again inside its commit, and that one decides.
+- `prepare` reads the landing file without holding that session's lock. It answers what was there when it looked.
+- It looks only at the file the caller named. A caller that names one session file and then imports a bundle that carries another gets no early refusal for that other file; the import still refuses it.
+
+A host without `move_session_prepare_occupied` readies the move and ignores `session` and `sessionDir`; its import refuses an occupied landing file as it always did. Read the capability to know whether the early check happened.
 
 #### Moving without a bundle folder
 
@@ -5283,7 +5316,7 @@ cannot run one. The `error` text is the same guidance the TUI shows; the `errorC
 {"type": "response", "command": "prompt", "success": false, "error": "No API key found for openai. ...", "errorCode": "provider_credentials_missing", "errorData": {"provider": "openai"}}
 ```
 
-**Sealed session**: A `prompt`, `steer` or `follow_up` into a session file that is read-only because it was moved away or revoked (see [Moving a session to another device](#moving-a-session-to-another-device-move_session)) is refused with `errorCode: "session_moved_away"` and `errorData.state`: `moving` while the move is still in flight, `moved` once it finished or the copy was revoked. Nothing is written; the session stays readable, and a copy under a new session id is writable.
+**Sealed session**: A `prompt`, `steer` or `follow_up` into a session file that is read-only because it was moved away or revoked (see [Moving a session to another device](#moving-a-session-to-another-device-move_session)) is refused with `errorCode: "session_moved_away"` and `errorData.state`: `moving` while the move is still in flight, `moved` once it finished or the copy was revoked. Nothing is written; the session stays readable, and a copy under a new session id is writable. The refusal comes before anything else the input would do: an extension command (`prompt "/cmd"`) is refused too, read-only ones included, and input from a connection without `interactive_user` that a Stop would otherwise hold as a notice (`heldAsNotice`) is refused rather than held.
 
 ```json
 {"type": "response", "command": "prompt", "success": false, "error": "This session was moved to another device; it is read-only here. ...", "errorCode": "session_moved_away", "errorData": {"state": "moved"}}
@@ -7604,6 +7637,7 @@ Events are streamed to stdout as JSON lines during agent operation. Events do no
 | `compaction_end` | Compaction completes |
 | `auto_retry_start` | Auto-retry begins (after transient error) |
 | `auto_retry_end` | Auto-retry completes (success or final failure) |
+| `provider_wait` | The active provider request received no bytes for 15 s (`silentSince`, epoch ms of the last byte), or bytes resumed or the request ended (no `silentSince`) |
 | `retry_fallback_applied` | The turn moved to a fallback model after an outage (`from`, `to`, `chainKey`, `reason`: `transient` \| `hard-error` \| `billing`, `scope`, optional `limit`). `scope: "turn"` means the next turn starts on the chosen model again (the default `retry.fallbackRevertPolicy: "turn"`); `"session"` means an opted-in revert policy keeps it. A policy refusal never produces this event |
 | `retry_fallback_exhausted` | Every model in the fallback chain failed this turn (`chainKey`, `lastError`, optional `primaryError`, `failures`) |
 | `summarization_retry_scheduled` | Retry scheduled for a transient compaction or branch-summary summarization error |
@@ -8226,6 +8260,17 @@ On final failure (max retries exceeded):
 }
 ```
 
+### provider_wait
+
+Emitted when the active provider request has received no bytes at all (no events, no keep-alives) for 15 seconds, and again without `silentSince` when bytes resume or the request ends. A client shows `waiting for provider · Ns silent`, counting from `silentSince`. On routes known to send keep-alives, `retry.provider.transportSilenceTimeoutMs` (default 60000) then ends the attempt with `Provider transport went silent and timed out after 60000ms ...`, which the provider-timeout retry takes over; steering queued meanwhile stays queued.
+
+```json
+{
+  "type": "provider_wait",
+  "silentSince": 1796587949540
+}
+```
+
 ### retry_fallback_exhausted
 
 Emitted when the turn's model fallback chain runs out: the primary and every fallback rung failed.
@@ -8376,16 +8421,25 @@ through this event.
 
 ### extension_error
 
-Emitted when an extension throws an error.
+Emitted when an extension throws an error. `error` is the raw message; show `notice` to a person instead. Neither carries the stack, which the host writes to its debug log.
 
 ```json
 {
   "type": "extension_error",
   "extensionPath": "/path/to/extension.ts",
   "event": "tool_call",
-  "error": "Error message..."
+  "error": "Error message...",
+  "notice": {
+    "kind": "unexpected",
+    "source": "extension",
+    "title": "Something went wrong in extension",
+    "detail": "Error message... (during tool_call)",
+    "logPath": "~/.senpi/agent/senpi-debug.log"
+  }
 }
 ```
+
+`notice.kind` is `"user"` when the extension threw the user-facing contract (`UserFacingError` or a `userFacing` property, see [extensions.md](extensions.md#error-handling)); then `title` is what happened, the optional `detail` is what to do, and `code` plus the optional `docsUrl` come from the extension. For `"unexpected"`, `title` is "Something went wrong in <source>", `detail` is the first line of the message with file paths cut to file names, and `logPath` is where the details are.
 
 ## OAuth login
 
@@ -9200,7 +9254,7 @@ A malformed answer (for example `invalid_answer_id` or `question_incomplete`) is
 
 With capability `dialog_observer`, `subscribe_sessions` accepts `dialogs?: boolean` (default false). A matching `dialogs: true` subscription must also enable `mirror`. It receives these new records on its connection FIFO:
 
-`{type: "ui_request_pending", sessionId, uiRequestId, method, request}` when a dialog or question is registered, with its original request frame; `{type: "ui_request_settled", sessionId, uiRequestId, disposition: "answered" | "cancelled"}` when it settles. Timeout and lifecycle teardown count as cancellation. The feed survives the command connection's departure while the session remains loaded. A dialog already present in the snapshot is not emitted again.
+`{type: "ui_request_pending", sessionId, uiRequestId, method, request}` when a dialog or question is registered, with its original request frame; `{type: "ui_request_settled", sessionId, uiRequestId, disposition: "answered" | "cancelled", answeredBy?}` when it settles. Timeout and lifecycle teardown count as cancellation. `answeredBy` is the answering connection's declared `remoteOrigin` (`{deviceId, deviceName?}`, from its `set_client_info`), present only when an answer from such a connection settled the dialog: a cancel, a timeout, or an answer from a connection that declared no origin carries none, so a client shows "Answered on <device>" only when it is set. The feed survives the command connection's departure while the session remains loaded. A dialog already present in the snapshot is not emitted again.
 
 The subscription remains observing: it creates no attachment and carries no correlated `response` records. The original select, confirm, input, and editor `extension_ui_request` records remain targeted, not mirrored. Use a separate attached command connection for answers; dialog observation grants no answering authority.
 
