@@ -5,6 +5,7 @@
  */
 import { join } from "node:path";
 import { readRepositoryIdentity } from "../../core/repository-identity.ts";
+import { SessionHeldError } from "../../core/session-hold-errors.ts";
 import { getDefaultSessionDir, loadEntriesFromFileAsync } from "../../core/session-manager.ts";
 import { copySessionAs } from "../../core/session-move/copy.ts";
 import { exportSessionForMoveAndRead } from "../../core/session-move/export.ts";
@@ -54,6 +55,21 @@ const CORE_CODES: ReadonlySet<string> = new Set([
 /** Core error codes whose wire name differs. */
 const RENAMED_CODES: Readonly<Record<string, string>> = { ESESSIONHELD: "session_held" };
 
+/** The `session_held` detail when every holder is this host's own process: its runtime has not finished stopping. */
+export const HELD_HERE_STILL_STOPPING =
+	"This session has not finished stopping on this host, so the export was not made. Send the same request again in a moment.";
+
+/** A `SessionHeldError` whose holders are all this process tells the truth instead of naming "another process" (senpi#6593). */
+function refusalDetail(cause: unknown): string {
+	if (
+		cause instanceof SessionHeldError &&
+		cause.holders.length > 0 &&
+		cause.holders.every(({ pid }) => pid === process.pid)
+	)
+		return HELD_HERE_STILL_STOPPING;
+	return cause instanceof Error ? cause.message : String(cause);
+}
+
 const wireRecord = (record: MoveRecord): RpcMoveRecord =>
 	record.state === "ready" ? { state: "ready", expires_at: record.expiresAt } : record;
 
@@ -78,7 +94,7 @@ export async function moveSession(
 	} catch (cause) {
 		if (cause instanceof MoveRefusal) return refusal(command.id, cause.code, cause.message);
 		const code = typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
-		const detail = cause instanceof Error ? cause.message : String(cause);
+		const detail = refusalDetail(cause);
 		return refusal(
 			command.id,
 			typeof code === "string"
