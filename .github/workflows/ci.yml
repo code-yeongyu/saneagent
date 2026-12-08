@@ -9,10 +9,10 @@ on:
   # `ci / Check and test` (senpi#7969). The event decides the set: a pull request runs the light checks, every other
   # event the full set.
   workflow_call:
-  # Checkpoint run (senpi#7914): the latest main commit every 30 minutes, in its own group that main pushes never replace,
-  # so a stream of merges cannot keep every main commit from reaching a settled "Check and test".
-  schedule:
-    - cron: "*/30 * * * *"
+  # Checkpoint run (senpi#7914): ci-checkpoint.yml dispatches this workflow on main every 30 minutes, in its own group
+  # that main pushes never replace, so a stream of merges cannot keep every main commit from reaching a settled
+  # "Check and test". It dispatches only when the main head has no CI run that is queued, running or finished without
+  # being cancelled: the old schedule trigger re-ran the full set on an already-tested head 48 times of 49 (senpi#8348).
   workflow_dispatch:
 
 # A pull request has one run group (its ref is refs/pull/<n>/merge): a push or restack cancels the run it
@@ -24,11 +24,11 @@ concurrency:
   # One group per branch (senpi#7910): a main or hotfix push run is never cancelled once it starts, but a newer push
   # replaces a run still waiting in the queue, so the hosted pool runs the latest commit instead of every commit. A red
   # result then covers the commits since the last green run; the release gate moves to the newer commit on its own.
-  # The checkpoint group holds the schedule and a dispatch on main; a dispatch on any other ref gets its own group, so
+  # The checkpoint group holds a dispatch on main (ci-checkpoint.yml's or a hand one); a dispatch on any other ref gets its own group, so
   # a branch diagnostic and the main checkpoint never replace each other's queued run (senpi#8047). Only a pull request
   # run is ever cancelled (senpi#8348, scripts/workflow-cancel-policy.test.mjs); a newer dispatch on a branch still
   # replaces an older one that is waiting in the queue.
-  group: ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'main-checkpoint' || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref)) || github.ref }}
+  group: ci-${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') && 'main-checkpoint' || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
