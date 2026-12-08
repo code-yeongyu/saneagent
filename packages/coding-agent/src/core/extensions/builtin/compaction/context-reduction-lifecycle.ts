@@ -16,7 +16,7 @@ import type { EmergencyPruneLatch } from "./emergency-prune.ts";
 import { getPromptContextWindow } from "./extension-wiring.ts";
 import { isOpenAiRemoteCompactionModel } from "./openai-remote-model.ts";
 import { resolveCompactionGeometry } from "./orchestration.ts";
-import { estimateTotalTokens } from "./overflow-retry.ts";
+import { estimateTotalTokens } from "../../../compaction/overflow-retry.ts";
 import { computeEffectiveThreshold } from "./policy.ts";
 import type { CompactionYieldSnapshot } from "./state.ts";
 
