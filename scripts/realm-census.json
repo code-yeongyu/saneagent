@@ -2446,6 +2446,14 @@
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
+		"packages/ai/src/utils/event-stream.ts#lastPushedUsage": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
+		"packages/ai/src/utils/event-stream.ts#pushedUsage": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
 		"packages/ai/src/utils/assistant-message-frame.ts#EMPTY_PARSED_TOOL_ARGUMENTS": {
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"
@@ -3738,6 +3746,10 @@
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/session-observability.ts#defaultBoundary": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/session-observability.ts#EXPECTED_REBUILD_REASONS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/session-observability.ts#pendingCloseCauses": {
 			"class": "per-copy-safe",
@@ -6578,6 +6590,14 @@
 			"class": "per-copy-safe",
 			"reason": "the record each of this copy's holders uses, read only when the shared kill-guard/v1 active record is unreadable, so the guard stays on (design 3.1 payload rule)"
 		},
+		"packages/coding-agent/src/core/kill-guard/runtime.ts#restoring": {
+			"class": "per-copy-safe",
+			"reason": "in-flight dedupe of this copy's shim restore check; a split only lets two copies restore the same directory, and each restore is staged and renamed into place"
+		},
+		"packages/coding-agent/src/core/kill-guard/runtime.ts#unrestored": {
+			"class": "per-copy-safe",
+			"reason": "warn-once or report-once dedupe; a split only repeats a diagnostic"
+		},
 		"packages/coding-agent/src/core/kill-guard/shim-script.ts#ALL_PROCESSES": {
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
@@ -8063,6 +8083,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/modes/interactive/components/continuity-notice.ts#REBUILD_LABELS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/modes/interactive/components/continuity-notice.ts#SETTING_SOURCE_LABELS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
@@ -9311,6 +9335,10 @@
 			"reason": "schema or descriptor built once at load; never written after load"
 		},
 		"packages/coding-agent/src/modes/rpc/method-classes-schema-fields.ts#Secret": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/method-classes-schema-fields.ts#SecretText": {
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
 		},
@@ -12265,6 +12293,10 @@
 		"packages/senpi-codemode/src/interpreters/probe-cache.ts#defaultInterpreterProbeCache": {
 			"class": "per-copy-safe",
 			"reason": "host-process memoized interpreter probe cache keyed by (resolvedPath, args, mtimeMs): a split copy only runs one extra --version probe and never shares mutable session state"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/ask-user/typed-message.ts#typedMessageImages": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		}
 	}
 }

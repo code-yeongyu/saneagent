@@ -673,6 +673,7 @@
         "src/cli.ts",
         "src/rpc-entry.ts",
         "src/client/index.ts",
+        "src/presenter-authority.ts",
         // Embedder contract entries (package.json exports ./mcp, ./extension-host, ...; senpi#7691).
         "src/contracts/*.ts",
         // The Bun-compiled binary entry (build-binaries.sh).
