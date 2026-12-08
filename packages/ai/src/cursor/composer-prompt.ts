@@ -36,7 +36,7 @@ export const CURSOR_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set(CURSOR_NATI
 export const CURSOR_MCP_PROVIDER_IDENTIFIER = "pi-agent";
 
 /** The tool map for one request: native stand-ins first, then the forwarded MCP tools by exact name. */
-export function buildCursorToolMapPrompt(toolNames: readonly string[]): string {
+function buildCursorToolMapPrompt(toolNames: readonly string[]): string {
 	const nativeLines = toolNames.flatMap((name) => {
 		const nativeName = CURSOR_NATIVE_STAND_INS.get(name);
 		return nativeName === undefined ? [] : [`- ${name} -> your built-in ${nativeName} tool`];
