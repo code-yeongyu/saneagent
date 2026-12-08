@@ -3,12 +3,13 @@
  * export copies and the receiver only accepts a plain id, so a missing or oversized header id must be refused
  * before `session_released` seals the file, and nothing from another session's blobs may reach a bundle.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { getDefaultSessionDir } from "../../src/core/session-manager.ts";
 import { MoveBundleInvalidError } from "../../src/core/session-move/bundle.ts";
 import { exportSessionForMove } from "../../src/core/session-move/export.ts";
+import { SESSION_RELEASED } from "../../src/core/session-move/ownership.ts";
 import { customTypes, MOVE, root, writeSession } from "./session-move-fixture.ts";
 
 function withHeaderId(file: string, id: string): void {
@@ -48,4 +49,28 @@ describe("exportSessionForMove checks the sender's session id (senpi#3662)", () 
 			expect(existsSync(bundleDir)).toBe(false);
 		});
 	}
+
+	// senpi#3680 item 2: the decoy is asserted on its own, in a bundle that was written.
+	it("#given another session's blob beside this one #then a written bundle carries none of it", async () => {
+		const cwd = join(root(), "repo");
+		mkdirSync(cwd, { recursive: true });
+		const file = writeSession(cwd);
+		const resident = join(getDefaultSessionDir(cwd), "resident-blobs");
+		mkdirSync(join(resident, "another-session"), { recursive: true });
+		writeFileSync(join(resident, "another-session", "secret.bin"), "other session's blob");
+		const bundleDir = join(cwd, "..", "bundle");
+
+		await exportSessionForMove({
+			sessionFile: file,
+			moveId: MOVE,
+			target: "device-b",
+			droppedUserMessages: [],
+			bundleDir,
+		});
+
+		const bundled = readdirSync(bundleDir, { recursive: true, encoding: "utf8" });
+		expect(bundled).toContain("manifest.json");
+		expect(customTypes(file)).toContain(SESSION_RELEASED);
+		expect(bundled.filter((path) => path.includes("another-session") || path.endsWith("secret.bin"))).toEqual([]);
+	});
 });

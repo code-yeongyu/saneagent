@@ -56,6 +56,7 @@ const EMBEDDED_ID_MIN = 6;
 // all-hex strings are real words (`facade`, `decade`) and stay prose.
 const DIGITLESS_HEX_ID = /^[a-f]{8,}$/;
 const RUNTIME_VERSION = "<runtime-version>";
+const ENGINE_VERSION = "<engine-version>";
 const TIME_KEY = /^(ts|at|since|time|timestamp|date)$|(Time|At|Timestamp|Since)(Ms)?$/;
 // `wall_time_seconds` is the bash tool's structured result field (packages/coding-agent/src/core/tools/bash.ts), the
 // command's wall time rounded to 0.1 s (P0-05e: E28 runs bash through the sandbox example).
@@ -192,6 +193,8 @@ export function createNormalizer({ roots = [], hostFacts = [] } = {}) {
 				// senpi#7672: the runtime a tool result names and the provider's prompt cache key (a hash over the prompt, which
 				// names that runtime) identify the run's Bun, not its behavior; the cache key keeps its equalities as a token.
 				if (key === "version" && parent === "runtime") return RUNTIME_VERSION;
+				// senpi#6626: a session header names the engine build that minted it; the field is compared, the build is not.
+				if (key === "engineVersion") return ENGINE_VERSION;
 				if (key === "prompt_cache_key") return onId("cacheKey", node);
 				const text = key === "statusText" ? node.replace(EVAL_STATUS_ELAPSED, `$1(${DURATION})`) : node;
 				return rewriteString(text, namespace);

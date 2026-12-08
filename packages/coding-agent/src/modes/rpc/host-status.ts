@@ -87,7 +87,7 @@ export interface HostStatusReport {
 	readonly binaryPath: string | null;
 	/** Whether that runtime root was still on disk when the host answered; `null` when unknown. */
 	readonly installPresent: boolean | null;
-	/** The conditional idle handover the answering host holds (`handover_pending`, ...); `null` when it holds none. */
+	/** The conditional idle handover the answering host holds (`handover_switching`, ...); `null` when it holds none. */
 	readonly handover: Readonly<Record<string, unknown>> | null;
 	readonly sessions: HostSessionCounts;
 	readonly zombies: number | null;
