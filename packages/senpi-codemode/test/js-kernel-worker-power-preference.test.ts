@@ -26,5 +26,4 @@ it.each(["worker", "inline"])(
 			value: JSON.stringify({ status: "skipped", reason: "opted-out" }),
 		});
 	},
-	30_000,
 );
