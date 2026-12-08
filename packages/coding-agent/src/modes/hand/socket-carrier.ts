@@ -13,6 +13,8 @@ import { authenticateSocket } from "../rpc/socket-transport.ts";
 import {
 	answerHandChallenge,
 	createHandChallenge,
+	createHandLinkId,
+	type HandCarrierIdentity,
 	type HandDevice,
 	verifyHandDeviceProof,
 } from "./hand-device-auth.ts";
@@ -55,6 +57,25 @@ function decodeCarrierLine(line: string): unknown {
 	};
 }
 
+/**
+ * A failing carrier leaves one line per connection - the code and the message, never a packet payload - and then the
+ * socket is destroyed, so the transport resumes on a fresh connection and the failure is visible in the hand's stderr
+ * instead of only as a stalled lane (senpi#5993). `live` says whether the connection still reports.
+ */
+function reportSocketErrors(socket: Socket, report: (message: string) => void, live: () => boolean): () => void {
+	let reportedError = false;
+	const onError = (error: Error): void => {
+		if (live() && !reportedError) {
+			reportedError = true;
+			const code = (error as NodeJS.ErrnoException).code;
+			report(`carrier socket error${code === undefined ? "" : ` ${code}`}: ${error.message}`);
+		}
+		socket.destroy();
+	};
+	socket.on("error", onError);
+	return () => void socket.off("error", onError);
+}
+
 /** Ties `socket` to `side` as its current connection: `receive` takes the connection's lines, `detach` ends its hold. */
 function bindCarrier(
 	socket: Socket,
@@ -62,22 +83,8 @@ function bindCarrier(
 	report: (message: string) => void,
 ): { readonly receive: (line: string) => void; readonly detach: () => void } {
 	let live = true;
-	let reportedError = false;
 	const onDrain = (): void => {
 		if (live) side.writable();
-	};
-	/**
-	 * A failing carrier leaves one line per connection - the code and the message, never a packet payload - and then
-	 * the socket is destroyed as before, so the transport resumes on a fresh connection and the failure is visible
-	 * in the hand's stderr instead of only as a stalled lane (senpi#5993).
-	 */
-	const onError = (error: Error): void => {
-		if (live && !reportedError) {
-			reportedError = true;
-			const code = (error as NodeJS.ErrnoException).code;
-			report(`carrier socket error${code === undefined ? "" : ` ${code}`}: ${error.message}`);
-		}
-		socket.destroy();
 	};
 	const detach = (): void => {
 		if (!live) return;
@@ -87,7 +94,7 @@ function bindCarrier(
 	};
 	socket.on("drain", onDrain);
 	socket.once("close", detach);
-	socket.on("error", onError);
+	reportSocketErrors(socket, report, () => live);
 	side.attached({
 		// `false` means "not taken": the side resends after `writable()`. So refuse while the socket is over its
 		// high-water mark instead of queueing a line the side will send again.
@@ -110,7 +117,9 @@ function bindCarrier(
 /**
  * Makes `socket` the current connection of `side` until it closes. Returns `detach`, which ends this connection's
  * hold on the side (the socket's own close does the same) without signalling it twice. With `deviceKey` (a client of a
- * hand, senpi#5924) the connection first answers the hand's device challenge with that key and attaches only then.
+ * hand, senpi#5924) the connection first answers the hand's device challenge with that key and attaches only then; a
+ * connection that fails before that is reported like a carried one, and the side is never attached. The answer names
+ * the side's link id, the same for every connection of that side, so the hand resumes the transport it already holds.
  */
 export function attachSocketCarrier(
 	socket: Socket,
@@ -120,14 +129,16 @@ export function attachSocketCarrier(
 ): () => void {
 	let bound: ReturnType<typeof bindCarrier> | undefined;
 	let ended = false;
+	const stopEarlyReports = deviceKey === undefined ? () => {} : reportSocketErrors(socket, report, () => !ended);
 	const stopReading = attachJsonlLineReader(
 		socket,
 		(line) => {
 			if (bound !== undefined) return bound.receive(line);
 			if (ended || deviceKey === undefined) return;
-			const proof = answerHandChallenge(line, deviceKey);
+			const proof = answerHandChallenge(line, deviceKey, linkIdOf(side));
 			if (proof === undefined) return void socket.destroy();
 			socket.write(proof);
+			stopEarlyReports();
 			bound = bindCarrier(socket, side, report);
 		},
 		{ maxLineLength: MAX_RPC_LINE_CHARACTERS },
@@ -143,12 +154,23 @@ export function attachSocketCarrier(
 /** How long a new connection has to answer the hand's device challenge before it is closed. */
 const HAND_DEVICE_PROOF_TIMEOUT_MS = 10_000;
 
-/** The transport endpoint a hand serves an authenticated device's carrier on. */
-export type CarrierBinding = (device: HandDevice) => CarrierSide;
+/** The link id of each side a keyed client carries: one per transport object, for every connection it makes. */
+const sideLinks = new WeakMap<CarrierSide, string>();
+function linkIdOf(side: CarrierSide): string {
+	let link = sideLinks.get(side);
+	if (link === undefined) {
+		link = createHandLinkId();
+		sideLinks.set(side, link);
+	}
+	return link;
+}
+
+/** The transport endpoint a hand serves an authenticated device's carrier on, for the brain transport it names. */
+export type CarrierBinding = (identity: HandCarrierIdentity) => CarrierSide;
 
 /**
  * Serves a hand on `server` (senpi#5924): every connection is sent a device challenge, and only a connection whose first
- * line is a valid device proof is carried, on the side `bind` returns for that device. For each device the newest
+ * line is a valid device proof is carried, on the side `bind` returns for that device and link. For each device the newest
  * connection is the carrier; an older one of the same device is dropped when a new one arrives, and `bind` decides
  * what a connection of another device does to the current one. A connection without a valid proof never reaches
  * `bind`: it is closed, and none of its lines is read as a packet. With a `secret` (the Windows named pipe; the same
@@ -178,16 +200,17 @@ export function serveSocketCarrier(
 				if (bound !== undefined) return bound.receive(line);
 				if (socket.destroyed) return;
 				clearTimeout(timer);
-				const device = verifyHandDeviceProof(issued, line);
-				if (device === undefined) {
+				const identity = verifyHandDeviceProof(issued, line);
+				if (identity === undefined) {
 					report("carrier refused: device proof invalid");
 					return void socket.destroy();
 				}
+				const { device } = identity;
 				const previous = current.get(device);
 				previous?.detach();
 				previous?.socket.destroy();
 				socket.off("error", onEarlyError);
-				const carrier = bindCarrier(socket, bind(device), report);
+				const carrier = bindCarrier(socket, bind(identity), report);
 				bound = carrier;
 				current.set(device, { socket, detach: carrier.detach });
 				socket.once("close", () => {

@@ -9,25 +9,13 @@
  * device at a time on its own link. The hand's single durable epoch fence keys every frame by that verified device,
  * never by anything a frame or the connection names; the scope owner it consults is the device the hand serves now.
  * A carrier of another device replaces the link (a move): the old link's calls are aborted and its frames can no
- * longer reach the hand, and the floors the new owner raises refuse the old device's epochs if it comes back.
+ * longer reach the hand, and the floors the new owner raises refuse the old device's epochs if it comes back. The old
+ * device's transport stays held for that return (`hand-device-links.ts`), so a brain resuming its own end of it is
+ * answered at once.
  */
 import { createServer } from "node:net";
 import { posix, win32 } from "node:path";
-import {
-	createAdmissionLine,
-	createHandEpochFence,
-	createHandWakeLink,
-	createReliableTransport,
-	createRemoteExecutor,
-	HAND_WAKE_LANE,
-	type HandEpochFence,
-	type HandWakeLink,
-	type RemoteExecutor,
-	serveLoopHooks,
-	type Transport,
-	type TransportSide,
-	type WakeOutbox,
-} from "@earendil-works/pi-agent-core";
+import { createAdmissionLine, createHandEpochFence } from "@earendil-works/pi-agent-core";
 import type { InlineExtension } from "../../core/extensions/types.ts";
 import type { CliRuntimeConfiguration } from "../../main.ts";
 import { closeServer, prepareSocketPath } from "../rpc/host-lifecycle-proxy.ts";
@@ -36,14 +24,9 @@ import { createLooplessHand, type HandWakes } from "../rpc/remote-executor-scope
 import { shieldSocketDuringClose, unlinkOwnedSocket } from "../rpc/socket-ownership.ts";
 import { ensureSocketSecret, resolveSocketTransportAddress, socketSecretPath } from "../rpc/socket-transport.ts";
 import { claimStateStore, openStateFileStore } from "../rpc/state-file-store.ts";
-import type { HandDevice } from "./hand-device-auth.ts";
+import { createHandDeviceLinks } from "./hand-device-links.ts";
 import { handWakesOver, openHandWakeOutbox } from "./hand-wakes.ts";
 import { serveSocketCarrier } from "./socket-carrier.ts";
-
-type FrameHandler = Parameters<Transport["onFrame"]>[0];
-
-/** The lane the loop hooks of a hand's scopes travel on; every other lane is the remote executor's. */
-const HAND_LOOP_HOOK_LANE = "loop-hooks";
 
 export function handSocketPath(agentDir: string, platform: NodeJS.Platform = process.platform): string {
 	return (platform === "win32" ? win32 : posix).join(agentDir, "rpc", "hand.sock");
@@ -76,86 +59,6 @@ export function handEndpointSecret(
 	return platform === "win32" ? ensureSocketSecret(socketSecretPath(socketPath)) : Promise.resolve(undefined);
 }
 
-/** One transport seen as several: frames on each named lane go to that lane's view, every other frame to `rest`. */
-function splitLanes<Lane extends string>(
-	transport: Transport,
-	lanes: readonly Lane[],
-): { readonly lane: (name: Lane) => Transport; readonly rest: Transport } {
-	const handlers = new Map<string, FrameHandler>();
-	const named = new Set<string>(lanes);
-	const REST = "";
-	transport.onFrame((frame) => handlers.get(named.has(frame.lane) ? frame.lane : REST)?.(frame));
-	const view = (key: string): Transport => ({
-		send: (to, payload) => transport.send(to, payload),
-		onFrame: (handler) => void handlers.set(key, handler),
-		inFlight: (to) => transport.inFlight(to),
-		close: () => transport.close(),
-	});
-	return { lane: view, rest: view(REST) };
-}
-
-/** One authenticated device's link to the hand: its transport and everything served on it. */
-interface DeviceLink {
-	readonly device: HandDevice;
-	readonly transport: TransportSide;
-	readonly executor: RemoteExecutor;
-	readonly loopHooks: { close(): unknown };
-	readonly wakeLink: HandWakeLink;
-}
-
-interface DeviceLinkParts {
-	readonly fence: HandEpochFence;
-	readonly outbox: WakeOutbox;
-	readonly hand: ReturnType<typeof createLooplessHand>;
-	readonly report: (message: string) => void;
-}
-
-function openDeviceLink(device: HandDevice, parts: DeviceLinkParts): DeviceLink {
-	const { fence, outbox, hand, report } = parts;
-	const transport = createReliableTransport({
-		clock: {
-			now: () => Date.now(),
-			setTimer: (callback, ms) => {
-				const timer = setTimeout(callback, ms);
-				return () => clearTimeout(timer);
-			},
-		},
-		onHandlerError: (error) => report(`frame handler failed: ${String(error)}`),
-	});
-	const lanes = splitLanes(transport, [HAND_LOOP_HOOK_LANE, HAND_WAKE_LANE]);
-	const wakeLink = createHandWakeLink({
-		transport: lanes.lane(HAND_WAKE_LANE),
-		outbox,
-		onFault: (error) => report(`wake fault: ${String(error)}`),
-	});
-	const executor = createRemoteExecutor({
-		authority: { kind: "device", device },
-		fence,
-		fileChannel: true,
-		transport: lanes.rest,
-		openScope: hand.openScope,
-		onFault: (error) => report(`call fault: ${String(error)}`),
-	});
-	const loopHooks = serveLoopHooks({
-		transport: lanes.lane(HAND_LOOP_HOOK_LANE),
-		lane: HAND_LOOP_HOOK_LANE,
-		run: hand.loopHooks,
-		onFault: (error) => report(`loop hook fault: ${String(error)}`),
-	});
-	return { device, transport, executor, loopHooks, wakeLink };
-}
-
-/** Ends a link: its frames stop first, then its running calls are aborted and its scopes disposed. */
-async function closeDeviceLink(
-	link: DeviceLink,
-	step: (name: string, run: () => unknown) => Promise<void>,
-): Promise<void> {
-	await step("loop hooks", () => link.loopHooks.close());
-	await step("wake link", () => link.wakeLink.close());
-	await step("transport", () => link.transport.close());
-	await step("executor", () => link.executor.close());
-}
-
 export interface HandEntryOptions {
 	readonly configuration: CliRuntimeConfiguration;
 	readonly extensionFactories?: InlineExtension[];
@@ -172,9 +75,9 @@ export async function runHand(options: HandEntryOptions): Promise<never> {
 		onFault: (error) => report(`wake fault: ${error.message}`),
 	});
 	const floors = openStateFileStore(handEpochStorePath(agentDir));
-	let link: DeviceLink | undefined;
+	let links: ReturnType<typeof createHandDeviceLinks> | undefined;
 	const fence = createHandEpochFence({
-		ownerOf: () => link?.device,
+		ownerOf: () => links?.serving()?.device,
 		durable: { store: floors, epoch: await claimStateStore(floors), admission: createAdmissionLine() },
 	});
 	await fence.ready;
@@ -183,12 +86,14 @@ export async function runHand(options: HandEntryOptions): Promise<never> {
 	const wakeFault = (error: unknown): void => report(`wake fault: ${String(error)}`);
 	const wakes: HandWakes = {
 		offer: (scope, wake) => {
-			if (link === undefined) void outbox.offer({ scope, ...wake }).catch(wakeFault);
-			else handWakesOver(link.wakeLink).offer(scope, wake);
+			const serving = links?.serving();
+			if (serving === undefined) void outbox.offer({ scope, ...wake }).catch(wakeFault);
+			else handWakesOver(serving.wakeLink).offer(scope, wake);
 		},
 		closeScope: (scope) => {
-			if (link === undefined) void outbox.closeScope(scope).catch(wakeFault);
-			else handWakesOver(link.wakeLink).closeScope(scope);
+			const serving = links?.serving();
+			if (serving === undefined) void outbox.closeScope(scope).catch(wakeFault);
+			else handWakesOver(serving.wakeLink).closeScope(scope);
 		},
 	};
 	// The loop runs elsewhere (a hosted loop), so this machine is its extensions' home: their loop hooks run here (S33).
@@ -197,27 +102,12 @@ export async function runHand(options: HandEntryOptions): Promise<never> {
 		...(options.extensionFactories === undefined ? {} : { extensionFactories: options.extensionFactories }),
 		wakes,
 	});
-	const reportStep = async (name: string, run: () => unknown): Promise<void> => {
-		try {
-			await run();
-		} catch (error) {
-			report(`${name} failed while ending a device link: ${String(error)}`);
-		}
-	};
-	const bind = (device: HandDevice): TransportSide => {
-		if (link?.device === device) return link.transport;
-		const previous = link;
-		link = openDeviceLink(device, { fence, outbox, hand, report });
-		if (previous !== undefined) {
-			report(`device ${device} replaced device ${previous.device}`);
-			void closeDeviceLink(previous, reportStep);
-		}
-		return link.transport;
-	};
+	const deviceLinks = createHandDeviceLinks({ fence, outbox, hand, report });
+	links = deviceLinks;
 
 	const secret = await handEndpointSecret(socketPath);
 	const server = createServer();
-	serveSocketCarrier(server, bind, secret, report);
+	serveSocketCarrier(server, deviceLinks.bind, secret, report);
 	const boundIdentity = await listen(server, socketPath, secret);
 	report(`listening on ${handEndpoint(agentDir, process.platform, secret)}`);
 
@@ -234,9 +124,7 @@ export async function runHand(options: HandEntryOptions): Promise<never> {
 			};
 			// The link goes first: closing its transport destroys the carrier connection, and the listener's close waits
 			// for every open connection, so a carrier still attached would hold the shutdown (and the shielded entry) open.
-			const last = link;
-			link = undefined;
-			if (last !== undefined) await closeDeviceLink(last, step);
+			await deviceLinks.close(step);
 			// libuv unlinks the bound name on close, which would delete a newer hand's entry: shield it for the close,
 			// then remove only the entry this process bound.
 			await step("listener close", () => shieldSocketDuringClose(socketPath, () => closeServer(server)));
