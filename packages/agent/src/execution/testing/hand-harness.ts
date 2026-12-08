@@ -1,4 +1,4 @@
-import type { AgentToolCall, ToolExecutionMode } from "../../types.ts";
+import type { AgentToolCall, AgentToolResult, ToolExecutionMode } from "../../types.ts";
 import { createAdmissionLine } from "../../durable/store-admission.ts";
 import type { DurableStore, StoreWritePoint } from "../../durable/store.ts";
 import { createManualTimers, type ManualTimers } from "../../durable/testing/manual-timers.ts";
@@ -10,10 +10,11 @@ import type { CarrierFault, TransportCaseAdapters } from "../../transport/testin
 import type { CarrierSide, TransportSide } from "../../transport/transport.ts";
 import { createExecutionLedger } from "../ledger.ts";
 import type { ExecutionEntry } from "../ledger-types.ts";
-import { createRemoteExecutor, type HandScope } from "../remote-executor.ts";
+import type { PlaneHandler } from "../plane.ts";
+import { createRemoteExecutor, type HandCall, type HandScope } from "../remote-executor.ts";
 import { createHandLedger } from "../remote-hand-ledger.ts";
 import { createRemoteToolHost, type HandPlacement } from "../remote-tool-host.ts";
-import type { ToolHostResult } from "../tool-host.ts";
+import type { ToolHostOptions, ToolHostResult } from "../tool-host.ts";
 
 /** What the KILL-HAND, MULTI-HAND and FAULT-HAND cases need from a host: a durable store and a transport. */
 export type HandCaseAdapters = StoreCaseAdapters & TransportCaseAdapters;
@@ -30,7 +31,19 @@ export interface HandRig {
 	/** Faults the hand processes reported (a killed hand reports the kill). */
 	readonly faults: readonly unknown[];
 	readonly killed: Promise<void>;
-	execute(scope: string, calls: readonly AgentToolCall[], mode?: ToolExecutionMode): Promise<ToolHostResult>;
+	/** `turn`: the durable identity of the assistant message that issued the calls (senpi#5867). */
+	execute(
+		scope: string,
+		calls: readonly AgentToolCall[],
+		mode?: ToolExecutionMode,
+		turn?: string,
+		/** The loop's side of the batch: its event sink (default: accepts every event) and its durable record hook. */
+		loop?: Partial<Pick<ToolHostOptions, "emit" | "recorded">>,
+	): Promise<ToolHostResult>;
+	/** Kills the hand process now, wherever its calls are (a body waiting on the session included): it writes nothing more. */
+	kill(): void;
+	/** Replaces the session's brain with a fresh instance on the same link: no pending call or id is shared with the old one. */
+	replaceSession(): void;
 	/** A new hand process on the reopened store and the same link; resolves once it announced itself. */
 	restart(): Promise<void>;
 	/** Hold every body until `release(toolCallId)`. */
@@ -128,6 +141,10 @@ export async function openHandRig(
 		readonly placement: HandPlacement;
 		readonly killAt?: KillPoint;
 		readonly fault?: (timers: ManualTimers) => CarrierFault;
+		/** The planes the session serves to its calls' nested requests (S26b dialogs). */
+		readonly planes?: Readonly<Record<string, PlaneHandler>>;
+		/** Replaces the default body (`ran:<toolCallId>`), for cases whose calls ask the session something. */
+		readonly body?: (handCall: HandCall) => Promise<AgentToolResult<unknown>>;
 	},
 ): Promise<HandRig> {
 	const timers = createManualTimers(1_000);
@@ -156,6 +173,7 @@ export async function openHandRig(
 				gates.set(handCall.toolCallId, gate);
 				await gate.promise;
 			}
+			if (options.body !== undefined) return options.body(handCall);
 			return { content: [{ type: "text", text: `ran:${handCall.toolCallId}` }], details: {} };
 		},
 		isSequential: () => false,
@@ -193,15 +211,33 @@ export async function openHandRig(
 	};
 	let current = await adapters.store.open(medium, { onWritePoint: killing });
 	await startHand(current).ready;
-	const host = createRemoteToolHost({ transport: sessionSide, placement: options.placement });
+	const openHost = () =>
+		createRemoteToolHost({
+			transport: sessionSide,
+			placement: options.placement,
+			...(options.planes === undefined ? {} : { planes: options.planes }),
+		});
+	let host = openHost();
 	const { advance, settle, runUntil, waitFor } = transportPump(timers);
 	return {
 		advance,
 		bodies,
 		faults,
 		killed: killed.promise,
-		execute: (scope, calls, mode = "parallel") =>
-			host.execute({ scope: { id: scope, root: `/work/${scope}` }, calls, mode }, { emit: () => {} }),
+		execute: (scope, calls, mode = "parallel", turn, loop = {}) =>
+			host.execute(
+				{ scope: { id: scope, root: `/work/${scope}` }, calls, mode, ...(turn === undefined ? {} : { turn }) },
+				{ emit: () => {}, ...loop },
+			),
+		kill() {
+			dead = true;
+			killed.resolve();
+		},
+		replaceSession() {
+			// The transport endpoint outlives the brain process (S05); a new host takes over its frames, and nothing the
+			// old host held in memory (pending calls, ids it minted) reaches the new one.
+			host = openHost();
+		},
 		async restart() {
 			current = await adapters.store.open(medium);
 			await settle(startHand(current).ready, "the restarted hand recovered");

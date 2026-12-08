@@ -3,7 +3,7 @@ import { Type } from "typebox";
 import { modelOnlyText } from "../../../../tools/model-only-text.ts";
 import { defineTool } from "../../../types.ts";
 
-import { htmlToMarkdown, htmlToText, looksLikeAppShell, stripScripts } from "./content.lazy.ts";
+import { convertHtml, htmlToMarkdown, htmlToText, stripScripts } from "./content.lazy.ts";
 import { clampTimeout, fetchUrl, type WebfetchFormat } from "./fetcher.ts";
 import { assertSourceRetrieved } from "./source-denial.ts";
 import {
@@ -210,10 +210,11 @@ export function createWebfetchTool(options: WebfetchToolOptions = {}) {
 
 			if (isHtml && format !== "html") {
 				const convert = format === "markdown" ? htmlToMarkdown : htmlToText;
-				text = await convert(raw, fetched.url);
+				const staticPage = await convertHtml(raw, fetched.url, format);
+				text = staticPage.text;
 				converted = true;
 				// A refused response fails below whatever a browser would show, so it opens no browser.
-				if (!signedInPage && fetched.status < 400 && (await looksLikeAppShell(raw, fetched.url))) {
+				if (!signedInPage && fetched.status < 400 && staticPage.appShell) {
 					const budgetMs = startedAt + timeoutSeconds * 1000 - Date.now();
 					let outcome: RenderOutcome = {
 						skipped: { reason: "disabled", message: `${BROWSER_ENV}=0 turns browser reads off` },

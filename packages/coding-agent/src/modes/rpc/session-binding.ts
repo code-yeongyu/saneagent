@@ -1,6 +1,10 @@
 import { bindToProviderScope, runWithProviderScope } from "@earendil-works/pi-ai/node/provider-scope";
-import { randomUUID } from "node:crypto";
-import { carriesExtensionOwner, type ExtensionOwner } from "./extension-owner.ts";
+import {
+	BindingGeneration,
+	carriesExtensionOwner,
+	type ExtensionOwner,
+	leftWithIncarnation,
+} from "./extension-owner.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import {
 	type RecoveryCarrier,
@@ -32,8 +36,11 @@ export interface RpcSessionBinding {
 	/** The session acquired its durable file without a rebind; see `RpcConnectionHandler.sessionPersisted`. */
 	sessionPersisted?(): void;
 	cancelPendingExtensionUiRequests?(): void;
-	/** A connection of the shared host left this session (`close_session`, a dropped or detached connection). */
-	connectionDetached?(connectionId: string): void;
+	/**
+	 * A connection of the shared host left this session (`close_session`, a dropped or detached connection), as the
+	 * transport incarnation `incarnation` (its owner id; senpi#4788), or undefined when none was registered.
+	 */
+	connectionDetached?(connectionId: string, incarnation: string | undefined): void;
 	/** Sends the session's current extension state to one receiver (a connection that just attached). */
 	replayExtensionEvents?(receiver: (record: object) => void): void;
 	/** Sends the session's current background set to one receiver (senpi#7862). */
@@ -58,7 +65,7 @@ export async function createRpcSessionBinding(
 ): Promise<RpcSessionBinding> {
 	if (entry.worker) return entry.worker.bind(sessionId, writer, requestClose, options);
 	if (!entry.runtime) throw new Error("Session runtime was not created");
-	let rpcBindingGeneration = randomUUID();
+	let rpcBindingGeneration = new BindingGeneration();
 	const rpcOwnersByConnection = new Map<string, ExtensionOwner>();
 	// An in-process session executes its tools ON the host loop, so the tool this
 	// session is inside is what the loop-lag watchdog blames for a stall. The record
@@ -179,7 +186,8 @@ export async function createRpcSessionBinding(
 				return owner;
 			},
 			retireRpcBinding: () => {
-				rpcBindingGeneration = randomUUID();
+				rpcBindingGeneration.retire();
+				rpcBindingGeneration = new BindingGeneration();
 				rpcOwnersByConnection.clear();
 			},
 			publishLoadedSurfacesChanged: (previous, digest) => {
@@ -222,9 +230,13 @@ export async function createRpcSessionBinding(
 			runWithProviderScope(entry.scope, () => handler.cancelPendingExtensionUiRequests()),
 		pendingPrompts: () => handler.pendingPrompts(),
 		abandonPreflights: () => handler.abandonPreflights(),
-		connectionDetached: (connectionId) => {
-			rpcOwnersByConnection.get(connectionId)?.retire();
-			rpcOwnersByConnection.delete(connectionId);
+		connectionDetached: (connectionId, incarnation) => {
+			const owner = rpcOwnersByConnection.get(connectionId);
+			const registered = writer.connectionContext.transportOf(connectionId);
+			if (owner && (owner.retired || leftWithIncarnation(owner, incarnation, registered))) {
+				owner.retire();
+				rpcOwnersByConnection.delete(connectionId);
+			}
 			runWithProviderScope(entry.scope, () => handler.connectionDetached(connectionId));
 		},
 		replayExtensionEvents: (receiver) => {

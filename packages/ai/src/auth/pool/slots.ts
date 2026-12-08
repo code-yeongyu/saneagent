@@ -1,6 +1,6 @@
 import { LEGACY_PROVIDER_IDS } from "../../legacy-provider-ids.ts";
 import type { ProviderEnv } from "../../types.ts";
-import type { Credential, OAuthCredential, OAuthCredentials } from "../types.ts";
+import type { AccountLoginReceipt, Credential, OAuthCredential, OAuthCredentials } from "../types.ts";
 
 export type { Credential };
 
@@ -479,10 +479,12 @@ export function assertLoginKeyPresent(credential: Credential): void {
  * accounts is a re-login of that account, not a new one (omo#9633): see
  * `replaceSameAccount`.
  */
+type OnAllocated = (name: string, origin: AccountLoginReceipt["origin"]) => void;
+
 export function appendLoginSlot(
 	stored: PooledCredential | undefined,
 	flat: Credential,
-	onAllocated?: (name: string, origin: "generated" | "provider") => void,
+	onAllocated?: OnAllocated,
 	options?: AppendLoginSlotOptions,
 ): Credential {
 	assertLoginKeyPresent(flat);
@@ -513,36 +515,36 @@ export function appendLoginSlot(
 	}
 	const storedAccounts = Array.isArray(current.accounts) ? current.accounts : undefined;
 	if (!provided && "signedOut" in current && current.signedOut === true) {
-		// Sign-out keeps only the registration for a later sign-in (senpi#5003 W7). That sign-in takes over
-		// the flat projection; as a sibling slot it would leave the provider resolving to the signed-out copy.
+		// Sign-out keeps only the registration for a later sign-in (senpi#5003 W7). A sign-in of that same SIWC
+		// account restores it in place; another one takes over the flat projection as a new account, and a pin on
+		// a signed-out account is dropped so selection cannot keep choosing the dead copy (senpi#5107).
+		const same = findSameSiwcAccount(listSlots(current), flat);
+		if (same && storedAccounts) return restoreReauthorizedSlot(current, same, flat, onAllocated);
 		const name = storedAccounts ? nextLoginSlotName(current) : DEFAULT_SLOT_NAME;
 		const base = storedAccounts ? upsertSlot(current, slotFromFlatCredentialNamed(flat, name)) : current;
 		const next = { ...base, ...flat, ...(storedAccounts ? { accounts: base.accounts } : {}) };
 		Reflect.deleteProperty(next, "signedOut");
-		onAllocated?.(name, "generated");
+		if (next.pinned !== undefined && storedAccounts?.some((slot) => slot.name === next.pinned && slot.signedOut)) {
+			Reflect.deleteProperty(next, "pinned");
+		}
+		onAllocated?.(name, same ? "replaced" : "generated");
 		return next;
 	}
 	if (provided) {
 		// A pool merges onto the stored pool; a flat current keeps the whole-write
 		// shape because the provider's accounts already carry this login.
-		return storedAccounts ? mergeProvidedPool(current, storedAccounts, provided) : flat;
+		return storedAccounts ? signedInProjection(mergeProvidedPool(current, storedAccounts, provided)) : flat;
 	}
 	if (flat.type === "oauth" && flat.route === "siwc") {
 		const existing = listSlots(current);
-		const matched = existing.find(
-			(slot) =>
-				slot.route === "siwc" &&
-				(["issuer", "subject", "clientId"] as const).every(
-					(field) => typeof flat[field] === "string" && flat[field].trim() !== "" && flat[field] === slot[field],
-				),
-		);
+		const matched = findSameSiwcAccount(existing, flat);
 		if (matched) {
 			const replacement = {
 				...slotFromFlatCredentialNamed(flat, matched.name),
 				...(matched.displayName === undefined ? {} : { displayName: matched.displayName }),
 			};
 			const next = slotMirrorsFlat(current, matched) ? projectFlatFields(current, replacement) : current;
-			onAllocated?.(matched.name, "generated");
+			onAllocated?.(matched.name, "replaced");
 			if (!storedAccounts) return next;
 			const pooled: PooledCredential = {
 				...next,
@@ -561,6 +563,32 @@ export function appendLoginSlot(
 	const name = nextLoginSlotName(current);
 	const next = upsertSlot(current, slotFromFlatCredentialNamed(flat, name));
 	onAllocated?.(name, "generated");
+	return next;
+}
+
+/**
+ * The saved SIWC account a login signs in again: SIWC names an account by issuer, subject and issued client ID, which
+ * a sign-out keeps. An environment account is configuration, never rewritten by a login.
+ */
+function findSameSiwcAccount(slots: readonly CredentialSlot[], flat: Credential): CredentialSlot | undefined {
+	if (flat.type !== "oauth" || flat.route !== "siwc") return undefined;
+	return slots.find(
+		(slot) =>
+			slot.source !== "env" &&
+			slot.route === "siwc" &&
+			(["issuer", "subject", "clientId"] as const).every(
+				(field) => typeof flat[field] === "string" && flat[field].trim() !== "" && flat[field] === slot[field],
+			),
+	);
+}
+
+/** A whole signed-out pool that a provider-owned login gave a signed-in account projects that account again. */
+function signedInProjection(pool: PooledCredential): PooledCredential {
+	if (!("signedOut" in pool) || pool.signedOut !== true) return pool;
+	const active = listSlots(pool).find((slot) => slot.signedOut !== true && slot.access && slot.refresh);
+	if (!active) return pool;
+	const next = projectFlatFields(pool, active);
+	Reflect.deleteProperty(next, "signedOut");
 	return next;
 }
 
@@ -616,9 +644,9 @@ function restoreReauthorizedSlot(
 	current: PooledCredential,
 	target: CredentialSlot,
 	flat: Credential,
-	onAllocated: ((name: string, origin: "generated" | "provider") => void) | undefined,
+	onAllocated: OnAllocated | undefined,
 ): Credential {
-	onAllocated?.(target.name, "generated");
+	onAllocated?.(target.name, "replaced");
 	if (!Array.isArray(current.accounts) || current.accounts.length === 0) return flat;
 	const fresh: CredentialSlot = {
 		...slotFromFlatCredentialNamed(flat, target.name),
@@ -653,7 +681,7 @@ function replaceSameAccount(
 	current: PooledCredential,
 	flat: Credential,
 	accountIdentity: AppendLoginSlotOptions["accountIdentity"],
-	onAllocated: ((name: string, origin: "generated" | "provider") => void) | undefined,
+	onAllocated: OnAllocated | undefined,
 ): Credential | undefined {
 	if (!accountIdentity || flat.type !== "oauth") return undefined;
 	const identity = accountIdentity(flat);
@@ -672,11 +700,11 @@ function replaceSameAccount(
 	const kept = matches[0];
 	if (!kept) return undefined;
 	if (!Array.isArray(current.accounts) || current.accounts.length === 0) {
-		onAllocated?.(kept.name, "generated");
+		onAllocated?.(kept.name, "replaced");
 		return flat;
 	}
-	// Built through the account-field projection so the login's route, issued client, issuer, subject, ID token
-	// and scopes reach the slot; a hand-copied token triple dropped them (#5003).
+	// Built through the account-field projection, so the slot carries the login's account fields (legacy route only;
+	// SIWC matches by tuple above); a hand-copied token triple dropped them (#5003).
 	const fresh: CredentialSlot = {
 		...slotFromFlatCredentialNamed(flat, kept.name),
 		...(kept.displayName === undefined ? {} : { displayName: kept.displayName }),
@@ -693,7 +721,7 @@ function replaceSameAccount(
 		const order = next.order.map((name) => (dropped.has(name) ? kept.name : name));
 		next.order = order.filter((name, index) => order.indexOf(name) === index);
 	}
-	onAllocated?.(kept.name, "generated");
+	onAllocated?.(kept.name, "replaced");
 	return next;
 }
 

@@ -39,6 +39,7 @@ import type {
 	ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
 import {
+	CompactionAbortError,
 	ProviderRetryWatchdogAbortError,
 	prepareAgentToolCall,
 	resolveToolNameAlias,
@@ -143,6 +144,7 @@ import {
 	estimateTokens,
 	generateBranchSummary,
 	prepareCompaction,
+	type RequestPrefix,
 	resolveThresholdContextTokens,
 	shouldCompact,
 } from "./compaction/index.ts";
@@ -222,6 +224,7 @@ import {
 import { createToolHtmlRenderer } from "./export-html/tool-renderer.ts";
 import { reportExtensionHandlerStall } from "./extension-handler-stall-report.ts";
 import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./extensions/builtin/anthropic-subscription/account-management.ts";
+import { TOOL_CALL_WORK_SETTLE_MS, type ToolCallWork } from "./extensions/tool-call-work.ts";
 import { isSignInAgainError } from "./extensions/builtin/anthropic-subscription/sign-in-again.ts";
 import { askUserAnswerDisplayText } from "./extensions/builtin/ask-user/format.ts";
 import { hasBlockingQuestion } from "./extensions/builtin/ask-user/registry.ts";
@@ -1848,6 +1851,8 @@ export class AgentSession {
 	private readonly _backgroundSetListeners = new Set<(set: BackgroundSet) => void>();
 	private _backgroundSetSignature = JSON.stringify(projectBackgroundSet(() => undefined));
 	private _overflowRecoveryRungs = 0;
+	/** Why the newest compaction attempt was rejected; read by overflow recovery to climb a rung (senpi#8308). */
+	private _lastCompactionRejectionCause: CompactionRejectionCause | undefined;
 	private _autoCompactionSessionOverride: boolean | undefined;
 	private _compactionSkippedTooSmall = false;
 	private _requiredCompactionAdmissionError: RequiredCompactionError | undefined;
@@ -2361,6 +2366,16 @@ export class AgentSession {
 		this._installAgentNextTurnRefresh();
 		this._installAgentRequestProjection();
 		this._installAgentBoundaryHooks();
+		// A tool result is recorded once its queued message_end persistence ran and wrote an entry (senpi#5867).
+		this.agent.messageRecorded = async (message) => {
+			const persisted = this._messageEndPersistence.get(message);
+			if (persisted === undefined) throw new Error("transcript_write_pending: the message was never queued");
+			await persisted;
+			if (!this._entryIdsByMessage.has(message)) throw new Error("transcript_write_failed");
+			// An entry id is assigned while the first header write still holds the file (the entry is buffered behind it):
+			// the result is recorded only once that write committed it, and never when it failed.
+			await this.sessionManager.transcriptCommitted();
+		};
 
 		try {
 			this._buildRuntime({
@@ -3760,6 +3775,7 @@ export class AgentSession {
 			return;
 		}
 		this._isAgentRunActive = false;
+		const toolCallWork = this._extensionRunner.takeRunToolCallWork();
 		// The run is over, so the turn a barrier was armed for is too. agent_end keeps it across an
 		// expected retry; a retry that is cancelled or declined settles here without another agent_end.
 		this._toolBarrier.clear();
@@ -3806,7 +3822,7 @@ export class AgentSession {
 		}
 		for (const action of deferredActions) action();
 		queueMicrotask(() => {
-			void this._emitAgentIdleAfterDeferredTurns(settlementEpoch, deferredTurnClaims);
+			void this._emitAgentIdleAfterDeferredTurns(settlementEpoch, deferredTurnClaims, toolCallWork);
 		});
 	}
 
@@ -3853,6 +3869,7 @@ export class AgentSession {
 	private async _emitAgentIdleAfterDeferredTurns(
 		settlementEpoch: number,
 		deferredTurnClaims: DeferredTurnClaim[],
+		toolCallWork: ToolCallWork,
 	): Promise<void> {
 		// Run settlement is a settle point even when a deferred turn or newer settlement takes over below.
 		const settlingFirst = this._settleInputRelease();
@@ -3864,6 +3881,15 @@ export class AgentSession {
 		}
 		if (settlementEpoch !== this._settlementEpoch) return;
 		if (this._isAgentRunActive || this._sessionWorkBarrier.hasActiveWork) return;
+		// What extension work started inside this run's tool calls writes lands before its terminal record (senpi#5470).
+		// Only this run's: work still running past an earlier run's wait was handed over with that run and is not waited on.
+		if (toolCallWork.pending > 0) {
+			await toolCallWork.settled(TOOL_CALL_WORK_SETTLE_MS, (pending) =>
+				this._sessionLogger.warn("tool_call_work_settle_timed_out", { pending, timeoutMs: TOOL_CALL_WORK_SETTLE_MS }),
+			);
+			if (settlementEpoch !== this._settlementEpoch) return;
+			if (this._isAgentRunActive || this._sessionWorkBarrier.hasActiveWork) return;
+		}
 		// Roles, custom types and a correction's rule names are structural: no read, so a dispose cannot strand it (senpi#3968).
 		if (settledRepetitiveTurnPause(this.sessionManager.getBranchStructure())) {
 			try {
@@ -11411,7 +11437,8 @@ export class AgentSession {
 		this._userAbortGeneration += 1;
 	}
 
-	private async _abortActiveAgentAndRetry(source: "user" | "system"): Promise<void> {
+	/** `reason` reaches the aborted run: a compaction passes `CompactionAbortError` so the turn reads as paused (senpi#4172). */
+	private async _abortActiveAgentAndRetry(source: "user" | "system", reason?: Error): Promise<void> {
 		this.abortRetry();
 		this.abortBranchSummary();
 		if (this._userAbortPromise === undefined) {
@@ -11419,21 +11446,21 @@ export class AgentSession {
 			if (boundaryJoin !== undefined) {
 				if (boundaryJoin.userOwned) this._recordUserAbort();
 				// Signal the raw subscriber holding core finalization, without awaiting this boundary from itself.
-				if (!this.agent.signal?.aborted) this.agent.abort();
+				if (!this.agent.signal?.aborted) this.agent.abort(reason);
 				return;
 			}
 		}
 		if (this._userAbortPromise) {
 			const joined = this._abortProvenance.join(source, this.isStreaming);
 			if (joined.userOwned) this._recordUserAbort();
-			if (joined.abortCurrentAgent) this.agent.abort();
+			if (joined.abortCurrentAgent) this.agent.abort(reason);
 			await this._userAbortPromise;
 			return;
 		}
 		if (this.isStreaming && this._abortProvenance.begin(source)) this._recordUserAbort();
 
 		const abortPromise = (async () => {
-			this.agent.abort();
+			this.agent.abort(reason);
 			await this._waitForIdleAfterAbort();
 		})();
 		this._userAbortPromise = abortPromise;
@@ -11604,7 +11631,7 @@ export class AgentSession {
 			// The session stays subscribed to its agent for the whole compaction. The abort's agent_end clears the
 			// active-run and retry state waitForIdle() depends on, and a run this abort does not stop (a continuation
 			// the ending run schedules, a run the session does not own) still has every message written (omo#14428).
-			await this._abortActiveAgentAndRetry("system");
+			await this._abortActiveAgentAndRetry("system", new CompactionAbortError());
 			this._emit({ type: "compaction_start", reason: "manual", requestId });
 			const execution = await this._executeCompaction({
 				controller,
@@ -12166,6 +12193,7 @@ export class AgentSession {
 		aborted: boolean,
 		extensionReason?: string,
 	): Promise<CompactionExecutionResult> {
+		this._lastCompactionRejectionCause = rejectionCause;
 		// Per plan Section 1: rejection must never be silent. The compaction_end event
 		// carries a non-empty human-readable errorMessage (unless the user aborted, where
 		// the aborted branch already renders "Compaction cancelled"). session_compact is
@@ -12374,8 +12402,9 @@ export class AgentSession {
 		const estimate = estimateContextTokens(messages);
 		const usageMessage = estimate.lastUsageIndex === null ? undefined : messages[estimate.lastUsageIndex];
 		const usageEntryId = usageMessage ? getSessionContextEntryId(usageMessage) : undefined;
-		let needsProjection = false;
-		for (let i = branch.length - 1; i >= 0; i--) {
+		// No trusted usage measures the request prefix: project it (senpi#3159).
+		let needsProjection = estimate.lastUsageIndex === null;
+		for (let i = branch.length - 1; i >= 0 && !needsProjection; i--) {
 			const entry = branch[i];
 			if (usageEntryId !== undefined && entry.id === usageEntryId) break;
 			if (entry.type === "compaction" || entry.type === "context_edit") {
@@ -12386,7 +12415,12 @@ export class AgentSession {
 		if (!needsProjection) return estimate.tokens;
 
 		const projection = buildSessionProjection(branch, this.sessionManager.getLeafId());
-		return estimateProjectedContextTokens({ ...projection, messages }, branch).tokens;
+		return estimateProjectedContextTokens({ ...projection, messages }, branch, this._requestPrefix()).tokens;
+	}
+
+	/** The system prompt and tool schemas the next provider request carries ahead of the transcript. */
+	private _requestPrefix(): RequestPrefix {
+		return { systemPrompt: this.agent.state.systemPrompt, tools: this.agent.state.tools };
 	}
 
 	/**
@@ -12603,18 +12637,24 @@ export class AgentSession {
 				removedOverflowAssistant = true;
 				this._incrementMessageRevision();
 			}
-			const compacted = inlineReason
-				? await this._runPrePromptCompaction(
-						assistantMessage,
-						skipAbortedCheck,
-						"overflow",
-						willRetry,
-						false,
-						keepRecentTokensOverride,
-					)
-				: keepRecentTokensOverride === undefined
-					? await this._runAutoCompaction("overflow", willRetry)
-					: await this._runAutoCompaction("overflow", willRetry, { keepRecentTokensOverride });
+			const runRung = (override: number | undefined): Promise<boolean> =>
+				inlineReason
+					? this._runPrePromptCompaction(assistantMessage, skipAbortedCheck, "overflow", willRetry, false, override)
+					: override === undefined
+						? this._runAutoCompaction("overflow", willRetry)
+						: this._runAutoCompaction("overflow", willRetry, { keepRecentTokensOverride: override });
+			this._lastCompactionRejectionCause = undefined;
+			let compacted = await runRung(keepRecentTokensOverride);
+			// A first rung whose kept tail would itself still overflow is the case the second rung exists for:
+			// climb to it now instead of failing the turn, within the same rung bound (senpi#8308).
+			if (
+				!compacted &&
+				keepRecentTokensOverride === undefined &&
+				this._lastCompactionRejectionCause === "would-overflow"
+			) {
+				this._overflowRecoveryRungs = OVERFLOW_RECOVERY_RUNGS;
+				compacted = await runRung(0);
+			}
 			if (!compacted && removedOverflowAssistant) {
 				await this._restoreAgentMessagesFromSession();
 				this._incrementMessageRevision();
@@ -12659,7 +12699,7 @@ export class AgentSession {
 		} else {
 			const directContextTokens = assistantMessage.usage ? calculateContextTokens(assistantMessage.usage) : 0;
 			if (!usageScope.usageMatchesProjection) {
-				contextTokens = estimateProjectedContextTokens(buildProjection(), branch).tokens;
+				contextTokens = estimateProjectedContextTokens(buildProjection(), branch, this._requestPrefix()).tokens;
 			} else if (assistantMessage.stopReason !== "error" && directContextTokens !== 0) {
 				contextTokens = this._resolveThresholdContextTokens(directContextTokens);
 			} else {
@@ -13735,7 +13775,7 @@ export class AgentSession {
 						// throwing callback skips the admission release and the queue recovery (senpi#7482 review).
 						try {
 							try {
-							await this._abortActiveAgentAndRetry("system");
+							await this._abortActiveAgentAndRetry("system", new CompactionAbortError());
 							this._emit({
 								type: "compaction_start",
 								reason: "extension",
