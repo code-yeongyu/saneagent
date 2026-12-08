@@ -142,7 +142,7 @@ function usageCopy(state: CaptureState, usage: Usage): Usage {
 	return state.usage;
 }
 
-function frozenUsage(usage: Usage): Usage {
+export function frozenUsage(usage: Usage): Usage {
 	return Object.freeze({
 		...usage,
 		cost: Object.freeze({ ...usage.cost }),

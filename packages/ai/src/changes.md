@@ -1,3 +1,17 @@
+## 2026-12-05 - Nested call timing fields (#8073)
+
+### What changed
+- `packages/ai/src/types.ts` describes the three stage durations and bounded hook ranking on a nested call.
+
+### Why
+- Total time alone cannot distinguish a slow tool from a slow extension.
+
+### Why an extension could not handle it
+- The session record is a shared message type.
+
+### Expected merge conflict zones
+- LOW: `NestedToolCallRecord` in `packages/ai/src/types.ts`.
+
 ## 2026-12-04 - A signed-out OAuth registration does not pass the auth check (senpi#6884)
 
 ### What changed
