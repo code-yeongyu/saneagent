@@ -311,6 +311,9 @@ export {
 	isReadToolResult,
 	isToolCallEventType,
 	isWriteToolResult,
+	UserFacingError,
+	type UserFacingErrorInfo,
+	userFacingErrorOf,
 	wrapRegisteredTool,
 	wrapRegisteredTools,
 } from "./core/extensions/index.ts";
@@ -671,6 +674,8 @@ export {
 	type RpcExtensionUIRequest,
 	type RpcExtensionUIResponse,
 	type RpcResponse,
+	type RpcSessionLifecycle,
+	type RpcSessionLifecycleEvent,
 	type RpcSessionState,
 	RpcTransportGoneError,
 	readAllHostStatus,

@@ -259,6 +259,16 @@ export async function contextHost(
 		connect,
 		send,
 		waitFor,
+		/**
+		 * Drops a client the way the socket host's detach does (`multi-session-host.ts`): read the incarnation that is
+		 * leaving, unregister its transport, then release its sessions as that incarnation (senpi#4788).
+		 */
+		async drop(connection: string): Promise<void> {
+			const incarnation = writer.connectionContext.transportOf(connection)?.ownerId;
+			writer.unregisterConnection(connection);
+			await router.releaseConnection(connection, incarnation);
+			await settle();
+		},
 		async prompt(connection: string, sessionId: string, message: string): Promise<void> {
 			const idle = waitFor((record) => record.type === "agent_idle" && record.sessionId === sessionId);
 			const record = await send(connection, { type: "prompt", sessionId, message });

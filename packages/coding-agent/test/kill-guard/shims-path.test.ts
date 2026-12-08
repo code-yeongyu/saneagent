@@ -6,21 +6,35 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { KILL_GUARD_SHIM_MARKER } from "../../src/core/kill-guard/runtime.ts";
 import {
 	createShimFixture,
+	type OwnedSleeper,
 	PROTECTED,
 	posix,
 	type ShimFixture,
 	SYSTEM_PATH,
+	spawnOwnedSleeper,
 	TAG,
 	writeExecutable,
 } from "./shim-fixtures.ts";
 
+// senpi#5408: every pid an allowed `kill` names is a sleeper this file spawned as leader of its own group, so a
+// regression that let the call past the recording fake signals only a child of this test.
 let f: ShimFixture;
+let first: OwnedSleeper;
+let second: OwnedSleeper;
 beforeAll(() => {
 	f = createShimFixture();
+	first = spawnOwnedSleeper();
+	second = spawnOwnedSleeper();
 });
-afterAll(() => f.cleanup());
+afterAll(() => {
+	first.stop();
+	second.stop();
+	f.cleanup();
+});
 
 const missingJudge = () => ({ exec: join(f.root, "uninstalled-senpi") });
+/** The allowed-kill cases protect only pid 1: a sleeper the host happened to give the fixture's PROTECTED pid stays allowed. */
+const ownedEnv = () => f.env({}, { protectedPids: [1] });
 
 describe.runIf(posix)("PATH shims", () => {
 	it('judges the expanded pattern of `pkill -f "$P"` and runs the real pkill with the argv unchanged (C10)', () => {
@@ -76,10 +90,10 @@ describe.runIf(posix)("PATH shims", () => {
 	});
 
 	it("takes the sh fast path for literal positive pids: no judge, argv unchanged (C1, A8)", () => {
-		const result = f.run("/bin/sh", "env kill -TERM 4242 4343", f.env());
+		const result = f.run("/bin/sh", `env kill -TERM ${first.pid} ${second.pid}`, ownedEnv());
 		expect(result.status).toBe(0);
 		expect(result.judge).toBe("");
-		expect(result.real).toBe("kill [-TERM] [4242] [4343]\n");
+		expect(result.real).toBe(`kill [-TERM] [${first.pid}] [${second.pid}]\n`);
 	});
 
 	it.each(["kill -1", "kill -9 -1", "kill -- -1", "kill -s KILL -1", "kill -TERM 12 -1"])(
@@ -106,10 +120,10 @@ describe.runIf(posix)("PATH shims", () => {
 	});
 
 	it("sees the pids `xargs kill` read, and judges a protected one (C12)", () => {
-		const narrow = f.run("/bin/sh", "printf '4242\\n4343\\n' | xargs kill", f.env());
+		const narrow = f.run("/bin/sh", `printf '${first.pid}\\n${second.pid}\\n' | xargs kill`, ownedEnv());
 		expect(narrow.status).toBe(0);
 		expect(narrow.judge).toBe("");
-		expect(narrow.real).toBe("kill [4242] [4343]\n");
+		expect(narrow.real).toBe(`kill [${first.pid}] [${second.pid}]\n`);
 
 		const guarded = f.run("/bin/sh", `printf '${PROTECTED}\\n' | xargs kill`, f.env({ FAKE_JUDGE_MODE: "refuse" }));
 		expect(guarded.status).not.toBe(0);

@@ -1,11 +1,11 @@
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import { buildAnthropicWarmPromptCacheParams, stream as streamAnthropic } from "../src/api/anthropic-messages.ts";
-import { getBuiltinModel as getModel } from "../src/providers/all.ts";
 import { fauxAssistantMessage, fauxToolCall } from "../src/providers/faux.ts";
 import type { Context, Model, ToolResultMessage } from "../src/types.ts";
 
 import { normalizeContext } from "../src/utils/transcript.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 const FIRST_TOOL_USE_ID = "toolu_first";
 const SECOND_TOOL_USE_ID = "toolu_second";
@@ -133,7 +133,7 @@ function toolLoopContexts(systemPrompt?: string): readonly [Context, Context, Co
 
 describe("Anthropic cache checkpoints", () => {
 	it("retains the preceding tool-result checkpoint while marking a new tool-result tail", () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const firstToolLoop: Context = {
 			systemPrompt: "You are concise.",
 			messages: [
@@ -175,7 +175,7 @@ describe("Anthropic cache checkpoints", () => {
 	});
 
 	it("retains two rolling checkpoints on the wire when a context system prompt holds the system checkpoint", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const [firstToolLoop, secondToolLoop, thirdToolLoop] = toolLoopContexts("Keep the response concise.");
 
 		expect((await captureCacheMarkers(model, firstToolLoop)).toolResultIds).toEqual([FIRST_TOOL_USE_ID]);
@@ -189,21 +189,21 @@ describe("Anthropic cache checkpoints", () => {
 	});
 
 	it("marks only the tail when there is no preceding tool-result checkpoint", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const [firstToolLoop] = toolLoopContexts();
 
 		expect((await captureCacheMarkers(model, firstToolLoop)).toolResultIds).toEqual([FIRST_TOOL_USE_ID]);
 	});
 
 	it("omits every cache marker when cache retention is none", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const [, , thirdToolLoop] = toolLoopContexts("Keep the response concise.");
 
 		expect((await captureCacheMarkers(model, thirdToolLoop, "none")).breakpointCount).toBe(0);
 	});
 
 	it("does not mark an unpaired tool result", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const [firstToolLoop] = toolLoopContexts();
 		const unpairedResultContext: Context = {
 			...firstToolLoop,
@@ -214,7 +214,7 @@ describe("Anthropic cache checkpoints", () => {
 	});
 
 	it("does not add a rolling checkpoint to an ordinary multi-turn history", () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const params = buildAnthropicWarmPromptCacheParams(model, {
 			messages: [
 				{ role: "user", content: "first", timestamp: 1 },
@@ -227,7 +227,7 @@ describe("Anthropic cache checkpoints", () => {
 	});
 
 	it("preserves standalone string user content when cache retention is none", () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const params = buildAnthropicWarmPromptCacheParams(
 			model,
 			{ messages: [{ role: "user", content: "standalone", timestamp: 1 }] },
@@ -238,12 +238,12 @@ describe("Anthropic cache checkpoints", () => {
 	});
 
 	it("handles empty history without creating checkpoints", () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 		expect(cacheBreakpointCount(buildAnthropicWarmPromptCacheParams(model, { messages: [] }))).toBe(0);
 	});
 
 	it("does not create rolling checkpoints across a long non-tool history", () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const messages = Array.from({ length: 13 }, (_, index) =>
 			index % 2 === 0
 				? { role: "user" as const, content: `user ${index}`, timestamp: index }
@@ -254,7 +254,7 @@ describe("Anthropic cache checkpoints", () => {
 	});
 
 	it("retains checkpoints across the compaction boundary before the latest tool loop", () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const params = buildAnthropicWarmPromptCacheParams(model, {
 			messages: [
 				{ role: "user", content: "compacted summary", timestamp: 1 },
@@ -268,7 +268,7 @@ describe("Anthropic cache checkpoints", () => {
 	});
 
 	it("retains checkpoints after coalescing an interrupted tool turn with user text", () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const params = buildAnthropicWarmPromptCacheParams(model, {
 			messages: [
 				{ role: "user", content: "first", timestamp: 1 },
@@ -319,7 +319,7 @@ describe("Anthropic cache checkpoints", () => {
 			JSON.stringify(params.tools ?? []).includes("cache_control");
 
 		it("marks the stable prefix and gives it the preceding tool-loop checkpoint's slot", () => {
-			const model = getModel("anthropic", "claude-sonnet-4-5");
+			const model = catalogModel("anthropic", "anthropic-messages");
 			const params = buildAnthropicWarmPromptCacheParams(model, loop(["toolu_b"], "You are concise."));
 
 			expect(markedToolUseIds(params)).toEqual(["toolu_b"]);
@@ -329,7 +329,7 @@ describe("Anthropic cache checkpoints", () => {
 		});
 
 		it("keeps both boundaries of a frontier step when the system holds a checkpoint, freeing the tools slot", () => {
-			const model = getModel("anthropic", "claude-sonnet-4-5");
+			const model = catalogModel("anthropic", "anthropic-messages");
 			const params = buildAnthropicWarmPromptCacheParams(model, loop(["toolu_a", "toolu_c"], "You are concise."));
 
 			expect(markedToolUseIds(params)).toEqual(["toolu_a", "toolu_c"]);
@@ -339,7 +339,7 @@ describe("Anthropic cache checkpoints", () => {
 		});
 
 		it("keeps only the older boundary when nothing in the system prompt can cover the tools", () => {
-			const model = getModel("anthropic", "claude-sonnet-4-5");
+			const model = catalogModel("anthropic", "anthropic-messages");
 			const params = buildAnthropicWarmPromptCacheParams(model, loop(["toolu_a", "toolu_c"]));
 
 			expect(markedToolUseIds(params)).toEqual(["toolu_a"]);

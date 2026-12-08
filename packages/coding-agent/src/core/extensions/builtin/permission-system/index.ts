@@ -268,7 +268,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 			staticRuleset,
 			[...approved, ...sessionApproved],
 			createEventEmitter(pi),
-			activePreset,
+			{ name: loadedSettings.preset, layer: loadedSettings.presetLayer },
 			cwd,
 			agentDir,
 			sharedPathIdentityResolver(),

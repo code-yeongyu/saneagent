@@ -214,7 +214,7 @@ Set `PI_SKIP_VERSION_CHECK=1` to disable the senpi version update check. Use `--
 |---------|------|---------|-------------|
 | `contextFiles.maxBytesPerFile` | number | `65536` | Maximum UTF-8 bytes loaded from each AGENTS.md / CLAUDE.md, including the truncation note and any closing code fence |
 | `contextFiles.maxTotalBytes` | number | `131072` | Maximum combined UTF-8 bytes of loaded context files, including truncation notes and closing code fences |
-| `contextFiles.globalPath` | string | unset | Global (user-scope) context file to load instead of the agent-dir `AGENTS.md`, e.g. `~/.agents/AGENTS.md`. Read from `~/.senpi/agent/settings.json` only; a project's `.senpi/settings.json` cannot set it. A leading `~` is expanded, a relative path resolves against `~/.senpi/agent`, and a directory runs the same `AGENTS.override.md` / `AGENTS.md` / `CLAUDE.md` candidate probe as the agent dir. Unset or blank keeps the agent-dir file; a path that is set but missing, unreadable, or a directory with no candidate falls back to the agent-dir probe and shows one warning naming the path. The loaded file keeps the same size limits |
+| `contextFiles.globalPath` | string | unset | Global (user-scope) context file to load instead of the agent-dir `AGENTS.md`, e.g. `~/.agents/AGENTS.md`. An SDK or CLI runtime override (`applyOverrides`) takes precedence over `~/.senpi/agent/settings.json`; a project's `.senpi/settings.json` cannot set it. A leading `~` is expanded, a relative path resolves against `~/.senpi/agent`, and a directory runs the same `AGENTS.override.md` / `AGENTS.md` / `CLAUDE.md` candidate probe as the agent dir. Unset or blank keeps the agent-dir file; a path that is set but missing, unreadable, or a directory with no candidate falls back to the agent-dir probe and shows one warning naming the path. The loaded file keeps the same size limits |
 | `contextFiles.agentDirOnly` | boolean | `false` | Instructions come from the agent directory only, for an engine run with its own agent directory (a separate assistant identity). No file from the home directory reaches the session: the home directory's own `AGENTS.md` / `CLAUDE.md`, the rules extension's user-home sources (`~/.claude/CLAUDE.md`, `~/.config/opencode/AGENTS.md`, `~/.pi`, `~/.omo`, `~/.opencode` and `~/.claude` rules directories), the global `~/.senpi/ttsr` stream rules, and nested directory context from the home directory. Every upward walk (context files, the rules project root, directory context) that starts inside the home directory stops below it. A walk that starts outside the home directory still reads its ancestors up to the filesystem root (none of them is the home directory); set `contextFiles.stopAt` to bound it. The agent-dir `AGENTS.md` (or `contextFiles.globalPath`) still loads. Read from `~/.senpi/agent/settings.json` and `<PREFIX>_CONTEXT_FILES_AGENT_DIR_ONLY` only; a project's settings cannot set it |
 | `contextFiles.stopAt` | string | unset | The last directory an upward walk reads, inclusive: its own `AGENTS.md` loads, nothing above it does. Applies to the context-file walk, the rules project root and directory context, for any walk that starts at or below it; a walk that starts elsewhere is unaffected. A leading `~` is expanded and a relative path resolves against `~/.senpi/agent`. Read from `~/.senpi/agent/settings.json` and `<PREFIX>_CONTEXT_FILES_STOP_AT` only; a project's settings cannot set it |
 
@@ -318,6 +318,7 @@ See [compaction.md](compaction.md#proactive-compaction) for how each of these be
 | `retry.provider.timeoutMs` | number | `300000` | Provider/SDK request timeout and stream idle timeout in milliseconds |
 | `retry.provider.streamStartTimeoutMs` | number | `300000` | Maximum wait for the first provider stream event; `0` disables. Keep-alive bytes (SSE pings, comment keep-alives) received within the bound extend it |
 | `retry.provider.keepAliveTimeoutMs` | number | `900000` | Maximum time keep-alive bytes alone may hold a request without any response content; `0` disables the cap. Checked when the start or idle bound fires, so it has no effect when both are disabled |
+| `retry.provider.transportSilenceTimeoutMs` | number | `60000` | Ends an attempt that received no bytes at all (no events, no keep-alives) for this long, and hands it to the provider-timeout retry; any received byte re-arms it. Enforced only on routes known to send keep-alives while the model thinks (Anthropic Messages, OpenAI Codex, `api.openai.com`); every route shows `waiting for provider · Ns silent` after 15 s without bytes. `0` disables the bound |
 | `retry.provider.streamRetryTimeoutMs` | number | `30000` | First-request liveness cap after a known provider stream/transport timeout; `0` disables the cap |
 | `retry.provider.maxRetries` | number | `0` | Provider/SDK retry attempts |
 | `retry.provider.maxRetryDelayMs` | number | `60000` | Max server-requested delay honored on the same model before the fallback chain engages (60s) |
@@ -343,6 +344,7 @@ Keep `retry.provider.maxRetries` at `0` unless provider-level retries are explic
       "timeoutMs": 3600000,
       "streamStartTimeoutMs": 300000,
       "keepAliveTimeoutMs": 900000,
+      "transportSilenceTimeoutMs": 60000,
       "streamRetryTimeoutMs": 30000,
       "maxRetries": 0,
       "maxRetryDelayMs": 60000
@@ -901,6 +903,18 @@ Paths in `~/.senpi/agent/settings.json` resolve relative to `~/.senpi/agent`. Pa
 | `enableSkillCommands` | boolean | `true` | Register skills as `/skill:name` commands |
 
 Arrays support glob patterns and exclusions. Use `!pattern` to exclude. Use `+path` to force-include an exact path and `-path` to force-exclude an exact path.
+
+#### Disable TTSR stream rules
+
+If you use the desktop or another host that cannot pass `--ttsr-disabled`, add `"ttsr"` to `disabledBuiltinExtensions` in `~/.senpi/agent/settings.json`:
+
+```json
+{
+  "disabledBuiltinExtensions": ["ttsr"]
+}
+```
+
+This skips the whole TTSR builtin, including its detectors, user-defined stream rules, and `/ttsr` command. The setting applies when a session starts and when it reloads its configuration. To re-enable TTSR, remove `"ttsr"` from the list and reload; if you use `enabledBuiltinExtensions`, keep `"ttsr"` in that allowlist.
 
 #### packages
 
