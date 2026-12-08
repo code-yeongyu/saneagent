@@ -7,10 +7,13 @@ import type { RemoteFloor, RemoteFloorAck, RemoteFloorRefused } from "./remote-p
  */
 export interface EpochGate {
 	/**
-	 * Resolves `undefined` once `lane` may dispatch at the current epoch, or the reason it never will. The first ask
-	 * sends the floor, and so does the first ask after the epoch rose (a same-instance reclaim, senpi#6034).
+	 * Resolves once the hand answered `lane`'s floor: `open` at the epoch the hand acked, or the reason the lane never
+	 * dispatches. The first ask sends the floor, and so does the first ask after the epoch rose (a same-instance reclaim,
+	 * senpi#6034). The epoch may have risen again while the answer was on its way: a caller sends only at the acked one.
 	 */
-	open(lane: string): Promise<string | undefined>;
+	open(lane: string): Promise<GateVerdict>;
+	/** The epoch the hand acked last on `lane`, kept while a newer floor waits; `undefined` before any ack. */
+	acked(lane: string): number | undefined;
 	/** Counts only while the lane waits for an answer to its latest floor; a late or duplicate answer changes nothing. */
 	answer(lane: string, message: RemoteFloorAck | RemoteFloorRefused): void;
 	/**
@@ -20,9 +23,15 @@ export interface EpochGate {
 	resend(): void;
 }
 
+export type GateVerdict =
+	| { readonly kind: "open"; readonly epoch: number }
+	| { readonly kind: "refused"; readonly reason: string };
+
 interface Lane {
-	decided: PromiseWithResolvers<string | undefined>;
-	verdict: { readonly refusal: string | undefined } | undefined;
+	decided: PromiseWithResolvers<GateVerdict>;
+	verdict: GateVerdict | undefined;
+	/** The epoch of the lane's latest `open` verdict. */
+	acked: number | undefined;
 	/** The epoch of the lane's latest floor: only the answer to that floor decides. */
 	asked: number;
 	/** The epochs of the floors sent and not yet answered, oldest first: a hand answers a lane's floors in order. */
@@ -36,8 +45,11 @@ export function createEpochGate(
 ): EpochGate {
 	const lanes = new Map<string, Lane>();
 	const decide = (state: Lane, refusal: string | undefined): void => {
-		state.verdict = { refusal };
-		state.decided.resolve(refusal);
+		const verdict: GateVerdict =
+			refusal === undefined ? { kind: "open", epoch: state.asked } : { kind: "refused", reason: refusal };
+		if (refusal === undefined) state.acked = state.asked;
+		state.verdict = verdict;
+		state.decided.resolve(verdict);
 	};
 	const ask = (lane: string, state: Lane): void => {
 		if (state.verdict !== undefined) {
@@ -58,14 +70,21 @@ export function createEpochGate(
 		open(lane) {
 			const known = lanes.get(lane);
 			if (known === undefined) {
-				const state: Lane = { decided: Promise.withResolvers(), verdict: undefined, asked: 0, unanswered: [] };
+				const state: Lane = {
+					decided: Promise.withResolvers(),
+					verdict: undefined,
+					acked: undefined,
+					asked: 0,
+					unanswered: [],
+				};
 				lanes.set(lane, state);
 				ask(lane, state);
 				return state.decided.promise;
 			}
 			if (known.asked !== epoch()) ask(lane, known);
-			return known.verdict === undefined ? known.decided.promise : Promise.resolve(known.verdict.refusal);
+			return known.verdict === undefined ? known.decided.promise : Promise.resolve(known.verdict);
 		},
+		acked: (lane) => lanes.get(lane)?.acked,
 		answer(lane, message) {
 			const state = lanes.get(lane);
 			if (state === undefined || state.verdict !== undefined) return;
@@ -78,7 +97,7 @@ export function createEpochGate(
 		},
 		resend() {
 			for (const [lane, state] of lanes)
-				if (state.verdict?.refusal === undefined) {
+				if (state.verdict?.kind !== "refused") {
 					// The restarted hand answers only the floors it receives from now on.
 					state.unanswered = [];
 					ask(lane, state);

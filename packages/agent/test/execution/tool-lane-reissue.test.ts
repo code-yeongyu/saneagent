@@ -9,23 +9,12 @@ import { createExecutionLedger } from "../../src/execution/ledger.ts";
 import { createHandEpochFence, HAND_SELF_SENDER } from "../../src/execution/remote-epoch.ts";
 import { createRemoteExecutor } from "../../src/execution/remote-executor.ts";
 import { createHandLedger } from "../../src/execution/remote-hand-ledger.ts";
-import {
-	decodeRemoteMessage,
-	encodeRemoteMessage,
-	type RemoteHandMessage,
-	type RemoteInvoke,
-} from "../../src/execution/remote-protocol.ts";
+import { decodeRemoteMessage, type RemoteHandMessage, type RemoteInvoke } from "../../src/execution/remote-protocol.ts";
 import { createRemoteToolHost } from "../../src/execution/remote-tool-host.ts";
-import type { ToolHostCall, ToolHostResult } from "../../src/execution/tool-host.ts";
+import type { ToolHostResult } from "../../src/execution/tool-host.ts";
 import type { FrameHandler, Transport, TransportFrame } from "../../src/transport/transport.ts";
+import { batch, captured, fakeHand, frame, SCOPE } from "./tool-lane-fake-hand.ts";
 
-const SCOPE = { id: "s", root: "/work/s" };
-const batch = (id: string): ToolHostCall => ({
-	scope: SCOPE,
-	calls: [{ type: "toolCall", id, name: "probe", arguments: {} }],
-	mode: "parallel",
-	turn: "1:resp-1",
-});
 const texts = (result: ToolHostResult) =>
 	result.messages.flatMap((message) => message.content.map((part) => (part.type === "text" ? part.text : "")));
 
@@ -76,19 +65,6 @@ function wire() {
 			for (const frame of held.splice(0)) await handlers.hand?.(frame);
 		},
 	};
-}
-
-function captured<T>(promise: Promise<T>) {
-	const state: { value?: T; error?: unknown } = {};
-	promise.then(
-		(value) => {
-			state.value = value;
-		},
-		(error: unknown) => {
-			state.error = error;
-		},
-	);
-	return state;
 }
 
 async function brainAndHand() {
@@ -192,30 +168,6 @@ describe("a tool invoke re-delivered at an older epoch after a reclaim (senpi#60
 });
 
 describe("the brain's answer to an echoed refusal (senpi#6034)", () => {
-	const fakeHand = () => {
-		const epoch = { current: 1 };
-		const sent: RemoteHandMessage[] = [];
-		let handler: FrameHandler | undefined;
-		const transport: Transport = {
-			send: async (_lane, payload) => void sent.push(decodeRemoteMessage(payload)),
-			onFrame: (next) => {
-				handler = next;
-			},
-			inFlight: () => 0,
-			close: () => {},
-		};
-		const settle = async () => {
-			for (let turn = 0; turn < 32; turn++) await Promise.resolve();
-		};
-		const answer = async (message: RemoteHandMessage) => {
-			await handler?.({ lane: SCOPE.id, payload: encodeRemoteMessage(message) });
-			await settle();
-		};
-		const host = createRemoteToolHost({ transport, placement: "cross-machine", epoch: () => epoch.current });
-		const invokes = () => sent.filter((message): message is RemoteInvoke => message.kind === "invoke");
-		return { epoch, sent, answer, settle, host, invokes };
-	};
-
 	it("ignores a second stale echo at the same epoch: exactly one frame at E+1, and the call stays open", async () => {
 		const { epoch, answer, settle, host, invokes } = fakeHand();
 		const state = captured(host.execute(batch("c1"), { emit: () => {} }));
@@ -240,6 +192,25 @@ describe("the brain's answer to an echoed refusal (senpi#6034)", () => {
 			ids: invokes().map((invoke) => invoke.executionId === first.executionId),
 			state,
 		}).toEqual({ epochs: [1, 2], ids: [true, true], state: {} });
+	});
+
+	it("re-issues a stale refusal only after the hand acked the new floor, never through the old one", async () => {
+		const { epoch, sent, answer, settle, host, invokes } = fakeHand();
+		captured(host.execute(batch("c1"), { emit: () => {} }));
+		await settle();
+		await answer({ kind: "floor_ack", floor: 1 });
+		const [first] = invokes();
+		if (first === undefined) throw new Error("no invoke was sent");
+		epoch.current = 2;
+		const before = sent.length;
+		await answer({ kind: "refused", executionId: first.executionId, reason: "epoch_fenced", epoch: 1, floor: 2 });
+		const beforeAck = sent.slice(before);
+		await answer({ kind: "floor_ack", floor: 2 });
+
+		expect({ beforeAck, after: sent.slice(before + beforeAck.length).map(frame) }).toEqual({
+			beforeAck: [{ kind: "floor", epoch: 2 }],
+			after: ["invoke@2"],
+		});
 	});
 
 	it("ends the call on a refusal echoing the current epoch, and on one that echoes no epoch", async () => {
