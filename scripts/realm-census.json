@@ -3611,6 +3611,10 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/cold-seat-budget.ts#coldSeatByTurn": {
+			"class": "per-copy-safe",
+			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/cold-seed-budget.ts#calibrationBySession": {
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
@@ -4551,9 +4555,9 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/imagegen/state.ts#nativeBypass": {
+		"packages/coding-agent/src/core/extensions/builtin/imagegen/state.ts#nativeBypassSessions": {
 			"class": "per-copy-safe",
-			"reason": "test seam or dependency override set and read inside one copy"
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/imagegen/state.ts#registryOverride": {
 			"class": "per-copy-safe",
@@ -5343,6 +5347,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#PRESETS_WITHIN": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#presetRules": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -5390,6 +5398,10 @@
 		"packages/coding-agent/src/core/extensions/builtin/permission-system/preset-registry.ts#readers": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/prompt.ts#TARGET_LABEL": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/permission-system/service.ts#READ_ONLY_PERMISSIONS": {
 			"class": "constant",
@@ -6434,7 +6446,7 @@
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
 		},
-		"packages/coding-agent/src/core/extensions/extension-module-cache.ts#verifiedSources": {
+		"packages/coding-agent/src/core/extensions/extension-source-identity.ts#verifiedSources": {
 			"class": "per-copy-safe",
 			"reason": "derived-value cache; a split only recomputes or misses"
 		},
@@ -7723,6 +7735,10 @@
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
+		"packages/coding-agent/src/core/tools/windows-nul-redirect.ts#UNTRACKED_SYNTAX": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/core/tools/write-core.ts#writeSchema": {
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
@@ -8375,9 +8391,17 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/modes/interactive/session-control-commands.ts#PRESENTER_FRAMES": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/coding-agent/src/modes/interactive/session-control-commands.ts#TUI_CONTROL_COMMANDS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/interactive/session-control-commands.ts#TUI_CONTROL_COMMANDS_WITHOUT_PRESENTER": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
 		},
 		"packages/coding-agent/src/modes/interactive/session-control-rpc-commands.ts#TUI_RPC_COMMANDS": {
 			"class": "constant",
@@ -11729,6 +11753,14 @@
 		"packages/tui/src/terminal-image.ts#probedImageProtocol": {
 			"class": "per-copy-safe",
 			"reason": "terminal or TUI render state and stats of the copy that owns the terminal; a split only loses caches or counters"
+		},
+		"packages/tui/src/terminal-string-tail.ts#C1_STRING_CONTROLS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/tui/src/terminal-string-tail.ts#REPORT_BODY_START": {
+			"class": "constant",
+			"reason": "lookup data literal of sticky-free regexes used with test(); never written after load"
 		},
 		"packages/tui/src/terminal-text.ts#TERMINAL_ESCAPE_PATTERN": {
 			"class": "per-copy-safe",

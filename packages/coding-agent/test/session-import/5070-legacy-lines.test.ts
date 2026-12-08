@@ -142,4 +142,22 @@ describe("JSONL import of legacy session files (senpi#5070)", () => {
 		expect(expected).toEqual([a, 42, "note", [1, 2], idless, b]);
 		expect(await f.importer().importFile(path)).toMatchObject({ outcome: "unchanged" });
 	});
+
+	it("keeps an entry another writer appended after a torn fragment on the same line, as SessionManager loads it (senpi#3904)", async () => {
+		const f = await fixture();
+		const a = { type: "custom", id: "a", parentId: null, timestamp: "t", customType: "fixture", data: "a" };
+		const torn = JSON.stringify({ ...a, id: "torn", data: { nested: { kept: false } } }).slice(0, 60);
+		const b = { type: "custom", id: "b", parentId: "a", timestamp: "t", customType: "fixture", data: { x: 1 } };
+		const path = join(f.root, "torn.jsonl");
+		await writeFile(
+			path,
+			`${JSON.stringify({ ...header, version: 3 })}\n${JSON.stringify(a)}\n${torn}${JSON.stringify(b)}\n\n`,
+		);
+		const expected = await f.loadWithSessionManager(path);
+
+		expect(expected).toEqual([a, b]);
+		expect(await f.importer().importFile(path)).toMatchObject({ outcome: "imported", sessionId: "legacy" });
+		expect((await f.importer().getSession("legacy"))?.entries).toEqual(expected);
+		expect(await f.importer().importFile(path)).toMatchObject({ outcome: "unchanged" });
+	});
 });

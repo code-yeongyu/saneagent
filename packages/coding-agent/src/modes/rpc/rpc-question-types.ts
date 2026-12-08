@@ -1,3 +1,4 @@
+import type { PermissionPromptRequest } from "../../core/extensions/types.ts";
 import type { RpcRemoteOrigin } from "./remote-origin.ts";
 
 // ============================================================================
@@ -61,6 +62,8 @@ export type RpcExtensionUIRequest =
 			/** The tool call this dialog approves, when it is a permission request. */
 			toolCallId?: string;
 			parentToolCallId?: string;
+			/** A permission request's fields, so clients need not parse the title (senpi#2710). */
+			permissionRequest?: PermissionPromptRequest;
 	  }
 	| {
 			type: "extension_ui_request";
@@ -87,6 +90,7 @@ export type RpcExtensionUIRequest =
 			timeout?: number;
 			toolCallId?: string;
 			parentToolCallId?: string;
+			permissionRequest?: PermissionPromptRequest;
 	  }
 	| {
 			type: "extension_ui_request";
