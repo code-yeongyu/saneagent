@@ -87,7 +87,7 @@ describe("a blocked account can be removed (senpi#3841)", () => {
 		const stored = pooled([slot("office", blocked), slot("home")]);
 		const next = removeSlot(stored, "office") as PooledCredential;
 		expect(listSlots(next).map((s) => s.name)).toEqual(["home"]);
-		expect(next.access).toBe("home-access");
+		expect(next).toMatchObject({ access: "home-access" });
 	});
 
 	it("removing the only, blocked account leaves no credential", () => {
