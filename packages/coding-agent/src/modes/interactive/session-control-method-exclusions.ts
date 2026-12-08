@@ -3,8 +3,10 @@
  * advertises that the shared `RPC_METHOD_CLASS` table does not classify, each with its recorded reason. The table is
  * the engine's classification of rpc-host record types only (senpi#4319), so a terminal-only command cannot enter it
  * without widening the host's record union, and senpi#4249 R-1b already keeps the presenter client records outside it
- * on purpose (a forwarder that pins the table's digest keeps working). A remote relay refuses every command named
- * here as `method_unclassified` — by decision, not by omission.
+ * on purpose (a forwarder that pins the table's digest keeps working). A remote relay that forwards by the table
+ * refuses `subscribe` as `method_unclassified`; the five presenter client records are decided by the
+ * delegated-connection gate instead (`delegation_not_granted` without the `answer` grant, `delegation_unclassified`
+ * for a private type it does not list). Either way, by decision, not by omission.
  *
  * `test/rpc/tui-method-class-coverage.test.ts` fails the moment a command the endpoint advertises is neither
  * classified in the table nor listed here, and the moment a listed command stops being advertised, gains a table
@@ -22,10 +24,10 @@ export const TUI_METHOD_CLASS_EXCLUSIONS: Readonly<Record<string, string>> = {
 	mcp_form_presented: "presenter client record: decided by the delegated gate's answer grant, not the shared table",
 	mcp_form_response: "presenter client record: decided by the delegated gate's answer grant, not the shared table",
 	mcp_form_sync: "presenter client record: decided by the delegated gate's answer grant, not the shared table",
-	// A sealed secret answer: only the presenter connection the secret was presented to may answer it - a local
-	// raiser-lane presenter (docs/rpc.md, Private secret input) or an enrolled same-account sealed holder over its
-	// own presenter connection (docs/rpc.md, Sealed holders (same-account presenters)). It is never forwarded
-	// through RPC_METHOD_CLASS or the delegated presenter gate, so a relay forwarder's use stays refused.
+	// A sealed secret answer (senpi#6086): absent from RPC_METHOD_CLASS, admitted as a private record through the
+	// delegated gate under the answer grant (delegation_not_granted without it), and then authorized by the presenter
+	// authority only for the connection the secret was presented to - a local raiser-lane presenter (docs/rpc.md,
+	// Private secret input) or an enrolled same-account sealed holder (docs/rpc.md, Sealed holders).
 	mcp_presenter_secret_answer:
-		"sealed secret answer: only the presenter connection it was presented to (local presenter or enrolled same-account sealed holder); never forwarded via the method-class table or the delegated presenter gate",
+		"sealed secret answer: decided by the delegated gate's answer grant, not the shared table; then authorized by the presenter authority only for the connection it was presented to (local presenter or enrolled same-account sealed holder)",
 };
