@@ -236,10 +236,15 @@ describe("C5.c: a hand's dialog is answered where the session runs (S26b)", () =
 	});
 
 	it("a selected hand with a wake route asks its permission prompt where the session runs", async () => {
-		const run = await split([["bash", { command: "echo hand-ran" }]], { serves: true }, ["--permission-preset", "ask"], {
-			selected: true,
-			wakes: true,
-		});
+		const run = await split(
+			[["bash", { command: "echo hand-ran" }]],
+			{ serves: true },
+			["--permission-preset", "ask"],
+			{
+				selected: true,
+				wakes: true,
+			},
+		);
 
 		const prompt = await asked(run, "select");
 		expect(prompt).toMatchObject({ method: "select", toolCallId: "call-0" });
