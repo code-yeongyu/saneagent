@@ -5643,6 +5643,8 @@
          "isolation": "process"
         },
         "summary": "start the js kernel",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -5660,6 +5662,7 @@
           },
           "output": "",
           "status": "queued",
+          "durationMs": "<duration>",
           "queuedBehind": []
          }
         ]
@@ -5695,6 +5698,8 @@
          "isolation": "process"
         },
         "summary": "start the js kernel",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -5712,6 +5717,7 @@
           },
           "output": "",
           "status": "running",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:1>"
          }
         ]
@@ -5747,6 +5753,8 @@
          "isolation": "process"
         },
         "summary": "start the js kernel",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -5764,6 +5772,7 @@
           },
           "output": "1\n",
           "status": "running",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:2>"
          }
         ]
@@ -5799,6 +5808,8 @@
          "isolation": "process"
         },
         "summary": "start the js kernel",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -5816,6 +5827,7 @@
           },
           "output": "1",
           "status": "complete",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:3>"
          }
         ]
@@ -5946,6 +5958,8 @@
          "isolation": "process"
         },
         "summary": "start the js kernel",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -5963,6 +5977,7 @@
           },
           "output": "1",
           "status": "complete",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:4>"
          }
         ],
@@ -5998,6 +6013,8 @@
          "isolation": "process"
         },
         "summary": "start the js kernel",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -6015,6 +6032,7 @@
           },
           "output": "1",
           "status": "complete",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:5>"
          }
         ],
@@ -6051,6 +6069,8 @@
          "isolation": "process"
         },
         "summary": "start the js kernel",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -6068,6 +6088,7 @@
           },
           "output": "1",
           "status": "complete",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:6>"
          }
         ],
@@ -6109,6 +6130,8 @@
           "isolation": "process"
          },
          "summary": "start the js kernel",
+         "durationMs": "<duration>",
+         "wallDurationMs": "<duration>",
          "toolCallCount": 0,
          "toolCalls": [],
          "truncated": false,
@@ -6126,6 +6149,7 @@
            },
            "output": "1",
            "status": "complete",
+           "durationMs": "<duration>",
            "startedAt": "<ts:cells.startedAt:7>"
           }
          ],
@@ -6208,6 +6232,8 @@
           "isolation": "process"
          },
          "summary": "start the js kernel",
+         "durationMs": "<duration>",
+         "wallDurationMs": "<duration>",
          "toolCallCount": 0,
          "toolCalls": [],
          "truncated": false,
@@ -6225,6 +6251,7 @@
            },
            "output": "1",
            "status": "complete",
+           "durationMs": "<duration>",
            "startedAt": "<ts:cells.startedAt:8>"
           }
          ],
@@ -6749,6 +6776,8 @@
          "isolation": "process"
         },
         "summary": "G4 detached nested calls",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -6766,6 +6795,7 @@
           },
           "output": "",
           "status": "queued",
+          "durationMs": "<duration>",
           "queuedBehind": []
          }
         ]
@@ -6800,6 +6830,8 @@
          "isolation": "process"
         },
         "summary": "G4 detached nested calls",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -6817,6 +6849,7 @@
           },
           "output": "",
           "status": "running",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:9>"
          }
         ]
@@ -6851,6 +6884,8 @@
          "isolation": "process"
         },
         "summary": "G4 detached nested calls",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -6868,6 +6903,7 @@
           },
           "output": "Note: `handle` shadows a kernel or platform global in your later cells; the kernel and imported libraries keep the original. `delete handle` restores it.\n",
           "status": "running",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:10>"
          }
         ]
@@ -6879,7 +6915,7 @@
       "id": "<uuid:20>",
       "method": "setStatus",
       "statusKey": "eval-cells",
-      "statusText": "↗ js · G4 detached nested calls (<elapsed>)"
+      "statusText": "↗ js · G4 detached nested calls (<duration>)"
      },
      {
       "type": "entry_appended",
@@ -7140,6 +7176,8 @@
          "isolation": "process"
         },
         "summary": "G4 detached nested calls",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -7157,6 +7195,7 @@
           },
           "output": "Note: `handle` shadows a kernel or platform global in your later cells; the kernel and imported libraries keep the original. `delete handle` restores it.\n",
           "status": "detached",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:11>"
          }
         ]
@@ -7188,6 +7227,8 @@
          "isolation": "process"
         },
         "summary": "G4 detached nested calls",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -7205,6 +7246,7 @@
           },
           "output": "Note: `handle` shadows a kernel or platform global in your later cells; the kernel and imported libraries keep the original. `delete handle` restores it.\n",
           "status": "detached",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:12>"
          }
         ]
@@ -7237,6 +7279,8 @@
          "isolation": "process"
         },
         "summary": "G4 detached nested calls",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -7254,6 +7298,7 @@
           },
           "output": "Note: `handle` shadows a kernel or platform global in your later cells; the kernel and imported libraries keep the original. `delete handle` restores it.\n",
           "status": "detached",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:13>"
          }
         ]
@@ -7291,6 +7336,8 @@
           "isolation": "process"
          },
          "summary": "G4 detached nested calls",
+         "durationMs": "<duration>",
+         "wallDurationMs": "<duration>",
          "toolCallCount": 0,
          "toolCalls": [],
          "truncated": false,
@@ -7308,6 +7355,7 @@
            },
            "output": "Note: `handle` shadows a kernel or platform global in your later cells; the kernel and imported libraries keep the original. `delete handle` restores it.\n",
            "status": "detached",
+           "durationMs": "<duration>",
            "startedAt": "<ts:cells.startedAt:14>"
           }
          ]
@@ -7385,6 +7433,8 @@
           "isolation": "process"
          },
          "summary": "G4 detached nested calls",
+         "durationMs": "<duration>",
+         "wallDurationMs": "<duration>",
          "toolCallCount": 0,
          "toolCalls": [],
          "truncated": false,
@@ -7402,6 +7452,7 @@
            },
            "output": "Note: `handle` shadows a kernel or platform global in your later cells; the kernel and imported libraries keep the original. `delete handle` restores it.\n",
            "status": "detached",
+           "durationMs": "<duration>",
            "startedAt": "<ts:cells.startedAt:15>"
           }
          ]
@@ -7823,6 +7874,8 @@
           "isolation": "process"
          },
          "summary": "start the js kernel",
+         "durationMs": "<duration>",
+         "wallDurationMs": "<duration>",
          "toolCallCount": 0,
          "toolCalls": [],
          "truncated": false,
@@ -7840,6 +7893,7 @@
            },
            "output": "1",
            "status": "complete",
+           "durationMs": "<duration>",
            "startedAt": "<ts:cells.startedAt:16>"
           }
          ],
@@ -7916,6 +7970,8 @@
           "isolation": "process"
          },
          "summary": "G4 detached nested calls",
+         "durationMs": "<duration>",
+         "wallDurationMs": "<duration>",
          "toolCallCount": 0,
          "toolCalls": [],
          "truncated": false,
@@ -7933,6 +7989,7 @@
            },
            "output": "Note: `handle` shadows a kernel or platform global in your later cells; the kernel and imported libraries keep the original. `delete handle` restores it.\n",
            "status": "detached",
+           "durationMs": "<duration>",
            "startedAt": "<ts:cells.startedAt:17>"
           }
          ]
@@ -9718,6 +9775,8 @@
         "isolation": "process"
        },
        "summary": "start the js kernel",
+       "durationMs": "<duration>",
+       "wallDurationMs": "<duration>",
        "toolCallCount": 0,
        "toolCalls": [],
        "truncated": false,
@@ -9735,6 +9794,7 @@
          },
          "output": "1",
          "status": "complete",
+         "durationMs": "<duration>",
          "startedAt": "<ts:cells.startedAt:1>"
         }
        ],
@@ -9894,6 +9954,8 @@
         "isolation": "process"
        },
        "summary": "G4 detached nested calls",
+       "durationMs": "<duration>",
+       "wallDurationMs": "<duration>",
        "toolCallCount": 0,
        "toolCalls": [],
        "truncated": false,
@@ -9911,6 +9973,7 @@
          },
          "output": "Note: `handle` shadows a kernel or platform global in your later cells; the kernel and imported libraries keep the original. `delete handle` restores it.\n",
          "status": "detached",
+         "durationMs": "<duration>",
          "startedAt": "<ts:cells.startedAt:2>"
         }
        ]

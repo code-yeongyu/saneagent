@@ -2003,7 +2003,8 @@
         "requestedAt": "<ts:timing.requestedAt:1>",
         "firstTokenAt": "<ts:timing.firstTokenAt:1>",
         "lastTokenAt": "<ts:timing.lastTokenAt:1>",
-        "endedAt": "<ts:timing.endedAt:1>"
+        "endedAt": "<ts:timing.endedAt:1>",
+        "generationMs": "<duration>"
        }
       }
      },
@@ -2074,7 +2075,8 @@
          "requestedAt": "<ts:timing.requestedAt:2>",
          "firstTokenAt": "<ts:timing.firstTokenAt:2>",
          "lastTokenAt": "<ts:timing.lastTokenAt:2>",
-         "endedAt": "<ts:timing.endedAt:2>"
+         "endedAt": "<ts:timing.endedAt:2>",
+         "generationMs": "<duration>"
         }
        }
       }
@@ -3172,7 +3174,8 @@
         "requestedAt": "<ts:timing.requestedAt:3>",
         "firstTokenAt": "<ts:timing.firstTokenAt:3>",
         "lastTokenAt": "<ts:timing.lastTokenAt:3>",
-        "endedAt": "<ts:timing.endedAt:3>"
+        "endedAt": "<ts:timing.endedAt:3>",
+        "generationMs": "<duration>"
        }
       },
       "toolResults": [
@@ -3417,7 +3420,8 @@
          "requestedAt": "<ts:timing.requestedAt:4>",
          "firstTokenAt": "<ts:timing.firstTokenAt:4>",
          "lastTokenAt": "<ts:timing.lastTokenAt:4>",
-         "endedAt": "<ts:timing.endedAt:4>"
+         "endedAt": "<ts:timing.endedAt:4>",
+         "generationMs": "<duration>"
         }
        },
        {
@@ -3814,7 +3818,8 @@
        "requestedAt": "<ts:timing.requestedAt:1>",
        "firstTokenAt": "<ts:timing.firstTokenAt:1>",
        "lastTokenAt": "<ts:timing.lastTokenAt:1>",
-       "endedAt": "<ts:timing.endedAt:1>"
+       "endedAt": "<ts:timing.endedAt:1>",
+       "generationMs": "<duration>"
       }
      }
     },
