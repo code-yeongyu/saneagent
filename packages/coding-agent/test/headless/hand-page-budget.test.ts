@@ -13,6 +13,7 @@ import { MAX_HANDED_PAGE_CHARACTERS } from "../../src/extensions/html-render/han
 import { builtInExtensions } from "../../src/extensions/index.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { createHandSelection, type HandRow } from "../../src/modes/headless/hand-selection.ts";
+import { noOpUIContext } from "../../src/core/extensions/runner.ts";
 import { cleanupHands, type HandDirs, handDirs, openLink, startHand, toolCall } from "../hand/remote-hand-fixture.ts";
 
 type AgentListener = Parameters<Agent["subscribe"]>[0];
@@ -125,6 +126,7 @@ function brainOnHand(dirs: HandDirs, handExtensions: ((pi: ExtensionAPI) => void
 		sessionManager: SessionManager.inMemory(dirs.cwd),
 		promptSurface: "app" as const,
 		rendersHtmlInline: true,
+		extensionRunner: { getUIContext: () => noOpUIContext },
 	};
 	const endRun = () => {
 		for (const listener of listeners)
