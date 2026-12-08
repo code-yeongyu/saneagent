@@ -25,7 +25,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "fs";
-import { appendFile, type FileHandle, mkdir, open, readdir, rm, truncate } from "fs/promises";
+import { appendFile, type FileHandle, mkdir, open, readdir, rm } from "fs/promises";
 import { basename, join, resolve } from "path";
 import { StringDecoder } from "string_decoder";
 import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.ts";
@@ -95,6 +95,7 @@ import { TranscriptFile } from "./session-transcript-file.ts";
 import type { SessionOwnership } from "./session-move/ownership.ts";
 import { SessionWriteGuard } from "./session-move/write-guard.ts";
 import { type ResidentStoreStats, ResidentStringStore } from "./session-resident-store.ts";
+import { OwnedAppend } from "./session-owned-append.ts";
 import { SessionWriteFence } from "./session-write-fence.ts";
 import {
 	DurableSessionBinding,
@@ -2094,49 +2095,56 @@ export class SessionManager {
 	/**
 	 * The first flush found the minted file holding this session's header, written by a second manager that opened the
 	 * path first (senpi#3904). Appends every buffered entry after that header, all or nothing: a file holding anything
-	 * beyond the one header line is never touched, and a failed append cuts the file back to the header it found, so the
-	 * next conversation entry retries. Never rejects: a failure stays readable through transcriptCommitted().
+	 * beyond the one header line is never touched. That manager may append at any time, so every append is a
+	 * compare-and-append (OwnedAppend), and a failed one removes only the bytes this adoption wrote, only while nothing
+	 * follows them; the next conversation entry then retries. Never rejects: a failure stays readable through
+	 * transcriptCommitted().
 	 */
 	private async _adoptHeaderAsync(sessionFile: string, adopted: SessionHeader, collision: unknown): Promise<void> {
 		this.writeFence.assertOwned(sessionFile);
 		const entries = this.fileEntries;
-		const serialize = (batch: readonly FileEntry[]): string =>
-			batch.map((e) => `${this._transcriptEntryBytes(e)}\n`).join("");
-		let headerBytes: number | undefined;
+		const serialize = (batch: readonly FileEntry[]): Buffer =>
+			Buffer.from(batch.map((e) => `${this._transcriptEntryBytes(e)}\n`).join(""));
+		let handle: FileHandle | undefined;
+		let appended: OwnedAppend | undefined;
+		let failure: unknown;
 		try {
-			const handle = await open(sessionFile, constants.O_RDONLY | constants.O_NOFOLLOW);
-			try {
-				const { size } = await handle.stat();
-				if (size === 0 || size > MAX_SESSION_HEADER_SCAN_BYTES) throw collision;
-				const bytes = Buffer.alloc(size);
-				const { bytesRead } = await handle.read(bytes, 0, size, 0);
-				if (bytesRead !== size || bytes.indexOf(10) !== size - 1) throw collision;
-				if (parseSessionHeaderCandidate(bytes.toString("utf8"))?.id !== adopted.id) throw collision;
-				if (this.capturesTranscriptBase && this.sessionFile === sessionFile && this.fileEntries === entries) {
-					this._captureTranscriptBase(captureFileIdentity(handle.fd, sessionFile));
-					await this.transcriptFile.ready;
-				}
-				headerBytes = size;
-			} finally {
-				await handle.close();
+			handle = await open(sessionFile, constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW);
+			const { size } = await handle.stat();
+			if (size === 0 || size > MAX_SESSION_HEADER_SCAN_BYTES) throw collision;
+			const bytes = Buffer.alloc(size);
+			const { bytesRead } = await handle.read(bytes, 0, size, 0);
+			if (bytesRead !== size || bytes.indexOf(10) !== size - 1) throw collision;
+			if (parseSessionHeaderCandidate(bytes.toString("utf8"))?.id !== adopted.id) throw collision;
+			if (this.capturesTranscriptBase && this.sessionFile === sessionFile && this.fileEntries === entries) {
+				this._captureTranscriptBase(captureFileIdentity(handle.fd, sessionFile));
+				await this.transcriptFile.ready;
 			}
+			appended = new OwnedAppend(handle, sessionFile, size);
 			// entries[0] is this manager's own header; the file keeps the one it found. Entries persisted while an append
 			// runs are picked up by the next pass, until a pass finds nothing new.
 			let written = 1;
 			while (written < entries.length && this.sessionFile === sessionFile && this.fileEntries === entries) {
 				const batch = entries.slice(written);
 				written += batch.length;
-				await appendFile(sessionFile, serialize(batch));
+				await appended.append(serialize(batch));
 			}
 		} catch (error) {
-			this.adoptionFailure = error;
-			if (headerBytes === undefined) return;
+			failure = error;
 			try {
-				await truncate(sessionFile, headerBytes);
+				await appended?.rollBack();
 			} catch (restore) {
 				// The file now holds more than the header, so every later adoption refuses it rather than appending again.
-				this.adoptionFailure = new AggregateError([error, restore], "session_adoption_failed: header not restored");
+				failure = new AggregateError([error, restore], "session_adoption_failed: appended entries not removed");
 			}
+		}
+		try {
+			await handle?.close();
+		} catch (closing) {
+			failure ??= closing;
+		}
+		if (failure !== undefined) {
+			this.adoptionFailure = failure;
 			return;
 		}
 		// Synchronous with the last check above: no entry can land between it and the flag.

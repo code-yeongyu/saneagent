@@ -72,10 +72,7 @@ it.skipIf(process.getuid?.() === 0)(
 		manager.appendCustomEntry("setup", { n: 0 });
 		chmodSync(path, 0o444);
 		manager.appendMessage({ role: "user", content: "first", timestamp: 1 });
-		// Both the append and the cut-back are refused, so the reason names both.
-		await expect(manager.transcriptCommitted()).rejects.toMatchObject({
-			cause: { errors: [{ code: "EACCES" }, { code: "EACCES" }] },
-		});
+		await expect(manager.transcriptCommitted()).rejects.toMatchObject({ cause: { code: "EACCES" } });
 		expect(readFileSync(path, "utf8")).toBe(originalHeader);
 		chmodSync(path, 0o644);
 		manager.appendMessage({ role: "user", content: "retry", timestamp: 2 });
