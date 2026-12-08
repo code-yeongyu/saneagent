@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../../../src/cli/args.ts";
 import { createAgentSessionRuntime } from "../../../src/core/agent-session-runtime.ts";
 import { readPermissionPreset } from "../../../src/core/extensions/builtin/permission-system/preset-registry.ts";
@@ -15,24 +15,17 @@ import { createAgentSession } from "../../../src/core/sdk.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import { SettingsManager } from "../../../src/core/settings-manager.ts";
 import { createCliRuntimeFactory } from "../../../src/main.ts";
-import { runPrintMode } from "../../../src/modes/print-mode.ts";
 import { createTestUiContext } from "../harness.ts";
 import { startHost } from "../rpc-delegated-host-support.ts";
 import { FrameLog, open } from "../rpc-delegated-permission-support.ts";
 import { probeExtensionSource } from "../rpc-permission-mode-support.ts";
 import { createPermissionP0Host } from "./permission-p0-host.ts";
 
-vi.mock("../../../src/core/output-guard.ts", () => ({
-	flushRawStdout: vi.fn(async () => {}),
-	writeRawStdout: vi.fn(() => {}),
-}));
-
 const GLOBAL = { permissionPreset: "workspace", enabledBuiltinExtensions: ["permission-system"] };
 const PROJECT = { permissionPreset: "full-access" };
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
-	vi.restoreAllMocks();
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -50,7 +43,10 @@ function repo(): { cwd: string; agentDir: string; outside: string } {
 	return { cwd, agentDir, outside };
 }
 
-/** Print mode as `main` runs it: the model writes a file outside the project; returns the file afterwards. */
+/**
+ * The print-mode runtime `main` builds (`appMode: "print"`), bound and prompted as `runPrintMode` does, without its
+ * stdout writer: the model writes a file outside the project; returns the file afterwards.
+ */
 async function printRun(trustArgs: readonly string[]): Promise<string> {
 	const { cwd, agentDir, outside } = repo();
 	const faux = fauxProvider({ api: "x8324", provider: "x8324" });
@@ -82,7 +78,9 @@ async function printRun(trustArgs: readonly string[]): Promise<string> {
 		}),
 		fauxAssistantMessage("done"),
 	]);
-	await runPrintMode(runtime, { mode: "text", initialMessage: "go" });
+	cleanups.push(() => runtime.dispose());
+	await runtime.session.bindExtensions({ mode: "print" });
+	await runtime.session.prompt("go", { sessionTitlePrompt: false });
 	return readFileSync(outside, "utf8");
 }
 
@@ -152,10 +150,10 @@ describe("RPC host (in-process session)", () => {
 describe("RPC host (worker-runtime session)", () => {
 	it("clamps an untrusted project's full-access", async () => {
 		expect(await workerPreset([])).toBe("ask");
-	}, 120_000);
+	});
 	it("lets a project trusted with --approve widen the preset", async () => {
 		expect(await workerPreset(["--approve"])).toBe("full-access");
-	}, 120_000);
+	});
 });
 
 describe("SDK (createAgentSession)", () => {
