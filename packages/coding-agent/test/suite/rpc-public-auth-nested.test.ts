@@ -1,8 +1,8 @@
 import { once } from "node:events";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { PUBLIC_SOCKET_IDENTITY_FILE, writeSocketIdentityFile } from "../../src/modes/rpc/socket-ownership.ts";
 import {
 	authenticate,
 	challenge,
@@ -28,9 +28,6 @@ async function nestedHost(strict: boolean) {
 	cleanups.push(() => teardown(qa.root));
 	const scratch = join(qa.root, "parent-scratch");
 	await mkdir(scratch, { mode: 0o700 });
-	// A live parent supervisor has published its public-socket token in its scratch dir; without it the nested host would
-	// wait out SOCKET_IDENTITY_WAIT_MS (30 s) for that token before it reports ready.
-	await writeSocketIdentityFile(join(scratch, PUBLIC_SOCKET_IDENTITY_FILE), { dev: 1, ino: 1 });
 	const running = await launchHost(qa, "bare", strict, {
 		SENPI_RPC_HOST_WATCH_PPID: String(process.pid),
 		SENPI_RPC_HOST_PUBLIC_SOCKET: join(qa.root, "parent.sock"),
@@ -41,8 +38,8 @@ async function nestedHost(strict: boolean) {
 	return { ...qa, ...running };
 }
 
-async function peer(path: string) {
-	const result = await Peer.connect(path);
+async function peer(path: string, deadlineMs?: number) {
+	const result = await Peer.connect(path, deadlineMs === undefined ? {} : { deadlineMs });
 	cleanups.push(async () => {
 		result.socket.destroy();
 		await result.closed;
@@ -65,6 +62,22 @@ describe.skipIf(process.platform === "win32")(
 				errorCode: "auth_required",
 			});
 			await keyless.closed;
+		});
+
+		// senpi#4176: the parent's public socket is not this host's endpoint, whatever the inherited environment names.
+		it("stamps its own socket, never the parent's, as its sessions' host_socket", async () => {
+			const host = await nestedHost(true);
+			// The open builds a session on the host's loop after its `queued` acknowledgement; the backstop covers that build.
+			const client = await peer(host.socket, HOST_TEST_TIMEOUT_MS);
+			expect(await authenticate(client, host.agentDir)).toMatchObject({ success: true });
+			expect(
+				await client.request({ id: "open", type: "open_session", cwd: host.root, kind: "worker" }),
+			).toMatchObject({ success: true });
+			const listed = await client.request({ id: "list", type: "list_sessions", include_workers: true });
+			const rows = (listed.data as { sessions: Array<{ context?: { host_socket?: string } }> }).sessions;
+			expect(rows.map((row) => row.context?.host_socket)).toEqual([
+				join(realpathSync(dirname(host.socket)), basename(host.socket)),
+			]);
 		});
 
 		it("in grace, offers the challenge and serves a keyless client with one deprecation line", async () => {
