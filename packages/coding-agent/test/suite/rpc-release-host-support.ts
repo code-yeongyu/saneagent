@@ -3,12 +3,15 @@
  * binding over REAL `AgentSession`s (faux provider, real extension runner, real admission ledger and
  * queues), so an extension's drain, the agent-level queue and the teardown window all run the code
  * the daemon runs. Sessions are opened retained and then detached, as `omo daemon adopt` finds them.
+ *
+ * Importing this module registers {@link warmUpRealHost} as a `beforeAll` of the importing file (senpi#6512).
  */
 import type { RouterContext } from "../../src/modes/rpc/session-router-context.ts";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FauxResponseStep, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/compat";
+import { beforeAll } from "vitest";
 import type { AgentSession } from "../../src/core/agent-session.ts";
 import {
 	type CreateAgentSessionRuntimeFactory,
@@ -18,14 +21,12 @@ import {
 import { AuthStorage } from "../../src/core/auth-storage.ts";
 import type { ExtensionFactory, InlineExtension, LoadExtensionsResult } from "../../src/core/extensions/types.ts";
 import { ModelRuntime } from "../../src/core/model-runtime.ts";
-import { SessionManager } from "../../src/core/session-manager.ts";
 import type { RpcCommand } from "../../src/modes/rpc/rpc-types.ts";
 import { createHostDaemonPaths } from "../../src/modes/rpc/host-daemon-paths.ts";
 import { SessionCommandRouter } from "../../src/modes/rpc/session-command-router.ts";
 import { SessionEventWriter } from "../../src/modes/rpc/session-event-writer.ts";
 import { ATTACH_GATE_EXEMPT } from "../../src/modes/rpc/session-attachment-gate.ts";
 import { RpcSessionRegistry } from "../../src/modes/rpc/session-registry.ts";
-import { SESSION_RELEASED_ENTRY_TYPE } from "../../src/modes/rpc/session-release.ts";
 
 type WireRecord = Record<string, unknown> & { id?: string; type?: string };
 
@@ -232,6 +233,10 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 			await writer.flush();
 			const answer = records.find((record) => record.id === id) ?? (await answered);
 			answerWaiters.delete(id);
+			// This open_session attached the connection: its later session commands must not attach it a second time,
+			// or one close_session would leave it holding the session (senpi#6245).
+			const sessionId = (answer.data as { sessionId?: unknown } | undefined)?.sessionId;
+			if (answer.success === true && typeof sessionId === "string") attached.add(`${connection}\0${sessionId}`);
 			return answer;
 		},
 		/** The seeding driver lets go of `sessionId`, so the clients a test attaches are its only holders. */
@@ -248,6 +253,24 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 	};
 }
 
+/** Set once {@link warmUpRealHost} has finished in this file. */
+export const realHostWarmUp = { done: false };
+
+/**
+ * Builds one real host, opens one session through it (one seeded turn) and disposes it. The first host of a file pays
+ * the engine's cold start (first load of its lazy modules, first runtime, first session, first turn); this pays it
+ * outside every test's timer, so a suite's first test costs what its later tests cost (senpi#6512).
+ */
+export async function warmUpRealHost(): Promise<void> {
+	await using host = await startReleaseHost(() => {});
+	host.faux.setResponses([fauxAssistantMessage("warm-up reply")]);
+	await host.open("warm-up");
+	realHostWarmUp.done = true;
+}
+
+// Its own bound: a cold engine on a busy machine, which the 30 s per-test default does not cover.
+beforeAll(warmUpRealHost, 120_000);
+
 export function nextEvent(session: AgentSession, type: string): Promise<void> {
 	return new Promise((resolve) => {
 		const unsubscribe = session.subscribe((event) => {
@@ -256,18 +279,4 @@ export function nextEvent(session: AgentSession, type: string): Promise<void> {
 			resolve();
 		});
 	});
-}
-
-export async function afterReleased(sessionPath: string): Promise<string[] | null> {
-	const kinds = (await SessionManager.open(sessionPath).getEntries()).map((entry) =>
-		entry.type === "custom"
-			? `custom:${entry.customType}`
-			: entry.type === "custom_message"
-				? `custom_message:${entry.customType}`
-				: entry.type === "message"
-					? `message:${entry.message.role}`
-					: entry.type,
-	);
-	const index = kinds.indexOf(`custom:${SESSION_RELEASED_ENTRY_TYPE}`);
-	return index === -1 ? null : kinds.slice(index + 1);
 }

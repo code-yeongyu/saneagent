@@ -3,6 +3,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { RetryFallbackController } from "../../../src/core/retry-fallback/controller.ts";
 import { SelectorCooldowns } from "../../../src/core/retry-fallback/cooldown.ts";
+import { modelSwitchMarker } from "../../../src/core/model-switch-marker.ts";
 import { createHarness, type Harness } from "../harness.ts";
 import { catalogModel } from "../../../../ai/test/catalog-model.ts";
 
@@ -15,6 +16,8 @@ const sessionLimit =
 const claude = "anthropic/claude-opus-5-5";
 const gpt = "gpt-6.1-sol";
 const gatewayChain = { [`faux/${claude}`]: [`faux/${gpt}`] };
+// The fallback switch note (senpi#6524) follows the prompt in the fallback request; it is not the turn's last message.
+const switchNoteText = String(modelSwitchMarker({ from: "a", to: "b", reason: "fallback" }).content).slice(0, 16);
 
 async function bloatTranscript(harness: Harness, tokens: number): Promise<void> {
 	for (const text of ["older turn", "recent turn"]) {
@@ -55,7 +58,10 @@ function scripted(
 	const respond: Responder = (context, _options, _state, model) => {
 		const selector = `${model.provider}/${model.id}`;
 		const messages = Reflect.get(Object(context), "messages");
-		if (!JSON.stringify(Array.isArray(messages) ? messages.at(-1) : undefined).includes(prompt)) {
+		const last = Array.isArray(messages)
+			? messages.findLast((message) => !JSON.stringify(message).includes(switchNoteText))
+			: undefined;
+		if (!JSON.stringify(last).includes(prompt)) {
 			requests.push(`S:${selector}`);
 			return fauxAssistantMessage(summary);
 		}

@@ -47,7 +47,8 @@ describe("reference source admission (#3858)", () => {
 					{ skillName: "fixture", trusted: source === "remote-skill" },
 				]);
 				expect(resolved.server).toBeUndefined();
-				expect(resolved.warning).toContain("forbidden");
+				// An untrusted skill's server is refused outright (senpi#8433), before its references are looked at.
+				expect(resolved.warning).toContain(source === "untrusted-skill" ? "not trusted" : "forbidden");
 			}
 			expect(open).not.toHaveBeenCalled();
 		},
