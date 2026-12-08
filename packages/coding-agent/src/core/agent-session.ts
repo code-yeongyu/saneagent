@@ -9658,8 +9658,8 @@ export class AgentSession {
 	}
 
 	// Synchronous from the revision check to the change: nothing else on the session loop can land in between.
-	// `viaStore` is the store-backed `changeQueuedInput` applying the native half of a change its record
-	// already carries; the synchronous public methods call with it unset.
+	// `viaStore` is a store-backed path applying the native half of a change its record already carries
+	// (`changeQueuedInput`, the #3131 hold refusal); the synchronous public methods call with it unset.
 	private _changeQueuedInput(
 		queuedId: string,
 		nextText: string | undefined,
@@ -9806,7 +9806,7 @@ export class AgentSession {
 				waited.flatMap((input) => (input.clientMessageId === undefined ? [] : [input.clientMessageId])),
 				{ type: "reject_before_dispatch", reason: error.message, code: error.code },
 				() => {
-					for (const input of waited) this._changeQueuedInput(input.queuedId, undefined, undefined);
+					for (const input of waited) this._changeQueuedInput(input.queuedId, undefined, undefined, true);
 				},
 			);
 		} catch (journalError) {
