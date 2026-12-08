@@ -237,7 +237,8 @@ describe("the loop-hook lane is fenced by the tool scope's floor (senpi#5916)", 
 		void first.call("c1", 1);
 		await first.running;
 		await first.call("c1", 1);
-		expect(kinds(first.sent)).toEqual(["hook.hello", "hook.started"]);
+		// The starting process answers its own unanswered repeat with hook.started (senpi#6032 review), never hook.restarted.
+		expect(kinds(first.sent)).toEqual(["hook.hello", "hook.started", "hook.started"]);
 
 		const second = hand({ records, instance: "p2", fence: first.fence, runs: first.runs });
 		await second.call("c1", 1);
