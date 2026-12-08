@@ -67,12 +67,14 @@ export const attachmentWireResponse = z.union([
 	refusal("reclaim_session", ["attached_elsewhere"]).extend({
 		errorData: z.object({ attachments: z.number().int().positive() }).passthrough(),
 	}),
-	// release_session predates v1; v1 adds caller-aware admission, not a new success envelope.
+	// release_session predates v1; v1 adds caller-aware admission, not a new success envelope. senpi#6484 adds the
+	// durable id of the session that was sealed (docs/rpc.md, release_session).
 	success(
 		"release_session",
 		z.strictObject({
 			released: z.literal(true),
 			session_path: z.string(),
+			session_id: z.string().min(1),
 			attachments: z.number().int().nonnegative(),
 			dropped: z.unknown(),
 		}),
@@ -86,6 +88,9 @@ export const attachmentWireResponse = z.union([
 		"invalid_release_reason",
 		"release_unsupported",
 		"session_not_attached",
+		// senpi#6484: a malformed expectSessionId, and a session behind the route that is not the one expected.
+		"invalid_session_id",
+		"session_mismatch",
 	]),
 	success(
 		"get_protocol_info",
