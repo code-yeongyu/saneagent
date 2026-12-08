@@ -149,7 +149,7 @@ it("the authenticated device runs its calls, and after a move the old device is 
 		true,
 		false,
 	]);
-}, 120_000);
+});
 
 it("a carrier that names a roster device id or another device's key without that key's signature is refused", async () => {
 	const hand = await startHand("5924-forged");
@@ -184,7 +184,7 @@ it("a carrier that names a roster device id or another device's key without that
 		socket.write(`${JSON.stringify(proof(nonce))}\n`);
 		await bounded(Promise.all([closed(socket), refused]), "the refusal of a forged device proof");
 	}
-}, 120_000);
+});
 
 it("a carrier that proves no device is refused fail-closed: its call never runs", async () => {
 	const hand = await startHand("5924-unauth");
@@ -202,4 +202,4 @@ it("a carrier that proves no device is refused fail-closed: its call never runs"
 
 	await bounded(Promise.all([closed(socket), refused]), "the hand's refusal of an unauthenticated carrier");
 	expect(existsSync(join(hand.cwd, "unauth.txt"))).toBe(false);
-}, 120_000);
+});
