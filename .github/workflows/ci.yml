@@ -25,9 +25,11 @@ concurrency:
   # replaces a run still waiting in the queue, so the hosted pool runs the latest commit instead of every commit. A red
   # result then covers the commits since the last green run; the release gate moves to the newer commit on its own.
   # The checkpoint group holds the schedule and a dispatch on main; a dispatch on any other ref gets its own group, so
-  # a branch diagnostic and the main checkpoint never replace each other's queued run (senpi#8047).
+  # a branch diagnostic and the main checkpoint never replace each other's queued run (senpi#8047). A newer dispatch on
+  # the same branch cancels the older one even once it started: 34 of 103 branch dispatches in one day were superseded
+  # that way and still held hosted runners (senpi#8348). A push run and the main checkpoint are never cancelled.
   group: ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'main-checkpoint' || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref)) || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
 
 env:
   SENPI_TEST_TEMP_GUARD: "1"
