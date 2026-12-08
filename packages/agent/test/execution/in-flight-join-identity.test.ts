@@ -128,6 +128,7 @@ describe("joining a call in flight, review of #6032 (senpi#5867)", () => {
 			ready: Promise.resolve(),
 			raise: () => Promise.reject(new Error("no floor is raised here")),
 			admits: () => open,
+			floorOf: () => undefined,
 		};
 		const owner = hand.link();
 		const successor = hand.link(fence);

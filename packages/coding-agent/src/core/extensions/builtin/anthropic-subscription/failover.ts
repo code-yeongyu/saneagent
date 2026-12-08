@@ -11,6 +11,7 @@ import { usageLimitResetMs } from "../../../credential-pool/reset-time.ts";
 import type { AccountSlot, AnthropicSubscriptionCredential } from "./accounts.ts";
 import { logAccountBlocked } from "./account-block-log.ts";
 import { AllAccountsBlockedError, clearExpiredBlocks } from "./affinity.ts";
+import { ColdSeedLimitError, forgetColdSeat, recordColdSeat, spentColdSeat } from "./cold-seat-budget.ts";
 import { recheckSelection, unverifiedLimitBlock } from "./limit-recheck.ts";
 import type { SdkErrorClassification } from "./errors.ts";
 import { isConfirmedAccountUsageLimit, usageLimitBlockMs } from "./usage-limit-block.ts";
@@ -20,6 +21,8 @@ export const DEFAULT_RATE_LIMIT_BLOCK_MS = 60_000;
 /** Same-account retries per turn for a transient failure (overload, network, server error); it never rotates. */
 const TRANSIENT_RETRIES_PER_TURN = 2;
 const TRANSIENT_RETRY_DELAY_MS = 1_000;
+/** A transient same-account retry waits the server's `retry-after` only up to this long; a longer hint falls back to the doubling delay so a stalled turn fails and session-level retry takes over (senpi#2987). */
+const TRANSIENT_RETRY_AFTER_CAP_MS = 30_000;
 export const TURN_RETRY_SUPPRESSION_PREFIX = "senpi:no-turn-retry:";
 
 type RecordValue = Record<string, unknown>;
@@ -57,6 +60,13 @@ export type FailoverOptions<TEvent> = {
 	onLongContextRefused?: (error: unknown) => void;
 	/** The session this turn belongs to: blocks that bind only this session are remembered under it. */
 	sessionKey?: string;
+	/**
+	 * The account that holds this session's prompt cache. Every other account is cold: an attempt there
+	 * re-sends the whole conversation uncached, so a turn may try at most one of them (oh-my-openagent#10304).
+	 */
+	warmAccount?: string;
+	/** Identifies the turn across the session's own retries of it, so they share its one cold attempt. */
+	turnKey?: string;
 	/**
 	 * False for a probe (the account connection test): its outcome is reported to the caller and never written as
 	 * account state, so it neither stores nor clears a block (senpi#4436). A promise is awaited only when a block
@@ -298,6 +308,13 @@ function isTransient(classification: SdkErrorClassification): boolean {
 	return classification.kind === "overloaded" || classification.kind === "other";
 }
 
+/** The in-place wait for a transient retry: the server's `retry-after` when present and within the cap, else the doubling backoff (senpi#2987). */
+function transientRetryDelayMs(error: unknown, transientRetriesUsed: number): number {
+	const hinted = retryAfterMs(error);
+	if (hinted !== undefined && hinted <= TRANSIENT_RETRY_AFTER_CAP_MS) return hinted;
+	return TRANSIENT_RETRY_DELAY_MS * 2 ** transientRetriesUsed;
+}
+
 function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		if (signal?.aborted) {
@@ -387,6 +404,23 @@ async function persistBlock(
 	return superseded;
 }
 
+function dueBackAt(
+	accounts: readonly AccountSlot[],
+	names: readonly string[],
+	now: number,
+	model: string | undefined,
+): number | undefined {
+	const times = accounts
+		.filter((account) => names.includes(account.name))
+		.map((account) => {
+			const accountUntil = (account.blockedUntil ?? 0) > now ? account.blockedUntil : undefined;
+			const modelUntil = activeModelBlockUntil(account.modelBlocks, model, now);
+			return accountUntil === undefined ? modelUntil : Math.max(accountUntil, modelUntil ?? 0);
+		})
+		.filter((time): time is number => time !== undefined);
+	return times.length === 0 ? undefined : Math.min(...times);
+}
+
 function usable(account: AccountSlot, now: number, model: string | undefined): boolean {
 	return (
 		account.blockReason === undefined &&
@@ -420,6 +454,26 @@ export async function* runFailover<TEvent>(options: FailoverOptions<TEvent>): As
 	let transientRetriesUsed = 0;
 	let longContextRetried = false;
 	let retryAccountName: string | undefined;
+	// The one cold seat this turn may use (oh-my-openagent#10304). A warm account that left the pool names no seat.
+	const warm =
+		options.accountFallback === false || !options.accounts.some((slot) => slot.name === options.warmAccount)
+			? undefined
+			: options.warmAccount;
+	let coldSeat = warm === undefined ? undefined : spentColdSeat(options.sessionKey, options.turnKey, now());
+	// While the warm seat can still serve, a cold attempt (a pin) spends nothing: a failure there falls through to it.
+	const warmUsable = (): boolean => {
+		const slot = accounts.find((candidate) => candidate.name === warm);
+		return slot !== undefined && usable(slot, now(), options.model);
+	};
+	const coldSeedLimit = (cold: string) =>
+		new ColdSeedLimitError(
+			warm ?? cold,
+			cold,
+			// Goal recovery starts a new turn, which may use an untried seat immediately.
+			accounts.some((slot) => usable(slot, now(), options.model))
+				? undefined
+				: dueBackAt(accounts, [warm ?? cold, cold], now(), options.model),
+		);
 
 	for (let attempt = 0; attempt < attemptLimit; attempt++) {
 		// Each attempt gets its own copy: an attempt may record a profile on its slot, and a concurrent
@@ -431,6 +485,13 @@ export async function* runFailover<TEvent>(options: FailoverOptions<TEvent>): As
 		const held = accounts.find((slot) => slot.name === account.name);
 		const rechecking = held !== undefined && unverifiedLimitBlock(held, now()) && retrySlot === undefined;
 		options.recheckedAccounts?.add(account.name);
+		const cold = warm !== undefined && account.name !== warm;
+		if (cold && !warmUsable()) {
+			// The seat that already holds this turn's prefix may run it again; any other cold seat is refused.
+			if (coldSeat !== undefined && account.name !== coldSeat) throw coldSeedLimit(coldSeat);
+			coldSeat = account.name;
+			recordColdSeat(options.sessionKey, options.turnKey, account.name, now());
+		}
 		let visibleDeltaEmitted = false;
 		let completed = false;
 		const startedAt = now();
@@ -468,9 +529,11 @@ export async function* runFailover<TEvent>(options: FailoverOptions<TEvent>): As
 			// model fallback take over. It never blocks or rotates the account: moving to another
 			// account writes the whole conversation to a cold prompt cache, and a persisted block would
 			// move every other session off a healthy account too (senpi#2891, senpi#3466).
+			// The in-place wait honors the server's `retry-after` when it is present and within the
+			// cap, so a short server-directed pause is respected instead of the fixed backoff (senpi#2987).
 			if (isTransient(classification)) {
 				if (visibleDeltaEmitted || transientRetriesUsed >= TRANSIENT_RETRIES_PER_TURN) throw classified;
-				const delayMs = TRANSIENT_RETRY_DELAY_MS * 2 ** transientRetriesUsed;
+				const delayMs = transientRetryDelayMs(error, transientRetriesUsed);
 				transientRetriesUsed += 1;
 				try {
 					await (options.sleep ?? abortableSleep)(delayMs, options.signal);
@@ -546,9 +609,11 @@ export async function* runFailover<TEvent>(options: FailoverOptions<TEvent>): As
 				attempt: attempt + 1,
 				visibleDeltaEmitted,
 			};
+			// The cold seat failed while the warm seat cannot serve: seeding a further seat would re-send the conversation again.
+			const stopCold = cold && !warmUsable();
 			let poolState: AllAccountsBlockedError | undefined;
 			try {
-				if (!visibleDeltaEmitted && attempt + 1 < attemptLimit) {
+				if (!visibleDeltaEmitted && !stopCold && attempt + 1 < attemptLimit) {
 					event.nextAccount = select();
 				}
 			} catch (selectError) {
@@ -560,10 +625,12 @@ export async function* runFailover<TEvent>(options: FailoverOptions<TEvent>): As
 			if (poolState !== undefined)
 				throw new ClassifiedSdkError(classification, error, visibleDeltaEmitted, poolState);
 			if (visibleDeltaEmitted) throw classified;
+			if (stopCold) throw coldSeedLimit(account.name);
 		}
 		if (completed) {
 			if ((await options.persistBlocks) === false) return;
 			forgetSessionBlock(options.sessionKey, account.name);
+			if (options.sessionKey !== undefined) forgetColdSeat(options.sessionKey);
 			// Outside the attempt's try: clearing is best-effort hygiene after a finished turn, so a store
 			// failure is logged and the block stays for the next success; it never fails or replays the turn.
 			await clearBlockAfterSuccess(options.store, options.providerId, account.name, startedAt).catch(

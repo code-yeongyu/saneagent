@@ -158,7 +158,12 @@ export class ScopedModelsSelectorComponent extends Container implements Focusabl
 	}
 
 	setRefreshStatus(message: string, kind: "muted" | "success" | "warning"): void {
-		this.refreshStatusText?.setText(theme.fg(kind, `  ${message}`));
+		// Every line of a multi-line status (one row per failed provider) keeps the status indent.
+		const indented = message
+			.split("\n")
+			.map((line) => `  ${line}`)
+			.join("\n");
+		this.refreshStatusText?.setText(theme.fg(kind, indented));
 	}
 
 	private buildItems(): ModelItem[] {

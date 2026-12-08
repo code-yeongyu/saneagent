@@ -12,7 +12,7 @@ import {
 	resolveImageGenAuth,
 } from "../../../src/core/extensions/builtin/imagegen/auth.ts";
 import imageGenExtension from "../../../src/core/extensions/builtin/imagegen/index.ts";
-import { setImageGenRegistry, setNativeBypass } from "../../../src/core/extensions/builtin/imagegen/state.ts";
+import { setImageGenRegistry } from "../../../src/core/extensions/builtin/imagegen/state.ts";
 import { type GenerateImageDetails, generateImageTool } from "../../../src/core/extensions/builtin/imagegen/tool.ts";
 import openaiImageGenExtension from "../../../src/core/extensions/builtin/openai-image-gen/index.ts";
 import { ExtensionRunner } from "../../../src/core/extensions/runner.ts";
@@ -25,7 +25,6 @@ const tempDirs: string[] = [];
 
 afterEach(() => {
 	setImageGenRegistry(undefined);
-	setNativeBypass(false);
 	clearConfigValueCache();
 	vi.unstubAllEnvs();
 	while (tempDirs.length > 0) rmSync(tempDirs.pop() ?? "", { recursive: true, force: true });

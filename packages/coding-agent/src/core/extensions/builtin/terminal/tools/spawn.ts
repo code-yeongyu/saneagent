@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { getAgentDir } from "../../../../../config.ts";
 import { getShellConfig } from "../../../../../utils/shell.ts";
+import { commandForShell } from "../../../../tools/windows-nul-redirect.ts";
 import { createSessionLogger } from "../../../../session-log.ts";
 import { attestSessionSpawn } from "../../../../session-spawn-attestation.ts";
 import type { CreatedTerminalSession } from "../manager.ts";
@@ -42,8 +43,13 @@ export async function spawnCommandSession(
 	request: SpawnRequest,
 ): Promise<CreatedTerminalSession> {
 	const shell = getShellConfig(ctx.shellPath);
+	const command = commandForShell(
+		request.command,
+		() => process.platform,
+		() => shell,
+	);
 	const useStdin = shell.commandTransport === "stdin";
-	const args = useStdin ? [...shell.args] : [...shell.args, request.command];
+	const args = useStdin ? [...shell.args] : [...shell.args, command];
 
 	// A session-spawn record can be written only where `readKernelProcessIdentity` reads a pid, so only there does the
 	// command wait for one.
@@ -87,7 +93,7 @@ export async function spawnCommandSession(
 		session.write(`${goLine}\n`);
 	}
 	if (useStdin) {
-		session.write(`${request.command}\n`);
+		session.write(`${command}\n`);
 	}
 	return created;
 }
