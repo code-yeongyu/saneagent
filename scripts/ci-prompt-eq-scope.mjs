@@ -25,6 +25,18 @@ export const PROMPT_EQ_SOURCES = [
 	{ prefix: "packages/coding-agent/src/core/system-prompt.ts", cases: ALL_EQ_CASES },
 	{ prefix: "packages/coding-agent/src/core/dynamic-prompt/", cases: ALL_EQ_CASES },
 	{ prefix: "packages/senpi-codemode/src/prompt/", cases: ALL_EQ_CASES },
+	// Built-in tools: each one's description, parameter schema and prompt guidelines sit in the request body's tool list,
+	// which every golden captures (read-core.ts holds read's description and guidelines, bash-schema.ts bash's).
+	{ prefix: "packages/coding-agent/src/core/tools/", cases: ALL_EQ_CASES },
+	{ prefix: "packages/senpi-codemode/src/tool/", cases: ALL_EQ_CASES },
+	{ prefix: "packages/coding-agent/src/core/extensions/builtin/ask-user/", cases: ALL_EQ_CASES },
+	{ prefix: "packages/coding-agent/src/core/extensions/builtin/goal/", cases: ALL_EQ_CASES },
+	{ prefix: "packages/coding-agent/src/core/extensions/builtin/mcp/", cases: ALL_EQ_CASES },
+	{ prefix: "packages/coding-agent/src/core/extensions/builtin/terminal/tools/", cases: ALL_EQ_CASES },
+	{ prefix: "packages/coding-agent/src/core/extensions/builtin/todotools/", cases: ALL_EQ_CASES },
+	{ prefix: "packages/coding-agent/src/core/extensions/builtin/tool-search/", cases: ALL_EQ_CASES },
+	{ prefix: "packages/coding-agent/src/core/extensions/builtin/webfetch/", cases: ALL_EQ_CASES },
+	{ prefix: "packages/coding-agent/src/core/extensions/builtin/websearch/", cases: ALL_EQ_CASES },
 ];
 
 const PROMPT_SOURCE_FILE = /\.(?:ts|mts|js|mjs)$/;

@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -24,6 +24,49 @@ const COMMIT_12756EC45B = [
 	"packages/coding-agent/test/suite/prompt-presets-native-baseline.json",
 	"packages/coding-agent/test/suite/prompt-presets-shared-sections.test.ts",
 ];
+
+// The file that defines each built-in tool the goldens record in a request body's tool list (senpi#8311 review).
+const BUILTIN_TOOL_SOURCES = {
+	read: "packages/coding-agent/src/core/tools/read-core.ts",
+	write: "packages/coding-agent/src/core/tools/write-core.ts",
+	edit: "packages/coding-agent/src/core/tools/edit-core.ts",
+	bash: "packages/coding-agent/src/core/tools/bash-schema.ts",
+	find: "packages/coding-agent/src/core/tools/find.ts",
+	grep: "packages/coding-agent/src/core/tools/grep/index.ts",
+	ls: "packages/coding-agent/src/core/tools/ls.ts",
+	eval: "packages/senpi-codemode/src/tool/eval-tool.ts",
+	ask_user_question: "packages/coding-agent/src/core/extensions/builtin/ask-user/family.ts",
+	create_goal: "packages/coding-agent/src/core/extensions/builtin/goal/tool-registration.ts",
+	update_goal: "packages/coding-agent/src/core/extensions/builtin/goal/tool-registration.ts",
+	mcp_list_resources: "packages/coding-agent/src/core/extensions/builtin/mcp/resources.ts",
+	mcp_read_resource: "packages/coding-agent/src/core/extensions/builtin/mcp/resources.ts",
+	bash_output: "packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash-output.ts",
+	kill_bash: "packages/coding-agent/src/core/extensions/builtin/terminal/tools/kill-bash.ts",
+	todo: "packages/coding-agent/src/core/extensions/builtin/todotools/tools/todo.ts",
+	tool_search: "packages/coding-agent/src/core/extensions/builtin/tool-search/tool.ts",
+	webfetch: "packages/coding-agent/src/core/extensions/builtin/webfetch/webfetch/tool.ts",
+	web_search: "packages/coding-agent/src/core/extensions/builtin/websearch/websearch/tool.ts",
+};
+
+// Tools the case fixtures register (fixtures/, examples/extensions/with-deps, the fixture MCP servers), not built-ins.
+const FIXTURE_TOOL = /^(?:eq_\w+|qa|task|parse_duration|mcp_fx\w+)$/;
+
+/** Every tool name in a recorded request body's tool list, across all goldens. */
+function goldenToolNames() {
+	const names = new Set();
+	for (const platform of ["linux-x64", "darwin-arm64"]) {
+		const dir = join(eqDir, "golden", platform);
+		for (const file of readdirSync(dir).filter((name) => name.endsWith(".json"))) {
+			const { observations = {} } = JSON.parse(readFileSync(join(dir, file), "utf8"));
+			for (const records of Object.values(observations)) {
+				for (const record of Array.isArray(records) ? records : [records]) {
+					for (const tool of record?.body?.tools ?? []) names.add(tool.name ?? tool.function?.name);
+				}
+			}
+		}
+	}
+	return names;
+}
 
 function select(stdin) {
 	const dir = mkdtempSync(join(tmpdir(), "ci-prompt-eq-scope-"));
@@ -56,6 +99,23 @@ describe("prompt EQ case selection (senpi#8311)", () => {
 		]) {
 			assert.equal(selectPromptEqCases([path]), ALL_EQ_CASES, path);
 			assert.equal(selectPromptEqCases([COMMIT_12756EC45B[1], path]), ALL_EQ_CASES, path);
+		}
+	});
+
+	it("runs every case for a change to a built-in tool's definition, which every request body's tool list carries", () => {
+		for (const [tool, path] of Object.entries(BUILTIN_TOOL_SOURCES)) {
+			assert.ok(readFileSync(join(repoRoot, path), "utf8").includes(`"${tool}"`), `${tool} is named in ${path}`);
+			assert.equal(selectPromptEqCases([path]), ALL_EQ_CASES, path);
+		}
+		assert.equal(select("packages/coding-agent/src/core/tools/read-core.ts\n"), "cases=*\n");
+	});
+
+	it("maps every built-in tool a golden records to its defining source", () => {
+		const names = goldenToolNames();
+		assert.ok(names.has("read"));
+		for (const name of names) {
+			if (FIXTURE_TOOL.test(name)) continue;
+			assert.ok(Object.hasOwn(BUILTIN_TOOL_SOURCES, name), `golden tool ${name} has no mapped source`);
 		}
 	});
 
