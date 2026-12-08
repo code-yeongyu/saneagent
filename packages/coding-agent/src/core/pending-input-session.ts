@@ -27,6 +27,20 @@ export interface IdentifiedInput {
 	readonly mode: PendingInputMode;
 }
 
+/**
+ * The client message id namespace of input a session move put back (`requeueInput`, senpi#6481). No client's
+ * admission ledger holds these ids, so the session itself restores them to its queue when its journal opens.
+ */
+export const MOVE_REQUEUE_ID_PREFIX = "move:";
+
+/** A still-queued input a move put back, as the session's queue takes it. */
+export interface RequeuedInput {
+	readonly clientMessageId: string;
+	readonly text: string;
+	readonly mode: PendingInputMode;
+	readonly queuedId: string;
+}
+
 export interface SessionPendingInputsOptions {
 	readonly sessionManager: ConstructorParameters<typeof SessionPendingInputJournal>[0] &
 		Pick<SessionManager, "peekHistory">;
@@ -36,6 +50,11 @@ export interface SessionPendingInputsOptions {
 	readonly onChange?: (update: PendingInputUpdate) => void;
 	/** Defaults to the session JSONL; injectable so tests can fail an append. */
 	readonly journal?: PendingInputJournal;
+	/**
+	 * Puts the still-queued inputs a move put back into the session's native queue. Called once, as the journal opens
+	 * and before anything awaiting the store runs, so no drain, edit or listing can see the journal without them.
+	 */
+	readonly restoreRequeued?: (inputs: readonly RequeuedInput[]) => void;
 }
 
 export interface PendingInputUpdate {
@@ -376,6 +395,7 @@ export class SessionPendingInputs {
 				native?.finish(inputs, refuseTurn);
 			},
 		}).then((store) => {
+			this.options.restoreRequeued?.(requeuedInputs(store));
 			const onChange = this.options.onChange;
 			if (onChange !== undefined)
 				store.subscribe((projections, cursor) =>
@@ -398,6 +418,16 @@ export class SessionPendingInputs {
 		});
 		return this.port;
 	}
+}
+
+function requeuedInputs(store: PendingInputStore): RequeuedInput[] {
+	return store.snapshot().flatMap((projection) => {
+		if (!projection.clientMessageId.startsWith(MOVE_REQUEUE_ID_PREFIX)) return [];
+		const input = store.current(projection.clientMessageId);
+		if (input?.phase !== "queued") return [];
+		const { clientMessageId, text, requestedMode: mode } = input;
+		return [{ clientMessageId, text, mode, queuedId: input.handle.queuedId }];
+	});
 }
 
 function admissionFingerprint(input: IdentifiedInput): string {
