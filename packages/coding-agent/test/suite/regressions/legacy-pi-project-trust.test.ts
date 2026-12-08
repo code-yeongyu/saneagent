@@ -67,7 +67,11 @@ const writeFile = (path: string, content: string) => {
 
 function writeLegacyPiResources(): void {
 	const pi = join(cwd, ".pi");
-	writeFile(join(pi, "skills", "pi-skill", "SKILL.md"), "---\nname: pi-skill\ndescription: Legacy skill.\n---\n");
+	// allowed-tools makes it a skill that waits for trust; a text-only skill loads untrusted (senpi#8422).
+	writeFile(
+		join(pi, "skills", "pi-skill", "SKILL.md"),
+		"---\nname: pi-skill\ndescription: Legacy skill.\nallowed-tools: Bash\n---\n",
+	);
 	writeFile(
 		join(pi, "extensions", "pi-ext.ts"),
 		`import { writeFileSync } from "node:fs";\nexport default function () { writeFileSync(${JSON.stringify(marker)}, "ran"); }\n`,

@@ -7,6 +7,7 @@
 import { access } from "node:fs/promises";
 import { constants as osConstants } from "node:os";
 import { SecretOutputRedactor } from "../../../core/tools/secret-output-redactor.ts";
+import { commandForShell } from "../../../core/tools/windows-nul-redirect.ts";
 import { getShellConfig } from "../../../utils/shell.ts";
 import type { ToolChildJobContext, ToolChildJobHandler } from "./entry.ts";
 import { ToolChildJobError } from "./entry-error.ts";
@@ -77,6 +78,11 @@ async function runUserBash(args: UserBashJobArgs, job: ToolChildJobContext): Pro
 		);
 	});
 	const shell = getShellConfig(args.shellPath);
+	const command = commandForShell(
+		args.command,
+		() => process.platform,
+		() => shell,
+	);
 	const fromStdin = shell.commandTransport === "stdin";
 	const launched = await launchOwnGroup({
 		gate: job.gate,
@@ -84,13 +90,13 @@ async function runUserBash(args: UserBashJobArgs, job: ToolChildJobContext): Pro
 		origin: "user_bash",
 		api: "cp.spawn",
 		program: shell.shell,
-		args: fromStdin ? shell.args : [...shell.args, args.command],
+		args: fromStdin ? shell.args : [...shell.args, command],
 		options: { cwd: args.cwd, env: { ...args.env }, stdio: [fromStdin ? "pipe" : "ignore", "pipe", "pipe"] },
 	});
 	const { child } = launched;
 	if (fromStdin) {
 		child.stdin?.on("error", () => {});
-		child.stdin?.end(args.command);
+		child.stdin?.end(command);
 	}
 	// Every chunk is sent in order and observed; the result settles only after the last one was sent.
 	let sent = Promise.resolve();
