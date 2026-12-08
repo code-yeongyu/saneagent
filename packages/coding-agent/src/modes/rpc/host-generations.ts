@@ -14,6 +14,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { link, readdir, rename, rm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { processIsLive } from "../../utils/process-identity.ts";
 import { observeProcess } from "./host-child-identity.ts";
 import {
@@ -85,6 +86,7 @@ export async function pruneDeadGenerations(
 	paths: HostDaemonPaths,
 	options: PruneOptions = {},
 ): Promise<PrunedDaemonState> {
+	await recoverStagedPointers(paths);
 	const pointerText = await readFileOrUndefined(paths.pointerFile).catch(() => undefined);
 	const pointer = parseJson(pointerText);
 	const pointedAt = typeof pointer?.instance_id === "string" ? pointer.instance_id : undefined;
@@ -105,6 +107,25 @@ export async function pruneDeadGenerations(
 	if (pointerNamesDead) await options._test?.beforePointerRemoval?.();
 	const pointerRemoved = pointerNamesDead && (await removePointerIfUnchanged(paths, pointerText));
 	return { generations, claims, pointer: pointerRemoved };
+}
+
+const STAGED_POINTER = /\.(prune|elect)-(\d+)-[^/]+\.tmp$/;
+
+/**
+ * Settles the staging files a prune or an election left when its process died between its rename and its link-back
+ * (senpi#4139). A prune parks the pointer it read before deciding, so a parked pointer goes back when none stands:
+ * this prune then judges it like any other. A live writer's file is its own, still in flight, and stays.
+ */
+async function recoverStagedPointers(paths: HostDaemonPaths): Promise<void> {
+	const prefix = `${basename(paths.pointerFile)}.`;
+	for (const name of await readdir(dirname(paths.pointerFile)).catch(() => [] as string[])) {
+		if (!name.startsWith(prefix)) continue;
+		const staged = STAGED_POINTER.exec(name);
+		if (staged === null || processIsLive(Number(staged[2]))) continue;
+		const file = join(dirname(paths.pointerFile), name);
+		if (staged[1] === "prune") await link(file, paths.pointerFile).catch(() => undefined);
+		await rm(file, { force: true }).catch(() => undefined);
+	}
 }
 
 /**
