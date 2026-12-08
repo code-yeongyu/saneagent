@@ -26,7 +26,9 @@ try {
 			} finally { w.terminate(); }`,
 		timeoutMs: 8_000,
 	});
-	process.stdout.write(`${JSON.stringify(result.ok ? { ok: true, value: result.valueRepr } : { ok: false, error: result.error })}\n`);
+	process.stdout.write(
+		`${JSON.stringify(result.ok ? { ok: true, value: result.valueRepr } : { ok: false, error: result.error })}\n`,
+	);
 } finally {
 	await kernel.close();
 	await rm(root, { recursive: true, force: true });
