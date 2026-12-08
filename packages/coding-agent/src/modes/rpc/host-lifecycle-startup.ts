@@ -21,6 +21,7 @@ import { writeJsonAtomic } from "./host-state-json.ts";
 import { supervisorLog } from "./host-supervisor-log.ts";
 import { unlinkOwnedSocket } from "./socket-ownership.ts";
 import { withStartupPipe } from "../../private-fd-startup-fillers.ts";
+import { ADOPTABLE_MAX } from "../../private-fds.ts";
 import {
 	ADOPTION_GRANT_FILE,
 	MAX_STARTUP_EVENT_BYTES,
@@ -210,16 +211,43 @@ function readGrantLine(expected: string, budgetMs: number): Promise<void> {
 }
 
 /**
- * The host child's stdio: stdin for the internal key, inherited stderr, the lifetime pipe at 3, the presenter
- * channel at 4 when bootstrapped, and on a coordinated start the startup pipe at 16 with its fillers.
+ * Child stdio slot carrying the internal key (POSIX): the supervisor writes the 32 bytes once and keeps the write end
+ * open for its own lifetime. The child reads it, reopens it as its lifetime fd and closes it; stdin is /dev/null from
+ * the start and the child never touches fd 0 (senpi#4839).
+ *
+ * It sits above every slot a forwarded private descriptor (at most `ADOPTABLE_MAX`) or the startup pipe can take: a
+ * private-fd spawn places each forwarded descriptor at its own number, so a key slot inside that range was replaced by
+ * the forwarded channel and the host never got its key.
  */
-export function hostChildStdio(bootstrap: boolean, reportsStartup: boolean) {
-	const base = [
-		process.platform === "win32" ? "ignore" : "pipe",
-		"ignore",
-		"inherit",
-		"pipe",
-		...(bootstrap ? ["pipe" as const] : []),
-	] as const;
-	return reportsStartup ? withStartupPipe(base) : { stdio: [...base], fillers: [] as number[] };
+export const HOST_CHILD_KEY_FD = Math.max(ADOPTABLE_MAX, STARTUP_EVENT_FD) + 1;
+
+/**
+ * The host child's stdio: /dev/null stdin, inherited stderr, the lifetime pipe at 3, the presenter channel at 4 when
+ * bootstrapped, on a coordinated start the startup pipe at 16, and the internal key pipe at `HOST_CHILD_KEY_FD` when
+ * keyed. Every unused slot below a high pipe is a filler (see `withStartupPipe`: macOS libuv aborts the spawn
+ * otherwise); pass `fillers` to `releaseStartupFillers` after the spawn.
+ */
+export function hostChildStdio(bootstrap: boolean, reportsStartup: boolean, keyed: boolean) {
+	const base = ["ignore", "ignore", "inherit", "pipe", ...(bootstrap ? ["pipe" as const] : [])] as const;
+	const spawn = reportsStartup ? withStartupPipe(base) : { stdio: [...base], fillers: [] as number[] };
+	if (!keyed) return spawn;
+	const stdio: (typeof spawn.stdio)[number][] = [...spawn.stdio];
+	const fillers = [...spawn.fillers];
+	for (let slot = 3; slot < HOST_CHILD_KEY_FD; slot += 1) {
+		if (stdio[slot] === undefined || stdio[slot] === "ignore") {
+			stdio[slot] = "pipe";
+			fillers.push(slot);
+		}
+	}
+	stdio[HOST_CHILD_KEY_FD] = "pipe";
+	return { stdio, fillers };
+}
+
+/**
+ * Refuses a keyed host spawn whose final stdio no longer has the key pipe at `HOST_CHILD_KEY_FD` (a forwarded
+ * descriptor took the slot): the host would otherwise wait out its key deadline and die without a cause.
+ */
+export function assertHostKeySlot(stdio: unknown, keyed: boolean): void {
+	if (keyed && (!Array.isArray(stdio) || stdio[HOST_CHILD_KEY_FD] !== "pipe"))
+		throw new Error(`internal_key_unavailable: key slot ${HOST_CHILD_KEY_FD} is taken by a forwarded descriptor`);
 }

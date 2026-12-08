@@ -9050,7 +9050,7 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
-		"packages/coding-agent/src/modes/rpc/host-identity-env.ts#INTERNAL_KEY_STDIN_ENV": {
+		"packages/coding-agent/src/modes/rpc/host-identity-env.ts#INTERNAL_KEY_FD_ENV": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
@@ -12297,6 +12297,10 @@
 		"packages/coding-agent/src/core/extensions/builtin/ask-user/typed-message.ts#typedMessageImages": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
+		"packages/coding-agent/src/modes/rpc/host-lifecycle-startup.ts#HOST_CHILD_KEY_FD": {
+			"class": "constant",
+			"reason": "number computed once at load from two constants (ADOPTABLE_MAX, STARTUP_EVENT_FD); never written after load"
 		}
 	}
 }

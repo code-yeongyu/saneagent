@@ -1,5 +1,5 @@
 // A minimal supervisor (senpi#3816 round 7): prepares this platform's lifetime binding the way the real supervisor does,
-// spawns the host with its stdin key, holds every writer, and reports the host's pid once its binding is armed.
+// spawns the host with its key descriptor, holds every writer, and reports the host's pid once its binding is armed.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -17,13 +17,15 @@ const host = spawn(
 	{
 		env: {
 			...hostSpawnEnv(),
-			SENPI_RPC_INTERNAL_KEY_STDIN: "1",
+			SENPI_RPC_INTERNAL_KEY_FD: "5",
 			...(binding.lifetimeFifo === undefined ? {} : { [HOST_WATCH_LIFETIME_FIFO_ENV]: binding.lifetimeFifo }),
 		},
-		stdio: ["pipe", "pipe", "inherit"],
+		stdio: ["ignore", "pipe", "inherit", "ignore", "ignore", "pipe"],
 	},
 );
-host.stdin?.write(randomBytes(32));
+const keyPipe = host.stdio.at(5);
+if (!keyPipe || !("write" in keyPipe)) throw new Error("missing key pipe");
+keyPipe.write(randomBytes(32));
 let output = "";
 host.stdout?.on("data", (chunk) => {
 	output += String(chunk);

@@ -1,6 +1,6 @@
 // senpi#5635: the scrub keeps the hand-off out of agent children, but the ONE process meant to read the internal key
 // still gets it. A supervisor started from a scrubbed agent shell (no sentinel of its own) spawns its host child through
-// the real spawnHostChild, and that child's real bootstrap reads the key from stdin.
+// the real spawnHostChild, and that child's real bootstrap reads the key from its key descriptor.
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -19,7 +19,7 @@ describe.skipIf(process.platform === "win32")("issue #5635 the legitimate key re
 		// Given: an agent shell env built from a host that holds its hand-off.
 		const shellEnv = childEnvironmentOf({
 			...hostSpawnEnv(),
-			SENPI_RPC_INTERNAL_KEY_STDIN: "1",
+			SENPI_RPC_INTERNAL_KEY_FD: "5",
 			SENPI_RPC_HOST_INSTANCE_ID: "outer-host",
 		});
 

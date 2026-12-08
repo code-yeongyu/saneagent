@@ -36,13 +36,14 @@ import { handleBootstrapSelfUpdate } from "./self-update-bootstrap.js";
 import { preparePrivateFdSpawn, spawnWithPrivateFds } from "./private-fd-spawn.js";
 import { classifyInvocation } from "./cli/invocation-class.js";
 import { refuseUnusableLaunchKey } from "./cli/launch-key.js";
-import { HOST_STARTUP_EVENTS_ENV } from "./modes/rpc/host-identity-env.js";
+import { HOST_STARTUP_EVENTS_ENV, INTERNAL_KEY_FD_ENV } from "./modes/rpc/host-identity-env.js";
 import { STARTUP_EVENT_FD } from "./modes/rpc/host-startup-wire.js";
 /**
  * The descriptors a supervised launch hands the engine survive CLI re-execution, so the process that ends up serving
  * holds them itself rather than leaving them with this launcher: the lifetime slot (the supervisor reads its EOF as
- * the host's end, senpi#7525), the presenter channel of a presenter-enabled launch, and the startup pipe of a
- * coordinated start (senpi#4602), whose hand-off variable is still unread here.
+ * the host's end, senpi#7525), the presenter channel of a presenter-enabled launch, the startup pipe of a
+ * coordinated start (senpi#4602), whose hand-off variable is still unread here, and the internal key descriptor the
+ * supervisor named: only the engine reads the key, so the launcher forwards it unread (senpi#4839).
  */
 function reexecStdio() {
     const argv = process.argv.slice(2);
@@ -52,6 +53,7 @@ function reexecStdio() {
         ((ownerAt >= 0 && argv[ownerAt + 1] === "3") || process.env.SENPI_RPC_HOST_WATCH_FD === "3") && 3,
         presenterAt >= 0 && argv[presenterAt + 1] === "4" && 4,
         Boolean(process.env[HOST_STARTUP_EVENTS_ENV]) && STARTUP_EVENT_FD,
+        namedKeyDescriptor(process.env[INTERNAL_KEY_FD_ENV]),
     ].filter((fd) => fd !== false && isChannelDescriptor(fd));
     if (carried.length === 0)
         return "inherit";
@@ -62,6 +64,10 @@ function reexecStdio() {
         slots[fd] = fd;
     }
     return slots;
+}
+function namedKeyDescriptor(named) {
+    const fd = Number(named);
+    return named !== undefined && Number.isInteger(fd) && fd >= 3 && fd;
 }
 function isChannelDescriptor(fd) {
     try {

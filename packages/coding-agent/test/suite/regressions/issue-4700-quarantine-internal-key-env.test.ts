@@ -10,7 +10,7 @@ describe("issue #4700 internal key environment quarantine", () => {
 	it("removes current and future internal key variables without removing unrelated RPC settings", () => {
 		// Given: inherited bootstrap state, including future names in the internal-key namespace.
 		const env = {
-			SENPI_RPC_INTERNAL_KEY_STDIN: "1",
+			SENPI_RPC_INTERNAL_KEY_FD: "5",
 			SENPI_RPC_INTERNAL_KEY: "synthetic",
 			SENPI_RPC_INTERNAL_KEY_FUTURE: "synthetic",
 			SENPI_RPC_SESSION_IDLE_EVICTION_MS: "keep",
@@ -23,11 +23,11 @@ describe("issue #4700 internal key environment quarantine", () => {
 		expect(env).toEqual({ SENPI_RPC_SESSION_IDLE_EVICTION_MS: "keep" });
 	});
 
-	it("starts a CLI child without trying to read an inherited internal key from stdin", () => {
+	it("starts a CLI child without trying to read an inherited internal key descriptor", () => {
 		// Given: the runner was launched inside an RPC host child.
-		const env = { ...process.env, SENPI_RPC_INTERNAL_KEY_STDIN: "1" };
+		const env = { ...process.env, SENPI_RPC_INTERNAL_KEY_FD: "5" };
 
-		// When: a CLI is spawned after quarantine, with no key on stdin.
+		// When: a CLI is spawned after quarantine, with no key descriptor.
 		scrubHostLifecycleEnv(env);
 		const child = spawnSync(
 			process.execPath,

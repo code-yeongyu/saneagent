@@ -56,7 +56,7 @@ const HOST_LIFECYCLE_ENV_PREFIX = "SENPI_RPC_HOST_";
  * prefix, like the agent-directory lanes, so a variable added to that list later cannot leak in; the
  * tuning variables in the same namespace (idle window, RSS threshold) go too, and a test that needs
  * one sets it explicitly. Internal-key bootstrap state is private to the outer host too: inheriting
- * `SENPI_RPC_INTERNAL_KEY_STDIN=1` makes a CLI child try to read a key from its unrelated stdin. The
+ * `SENPI_RPC_INTERNAL_KEY_FD` makes a CLI child try to read a key from a descriptor it was never given. The
  * internal-key prefix is imported from the production module that declares it (`src/modes/rpc/host-identity-env.ts`), so
  * renaming that namespace cannot silently leave this scrub matching a name nothing sets any more.
  */

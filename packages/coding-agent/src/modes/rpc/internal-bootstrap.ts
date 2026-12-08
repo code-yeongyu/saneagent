@@ -2,15 +2,12 @@
 // so an OS failure injected with syncBuiltinESMExports reaches this read path only by property access.
 import fs from "node:fs";
 import { Worker } from "node:worker_threads";
-import { INTERNAL_KEY_STDIN_ENV } from "./host-identity-env.ts";
+import { INTERNAL_KEY_FD_ENV } from "./host-identity-env.ts";
 
 const INTERNAL_KEY_DEADLINE_MS = 2000;
-// Runs on its own thread: a launcher that keeps stdin open without sending the key leaves the main thread blocked in
-// read(2) (child stdio is a blocking socketpair and neither runtime can make it non-blocking), so only another thread can
-// enforce the bound. Its script reports readiness before waiting for release or the deadline. This signal does not
-// fence unrelated runtime descriptor allocations. The release comes only after fd 0 is /dev/null
-// again: on release the worker exits, and its exit opens files (the compile-cache flush under NODE_COMPILE_CACHE), so a
-// release before the restore let that open take the free fd 0 and failed the host (senpi#4528).
+// Runs on its own thread: a launcher that keeps the key descriptor open without sending the key leaves the main thread
+// blocked in read(2) (child stdio is a blocking socketpair and neither runtime can make it non-blocking), so only another
+// thread can enforce the bound. Its script reports readiness before waiting for release or the deadline.
 const KEY_DEADLINE_WORKER = `const { workerData } = require("node:worker_threads");
 const state = new Int32Array(workerData.state);
 Atomics.store(state, 1, 1);
@@ -24,9 +21,9 @@ const KEY_DEADLINE_WORKER_START_MS = 5000;
 
 // Slot 0: the main thread released the worker. Slot 1: the worker script reported readiness.
 interface KeyDeadline {
-	/** Waits, bounded, for script readiness; refuses an unconfirmed state before stdin is closed. */
+	/** Waits, bounded, for script readiness; refuses an unconfirmed state before the key is read. */
 	parked(): void;
-	/** Lets the worker go: it exits, and its exit may open files, so this follows the fd 0 restore. */
+	/** Lets the worker go once the key descriptor is closed. */
 	release(): void;
 }
 
@@ -53,10 +50,19 @@ export interface InternalHostBootstrap {
 	readonly lifetimeFd?: number;
 }
 
+/** The descriptor the supervisor named for the key: an inherited non-stdio fd, never 0, 1 or 2. */
+function keyDescriptor(named: string): number {
+	const fd = Number(named);
+	if (!Number.isInteger(fd) || fd < 3) throw new Error("internal_key_unavailable: invalid key descriptor");
+	return fd;
+}
+
 function bootstrap(): InternalHostBootstrap | undefined {
-	if (process.platform === "win32" || process.env[INTERNAL_KEY_STDIN_ENV] !== "1") return undefined;
-	// Launchers forward stdin; only the engine consumes it. Descendants must never bootstrap again.
-	delete process.env[INTERNAL_KEY_STDIN_ENV];
+	const named = process.env[INTERNAL_KEY_FD_ENV];
+	if (process.platform === "win32" || named === undefined) return undefined;
+	// Launchers forward the descriptor; only the engine consumes it. Descendants must never bootstrap again.
+	delete process.env[INTERNAL_KEY_FD_ENV];
+	const fd = keyDescriptor(named);
 	const key = Buffer.alloc(32);
 	const deadline = Date.now() + INTERNAL_KEY_DEADLINE_MS;
 	const keyWorker = armKeyDeadline();
@@ -71,7 +77,7 @@ function bootstrap(): InternalHostBootstrap | undefined {
 		while (offset < key.length) {
 			if (Date.now() >= deadline) throw new Error("internal_key_unavailable");
 			try {
-				const n = fs.readSync(0, key, offset, key.length - offset, null);
+				const n = fs.readSync(fd, key, offset, key.length - offset, null);
 				if (n === 0) throw new Error("internal_key_unavailable");
 				offset += n;
 			} catch (cause) {
@@ -83,29 +89,29 @@ function bootstrap(): InternalHostBootstrap | undefined {
 			}
 		}
 		try {
-			// close-on-exec: descendants inherit only restored /dev/null, never this lifetime fd.
-			lifetimeFd = fs.openSync("/dev/fd/0", "r");
+			// close-on-exec: no descendant inherits this lifetime fd.
+			lifetimeFd = fs.openSync(`/dev/fd/${fd}`, "r");
 		} catch {
-			// Linux socketpair stdin returns ENXIO. Every reopen failure has the same safe fallback.
-			process.stderr.write("senpi rpc host: stdin lifetime reopen unavailable; using supervisor identity poll\n");
+			// A Linux socketpair returns ENXIO. Every reopen failure has the same safe fallback.
+			process.stderr.write("senpi rpc host: key pipe lifetime reopen unavailable; using supervisor identity poll\n");
 		}
 	} catch (cause) {
 		failure = cause;
 	}
-	// Runs on success and failure alike: descendants must inherit /dev/null, never the key pipe. fd 0 is free between
-	// the close and the open, and the lowest free descriptor goes to whichever thread opens next. Require this Worker's
-	// readiness before the swap and release it only after restoration; unrelated allocators remain a separate race.
-	fs.closeSync(0);
-	const restored = fs.openSync("/dev/null", "r");
+	// Runs on success and failure alike, so no descendant inherits the key pipe. The key never travels on fd 0, which this
+	// process never closes or replaces: nothing has to win a descriptor back, so an open on another thread can only take
+	// this number after the close, which is harmless (senpi#4839).
+	try {
+		fs.closeSync(fd);
+	} catch (cause) {
+		failure ??= new Error("internal_key_unavailable", { cause });
+	}
 	keyWorker.release();
-	// Fatal by design: a host whose fd 0 is not /dev/null would hand the key pipe to every descendant, so it refuses
-	// to start rather than run with stdin it cannot account for.
-	if (restored !== 0) throw new Error("internal_key_unavailable: cannot restore stdin");
 	if (failure !== undefined) throw failure;
 	return { key, ...(lifetimeFd === undefined ? {} : { lifetimeFd }) };
 }
 
-// Imported before the CLI graph can instantiate process.stdin.
+// Imported before the CLI graph can spawn a descendant that would inherit the key descriptor.
 const internalHostBootstrap = bootstrap();
 export function getInternalHostBootstrap(): InternalHostBootstrap | undefined {
 	return internalHostBootstrap;

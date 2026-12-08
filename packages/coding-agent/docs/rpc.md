@@ -1632,7 +1632,7 @@ is `auth_required`, `auth_failed`, `host_overloaded`, `pre-auth budget exceeded`
 `first frame over the line limit` or `key publication failed`. The line carries no frame
 content, nonce or key material.
 
-A host is supervised only when it holds the internal key its supervisor hands it on stdin; the
+A host is supervised only when it holds the internal key its supervisor hands it on its key descriptor; the
 supervisor-watch environment (`SENPI_RPC_HOST_WATCH_*` and its companions) never switches public
 authentication off, and a host removes those variables once read, so nothing it starts
 inherits them.
@@ -3834,16 +3834,18 @@ the host counts the calling process as an attached client, so a transient host w
 never starts its idle window: a long-lived caller that ensures and never releases keeps the host up for its whole
 lifetime. The hold never keeps the calling process alive, and the operating system ends it when that process exits.
 
-On POSIX, the supervisor writes a fresh 32-byte internal key once to its child's stdin and keeps the write end
-open. Before the CLI touches `process.stdin`, the child reads exactly that key within a two-second startup budget,
-reopens `/dev/fd/0` as a close-on-exec lifetime descriptor, and restores fd 0 to `/dev/null`. Descendants that inherit
-stdin therefore receive immediate EOF. A missing or short key refuses startup with `internal_key_unavailable`.
+On POSIX, the supervisor starts its child with `/dev/null` on stdin, writes a fresh 32-byte internal key once to a
+dedicated pipe at child descriptor 5 (named in `SENPI_RPC_INTERNAL_KEY_FD`), and keeps the write end open. Before the
+CLI can start a descendant, the child reads exactly that key within a two-second startup budget, reopens
+`/dev/fd/5` as a close-on-exec lifetime descriptor, and closes descriptor 5, so no descendant inherits the key pipe.
+The child never closes or replaces fd 0, so no other open can make startup fail (senpi#4839). A missing or short key,
+or a descriptor below 3, refuses startup with `internal_key_unavailable`.
 
 On Linux the supervisor also creates `lifetime.fifo` (mode 0600) in its private 0700 hop directory, holds its only
 writer (close-on-exec, opened before the child is spawned), and passes the path in `SENPI_RPC_HOST_LIFETIME_FIFO`. The
 host opens the read end non-blocking; EOF, when the kernel closes the last writer at the supervisor's death, ends it. This
-is the Linux event binding, because reopening stdin fails there. On macOS libuv reports no EOF for a FIFO, so the
-reopened stdin is the event binding. While either is armed, the recorded-identity check is one 30 s backstop.
+is the Linux event binding, because reopening the key pipe fails there. On macOS libuv reports no EOF for a FIFO, so the
+reopened key pipe is the event binding. While either is armed, the recorded-identity check is one 30 s backstop.
 
 Where reopening succeeds, Node watches lifetime EOF with an unref'd `net.Socket`; Bun uses a `Bun.file(fd).stream()`
 reader that does not hold `process.exit()`. Any reopen failure, including Linux socketpair stdin's `ENXIO`, is logged

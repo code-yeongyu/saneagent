@@ -13,7 +13,6 @@ const OriginalWorker = threads.Worker;
 const wait = Atomics.wait;
 const notify = Atomics.notify;
 const close = fs.closeSync;
-const open = fs.openSync;
 const spawn = childProcess.spawn;
 const listen = net.Server.prototype.listen;
 let state: Int32Array | undefined;
@@ -25,7 +24,16 @@ let applicationStarted = false;
 let descendants = 0;
 let listeners = 0;
 const events: string[] = [];
-const stdinNull = () => fs.fstatSync(0).isCharacterDevice() && fs.fstatSync(0).rdev === fs.statSync("/dev/null").rdev;
+const KEY_FD = 5;
+const keyPipe = fs.fstatSync(KEY_FD);
+const keyFdOpen = () => {
+	try {
+		const current = fs.fstatSync(KEY_FD);
+		return current.dev === keyPipe.dev && current.ino === keyPipe.ino;
+	} catch {
+		return false;
+	}
+};
 
 threads.Worker = class extends OriginalWorker {
 	constructor(source: string | URL, options: WorkerOptions = {}) {
@@ -65,26 +73,18 @@ Atomics.notify = new Proxy(notify, {
 	apply(target, receiver, args: unknown[]) {
 		const [array, index] = args;
 		if (array instanceof Int32Array && array.buffer === state?.buffer && index === 0) {
-			events.push(stdinNull() ? "release-null" : "release-not-null");
+			events.push(keyFdOpen() ? "release-key-open" : "release");
 		}
 		return Reflect.apply(target, receiver, args);
 	},
 });
 fs.closeSync = (fd) => {
-	if (fd === 0) {
+	if (fd === KEY_FD) {
 		if (!state) throw new Error("fixture missing Worker state");
 		signalAtClose = Atomics.load(state, 1);
 		events.push("close");
 	}
 	return close(fd);
-};
-fs.openSync = (path, flags, permissions) => {
-	if (path === "/dev/null" && mode === "readiness-restore-error") {
-		throw Object.assign(new Error("fixture null open denied"), { code: "EACCES" });
-	}
-	const fd = open(path, flags, permissions);
-	if (path === "/dev/null") events.push(fd === 0 ? "restore" : "restore-wrong-fd");
-	return fd;
 };
 childProcess.spawn = new Proxy(spawn, {
 	apply(target, receiver, args: unknown[]) {
@@ -112,9 +112,17 @@ try {
 	server.listen(0, "127.0.0.1");
 	await listening;
 	await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-	const cat = childProcess.spawn("cat", [], { stdio: ["inherit", "ignore", "inherit"] });
-	const [code] = await once(cat, "exit", { signal: AbortSignal.timeout(10_000) });
-	if (code !== 0 || !stdinNull()) throw new Error("descendant did not inherit null stdin");
+	// A runtime opens descriptors of its own at startup, so the probe compares identity, not whether the number is open.
+	const probe = childProcess.spawn(
+		process.execPath,
+		[
+			"-e",
+			`try { const s = require("node:fs").fstatSync(${KEY_FD}); process.exit(s.dev === ${keyPipe.dev} && s.ino === ${keyPipe.ino} ? 1 : 0); } catch { process.exit(0); }`,
+		],
+		{ stdio: ["ignore", "ignore", "inherit"] },
+	);
+	const [code] = await once(probe, "exit", { signal: AbortSignal.timeout(10_000) });
+	if (code !== 0) throw new Error("descendant inherited the key descriptor");
 } catch (error) {
 	failure = error;
 }
@@ -132,7 +140,6 @@ const result = {
 Atomics.wait = wait;
 Atomics.notify = notify;
 fs.closeSync = close;
-fs.openSync = open;
 threads.Worker = OriginalWorker;
 childProcess.spawn = spawn;
 net.Server.prototype.listen = listen;

@@ -11,9 +11,9 @@ import { isBunBinary } from "../../config.ts";
 import { runtimeExecArgv } from "../../utils/runtime-exec-argv.ts";
 import { resolveCliMainPath } from "./host-cli-entry.ts";
 import { HOST_DAEMON_DIR_ENV } from "./host-daemon-paths.ts";
-import { HOST_INSTANCE_ID_ENV, HOST_STARTUP_EVENTS_ENV, INTERNAL_KEY_STDIN_ENV } from "./host-identity-env.ts";
+import { HOST_INSTANCE_ID_ENV, HOST_STARTUP_EVENTS_ENV, INTERNAL_KEY_FD_ENV } from "./host-identity-env.ts";
 import { hostChildStartupHandOff } from "./host-startup-beacon.ts";
-import { hostChildStdio } from "./host-lifecycle-startup.ts";
+import { assertHostKeySlot, HOST_CHILD_KEY_FD, hostChildStdio } from "./host-lifecycle-startup.ts";
 import { releaseStartupFillers } from "../../private-fd-startup-fillers.ts";
 import {
 	HOST_CLEANUP_PATHS_ENV,
@@ -320,7 +320,7 @@ export function hostChildEnvironment(
 		[HOST_WATCH_LIFETIME_FIFO_ENV]: options.lifetimeFifo,
 		...(internal.dir ? { [HOST_SCRATCH_DIR_ENV]: internal.dir } : {}),
 		[SOCKET_SECRET_FILE_ENV]: platform === "win32" && internalSecret ? internal.secretPath : undefined,
-		[INTERNAL_KEY_STDIN_ENV]: options.internalKey ? "1" : undefined,
+		[INTERNAL_KEY_FD_ENV]: options.internalKey ? String(HOST_CHILD_KEY_FD) : undefined,
 		[HOST_CLEANUP_PATHS_ENV]: options.cleanupPaths.join("\n"),
 		[HOST_PUBLIC_SOCKET_ENV]: options.publicSocket,
 		[HOST_STARTUP_EVENTS_ENV]: startupHandOff,
@@ -335,9 +335,14 @@ export function spawnHostChild(options: HostChildOptions): ChildProcess {
 	const bootstrap = launch.presenterBootstrapFd !== undefined && !childLaunch.shell;
 	if (bootstrap) childLaunch.args.push("--mcp-presenter-fd", "4");
 	// Property access also preserves OS-level instrumentation on runtimes with captured builtin exports.
-	const startupStdio = hostChildStdio(bootstrap, options.reportsStartup === true);
+	const keyed = options.internalKey !== undefined;
+	const startupStdio = hostChildStdio(bootstrap, options.reportsStartup === true, keyed);
 	const child = spawnWithPrivateFds(
-		(command, args, options) => childProcess.spawn(command, args, options),
+		(command, args, options) => {
+			// Checked on the final stdio, after forwarded descriptors took their slots and before any child exists.
+			assertHostKeySlot(options.stdio, keyed);
+			return childProcess.spawn(command, args, options);
+		},
 		childLaunch.command,
 		childLaunch.args,
 		{
@@ -371,10 +376,11 @@ export function spawnHostChild(options: HostChildOptions): ChildProcess {
 			})
 			.catch(() => child.stdio[4]?.destroy());
 	}
-	if (options.internalKey) {
-		child.stdin?.on("error", () => {});
+	const keyPipe = child.stdio.at(HOST_CHILD_KEY_FD);
+	if (options.internalKey && keyPipe && "write" in keyPipe) {
+		keyPipe.on("error", () => {});
 		// One write only. Keep its write end alive until this supervisor exits.
-		child.stdin?.write(options.internalKey);
+		keyPipe.write(options.internalKey);
 	}
 	return child;
 }

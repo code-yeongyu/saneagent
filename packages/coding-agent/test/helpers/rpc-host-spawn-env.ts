@@ -18,7 +18,7 @@ import {
 	HOST_GENERATION_ENV,
 	HOST_INSTANCE_ID_ENV,
 	HOST_STARTUP_EVENTS_ENV,
-	INTERNAL_KEY_STDIN_ENV,
+	INTERNAL_KEY_FD_ENV,
 } from "../../src/modes/rpc/host-identity-env.ts";
 import {
 	HOST_CLEANUP_PATHS_ENV,
@@ -34,7 +34,7 @@ import { SOCKET_SECRET_FILE_ENV } from "../../src/modes/rpc/socket-transport.ts"
 
 /** Every variable through which a supervisor hands its own host child a private lane. */
 export const INTERNAL_HANDOFF_ENV_NAMES: readonly string[] = [
-	INTERNAL_KEY_STDIN_ENV,
+	INTERNAL_KEY_FD_ENV,
 	HOST_DAEMON_DIR_ENV,
 	HOST_GENERATION_ENV,
 	HOST_INSTANCE_ID_ENV,
