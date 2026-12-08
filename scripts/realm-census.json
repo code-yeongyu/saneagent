@@ -158,6 +158,18 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
+		"packages/agent/src/execution/remote-link.ts#ABORTED": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/agent/src/execution/remote-link.ts#CLOSED": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/agent/src/execution/remote-link.ts#OPEN": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/agent/src/execution/remote-protocol.ts#EPOCH_REFUSALS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
@@ -1166,6 +1178,10 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
+		"packages/ai/src/api/openai-responses-unissued-reasoning.ts#unissuedReasoningItems": {
+			"class": "per-copy-safe",
+			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
+		},
 		"packages/ai/src/api/openai-responses.ts#OPENAI_TOOL_CALL_PROVIDERS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
@@ -1651,6 +1667,10 @@
 			"reason": "lookup data literal; never written after load"
 		},
 		"packages/ai/src/providers/all.ts#XIAOMI_MIMO_PROVIDERS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/ai/src/providers/all.ts#MODEL_INTRINSIC_COMPAT_FIELDS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
@@ -2413,6 +2433,10 @@
 		"packages/ai/src/tool-call-middleware/recovery-stream-failure.ts#failureDetails": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
+		},
+		"packages/ai/src/tool-call-middleware/recovery-stream-failure.ts#recoveryFailureDiagnosticTypes": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
 		},
 		"packages/ai/src/utils/assistant-capture.ts#capturedAny": {
 			"class": "per-copy-safe",
@@ -3543,6 +3567,14 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-environment.ts#AMBIENT_STRIPPED": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-environment.ts#MANAGED_STRIPPED": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane-boundary.ts#activeBoundary": {
 			"class": "per-copy-safe",
 			"reason": "test seam or dependency override set and read inside one copy"
@@ -3631,9 +3663,17 @@
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.lazy.ts#loading": {
+			"class": "per-copy-safe",
+			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.ts#SOURCE_COUNT": {
 			"class": "constant",
 			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.ts#toAnthropicMessageParams": {
+			"class": "per-copy-safe",
+			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/long-context.ts#expiryTimer": {
 			"class": "per-copy-safe",
@@ -4019,7 +4059,7 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/compaction/openai-remote.ts#OPENAI_RESPONSES_TOOL_CALL_PROVIDERS": {
+		"packages/coding-agent/src/core/extensions/builtin/compaction/openai-remote-replay.ts#OPENAI_RESPONSES_TOOL_CALL_PROVIDERS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
@@ -4198,6 +4238,10 @@
 		"packages/coding-agent/src/core/extensions/builtin/goal/lifecycle-facts.ts#observers": {
 			"class": "per-copy-safe",
 			"reason": "listener or subscriber set; subscribers register with the copy whose module emits"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/goal/lifecycle-helpers.ts#GOAL_IDLE_STOP_NOTICE": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/goal/lifecycle-helpers.ts#STOPPED_UNFINISHED_GOAL_STATUSES": {
 			"class": "constant",
@@ -4616,6 +4660,10 @@
 			"reason": "lookup data literal; never written after load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/job-widgets/value-parse.ts#WRITTEN_NUMBER": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/job-widgets/view-build.ts#RESTATED_NUMBER": {
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
@@ -8295,7 +8343,11 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/modes/interactive/model-catalog-refresh.ts#modelCatalogRefreshCoordinator": {
+		"packages/coding-agent/src/modes/interactive/model-catalog-refresh.ts#networkCatalogRefreshCoordinator": {
+			"class": "per-copy-safe",
+			"reason": "stateful instance used only through this copy's module API; holds no A1-A3 asset"
+		},
+		"packages/coding-agent/src/modes/interactive/model-catalog-refresh.ts#offlineCatalogRefreshCoordinator": {
 			"class": "per-copy-safe",
 			"reason": "stateful instance used only through this copy's module API; holds no A1-A3 asset"
 		},
@@ -9499,6 +9551,10 @@
 			"reason": "per-path write chain: wraps the read, the ifEtag compare and the temp-file plus rename of one project file inside this copy; a split makes the etag check stop binding across copies (two copies holding the same etag can both pass, and one write silently overwrites the other), as another local writer can already race the same window; not A1-A3 (design 3.3)"
 		},
 		"packages/coding-agent/src/modes/rpc/project-mcp-commands.ts#MCP_FILE": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/session-move-commands.ts#CORE_STEPS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
@@ -12321,6 +12377,18 @@
 		"packages/coding-agent/src/core/extensions/builtin/ask-user/typed-message.ts#typedMessageImages": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
+		"packages/coding-agent/src/modes/rpc/remote-origin-presenter-records.ts#PRESENTER_RECORD_SCHEMAS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/remote-origin-presenter-records.ts#dialog": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/remote-origin-presenter-records.ts#grantScope": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
 		},
 		"packages/coding-agent/src/modes/hand/hand-device-auth.ts#TRANSCRIPT_TAG": {
 			"class": "constant",
