@@ -597,7 +597,9 @@ function compactRootUnionBranch(
 ): unknown {
 	const compacted = compactSchemaValue(branch, pass);
 	if (!isPlainRecord(compacted) || !isPlainRecord(compacted.properties)) return compacted;
-	if (compacted.additionalProperties === false) return compacted;
+	// Dropping a named property can make a branch-local rule apply to it instead.
+	if (compacted.additionalProperties !== undefined && compacted.additionalProperties !== true) return compacted;
+	if (Object.hasOwn(compacted, "unevaluatedProperties") || Object.hasOwn(compacted, "$id")) return compacted;
 
 	const narrowedProps: Record<string, unknown> = {};
 	for (const [propName, propSchema] of Object.entries(compacted.properties)) {
@@ -683,6 +685,10 @@ function tryCollapseConstUnion(
 ): Record<string, unknown> | undefined {
 	const branches = Array.isArray(schema.anyOf) ? schema.anyOf : Array.isArray(schema.oneOf) ? schema.oneOf : undefined;
 	if (branches === undefined || branches.length === 0) return undefined;
+	// These keywords intersect; replacing one must not overwrite the other.
+	if (Object.hasOwn(schema, "enum") || (Object.hasOwn(schema, "anyOf") && Object.hasOwn(schema, "oneOf"))) {
+		return undefined;
+	}
 	if (
 		isRoot &&
 		schema.type === "object" &&
@@ -706,6 +712,15 @@ function tryCollapseConstUnion(
 		if (typeof val === "number" && !Number.isFinite(val)) return undefined;
 		const valType: "string" | "number" | "boolean" =
 			typeof val === "string" ? "string" : typeof val === "number" ? "number" : "boolean";
+		if (
+			branch.type !== undefined &&
+			branch.type !== valType &&
+			!(branch.type === "integer" && Number.isInteger(val))
+		) {
+			return undefined;
+		}
+		// oneOf counts matching branches, and JSON Schema forbids duplicates in enum.
+		if (literals.includes(val)) return undefined;
 		if (literalType === undefined) literalType = valType;
 		else if (literalType !== valType) return undefined;
 		literals.push(val);

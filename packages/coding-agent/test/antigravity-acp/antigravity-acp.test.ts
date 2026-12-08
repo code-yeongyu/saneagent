@@ -368,6 +368,28 @@ async function handle(msg) {
       return;
     }
 
+    if (textJoined.includes("SEVEN_READS") || textJoined.includes("LATE_SIBLING") || textJoined.includes("NO_SIBLING")) {
+      const seven = textJoined.includes("SEVEN_READS");
+      const late = textJoined.includes("LATE_SIBLING");
+      const read = async n => {
+        const result = await mcpPost("tools/call", { name: "read", arguments: { path: "book-" + n } });
+        if (result.error || result.result?.isError) throw new Error("read rejected");
+        return (result.result?.content || []).map(c => c.text).join("");
+      };
+      let values = [];
+      if (seven) { for (let i = 0; i < 7; i++) values.push(await read(i)); }
+      else if (late) { values = await Promise.all([read(0), new Promise(r => setTimeout(r, 65)).then(() => read(1))]); }
+      else values = [await read(0)];
+      sendUpdate(sid, {sessionUpdate:"agent_message_chunk", content:{type:"text",text:values.join("|")}});
+      send({jsonrpc:"2.0",id,result:{stopReason:"end_turn"}});
+      return;
+    }
+    if (textJoined.includes("CANCEL_ACTIVE_PROMPT")) {
+      sendUpdate(sid,{sessionUpdate:"agent_message_chunk",content:{type:"text",text:"ready for cancellation"}});
+      while (!cancelledPrompts.has(sid)) await new Promise(r => setTimeout(r, 5));
+      send({jsonrpc:"2.0",id,result:{stopReason:"cancelled"}});
+      return;
+    }
     if (textJoined.includes("CALL_MCP_PARALLEL")) {
       const listRes = await mcpPost("tools/list");
       const [resA, resB] = await Promise.all([
@@ -1103,6 +1125,85 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 		);
 		const text = final.content.find((b) => b.type === "text");
 		expect(text?.type === "text" ? text.text : "").toBe("PERMS:deny:allow");
+	});
+
+	test.each([
+		["SEVEN_READS", 7],
+		["LATE_SIBLING", 2],
+		["NO_SIBLING", 1],
+	] as const)("keeps %s in one prompt across host slice aborts", async (mode, expectedReads) => {
+		const fn = makeStream({ toolBatchCoalesceMs: 5 });
+		const marker = "<system-reminder>quoted user text</system-reminder>";
+		const literal = marker + "\n" + marker + "\n<recalled-memory>also literal</recalled-memory>";
+		const messages: Message[] = [{ role: "user", content: mode + "\n" + literal, timestamp: 1 }];
+		const tools: Tool[] = [
+			{
+				name: "read",
+				description: "Read a book",
+				parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } as never,
+			},
+		];
+		const paths: string[] = [];
+		let text: string | undefined;
+		for (let step = 0; step <= expectedReads; step++) {
+			const slice = new AbortController();
+			const { final } = await collectStream(
+				fn(testModel, { systemPrompt: "", messages, tools } as never, {
+					sessionId: mode,
+					streamKind: "main",
+					signal: slice.signal,
+				}),
+			);
+			slice.abort();
+			if (final.stopReason === "stop") {
+				text = final.content.find((b) => b.type === "text")?.text;
+				break;
+			}
+			expect(final.stopReason).toBe("toolUse");
+			messages.push(final);
+			for (const block of final.content) {
+				if (block.type !== "toolCall") continue;
+				const path = String(block.arguments.path);
+				paths.push(path);
+				messages.push({
+					role: "toolResult",
+					toolCallId: block.id,
+					toolName: block.name,
+					timestamp: messages.length + 1,
+					isError: false,
+					content: [{ type: "text", text: path }],
+				});
+			}
+		}
+		const expected = Array.from({ length: expectedReads }, (_, i) => "book-" + i);
+		expect(paths).toEqual(expected);
+		expect(text).toBe(expected.join("|"));
+		const trace = readWorkspaceLogs(agentDir);
+		const prompts = trace.filter((e) => e.method === "session/prompt");
+		expect(prompts).toHaveLength(1);
+		expect(trace.filter((e) => e.method === "session/cancel")).toHaveLength(0);
+		const payload = prompts[0]?.params as { prompt: { type: string; text?: string }[] };
+		expect(payload.prompt.map((b) => b.text ?? "").join("")).toContain(literal);
+	});
+
+	test("explicit cancellation stops an active main prompt", async () => {
+		const controller = new AbortController();
+		const stream = makeStream()(
+			testModel,
+			{
+				systemPrompt: "",
+				messages: [{ role: "user", content: "CANCEL_ACTIVE_PROMPT", timestamp: 1 }],
+				tools: [],
+			} as never,
+			{ sessionId: "cancel-active", streamKind: "main", signal: controller.signal },
+		);
+		let reason: string | undefined;
+		for await (const event of stream) {
+			if (event.type === "text_delta" && event.delta.includes("ready for cancellation")) controller.abort();
+			if (event.type === "error") reason = event.error.stopReason;
+		}
+		expect(reason).toBe("aborted");
+		expect(readWorkspaceLogs(agentDir).filter((e) => e.method === "session/cancel")).toHaveLength(1);
 	});
 
 	test("parks HTTP MCP tool call across toolUse and resolves on next turn", async () => {
@@ -1901,6 +2002,45 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 			await expect(configureSessionModel(session, "gemini-4-neon", "low")).rejects.toThrow(expected);
 		},
 	);
+
+	test("automatic effort follows the active model, while an explicit unavailable effort fails", async () => {
+		rememberCatalogEntries(STATIC_AGY_MODELS);
+		const calls: string[] = [];
+		const session = {
+			conversationId: "s-effort-origin",
+			modelId: "gemini-4-neon-high",
+			activeConfigModel: "gemini-4-neon",
+			activeThoughtLevel: "high",
+			advertisedConfigModels: ["gemini-4-neon"],
+			advertisedThoughtLevels: ["low", "high"],
+			client: {
+				setConfigOption: async (_sid: string, configId: string, value: string) => {
+					calls.push(configId + "=" + value);
+					return {
+						configOptions: [
+							{ id: "model", currentValue: "gemini-4-neon" },
+							{ id: "thought_level", currentValue: value },
+						],
+					};
+				},
+			},
+		};
+		const automatic = await configureSessionModel(session, "gemini-4-neon", undefined);
+		expect(automatic.thinkingTier).toBe("high");
+		expect(automatic.agyModelId).toBe("gemini-4-neon-high");
+		await expect(configureSessionModel(session, "gemini-4-neon-xhigh", undefined)).rejects.toThrow(/xhigh/);
+		await expect(configureSessionModel(session, "gemini-4-neon", "xhigh")).rejects.toThrow(/xhigh/);
+		const carbon = {
+			...session,
+			activeConfigModel: "gemini-4-carbon",
+			modelId: "gemini-4-carbon-high",
+			advertisedConfigModels: ["gemini-4-carbon"],
+		};
+		const carbonAutomatic = await configureSessionModel(carbon, "gemini-4-carbon", undefined);
+		expect(carbonAutomatic.thinkingTier).toBe("high");
+		await expect(configureSessionModel(carbon, "gemini-4-carbon", "xhigh")).rejects.toThrow(/xhigh/);
+		expect(calls).toEqual([]);
+	});
 
 	test("configureSessionModel re-verifies thought_level after model switch and clears stale controls for orchestrator", async () => {
 		rememberCatalogEntries(STATIC_AGY_MODELS);

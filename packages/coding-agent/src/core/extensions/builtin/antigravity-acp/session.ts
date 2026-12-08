@@ -409,6 +409,28 @@ export function applyConfigOptionUpdate(
 	return { hasModelOption, hasThoughtOption, hasFullModelSnapshot, modelOpt, thoughtOpt };
 }
 
+function resolveRequestedControls(
+	session: ControlStateSession,
+	modelId: string,
+	reasoning: Parameters<typeof resolveAgyModelTarget>[1],
+	target: ResolvedAgyModelTarget,
+) {
+	const requestedTarget =
+		reasoning === undefined && modelId === target.configModelId
+			? target
+			: resolveAgyModelTarget(modelId, reasoning, { advertisedConfigModels: session.advertisedConfigModels });
+	const hasThoughtControl =
+		session.thoughtControlPresent === true ||
+		session.activeThoughtLevel !== undefined ||
+		(session.advertisedThoughtLevels !== undefined && session.advertisedThoughtLevels.length > 0);
+	const preferred = hasThoughtControl ? preferredAgyThinkingTier(reasoning) : undefined;
+	const desiredThought =
+		modelId === target.configModelId
+			? (preferred ?? requestedTarget.thoughtLevel)
+			: (requestedTarget.thoughtLevel ?? preferred);
+	return { requestedTarget, desiredThought };
+}
+
 export function sessionNeedsControlReconfiguration(
 	session: Pick<AgySession, "conversationId"> & ControlStateSession,
 	modelId: string,
@@ -420,15 +442,7 @@ export function sessionNeedsControlReconfiguration(
 		advertisedThoughtLevels: session.advertisedThoughtLevels,
 	});
 	if (session.activeConfigModel !== target.configModelId) return true;
-	const requestedTarget = resolveAgyModelTarget(modelId, reasoning, {
-		advertisedConfigModels: session.advertisedConfigModels,
-	});
-	const hasThoughtControl =
-		session.thoughtControlPresent === true ||
-		session.activeThoughtLevel !== undefined ||
-		(session.advertisedThoughtLevels !== undefined && session.advertisedThoughtLevels.length > 0);
-	const desiredThought =
-		requestedTarget.thoughtLevel ?? (hasThoughtControl ? preferredAgyThinkingTier(reasoning) : undefined);
+	const { desiredThought } = resolveRequestedControls(session, modelId, reasoning, target);
 	if (desiredThought !== undefined && session.activeThoughtLevel !== desiredThought) return true;
 	return false;
 }
@@ -475,7 +489,9 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 	evictToCapacity();
 
 	const authMethod = input.authMethod ?? DEFAULT_ANTIGRAVITY_AUTH_METHOD;
-	const args = input.acpArgs ? [...input.acpArgs] : ["acp", "--agent", AGENT_NAME, "--process-per-session"];
+	const args = input.acpArgs
+		? [...input.acpArgs]
+		: ["acp", "--agent", AGENT_NAME, "--process-per-session", "--include-default-customizations=false"];
 	const child = spawn(input.executable, args, {
 		cwd: input.prepared.workspace.dir,
 		env: agyChildEnvironment(process.env, { authMethod }),
@@ -703,15 +719,7 @@ export async function configureSessionModel(
 		target = resolveTarget();
 	}
 
-	const requestedTarget = resolveAgyModelTarget(modelId, reasoning, {
-		advertisedConfigModels: session.advertisedConfigModels,
-	});
-	const hasThoughtControl =
-		session.thoughtControlPresent === true ||
-		session.activeThoughtLevel !== undefined ||
-		(session.advertisedThoughtLevels !== undefined && session.advertisedThoughtLevels.length > 0);
-	const desiredThought =
-		requestedTarget.thoughtLevel ?? (hasThoughtControl ? preferredAgyThinkingTier(reasoning) : undefined);
+	const { requestedTarget, desiredThought } = resolveRequestedControls(session, modelId, reasoning, target);
 	if (desiredThought !== undefined) {
 		if (session.advertisedThoughtLevels !== undefined && !session.advertisedThoughtLevels.includes(desiredThought)) {
 			throw new Error(
