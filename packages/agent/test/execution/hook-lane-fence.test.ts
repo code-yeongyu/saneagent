@@ -36,6 +36,7 @@ interface HandSetup {
 	readonly sender?: string;
 	readonly owner?: { current: string };
 	readonly fence?: HandEpochFence;
+	readonly unfenced?: boolean;
 	readonly records?: Map<string, LoopHookRecord>;
 	readonly instance?: string;
 	readonly runs?: string[];
@@ -54,7 +55,7 @@ function hand(setup: HandSetup = {}) {
 	serveLoopHooks({
 		transport: end.transport,
 		lane: "hooks",
-		fence,
+		...(setup.unfenced === true ? {} : { fence }),
 		ownerOf: () => owner.current,
 		sender: setup.sender ?? "brain-b",
 		...(setup.records === undefined ? {} : { records: setup.records }),
@@ -169,6 +170,64 @@ describe("the loop-hook lane is fenced by the tool scope's floor (senpi#5916)", 
 		await b.call("c1", 2);
 		expect(a.runs).toEqual(["before_agent_start"]);
 		expect(b.sent.at(-1)).toMatchObject({ kind: "hook.reply", callId: "c1" });
+	});
+
+	it("refuses an epoch-less call on a fenced hand as epoch_missing, with or without a floor: the hook never runs", async () => {
+		const h = hand();
+		await h.call("floorless", undefined);
+		await h.fence.raise("s", 1, "brain-b");
+		await h.call("floored", undefined);
+		expect(h.runs).toEqual([]);
+		expect(h.sent.slice(1)).toEqual([
+			{ kind: "hook.refused", callId: "floorless", reason: "epoch_missing" },
+			{ kind: "hook.refused", callId: "floored", reason: "epoch_missing" },
+		]);
+	});
+
+	it("an epoch-less replay of another sender's known id is refused, never answered from that sender's record", async () => {
+		const records = new Map<string, LoopHookRecord>();
+		const owner = { current: "brain-a" };
+		const fence = createHandEpochFence({ ownerOf: () => owner.current });
+		const a = hand({ sender: "brain-a", owner, fence, records });
+		await fence.raise("s", 1, "brain-a");
+		await a.call("c1", 1);
+		const other = hand({ sender: "brain-x", owner, fence, records, runs: a.runs });
+		await other.call("c1", undefined);
+		expect(a.runs).toEqual(["before_agent_start"]);
+		expect(kinds(other.sent)).not.toContain("hook.reply");
+		expect(other.sent.at(-1)).toEqual({ kind: "hook.refused", callId: "c1", reason: "epoch_missing" });
+	});
+
+	it("on a fenced hand even the presenting sender's epoch-less re-send of a known id is refused", async () => {
+		const h = hand();
+		await h.fence.raise("s", 1, "brain-b");
+		await h.call("c1", 1);
+		await h.call("c1", undefined);
+		expect(h.runs).toEqual(["before_agent_start"]);
+		expect(h.sent.at(-1)).toEqual({ kind: "hook.refused", callId: "c1", reason: "epoch_missing" });
+	});
+
+	it("without a fence, another sender's known id answers callId_taken and is never replayed", async () => {
+		const records = new Map<string, LoopHookRecord>();
+		const owner = { current: "brain-a" };
+		const a = hand({ sender: "brain-a", owner, records, unfenced: true });
+		await a.call("c1", undefined);
+		const other = hand({ sender: "brain-x", owner, records, runs: a.runs, unfenced: true });
+		await other.call("c1", undefined);
+		expect(a.runs).toEqual(["before_agent_start"]);
+		expect(kinds(other.sent)).not.toContain("hook.reply");
+		expect(other.sent.at(-1)).toEqual({ kind: "hook.refused", callId: "c1", reason: "callId_taken" });
+	});
+
+	it("the epoch-less refusals survive the wire, and a malformed one is dropped", () => {
+		for (const reason of ["epoch_missing", "callId_taken"] as const) {
+			const message = { kind: "hook.refused", callId: "c1", reason } as const;
+			expect(decodeLoopHookMessage(encodeLoopHookMessage(message))).toEqual(message);
+		}
+		const bogus = new TextEncoder().encode(
+			JSON.stringify({ kind: "hook.refused", callId: "c1", reason: "epoch_missing", floor: 1 }),
+		);
+		expect(decodeLoopHookMessage(bogus)).toBeUndefined();
 	});
 
 	it("answers hook.restarted only for a started record whose starter is another process", async () => {

@@ -56,12 +56,13 @@ export interface LoopHookFailed {
 	readonly error: string;
 }
 
-export type LoopHookRefusal = "epoch_fenced" | "floor_missing" | "callId_taken";
+export type LoopHookRefusal = "epoch_fenced" | "floor_missing" | "callId_taken" | "epoch_missing";
 
 /**
  * Hand to loop host: the call never ran and is not recorded (senpi#5916). `epoch` echoes the call's epoch, so a loop host
  * that owns a newer epoch can tell a stale re-delivery from a real refusal; `floor` is the scope's floor, absent when
- * `reason` is `floor_missing`.
+ * `reason` is `floor_missing`. Neither is echoed for `epoch_missing` (a fenced hand got a call without an epoch) or for
+ * `callId_taken` from a hand without a fence (the id belongs to another sender and there is no floor to name).
  */
 export type LoopHookRefused =
 	| {
@@ -76,6 +77,11 @@ export type LoopHookRefused =
 			readonly reason: "epoch_fenced" | "callId_taken";
 			readonly epoch: number;
 			readonly floor: number;
+	  }
+	| {
+			readonly kind: "hook.refused";
+			readonly callId: string;
+			readonly reason: "epoch_missing" | "callId_taken";
 	  };
 
 /** Hand to loop host: another hand process started this call and may have run it; `instance` is the current process. */
@@ -107,7 +113,12 @@ const isEpoch = (value: unknown): value is number => Number.isSafeInteger(value)
 
 function decodeRefused(value: Record<string, unknown>): LoopHookRefused | undefined {
 	const { callId, reason, epoch, floor } = value;
-	if (!isId(callId) || !isEpoch(epoch)) return undefined;
+	if (!isId(callId)) return undefined;
+	if (epoch === undefined)
+		return (reason === "epoch_missing" || reason === "callId_taken") && floor === undefined
+			? { kind: "hook.refused", callId, reason }
+			: undefined;
+	if (!isEpoch(epoch)) return undefined;
 	if (reason === "floor_missing")
 		return floor === undefined ? { kind: "hook.refused", callId, reason, epoch } : undefined;
 	if ((reason === "epoch_fenced" || reason === "callId_taken") && isEpoch(floor))

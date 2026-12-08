@@ -116,12 +116,13 @@ export function createLoopHookHost(options: LoopHookHostOptions): LoopHookHost {
 		finish(waiter);
 	};
 	// A refusal echoing an epoch below ours is a stale re-delivery (the transport re-sends stored bytes after a reclaim):
-	// send the same call again at our epoch, once per epoch. Any other refusal ends the call; it never ran.
+	// send the same call again at our epoch, once per epoch. Any other refusal, one echoing no epoch included, ends the
+	// call; it never ran.
 	const onRefused = (refused: LoopHookRefused): void => {
 		const waiter = pending.get(refused.callId);
 		if (waiter === undefined) return;
 		const current = options.epoch?.();
-		if (current === undefined || refused.epoch >= current)
+		if (current === undefined || !("epoch" in refused) || refused.epoch >= current)
 			return settle(refused.callId, (done) => done.reject(new LoopHookRefusedError(refused.reason)));
 		if (waiter.reissuedAt === current) return;
 		waiter.reissuedAt = current;
