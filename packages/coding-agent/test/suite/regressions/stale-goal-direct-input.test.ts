@@ -56,9 +56,9 @@ async function createHarnessWithDeliveredContinuation(
 	expect(persisted).toMatchObject({ id: goal.id, status: "active", consecutiveContinuations: 1 });
 	expect(persisted?.lastContinuationSignature).toEqual(expect.any(String));
 	expect(
-		harness.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom_message" && entry.customType === GOAL_CONTINUATION_MESSAGE_TYPE),
+		(await harness.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom_message" && entry.customType === GOAL_CONTINUATION_MESSAGE_TYPE,
+		),
 	).toHaveLength(1);
 	return { harness, goalId: goal.id };
 }

@@ -53,11 +53,7 @@ type Environment = Readonly<Record<string, string | undefined>>;
 const reference = /\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}/g;
 const inheritedExclusion = /^(?:npm|yarn|pnpm)[_-]/i;
 
-export function lookupProjectEnv(
-	env: Environment,
-	name: string,
-	windows = process.platform === "win32",
-): string | undefined {
+function lookupProjectEnv(env: Environment, name: string, windows = process.platform === "win32"): string | undefined {
 	if (!windows) return env[name];
 	const upper = name.toUpperCase();
 	if (env[upper] !== undefined) return env[upper];

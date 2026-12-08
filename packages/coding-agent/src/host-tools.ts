@@ -23,7 +23,10 @@ const routeFor = (data: unknown, name: string): { readonly matched: boolean; rea
  */
 export interface HostTool {
 	readonly tool: ToolDefinition;
-	settleRouted?(result: Awaited<ReturnType<Execute>>, ...args: Parameters<Execute>): Awaited<ReturnType<Execute>>;
+	settleRouted?(
+		result: Awaited<ReturnType<Execute>>,
+		...args: Parameters<Execute>
+	): Awaited<ReturnType<Execute>> | Promise<Awaited<ReturnType<Execute>>>;
 }
 
 /**

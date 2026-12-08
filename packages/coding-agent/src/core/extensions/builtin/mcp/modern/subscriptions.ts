@@ -6,6 +6,8 @@ import type { DiscoveryResult } from "./era.ts";
 import { isRecord } from "./form-schema.ts";
 
 const subscriptionKey = "io.modelcontextprotocol/subscriptionId";
+const listenPrefix = "senpi-subscription-";
+const INTEREST_DEBOUNCE_MS = 300;
 const listFilters = {
 	"notifications/tools/list_changed": "toolsListChanged",
 	"notifications/prompts/list_changed": "promptsListChanged",
@@ -18,20 +20,38 @@ type Filter = {
 	resourceSubscriptions?: string[];
 };
 type Subscription = { id: string; requested: Filter; accepted?: Filter };
-type ResourceSweep = { uris: string[] };
+
+/** The connection-owned set of resource URIs the client showed interest in by reading them. */
+export interface ModernResourceInterest {
+	uris(): readonly string[];
+	onChange(listener: () => void): () => void;
+}
+
+const interestByMessage = new WeakMap<JSONRPCMessage, ModernResourceInterest>();
+
+/**
+ * Hands a connection's resource interest to the subscriptions behind `transport`: every outgoing message carries it
+ * locally (never on the wire), so the stream opened on a fresh client after a reconnect starts with the same URIs.
+ */
+export function bindModernResourceInterest(transport: Transport, interest: ModernResourceInterest): void {
+	const send = transport.send.bind(transport);
+	transport.send = (message, options) => {
+		interestByMessage.set(message, interest);
+		return send(message, options);
+	};
+}
 
 /** Connection-owned streams bypass the SDK's finite request timeout and MRTR consent lifecycle. */
 export class ModernSubscriptions {
 	readonly #send: Transport["send"];
 	readonly #capabilities: DiscoveryResult["capabilities"];
 	readonly #sendCompletesStream: boolean;
-	readonly #filter: Filter = {};
-	readonly #resourceLists = new Map<string | number, ResourceSweep>();
-	readonly #resourceCursors = new Map<string, ResourceSweep>();
-	#latestSweep?: ResourceSweep;
+	#interest?: ModernResourceInterest;
+	#stopInterest?: () => void;
 	#active?: Subscription;
 	#pending?: Subscription;
 	#timer?: ReturnType<typeof setTimeout>;
+	#refilter?: ReturnType<typeof setTimeout>;
 	#retry = 0;
 	#closed = false;
 	#started = false;
@@ -43,65 +63,34 @@ export class ModernSubscriptions {
 	}
 
 	outgoing(message: JSONRPCMessage): void {
-		if (!("method" in message)) return;
-		if (message.method === "notifications/cancelled") {
-			const id = message.params?.requestId;
-			if (typeof id === "string" || typeof id === "number") this.#resourceLists.delete(id);
+		const interest = interestByMessage.get(message);
+		if (interest && !this.#interest && !this.#closed) {
+			this.#interest = interest;
+			this.#stopInterest = interest.onChange(() => this.#interestChanged());
 		}
-		if (!("id" in message)) return;
-		if (message.method === "resources/list" && this.#supports("resources", "subscribe")) {
-			const cursor = message.params?.cursor;
-			if (cursor === undefined) {
-				const sweep: ResourceSweep = { uris: [] };
-				this.#latestSweep = sweep;
-				this.#resourceLists.set(message.id, sweep);
-			} else if (typeof cursor === "string") {
-				const sweep = this.#resourceCursors.get(cursor);
-				this.#resourceCursors.delete(cursor);
-				if (sweep) this.#resourceLists.set(message.id, sweep);
-			}
-		}
-		if (this.#started || !["tools/list", "prompts/list", "resources/list"].includes(message.method)) return;
+		if (this.#started || !("method" in message) || !("id" in message)) return;
+		if (!["tools/list", "prompts/list", "resources/list"].includes(message.method)) return;
 		this.#started = true;
-		// The builtin catalog uses all three lists. Never opt in to an undeclared feature.
-		if (this.#supports("tools", "listChanged")) this.#filter.toolsListChanged = true;
-		if (this.#supports("prompts", "listChanged")) this.#filter.promptsListChanged = true;
-		if (this.#supports("resources", "listChanged")) this.#filter.resourcesListChanged = true;
 		this.#open();
 	}
 
 	/** Returns true only for application messages that may reach the existing SDK notification handlers. */
 	incoming(message: JSONRPCMessage): boolean {
-		const sweep = "id" in message && message.id !== undefined ? this.#resourceLists.get(message.id) : undefined;
-		if ("id" in message && message.id !== undefined) this.#resourceLists.delete(message.id);
-		if (sweep && "result" in message) {
-			const resources = message.result.resources;
-			if (Array.isArray(resources)) {
-				for (const resource of resources)
-					if (isRecord(resource) && typeof resource.uri === "string") sweep.uris.push(resource.uri);
-				if (typeof message.result.nextCursor === "string" && message.result.nextCursor) {
-					this.#resourceCursors.set(message.result.nextCursor, sweep);
-				} else if (sweep === this.#latestSweep) {
-					const uris = [...new Set(sweep.uris)].sort();
-					if (JSON.stringify(uris) !== JSON.stringify(this.#filter.resourceSubscriptions ?? [])) {
-						this.#filter.resourceSubscriptions = uris;
-						this.#open();
-					}
-				}
-			}
-		}
 		if ("id" in message) {
 			const stream = [this.#active, this.#pending].find((entry) => entry?.id === message.id);
-			if (!stream) return true;
-			// A response ends the long-lived request; graceful server shutdown is not a retry trigger.
-			this.#retire(stream);
-			return false;
+			if (stream) {
+				// A final response is a graceful server-side end (shutdown, rotation): reopen with backoff (D-43).
+				this.#failed(stream);
+				return false;
+			}
+			// A late response to a stream this client already replaced or cancelled is not the SDK's request.
+			return "method" in message || typeof message.id !== "string" || !message.id.startsWith(listenPrefix);
 		}
 		if (!("method" in message)) return true;
 		if (message.method === "notifications/cancelled") {
 			const stream = [this.#active, this.#pending].find((entry) => entry?.id === message.params?.requestId);
 			if (stream) {
-				this.#retire(stream);
+				this.#failed(stream);
 				return false;
 			}
 		}
@@ -130,6 +119,7 @@ export class ModernSubscriptions {
 					uris.includes(uri),
 				);
 			active.accepted = accepted;
+			this.#retry = 0;
 			const previous = this.#active;
 			this.#pending = undefined;
 			this.#active = active;
@@ -147,24 +137,43 @@ export class ModernSubscriptions {
 		return deliver;
 	}
 
-	failedSend(message: JSONRPCMessage): void {
-		if ("id" in message && message.id !== undefined) this.#resourceLists.delete(message.id);
-	}
+	/** No per-request state is kept; a failed send leaves the subscription state unchanged. */
+	failedSend(_message: JSONRPCMessage): void {}
 
 	dispose(): void {
 		this.#closed = true;
 		if (this.#timer) mcpElapsedClock.cancel(this.#timer);
 		this.#timer = undefined;
+		if (this.#refilter) mcpElapsedClock.cancel(this.#refilter);
+		this.#refilter = undefined;
+		this.#stopInterest?.();
+		this.#stopInterest = undefined;
 		if (this.#pending) this.#cancel(this.#pending);
 		if (this.#active) this.#cancel(this.#active);
-		this.#resourceLists.clear();
-		this.#resourceCursors.clear();
-		this.#latestSweep = undefined;
 	}
 
 	#supports(feature: string, flag: string): boolean {
 		const capability = this.#capabilities[feature];
 		return isRecord(capability) && capability[flag] === true;
+	}
+
+	#filter(): Filter {
+		const filter: Filter = {};
+		if (this.#supports("tools", "listChanged")) filter.toolsListChanged = true;
+		if (this.#supports("prompts", "listChanged")) filter.promptsListChanged = true;
+		if (this.#supports("resources", "listChanged")) filter.resourcesListChanged = true;
+		const uris = this.#supports("resources", "subscribe") ? [...(this.#interest?.uris() ?? [])].sort() : [];
+		if (uris.length > 0) filter.resourceSubscriptions = uris;
+		return filter;
+	}
+
+	#interestChanged(): void {
+		if (!this.#started || this.#closed || this.#refilter) return;
+		this.#refilter = mcpElapsedClock.schedule(() => {
+			this.#refilter = undefined;
+			this.#open();
+		}, INTEREST_DEBOUNCE_MS);
+		this.#refilter.unref?.();
 	}
 
 	#retire(active: Subscription): void {
@@ -182,23 +191,24 @@ export class ModernSubscriptions {
 	}
 
 	#open(): void {
-		if (this.#closed || JSON.stringify((this.#pending ?? this.#active)?.requested) === JSON.stringify(this.#filter))
-			return;
+		if (this.#closed) return;
+		const filter = this.#filter();
+		if (JSON.stringify((this.#pending ?? this.#active)?.requested) === JSON.stringify(filter)) return;
 		if (this.#timer) mcpElapsedClock.cancel(this.#timer);
 		this.#timer = undefined;
 		if (this.#pending) this.#cancel(this.#pending);
-		if (!Object.values(this.#filter).some((value) => value === true) && !this.#filter.resourceSubscriptions?.length) {
+		if (!Object.values(filter).some((value) => value === true) && !filter.resourceSubscriptions?.length) {
 			if (this.#active) this.#cancel(this.#active);
 			return;
 		}
-		const active = { id: `senpi-subscription-${randomUUID()}`, requested: structuredClone(this.#filter) };
+		const active = { id: `${listenPrefix}${randomUUID()}`, requested: filter };
 		this.#pending = active;
 		// HTTP send remains pending for the entire SSE lifetime. No caller awaits it.
 		void this.#send({
 			jsonrpc: "2.0",
 			id: active.id,
 			method: "subscriptions/listen",
-			params: { notifications: active.requested },
+			params: { notifications: structuredClone(active.requested) },
 		}).then(
 			() => {
 				if (this.#sendCompletesStream) this.#failed(active);

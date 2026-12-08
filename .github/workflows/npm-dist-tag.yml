@@ -1,0 +1,82 @@
+name: npm dist-tag
+run-name: "dist-tag ${{ inputs.dist_tag }} -> ${{ inputs.version }}${{ inputs.dry_run && ' (dry run)' || '' }}"
+
+# Points one npm dist-tag of every published senpi package at an already published version and reads it back. With
+# dist_tag=latest it rolls back a broken release: confirm=<version>, a reason, a dispatch on main and an admin or
+# maintain role are required, and deprecate_previous deprecates the version latest pointed at before. The work and every
+# refusal live in scripts/npm-dist-tag.mjs. Trusted publishing covers npm publish only, so dist-tag and deprecate writes
+# authenticate with the NPM_TOKEN repository secret (an npm granular token with read and write on @code-yeongyu/senpi*).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Existing published version to point the dist-tag at (e.g., 2026.11.29-4)"
+        required: true
+        type: string
+      dist_tag:
+        description: "npm dist-tag to move (latest rolls back a release)"
+        required: true
+        type: string
+        default: latest
+      confirm:
+        description: "latest only: repeat the version exactly to confirm the move"
+        required: false
+        type: string
+        default: ""
+      reason:
+        description: "latest only (required there): what is broken in the current latest, or whose order this is"
+        required: false
+        type: string
+        default: ""
+      incident:
+        description: "Optional incident issue or PR link, recorded in the summary"
+        required: false
+        type: string
+        default: ""
+      deprecate_previous:
+        description: "latest only: deprecate the version latest pointed at before, with the reason as the message"
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: "Validate and print the plan without moving anything"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-dist-tag
+  cancel-in-progress: false
+
+jobs:
+  move:
+    if: github.repository == 'code-yeongyu/senpi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org/'
+
+      - name: Move and read back dist-tags
+        env:
+          VERSION: ${{ inputs.version }}
+          DIST_TAG: ${{ inputs.dist_tag }}
+          CONFIRM: ${{ inputs.confirm }}
+          REASON: ${{ inputs.reason }}
+          INCIDENT: ${{ inputs.incident }}
+          DEPRECATE_PREVIOUS: ${{ inputs.deprecate_previous }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          GH_TOKEN: ${{ github.token }}
+          NODE_AUTH_TOKEN: ${{ !inputs.dry_run && secrets.NPM_TOKEN || '' }}
+        run: node scripts/npm-dist-tag.mjs

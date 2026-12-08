@@ -90,14 +90,6 @@ function createHandler(
 	return createRpcConnectionHandler(createRuntimeHost(harness.session), sink);
 }
 
-function refusal(text: string): ReturnType<typeof fauxAssistantMessage> {
-	return fauxAssistantMessage(text, {
-		stopReason: "error",
-		errorMessage: "misleading_success_output",
-		stopDetails: { type: "refusal" },
-	});
-}
-
 describe("RPC fallback events", () => {
 	const harnesses: Harness[] = [];
 	const handlers: RpcConnectionHandler[] = [];
@@ -136,6 +128,7 @@ describe("RPC fallback events", () => {
 			to: fallback,
 			chainKey: primary,
 			reason: "transient",
+			scope: "turn",
 		});
 		expect(events).toContainEqual({ type: "retry_fallback_succeeded", model: fallback, chainKey: primary });
 	});
@@ -143,10 +136,13 @@ describe("RPC fallback events", () => {
 	it("streams fallback exhaustion over JSONL", async () => {
 		const harness = await createHarness({
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
-			settings: { retry: { enabled: true, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } } },
+			settings: {
+				retry: { enabled: true, baseDelayMs: 1, maxRetries: 0, fallbackChains: { [primary]: [fallback] } },
+			},
 		});
 		harnesses.push(harness);
-		harness.setResponses([refusal("primary refusal"), refusal("fallback refusal")]);
+		const overloaded = () => fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded_error" });
+		harness.setResponses([overloaded(), overloaded()]);
 
 		const chunks: string[] = [];
 		const exhausted = eventSignal("retry_fallback_exhausted");
@@ -157,13 +153,13 @@ describe("RPC fallback events", () => {
 		await handler.handleInputLine(JSON.stringify({ id: "fallback-exhausted", type: "prompt", message: "hello" }));
 		await exhausted.wait(2_000);
 
-		const primaryFailure = { model: primary, reason: "refusal", error: "misleading_success_output" };
+		const primaryFailure = { model: primary, reason: "transient", error: "overloaded_error" };
 		expect(jsonLines(chunks)).toContainEqual({
 			type: "retry_fallback_exhausted",
 			chainKey: primary,
-			lastError: "misleading_success_output",
+			lastError: "overloaded_error",
 			primaryError: primaryFailure,
-			failures: [primaryFailure, { model: fallback, reason: "refusal", error: "misleading_success_output" }],
+			failures: [primaryFailure, { model: fallback, reason: "transient", error: "overloaded_error" }],
 		});
 	});
 

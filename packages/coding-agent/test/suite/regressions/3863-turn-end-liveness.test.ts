@@ -134,9 +134,9 @@ it("a turn the core will retry reports continuing via retry and records no stall
 	expect(probe.verdicts).toEqual([{ kind: "continuing", via: "retry" }, { kind: "done" }]);
 	expect(h.faux.state.callCount).toBe(2);
 	expect(
-		h.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom" && entry.customType === TURN_END_LIVENESS_ENTRY_TYPE),
+		(await h.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom" && entry.customType === TURN_END_LIVENESS_ENTRY_TYPE,
+		),
 	).toEqual([]);
 }, 20_000);
 
@@ -152,9 +152,9 @@ it("a turn that ends on a provider error records a durable stall with the reset 
 
 	const expected = { kind: "stalled", reason: "provider-error", retryAtMs: Date.parse(reset) };
 	expect(probe.verdicts).toEqual([expected]);
-	const entries = h.sessionManager
-		.getEntries()
-		.filter((entry) => entry.type === "custom" && entry.customType === TURN_END_LIVENESS_ENTRY_TYPE);
+	const entries = (await h.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom" && entry.customType === TURN_END_LIVENESS_ENTRY_TYPE,
+	);
 	expect(entries.map((entry) => (entry as { data?: unknown }).data)).toEqual([
 		{ verdict: expected, openWork: { kind: "none" } },
 	]);

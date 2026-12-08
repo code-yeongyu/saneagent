@@ -16,6 +16,15 @@ export type PermissionConfig = Record<string, Action | Record<string, Action>>;
 
 export type PermissionPresetName = "full-access" | "workspace" | "accept-edits" | "auto" | "read-only" | "ask";
 
+/** The settings layer the active preset came from; `project` is the repository's own `.senpi/settings.json`. */
+export type PermissionPresetLayer = "default" | "global" | "project" | "cli";
+
+/** An enforced preset and the layer that chose it; the layer is required, so no caller can name a preset without it. */
+export interface ActivePermissionPreset {
+	readonly name: PermissionPresetName;
+	readonly layer: PermissionPresetLayer;
+}
+
 /** User reply to a permission request */
 export type Reply = "once" | "always" | "reject";
 

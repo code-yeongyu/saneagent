@@ -72,9 +72,9 @@ it.each(["steer", "followUp"] as const)(
 			unsubscribe();
 		}
 		expect(
-			reopened.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE),
+			(await reopened.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE,
+			),
 		).toHaveLength(1);
 		expect(admissionKind).toBe("already_admitted");
 		expect(afterConsume).toEqual(["already_admitted"]);

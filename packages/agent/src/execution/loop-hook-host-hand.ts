@@ -59,8 +59,9 @@ export function serveLoopHooks(options: LoopHookHandOptions): LoopHookHand {
 
 	const serve = async (call: LoopHookCall): Promise<void> => {
 		if (answers.has(call.callId)) {
-			const answer = answers.get(call.callId);
-			if (answer !== undefined) await send(answer);
+			// A repeat of a call this process started and has not answered (a fresh loop host joining it by its durable key)
+			// is told it was started, so that host never sends it again to a replacement process (senpi#6032 review).
+			await send(answers.get(call.callId) ?? { kind: "hook.started", callId: call.callId, instance });
 			return;
 		}
 		point("received", call.callId);

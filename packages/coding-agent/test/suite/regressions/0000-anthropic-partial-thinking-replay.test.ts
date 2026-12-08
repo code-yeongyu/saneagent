@@ -52,15 +52,13 @@ describe("Anthropic partial thinking replay regression", () => {
 			),
 		).toBe(false);
 		expect(
-			harness.sessionManager
-				.getEntries()
-				.some(
-					(entry) =>
-						entry.type === "message" &&
-						entry.message.role === "assistant" &&
-						entry.message.stopReason === "error" &&
-						entry.message.content.some((block) => block.type === "thinking"),
-				),
+			(await harness.sessionManager.getEntries()).some(
+				(entry) =>
+					entry.type === "message" &&
+					entry.message.role === "assistant" &&
+					entry.message.stopReason === "error" &&
+					entry.message.content.some((block) => block.type === "thinking"),
+			),
 		).toBe(true);
 	});
 });

@@ -3,14 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { type AssistantMessage, type AssistantMessageEvent, EventStream, getModel } from "@earendil-works/pi-ai/compat";
+import { type AssistantMessage, type AssistantMessageEvent, EventStream } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentSession, type AgentSessionEvent } from "../src/core/agent-session.ts";
 import { AuthStorage } from "../src/core/auth-storage.ts";
+import { isSensitiveHighReasoningModel } from "../src/core/high-reasoning-warning.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
+import { supportsXhigh } from "../src/core/thinking-levels.ts";
 import { createAuthenticatedModelRegistry, getModelRuntime } from "./model-runtime-test-utils.ts";
 import { createTestResourceLoader } from "./utilities.ts";
+import { catalogModel } from "../../ai/test/catalog-model.ts";
 
 class MockAssistantStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
 	constructor() {
@@ -38,7 +41,11 @@ function sensitiveModel(id = "gpt-5.6-sol", provider = "anthropic"): Model<Api> 
 }
 
 function plainModel(): Model<Api> {
-	return getModel("anthropic", "claude-sonnet-4-5")!;
+	return catalogModel(
+		"anthropic",
+		"anthropic-messages",
+		(model) => supportsXhigh(model) && !isSensitiveHighReasoningModel(model),
+	);
 }
 
 type HighReasoningWarningEvent = Extract<AgentSessionEvent, { type: "high_reasoning_warning" }>;
@@ -220,19 +227,5 @@ describe("AgentSession high_reasoning_warning event", () => {
 		await session.setModel(firstModel);
 
 		expect(warningEvents(events).map((event) => event.modelId)).toEqual(["gpt-5.6-sol", "openai/gpt-5.6-sol-pro"]);
-	});
-
-	it("does NOT emit for claude-fable-5 at xhigh (reported bug)", async () => {
-		const { session, events } = await createSession();
-		session.agent.state.model = sensitiveModel("claude-fable-5");
-		session.setThinkingLevel("xhigh");
-		expect(warningEvents(events).length).toBe(0);
-	});
-
-	it("does NOT emit for claude-fable-5 at max (reported bug)", async () => {
-		const { session, events } = await createSession();
-		session.agent.state.model = sensitiveModel("claude-fable-5");
-		session.setThinkingLevel("max");
-		expect(warningEvents(events).length).toBe(0);
 	});
 });

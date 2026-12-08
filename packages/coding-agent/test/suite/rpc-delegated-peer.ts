@@ -10,6 +10,8 @@ export class Peer {
 	private readonly answers = new Map<string, (record: WireRecord) => void>();
 	private readonly frames: WireRecord[] = [];
 	private readonly watchers = new Set<(record: WireRecord) => void>();
+	private readonly waiters = new Set<(error: Error) => void>();
+	private failure: Error | undefined;
 	private serial = 0;
 	readonly socket: Socket;
 	readonly name: string;
@@ -26,6 +28,10 @@ export class Peer {
 		socket.prependListener("end", () => {
 			ended = true;
 		});
+		// A wait fails when the connection does, never on a wall-clock deadline: a busy machine answers late, not never
+		// (rpc-delegated-connection range 4 timed out at load 19). A host that hangs is bounded by the test's own timeout.
+		socket.once("close", () => this.closed(new Error(`${this.name}: connection closed`)));
+		socket.on("error", (error) => this.closed(error));
 		attachJsonlLineReader(socket, (line) => {
 			let record: WireRecord;
 			try {
@@ -86,16 +92,32 @@ export class Peer {
 
 	answer(id: string, type = "record"): Promise<WireRecord> {
 		return new Promise<WireRecord>((resolve, reject) => {
-			const timer = setTimeout(
-				() => reject(new Error(`${this.name}: no answer to ${type} ${id}`)),
-				ANSWER_DEADLINE_MS,
-			);
+			let fail = { done: () => {} };
 			this.answers.set(id, (record) => {
-				clearTimeout(timer);
+				fail.done();
 				this.answers.delete(id);
 				resolve(record);
 			});
+			fail = this.waitFor((error) => {
+				this.answers.delete(id);
+				reject(new Error(`${this.name}: no answer to ${type} ${id}: ${error.message}`));
+			});
 		});
+	}
+
+	private waitFor(onFailure: (error: Error) => void): { readonly done: () => void } {
+		if (this.failure !== undefined) {
+			onFailure(this.failure);
+			return { done: () => undefined };
+		}
+		this.waiters.add(onFailure);
+		return { done: () => this.waiters.delete(onFailure) };
+	}
+
+	private closed(error: Error): void {
+		this.failure ??= error;
+		for (const waiter of [...this.waiters]) waiter(this.failure);
+		this.waiters.clear();
 	}
 
 	/** Calls `watch` with every frame parsed from now on; returns the unsubscribe. */
@@ -108,17 +130,18 @@ export class Peer {
 		const seen = this.frames.find(predicate);
 		if (seen) return Promise.resolve(seen);
 		return new Promise<WireRecord>((resolve, reject) => {
-			const timer = setTimeout(() => {
-				this.watchers.delete(watch);
-				reject(new Error(`${this.name}: no matching frame`));
-			}, ANSWER_DEADLINE_MS);
+			let fail = { done: () => {} };
 			const watch = (record: WireRecord) => {
 				if (!predicate(record)) return;
-				clearTimeout(timer);
+				fail.done();
 				this.watchers.delete(watch);
 				resolve(record);
 			};
 			this.watchers.add(watch);
+			fail = this.waitFor((error) => {
+				this.watchers.delete(watch);
+				reject(new Error(`${this.name}: no matching frame: ${error.message}`));
+			});
 		});
 	}
 }

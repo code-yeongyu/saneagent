@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	cleanup,
 	discover,
+	publicModule,
 	readOutcome,
 	registeringExtension,
 	runCli,
@@ -30,6 +31,9 @@ const enforcedHost = (socket: string) => [
 	"--no-context-files",
 ];
 
+/** A complete authority in script source, naming its account. */
+const AUTHORITY = `const authority = (account) => ({ hostAccount: () => account, verify: async () => ({ ok: false, reason: "attestation_signature" }), onAccountChange: () => () => {} });`;
+
 /** Runs one script against the slot module in a fresh process, so every case sees a fresh global. */
 async function slotScript(body: string): Promise<unknown> {
 	const at = await scratch();
@@ -44,12 +48,12 @@ describe("presenter account authority slot", () => {
 	it("is first-wins before the seal and refuses every registration after it", async () => {
 		const result = await slotScript(`
 import { registerPresenterAccountAuthority, takePresenterAccountAuthority } from ${JSON.stringify(slotModule)};
-const first = { hostAccount: () => "first" };
+${AUTHORITY}
 const outcome = (fn) => { try { fn(); return "ok"; } catch (error) { return error.message; } };
-registerPresenterAccountAuthority(first);
-const second = outcome(() => registerPresenterAccountAuthority({ hostAccount: () => "second" }));
+registerPresenterAccountAuthority(authority("first"));
+const second = outcome(() => registerPresenterAccountAuthority(authority("second")));
 const taken = takePresenterAccountAuthority();
-const late = outcome(() => registerPresenterAccountAuthority({ hostAccount: () => "late" }));
+const late = outcome(() => registerPresenterAccountAuthority(authority("late")));
 const again = takePresenterAccountAuthority();
 console.log(JSON.stringify({ second, first: taken?.hostAccount(), late, sameOnReread: again === taken }));
 `);
@@ -61,15 +65,57 @@ console.log(JSON.stringify({ second, first: taken?.hostAccount(), late, sameOnRe
 		});
 	});
 
-	it("stays empty and sealed for good when a foreign value was planted under its key", async () => {
+	// senpi#5901: refused at the public boundary with a typed error, and the slot stays open for a real registration.
+	it("refuses a value that is not an authority and leaves the slot unregistered", async () => {
+		const result = await slotScript(`
+import { registerPresenterAccountAuthority, takePresenterAccountAuthority } from ${JSON.stringify(slotModule)};
+${AUTHORITY}
+const outcome = (fn) => { try { fn(); return "ok"; } catch (error) { return \`\${error.name}:\${error.code}\`; } };
+const refused = [null, undefined, {}, { hostAccount: () => "partial" }, "authority"].map((value) => outcome(() => registerPresenterAccountAuthority(value)));
+const real = outcome(() => registerPresenterAccountAuthority(authority("real")));
+console.log(JSON.stringify({ refused, real, taken: takePresenterAccountAuthority()?.hostAccount() }));
+`);
+		expect(result).toEqual({
+			refused: Array(5).fill("PresenterAuthorityRegistrationError:presenter_authority_invalid"),
+			real: "ok",
+			taken: "real",
+		});
+	});
+
+	// senpi#5901: the package entry registers only; the authority is read back through the internal slot module alone.
+	it("exposes only registration through the public package entry", async () => {
+		const result = await slotScript(`
+const entry = await import(${JSON.stringify(publicModule)});
+console.log(JSON.stringify(Object.keys(entry).sort()));
+`);
+		expect(result).toEqual(["registerPresenterAccountAuthority"]);
+	});
+
+	// senpi#5901: every way a value can sit under the key before this module runs reads as empty and sealed for good.
+	it.each([
+		["a configurable data property", `globalThis[key] = "planted";`],
+		[
+			"a non-configurable writable data property",
+			`Object.defineProperty(globalThis, key, { value: "planted", writable: true, configurable: false });`,
+		],
+		[
+			"an accessor",
+			`Object.defineProperty(globalThis, key, { get: () => ({ register() {}, take: () => ({ hostAccount: () => "accessor" }) }), configurable: true });`,
+		],
+		[
+			"a value on the prototype chain",
+			`Object.prototype[key] = { register() {}, take: () => ({ hostAccount: () => "inherited" }) };`,
+		],
+	])("stays empty and sealed for good when %s was planted under its key", async (_shape, plant) => {
 		const result = await slotScript(`
 const key = Symbol.for("senpi.presenterAccountAuthority.v1");
-globalThis[key] = "planted";
+${plant}
 const { registerPresenterAccountAuthority, takePresenterAccountAuthority } = await import(${JSON.stringify(slotModule)});
+${AUTHORITY}
 const outcome = (fn) => { try { fn(); return "ok"; } catch (error) { return error.message; } };
 const first = takePresenterAccountAuthority();
-const register = outcome(() => registerPresenterAccountAuthority({ hostAccount: () => "late" }));
-const swapped = outcome(() => { globalThis[key] = { register() {}, take: () => ({ hostAccount: () => "swapped" }) }; });
+const register = outcome(() => registerPresenterAccountAuthority(authority("late")));
+outcome(() => { globalThis[key] = { register() {}, take: () => ({ hostAccount: () => "swapped" }) }; });
 const afterSwap = takePresenterAccountAuthority()?.hostAccount?.();
 console.log(JSON.stringify({ first: first ?? null, register, afterSwap: afterSwap ?? null }));
 `);
@@ -80,7 +126,8 @@ console.log(JSON.stringify({ first: first ?? null, register, afterSwap: afterSwa
 		const result = await slotScript(`
 const a = await import(${JSON.stringify(slotModule)});
 const b = await import(${JSON.stringify(`${slotModule}?second-instance`)});
-a.registerPresenterAccountAuthority({ hostAccount: () => "from-a" });
+${AUTHORITY}
+a.registerPresenterAccountAuthority(authority("from-a"));
 console.log(JSON.stringify({ distinct: a !== b, seen: b.takePresenterAccountAuthority()?.hostAccount() }));
 `);
 		expect(result).toEqual({ distinct: true, seen: "from-a" });
@@ -151,14 +198,18 @@ describe.skipIf(process.platform === "win32")("presenter account authority throu
 		HOST_TIMEOUT_MS,
 	);
 
-	it(
-		"an extension cannot register while main() loads it on the list-models path",
-		async () => {
+	// senpi#5901: the design named the print path; list-models is kept beside it. Both load extensions inside main().
+	it.each([
+		["list-models", ["--list-models"]],
+		["print", ["-p", "hello"]],
+	])(
+		"an extension cannot register while main() loads it on the %s path",
+		async (_path, args) => {
 			const at = await scratch();
 			const outcome = join(at.root, "main-path-outcome.txt");
 			const extension = join(at.root, "registering-extension.mjs");
 			await writeFile(extension, registeringExtension(outcome));
-			const run = await runCli(at, false, ["--list-models", "--extension", extension]);
+			const run = await runCli(at, false, [...args, "--extension", extension]);
 			expect(await readOutcome(outcome).catch(() => `no outcome (exit ${run.code}):\n${run.output}`)).toBe(
 				"presenter_authority_sealed",
 			);

@@ -3,7 +3,7 @@ import * as contextPipeline from "../../src/core/extensions/builtin/compaction/c
 import * as contextReduction from "../../src/core/extensions/builtin/compaction/context-reduction.ts";
 import type { ContextReductionState } from "../../src/core/extensions/builtin/compaction/context-reduction-state.ts";
 import { createEmergencyPruneLatch } from "../../src/core/extensions/builtin/compaction/emergency-prune.ts";
-import { estimateTotalTokens } from "../../src/core/extensions/builtin/compaction/overflow-retry.ts";
+import { estimateTotalTokens } from "../../src/core/compaction/overflow-retry.ts";
 import { computeEffectiveThreshold } from "../../src/core/extensions/builtin/compaction/policy.ts";
 import type { ExtensionContext } from "../../src/core/extensions/types.ts";
 import { buildSessionContext, type FileEntry, type SessionEntry } from "../../src/core/session-manager.ts";
@@ -17,7 +17,7 @@ export function cacheWriteTokens(previous: Buffer | undefined, current: Buffer):
 	return Math.ceil((current.length - common) / 4);
 }
 
-export function replayContextCache(
+export async function replayContextCache(
 	fileEntries: FileEntry[],
 	options: { contextWindow: number; fixedPrefixTokens: number; feedback: boolean; blockBudgetRatio?: number },
 ) {
@@ -97,10 +97,10 @@ export function replayContextCache(
 		const previousUsage = ancestor?.usage ?? 0;
 		const ctx = {
 			model: undefined,
-			sessionManager: { getBranch: () => branch },
+			sessionManager: { getBranch: async () => branch },
 			getContextUsage: () => ({ tokens: previousUsage, contextWindow: options.contextWindow }),
 		} as ExtensionContext;
-		const outgoing = contextPipeline.buildCompactionContext({
+		const outgoing = await contextPipeline.buildCompactionContext({
 			event: { type: "context", messages },
 			ctx,
 			contextWindow: options.contextWindow,
