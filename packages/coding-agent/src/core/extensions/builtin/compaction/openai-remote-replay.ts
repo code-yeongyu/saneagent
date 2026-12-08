@@ -11,6 +11,7 @@ import { convertToLlm } from "../../../messages.ts";
 import { findSessionBrief } from "../../../session-brief.ts";
 import {
 	buildContextEntries,
+	buildSessionProjection,
 	getSessionContextEntryId,
 	SESSION_CONTEXT_ENTRY_ID,
 	type SessionEntry,
@@ -90,8 +91,8 @@ function contextEntryIdOf(message: AgentMessage): unknown {
  * pinned copy, or the brief's own message entry. The provider-compacted payload never owns that message, so the brief
  * stays verbatim and exactly once beside it (senpi#8307).
  */
-function sessionBriefMatcher(branchEntries: readonly SessionEntry[]): (message: AgentMessage) => boolean {
-	const holderId = findSessionBrief(branchEntries)?.holder.id;
+function sessionBriefMatcher(branchEntries: SessionEntry[]): (message: AgentMessage) => boolean {
+	const holderId = findSessionBrief(buildSessionProjection(branchEntries).entries)?.holder.id;
 	return (message) => holderId !== undefined && message.role === "user" && contextEntryIdOf(message) === holderId;
 }
 
