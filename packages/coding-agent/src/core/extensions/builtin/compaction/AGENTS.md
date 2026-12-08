@@ -10,12 +10,10 @@ compaction/
 ├── state.ts                  # In-memory compaction state + persistence shape
 ├── policy.ts                 # Adaptive threshold + decision matrix
 ├── speculative.ts            # Parallel speculative compaction during next turn
-├── overflow-retry.ts         # Bounded overflow-retry policy: input presize, geometric shrink, attempt cap + wall-clock budget
 ├── idle.ts                   # Proactive idle compaction predicate + instructions (agent_end trigger)
 ├── idle-retry.ts             # Bounded retry policy for transient idle warm-up failures
 ├── context-reduction.ts      # Deterministic no-LLM reductions (collapse tool-result runs, shrink old answers, clear old tool results)
 ├── openai-remote.ts          # OpenAI Responses remote-compaction route (`senpi.compaction.openai-remote.v1` schema)
-├── repair-tool-pairs.ts      # Replaces orphaned tool-call/result pairs left by pruning with placeholders
 ├── summarization-turn-order.ts # Merges adjacent assistants + guarantees a leading user turn in summarization requests (Gemini alternation rule)
 ├── circuit-breaker.ts        # N consecutive failures → halt automatic compaction
 ├── degradation-monitor.ts    # Detects post-compact assistant degradation (all-tool, no-text turns)
@@ -54,7 +52,7 @@ compaction/
 
 1. **Pre-turn**: `policy.ts` checks thresholds; if proactive, fire `speculative.ts` in parallel.
 2. **Context assembly** (`context` event): `tool-admission.ts` first caps every oversized tool result with a deterministic diskless head/tail projection, regardless of the current context threshold.
-3. **Context reduction and emergency pruning** (`context` event): near the limit, `context-reduction.ts` applies deterministic no-LLM reductions, then `speculative.ts` applies the `tool-truncation.ts` emergency valve and old-message pruning if the context still exceeds the hard threshold; `repair-tool-pairs.ts` finally patches orphaned tool-call/result pairs.
+3. **Context reduction and emergency pruning** (`context` event): near the limit, `context-reduction.ts` applies deterministic no-LLM reductions, then `speculative.ts` applies the `tool-truncation.ts` emergency valve and old-message pruning if the context still exceeds the hard threshold; pi-ai's `repairOrphanedToolResults` finally patches orphaned tool-call/result pairs.
 4. **Provider call**: on a provider context-overflow error, `core/agent-session.ts` detects it via `isContextOverflow` (`packages/ai/src/utils/overflow.ts`), cancels the turn, runs blocking compaction, and auto-retries once. On OpenAI Responses models, compaction routes through `openai-remote.ts` instead of local summarization.
 5. **Post-turn**: `circuit-breaker.ts` + `per-turn-cap.ts` gate any further auto-compaction; `degradation-monitor.ts` watches for post-compact quality drop. When the turn ends and the context is over the soft threshold (`idle.ts`), summary generation warms at `agent_end`; a transient warm-up failure is retried while the session stays idle (`idle-retry.ts`, bounded attempts + delay, fenced on the observed job); when generation completes while the session is still idle, the warm result is applied immediately (`armIdleApply` in `index.ts`, fenced on the idle flag, lane, breaker, cap, and a fresh threshold check), so the [compaction] block renders during the idle gap and the next message stacks below it. A stale or refused apply keeps the warm hold and the next `before_agent_start` consumes it through normal admission, exactly as before. The warm-up is skipped when the run will auto-continue (`willRetry`), was aborted, in one-shot (`print`/`json`) mode, or `idleCompactionEnabled` is false.
 6. **Compact event**: `checkpoint-state.ts` snapshots, `todo-bridge.ts` injects todos, `restoration-tracker.ts` queues re-injections for the first post-compact turn.

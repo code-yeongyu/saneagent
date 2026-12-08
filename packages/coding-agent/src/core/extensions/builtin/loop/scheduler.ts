@@ -52,14 +52,14 @@ export const MAX_ACTIVE_LOOPS = 5;
 
 /** Fallback wakeup length when a dynamic iteration forgets to reschedule. */
 export const DEFAULT_KEEPALIVE_SECONDS = 1200;
-export const MIN_KEEPALIVE_SECONDS = 60;
-export const MAX_KEEPALIVE_SECONDS = 3600;
-export const KEEPALIVE_SECONDS_ENV = "SENPI_LOOP_KEEPALIVE_SECONDS";
+const MIN_KEEPALIVE_SECONDS = 60;
+const MAX_KEEPALIVE_SECONDS = 3600;
+const KEEPALIVE_SECONDS_ENV = "SENPI_LOOP_KEEPALIVE_SECONDS";
 
 /** Dispatched-tick budget per loop. */
 export const DEFAULT_MAX_TICKS = 2000;
-export const MIN_MAX_TICKS = 1;
-export const MAX_TICKS_ENV = "SENPI_LOOP_MAX_TICKS";
+const MIN_MAX_TICKS = 1;
+const MAX_TICKS_ENV = "SENPI_LOOP_MAX_TICKS";
 
 export interface LoopClock {
 	now(): EpochMs;

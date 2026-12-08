@@ -41,6 +41,7 @@ describe("every extension event has a placement (RT11)", () => {
 				"before_provider_request",
 				"context",
 				"context_with_system",
+				"external_message_admitted",
 				"held_wakes_released",
 				"input_disposition",
 				"message_start",
@@ -80,6 +81,7 @@ describe("every extension event has a placement (RT11)", () => {
 				"session_resumed",
 				"session_shutdown",
 				"session_start",
+				"session_stop",
 				"turn_start",
 			].sort(),
 		);

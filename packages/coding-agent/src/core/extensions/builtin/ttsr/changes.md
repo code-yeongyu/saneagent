@@ -1,3 +1,21 @@
+## 2026-11-28 - TTSR discovery honours the instruction scope (omo#15455, #7665)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/ttsr/discovery.ts` and `packages/coding-agent/src/core/extensions/builtin/ttsr/index.ts`: `discoverTtsrRules` / `discoverTtsrRulesSync` take an optional scope; with `agentDirOnly` the global `~/.senpi/ttsr` directory is not read, and the project-root walk honours the scope's boundaries.
+
+### Why
+
+- The global TTSR directory is another home source of model-facing text (omo#15455).
+
+### Why an extension could not handle it
+
+- This is the builtin itself.
+
+### Expected merge conflict zones
+
+- LOW: the two `findProjectRoot` walks in `discovery.ts`.
+
 ## 2026-11-22 - Resample DeepSeek DSML leaks and reset TTSR recovery on user continues (senpi#4621)
 
 ### What changed

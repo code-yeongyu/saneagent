@@ -9,6 +9,7 @@ import { createHarness } from "./harness.ts";
 vi.mock("@code-yeongyu/senpi", async () => await import("../../src/index.ts"));
 const { createExecuteTool } = await import("../../../senpi-codemode/src/extension/runtime-factory.ts");
 
+const WORKFLOW_HINT = 'tool.workflow({ action: "..." })';
 const MONITOR_HINT = 'tool.monitor({ description: "...", command: "...", filter: "..." })';
 
 function textOf(result: { content: Array<{ type: string; text?: string }> }): string {
@@ -20,6 +21,8 @@ function textOf(result: { content: Array<{ type: string; text?: string }> }): st
 
 interface EvalHarnessOptions {
 	withEval?: boolean;
+	/** Registers a `custom` tool too; a registered tool joins the active set on reload, so only override tests ask. */
+	withCustom?: boolean;
 	excludedToolNames?: string[];
 	evalOnlyToolNames?: string[];
 	fileSettings?: boolean;
@@ -65,6 +68,18 @@ async function createEvalHarness(options: EvalHarnessOptions = {}) {
 				details: {},
 			}),
 		});
+		if (options.withCustom === true) {
+			pi.registerTool({
+				name: "custom",
+				label: "Custom",
+				description: "Run a custom action",
+				parameters: Type.Object({ value: Type.String() }),
+				execute: async (_toolCallId, params) => ({
+					content: [{ type: "text", text: `custom-ran:${params.value}` }],
+					details: {},
+				}),
+			});
+		}
 	};
 	const harness = await createHarness({
 		extensionFactories: [extensionFactory],
@@ -79,16 +94,22 @@ const allPolicyTools = ["bash", "powershell", "workflow", "monitor"];
 const allRequestedTools = ["read", ...allPolicyTools, "edit", "write"];
 
 describe("default eval-only tool policy", () => {
-	it("arms by default and hides every registered policy tool", async () => {
+	it("arms by default, hides every registered policy tool and keeps the three prompt sentence groups", async () => {
 		const { harness } = await createEvalHarness();
 		try {
 			harness.session.setActiveToolsByName(allRequestedTools);
 
 			expect(harness.session.getActiveToolNames()).toEqual(["read", "edit", "write"]);
-			expect(harness.session.systemPrompt).toContain("tool.bash(");
-			expect(harness.session.systemPrompt).toContain("tool.powershell(");
-			expect(harness.session.systemPrompt).toContain("tool.workflow(");
-			expect(harness.session.systemPrompt).toContain("tool.monitor(");
+			// The shell, workflow and other eval-only groups share one closing paragraph (senpi#5335); pin their call shapes.
+			const evalOnlyParagraph = harness.session.systemPrompt.split("\n\n").at(-1) ?? "";
+			for (const shape of [
+				'tool.bash({ command: "..." })',
+				'tool.powershell({ command: "..." })',
+				WORKFLOW_HINT,
+				MONITOR_HINT,
+			]) {
+				expect(evalOnlyParagraph).toContain(shape);
+			}
 		} finally {
 			harness.cleanup();
 		}
@@ -116,12 +137,31 @@ describe("default eval-only tool policy", () => {
 		}
 	});
 
-	it("publishes the monitor redirect hint with the correct monitor call shape", async () => {
+	it("executes hidden workflow through hooks without reactivating it", async () => {
+		const { harness } = await createEvalHarness();
+		try {
+			harness.session.setActiveToolsByName(["read", "edit", "write"]);
+
+			const result = await harness.session.executeTool(
+				"workflow",
+				{ action: "deploy" },
+				{ activateInactiveTool: true },
+			);
+
+			expect(textOf(result)).toContain("workflow-ran:deploy");
+			expect(harness.session.getActiveToolNames()).not.toContain("workflow");
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("publishes the bash, workflow and monitor redirect hints with their call shapes", async () => {
 		const { harness } = await createEvalHarness();
 		try {
 			harness.session.setActiveToolsByName(["read", "edit", "write"]);
 
 			expect(harness.agent.removedToolHints.monitor).toContain(MONITOR_HINT);
+			expect(harness.agent.removedToolHints.workflow).toContain(WORKFLOW_HINT);
 			expect(harness.agent.removedToolHints.bash).toContain('tool.bash({ command: "..." })');
 		} finally {
 			harness.cleanup();
@@ -230,6 +270,36 @@ describe("default eval-only tool policy", () => {
 		}
 	});
 
+	it("honors an SDK override for a custom eval-only tool", async () => {
+		const { harness } = await createEvalHarness({ withCustom: true, evalOnlyToolNames: ["custom"] });
+		try {
+			harness.session.setActiveToolsByName(["read", "custom", "edit", "write"]);
+
+			expect(harness.session.getActiveToolNames()).not.toContain("custom");
+			expect(harness.agent.removedToolHints.custom).toContain("tool.custom({ ... })");
+			expect(harness.session.systemPrompt.split("\n\n").at(-1)).toContain("tool.custom({ ... })");
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("keeps shell, workflow, and other guidance groups for an SDK override", async () => {
+		const { harness } = await createEvalHarness({
+			withCustom: true,
+			evalOnlyToolNames: ["bash", "workflow", "custom"],
+		});
+		try {
+			harness.session.setActiveToolsByName(["read", "bash", "workflow", "custom", "edit"]);
+
+			expect(harness.session.getActiveToolNames()).toEqual(["read", "edit"]);
+			expect(harness.session.systemPrompt).toContain('tool.bash({ command: "..." })');
+			expect(harness.session.systemPrompt).toContain(WORKFLOW_HINT);
+			expect(harness.session.systemPrompt).toContain("tool.custom({ ... })");
+		} finally {
+			harness.cleanup();
+		}
+	});
+
 	it("remains armed after a settings reload with no policy setting", async () => {
 		const { harness } = await createEvalHarness({ fileSettings: true });
 		try {
@@ -238,6 +308,8 @@ describe("default eval-only tool policy", () => {
 
 			expect(harness.session.getActiveToolNames()).toEqual(["read", "edit", "write", "eval"]);
 			expect(harness.agent.removedToolHints.monitor).toContain(MONITOR_HINT);
+			expect(harness.agent.removedToolHints.workflow).toContain(WORKFLOW_HINT);
+			expect(harness.session.systemPrompt).toContain("tool.workflow(");
 		} finally {
 			harness.cleanup();
 		}
@@ -254,6 +326,8 @@ describe("eval-only registry filtering", () => {
 			expect(harness.session.systemPrompt).not.toContain("powershell");
 			expect(harness.agent.removedToolHints.powershell).toBeUndefined();
 			expect(harness.agent.removedToolHints.bash).toContain('tool.bash({ command: "..." })');
+			expect(harness.session.systemPrompt).toContain("tool.bash(");
+			expect(harness.session.systemPrompt).toContain("tool.monitor(");
 		} finally {
 			harness.cleanup();
 		}

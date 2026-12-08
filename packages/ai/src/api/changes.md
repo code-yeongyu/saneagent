@@ -1,3 +1,93 @@
+## 2026-12-05 - Google/Vertex publish the open block's index on text and thinking events (#8142)
+
+### What changed
+- `packages/ai/src/api/google-generative-ai.ts` and `packages/ai/src/api/google-vertex.ts`: `text_delta`, `text_end`, `thinking_delta` and `thinking_end` now carry `contentIndex: currentIndex` (the open block's own index) instead of `blocks.length - 1`; the `pushOpen` capture-hint wrapper is removed because the published index is now the right one.
+
+### Why
+- A provider-native part or grounding/URL-context metadata block appended while text or thinking was open made those events name the native block (senpi#4288). #4285 fixed only the internal capture through a hint; public consumers still saw the drifted index.
+
+### Why an extension could not handle it
+- The index is assigned inside the adapters' stream state machines before any event leaves the provider module.
+
+### Expected merge conflict zones
+- LOW: the open-block event sites in `packages/ai/src/api/google-generative-ai.ts` and `packages/ai/src/api/google-vertex.ts`.
+
+## 2026-11-30 - Gemini 3/4 replay unsigned tool calls as text in every turn (senpi#6369)
+
+### What changed
+
+- `packages/ai/src/api/google-shared.ts`: `convertMessages` replays any assistant tool-call step that has no `thoughtSignature` as text for Gemini 3+, not only the current turn. A foreign provider's historical `functionCall` no longer reaches the request unsigned.
+- The Gemini major-version match accepts vendor- and path-prefixed ids (`google-gemini-4-neon`, `models/gemini-3-pro-preview`) via `/(?:^|[^a-z0-9])gemini(?:-live)?-(\d+)/`.
+- For Gemini 3+, `functionResponse` parts stay last when a user text message is merged with tool results, so a folded prompt or reminder after tool output no longer ends the request with a model turn (#3633). Gemini 2 keeps the legacy order.
+
+### Why
+
+Gemini 3/4 validates thought signatures on every replayed step. A session resumed on Gemini after another provider's tool calls carried an unsigned historical `functionCall` and returned `400 INVALID_ARGUMENT: Function call is missing a thought_signature in functionCall parts`. Text replay is used instead of `skip_thought_signature_validator` because Vertex rejects that sentinel (pi-mono #4032). This supersedes #4337, whose guard covered only the current turn, and absorbs #7414's prefix matching.
+
+### Why an extension could not handle it
+
+The message conversion and turn merging happen inside the Google provider adapter before any extension sees the request.
+
+### Expected merge conflict zones
+
+- MEDIUM: `convertMessages` in `google-shared.ts`, where the assistant-step replay and the user-part merge meet.
+- LOW: `getGeminiMajorVersion` and its call sites.
+
+## 2026-11-22 - Responses cache affinity honors the marked prompt prefix (senpi#5127)
+
+### What changed
+
+- `packages/ai/src/api/openai-prompt-cache.ts` uses the marked stable system text when deriving the cache key. Unmarked prompts keep their existing key.
+
+### Why
+
+- Volatile instructions after a shared prefix should reach the model without splitting otherwise identical cache keys.
+
+### Why an extension could not handle it
+
+- The Responses adapters derive the key after transcript normalization; the outgoing instructions and tool schemas are unchanged.
+
+### Expected merge conflict zones
+
+- LOW: the system-text input to the existing v1 hash in `packages/ai/src/api/openai-prompt-cache.ts`.
+
+## 2026-11-22 - Serialize streamed reasoning details once per thinking block (senpi#3934)
+
+### What changed
+
+- `packages/ai/src/api/openai-completions.ts` accumulates reasoning details per thinking block and writes their merged JSON to the existing signature slot when the block finishes, including on an interrupted stream.
+
+### Why
+
+- `packages/ai/src/api/openai-completions.ts` previously parsed and serialized the growing signature after every detail. The final signature needs only one serialization.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/api/openai-completions.ts` owns the provider detail loop and the normal and error finalizers; extensions see the resulting content, not the accumulation step.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/api/openai-completions.ts`: the streaming detail accumulator, detail loop, and thinking-block finalization.
+
+## 2026-11-22 - Summarized thinking is timed from the response start (senpi#3399, PR #7237)
+
+### What changed
+
+- `packages/ai/src/api/anthropic-messages.ts`: when the sent request's `thinking.display` was `"summarized"` and a non-redacted thinking block streamed, the final usage is stamped `reasoningSummarized: true`. The stamp is read from the params actually sent, so a sanitized or omitted display never earns the marker.
+- `packages/ai/src/api/bedrock-converse-stream.ts`: same stamp for Anthropic-Claude models whose request carried the `"summarized"` display (the resolution extracted into `bedrockThinkingDisplay`, replacing the inline GovCloud ternary). Non-Anthropic models (raw reasoning, not a summary) and GovCloud (no display field sent) stay unstamped.
+
+### Why
+
+- A summarized-thinking reply bills its reasoning tokens inside `usage.output` without a `usage.reasoning` count, so the TPS notice and the persisted generation window (`packages/agent/src/response-timing.ts`, senpi#3879) started at the first summary chunk and overstated the rate (senpi#3399).
+
+### Why an extension could not handle it
+
+- Only the provider adapter knows the request's reasoning-display mode; the timing layer must not guess summary semantics from stream content.
+
+### Expected merge conflict zones
+
+- LOW: usage finalization tails of both stream adapters; the Bedrock display extraction sits on the same lines as the GovCloud display omission.
+
 ## 2026-11-22 - OpenAI-family SSE reports transport activity (senpi#4608)
 
 ### What changed

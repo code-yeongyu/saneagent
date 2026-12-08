@@ -1,3 +1,225 @@
+## 2026-12-06 - a lost owner refresh lock aborts the claude CLI refresh (senpi#8196)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-owner-refresh.ts`: the refresh lock passes `onLost`. In `refreshOwnerLogin` a lost lock aborts the refresh in flight and throws `FileLockLostError`; a lock lost while the login is re-read stops the refresh before it starts (`assertHeld()`). `refreshWithin` throws at once on an already aborted signal. `awaitLoginRefresh` holds the lock with no work under it and passes a no-op `onLost`.
+
+### Why
+
+- senpi#8194 took the lock without `onLost`, so a holder whose lock was taken over kept refreshing beside the new holder and could send the owner's refresh token twice: the very race the lock exists to stop. The proper-lockfile reference guard rejected the call site on `main`.
+
+### Why an extension could not handle it
+
+- The refresh lock is internal to this builtin's auth lane; no extension hook runs while it is held.
+
+### Expected merge conflict zones
+
+- LOW: `acquireLoginRefreshLock` and `refreshOwnerLogin` in `claude-cli-owner-refresh.ts`.
+
+## 2026-12-06 - a linked account's expired owner login is renewed by the claude CLI (senpi#8193)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane.ts`: a linked `claude-cli` slot takes the owner's live token from `linkedOwnerAccessToken` instead of refusing a stale one. The non-linked `claude-cli` path waits out an in-flight refresh of its account dir before it spawns (lock retries wait through the boundary's `sleep`). `prepareClaudeCliSlot` returns its own `verifyInitialization` instead of a `linked` flag, and `claude_linked_sign_in_stale` is gone.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-linked-login.ts` (new, the linked-login unit moved out of `auth-lane.ts`): reads the owner's login, file store first. A file that is there but unusable (a link, a malformed value) refuses as `claude_linked_sign_in_unreadable` and never falls back to the Keychain. Only a missing file consults the Keychain, under the owner's config dir as the owner's engine spells it, then under the resolved path (senpi#7968). A stale login in a real owner account dir is renewed by one claude CLI query run under the spelling the login was found under: no token injected, `persistSession: false` (`--no-session-persistence`), no setting sources, strict MCP config, no tools, one turn, leak-checked with `verifyClaudeCliInitialization`. A stale login with no owner account dir to renew it in refuses as `claude_sign_in_required`. A refresh past its deadline refuses with a reason naming the Keychain prompt (`claude_linked_sign_in_unreadable`), or `claude_sign_in_required` on the file store.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-owner-refresh.ts` (new): `refreshOwnerLogin` (in-process `serializeByKey` plus a proper-lockfile at `<realpath(accountDir)>.refresh-lock`, then re-read, then refresh only when still stale) and `awaitLoginRefresh`. A refresh runs at most `OWNER_REFRESH_TIMEOUT_MS` (45 s): at the deadline its signal aborts, the lock is released even when the run ignores the abort, and `OwnerLoginRefreshTimeout` is thrown. A contender waits up to 60 s, longer than a refresh at its deadline.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane-boundary.ts`: `readClaudeCliKeychain` and `ownerRefreshTimeoutMs` seams; `sleep` also paces refresh-lock retries.
+- `packages/coding-agent/src/core/linked-sign-in.ts`: `linkedSignInOwner` names the owner's agent dir both as the link spells it and resolved, replacing `linkedSignInOwnerDir`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-account-dir.ts`: `readClaudeCliLogin` reports `token` / `missing` / `unreadable` / `stale` for the file store, and `parseClaudeCliLogin` is shared with the Keychain reader. `readClaudeCliAccessToken` keeps its contract. `isAccountDir` moved here.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-keychain.ts`: parses through `parseClaudeCliLogin`; `ClaudeCliKeychainRead` aliases `ClaudeCliLoginRead`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-account-link.ts`: uses the shared `isAccountDir`.
+
+### Why
+
+- An expired access token is renewed only by the claude CLI exchanging the refresh token, and the linked branch never let that happen, so every linked turn failed until the owner ran a turn themselves. The CLI refreshes inside its own config dir under its own lock with a re-read (Claude Code 2.1.337), and `claude auth status` does not refresh. Running that CLI on the owner's store therefore rotates the pair where the owner's CLI reads it and forks nothing, while this engine still never performs a token exchange itself. The engine-side lock and re-read keep several engines from sending the same refresh token. `--no-session-persistence` and no setting sources keep the owner's transcripts, settings, hooks and MCP servers out of the refresh run.
+- Claude Code names a config dir's Keychain item `Claude Code-credentials-<sha256(CLAUDE_CONFIG_DIR as spelled)[0:8]>` and never resolves links (2.1.337), while the owner's engine spells its config dir from the unresolved agent dir. Reading or refreshing under the resolved path would miss the owner's item whenever a component of that path is a link, or write a second one.
+- A refresh blocked on a Keychain access prompt nobody answers held the refresh lock until the caller aborted, so every other turn on the account failed after 60 s as a busy store with no reason given. The deadline frees the lock and says why.
+
+### Why an extension could not handle it
+
+- The linked-slot credential choice happens inside this builtin's auth lane before the SDK child is spawned. No extension hook runs between reading the owner's login and spawning the turn.
+
+### Expected merge conflict zones
+
+- MEDIUM: `prepareClaudeCliSlot` and the `runAttempt` call site in `auth-lane.ts`.
+- LOW: the `AuthLaneBoundary` fields in `auth-lane-boundary.ts`; `linkedSignInOwner` in `linked-sign-in.ts`.
+- LOW: the file-store reader in `claude-cli-account-dir.ts`; the parse tail of `readClaudeCliKeychainToken`.
+
+## 2026-12-06 - A mid-turn user message keeps its speaker in the resident delta (senpi#8184)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/session-sync.ts`: `buildDeltaPromptBlocks` puts a `User message:` header before each user message when the delta also holds a tool result. Deltas without tool output keep their bare shape.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/content-blocks.ts`: `neutralizeToolResultText` also marks any tool-output line that imitates that label, so tool output cannot pass as the user speaking.
+
+### Why
+
+- A message sent while a tool runs reached Claude Code in the same SDK user message as the tool result, separated only by a blank line, so the model read it as the end of the tool output and declined it as untrusted text.
+
+### Why an extension could not handle it
+
+- The delta serializer is this builtin's own wire boundary.
+
+### Expected merge conflict zones
+
+- LOW: the role branch inside `buildDeltaPromptBlocks`; the marker replacement in `neutralizeToolResultText`.
+
+## 2026-12-05 - Suppress claude.ai account connectors by default and classify fixed-overhead / Prompt is too long overflows (senpi#8093)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/settings.ts`: added opt-in `anthropicSubscriptionProvider.claudeAiConnectors` setting, `SENPI_CLAUDE_SDK_OAUTH_CLAUDEAI_CONNECTORS` env override, and `resolveClaudeAiConnectorsEnabled` (default `false`).
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/query-environment.ts`, `options.ts`, `claude-cli-connection-test.ts`: added `claudeCodeInlineSettings` setting `disableClaudeAiConnectors: true` and set `ENABLE_CLAUDEAI_MCP_SERVERS="false"` by default (both omitted when `claudeAiConnectors` is explicitly `true`), and disabled connectors on the connection-test probe as well.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/cold-seed-budget.ts`, `session-stream.ts`, `stream.ts`: added `estimateFixedOverheadTokens`, `FixedOverheadOverflowError` (prefixed with `TURN_RETRY_SUPPRESSION_PREFIX`), and `fixedOverheadOverflow`, checked before resident and one-shot dispatches so fixed-overhead overflows fail fast with zero automatic retries and a stated cause.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/errors.ts`, `provider-diagnostic.ts`: added `"context_overflow"` to `SdkErrorKind` (matching `Prompt is too long`, `context_length_exceeded`, and fixed-overhead overflow before generic `invalid_request`) and mapped it to `{ category: "context_limit", code: "context_length_exceeded" }`.
+
+### Why
+
+- senpi#8071 / senpi#8072 (C9): blocks account-level `mcp__claude_ai_*` remote connector schema injection across `eval` host handoffs by default, counts tool schemas in fixed-overhead budgets, classifies `Prompt is too long` as context overflow, and stops futile automatic retries when fixed overhead exceeds the model window.
+
+### Why an extension could not handle it
+
+- This is the builtin `anthropic-subscription` provider extension owning Claude Agent SDK spawn options, pre-dispatch budgets, and error classification.
+
+### Expected merge conflict zones
+
+- LOW: `settings.ts`, `query-environment.ts`, `options.ts`, `cold-seed-budget.ts`, `session-stream.ts`, `stream.ts`, `errors.ts`, `provider-diagnostic.ts`.
+
+## Opaque subscription skill locations retain the loaded copy (2026-11-22)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/options.ts` passes the session identity to skill-catalog extraction.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/skill-locations.ts` owns the extracted root-table and legacy-location rewrite. A same-file Claude path remains usable; a missing or different Claude path uses an opaque session location. XML entities are decoded before path matching and encoded for the catalog. Paths under the agent and project `skills/` folders are aliased, and so is the config dir itself when a skill file sits directly in `skills/` (`skills/foo.md`) and makes it the catalog root. Sibling folders (a bundled runtime's skills) keep their real path, so the model can read a skill's scripts and references. A query without a session id keeps the real paths instead of failing, since no read could resolve an alias.
+
+### Why
+
+- The old fallback exposed the literal agent directory. Unconditionally rewriting to the Claude directory instead would read a competing installation. The opaque location identifies the loaded file without relying on that link.
+
+### Why an extension could not handle it
+
+- This builtin owns the subscription prompt. An external extension cannot replace the path after this provider has extracted its skill catalog.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/options.ts`: the skill append call.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/skill-locations.ts`: extracted from the former path helpers in options.ts.
+
+## 2026-12-01 - A Claude policy refusal keeps its type (senpi#7989)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/refusal.ts`: `sdkRefusalOf` finds the `ClaudeSdkRefusalError` a stream failed with, also behind the account pool's `ClassifiedSdkError` wrapper.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/stream.ts`: a failed turn whose error is such a refusal carries `stopDetails: { type: "refusal", explanation }`.
+
+### Why
+
+- The refusal reached the session as plain error text, so it was taken for a hard error and moved the session to a fallback model (senpi#7989). With its type kept, the session ends the turn as a policy refusal.
+
+### Why an extension could not handle it
+
+- This is the extension's own stream boundary.
+
+### Expected merge conflict zones
+
+- LOW: `stream.ts` catch block next to the sign-in cause.
+
+## 2026-11-30 - a linked macOS Claude sign-in is told truly: missing, unreadable or stale (senpi#7887)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-keychain.ts`: the Keychain read checks the item without its secret first, then reads it; it answers `token`, `missing`, `unreadable` or `stale`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane.ts`: the linked branch answers `claude_linked_sign_in_missing`, `claude_linked_sign_in_unreadable` or `claude_linked_sign_in_stale`.
+
+### Why
+
+- A prompt nobody answered, a refusal or a missing item was reported as an expired sign-in.
+
+### Why an extension could not handle it
+
+- This is the builtin's own credential path.
+
+### Expected merge conflict zones
+
+- LOW: the linked branch of `prepareClaudeCliSlot` and the Keychain reader.
+
+## 2026-11-22 - Share Claude pool refusal headings with fallback (senpi#4712)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/guidance.ts` and `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/stream-guidance.ts` share the fixed refusal heading and model-limit lead with the classifier. Rendered guidance is unchanged.
+
+### Why
+
+- The fallback engine needs the pool's summary and retry hint without interpreting account names as error codes.
+
+### Why an extension could not handle it
+
+- This builtin renders the guidance, but the core engine owns retry classification.
+
+### Expected merge conflict zones
+
+- LOW: the all-account refusal heading and model-limit lead.
+
+## 2026-11-30 - a linked Claude CLI account reads the owner's token from the macOS Keychain (senpi#7837)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-keychain.ts` (new): reads, read only, the Keychain item the claude CLI keeps for a config dir (`Claude Code-credentials-<sha256 prefix>`, account `$USER`), with a bounded `security` call; never off macOS.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane.ts`: a linked claude-cli slot tries the owner account dir's file store, then its Keychain item.
+
+### Why
+
+- On macOS the claude CLI keeps its login in the Keychain, so a linked agent's Claude CLI account had no token there.
+
+### Why an extension could not handle it
+
+- The token source is part of this builtin's auth lane.
+
+### Expected merge conflict zones
+
+- LOW: the linked branch of `prepareClaudeCliSlot`.
+
+## 2026-11-30 - a Claude CLI slot on a linked store runs on the owner's current token (senpi#7815)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane.ts`: on a linked store `prepareClaudeCliSlot` reads the owner's access token read-only from the owner's account dir and passes it as `CLAUDE_CODE_OAUTH_TOKEN` with this agent dir's own `CLAUDE_CONFIG_DIR`; an expired or missing one answers `claude_sign_in_required`. Such a slot skips the inherited-credential check, and its account blocks are not persisted.
+
+### Why
+
+- On Linux the login lives in the owner's account dir; the engine looked in its own empty one, so a linked Claude subscription never worked.
+
+### Why an extension could not handle it
+
+- The slot's environment is prepared inside the auth lane right before the SDK spawn.
+
+### Expected merge conflict zones
+
+- MEDIUM: `prepareClaudeCliSlot` and the `runAttempt` closure in `auth-lane.ts`.
+
+## 2026-11-29 - Under agentDirOnly a Claude-subscription launch never loads the user's Claude settings or the home AGENTS.md (senpi#7774)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-setting-sources.ts` (new): `claudeSettingSources` decides which of Claude Code's settings files a query loads. It is the rule `options.ts` and `claude-settings-env.ts` each spelled before, and it drops the `user` source under `contextFiles.agentDirOnly`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/preset-append.ts` (new): the preset-append prompt helpers, moved unchanged out of `options.ts`, except that the AGENTS.md walk applies `instructionWalkStep`. It stops below the home directory under `agentDirOnly`, and after `stopAt`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/options.ts`: `buildAnthropicSubscriptionQueryOptions` reads the instruction scope (`input.instructionScope`, else from the session's settings) and passes it to both.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/settings.ts`: `loadInstructionScopeFromDisk` reads the scope through the same cached settings manager as the provider settings.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-settings-env.ts`: uses `claudeSettingSources`.
+
+### Why
+
+- oh-my-openagent#15455: an engine confined to its agent directory must take no instruction, skill or setting from the user's home. The Claude Code child could still load the user's own Claude config (preset-append on the ambient lane, or an explicit list naming `user`). The preset-append prompt read the home directory's AGENTS.md.
+
+### Why an extension could not handle it
+
+- This is the provider extension itself; the launch options are built here.
+
+### Expected merge conflict zones
+
+- LOW: the import block and the `settingSources` / preset-append lines of `buildAnthropicSubscriptionQueryOptions` in `options.ts`; the tail of `settings.ts`.
+
 ## 2026-11-22 - Preserve the typed Claude sign-in error (senpi#5722)
 
 ### What changed

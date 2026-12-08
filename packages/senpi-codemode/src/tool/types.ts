@@ -7,6 +7,7 @@ import type {
 import { type TSchema, type TUnsafe, Type } from "typebox";
 import type { KernelMemoryReport } from "../bridge/memory-protocol.ts";
 import type { HostToKernelMessage, KernelToHostMessage } from "../bridge/protocol.ts";
+import type { QueuedWait } from "./queued-wait.ts";
 import {
 	DEFAULT_FOREGROUND_WINDOW_SECONDS,
 	DEFAULT_HARD_LIMIT_SECONDS,
@@ -197,6 +198,8 @@ export interface EvalKernelRunInput {
 	readonly envRoot?: () => string;
 	/** The file a `%load` cell runs: tracebacks name it and its relative imports resolve from its directory. */
 	readonly sourceFile?: string;
+	/** User-facing `%load` path remembered for loss notices when the cell succeeds. */
+	readonly loadedPath?: string;
 	/**
 	 * JavaScript only: the session's managed package revision; bare imports that do not resolve from cwd fall back to
 	 * it. Read when the cell starts running (not when it was queued), so a cell queued behind `%bun add` resolves the
@@ -247,6 +250,12 @@ export interface EvalKernel {
 	isAlive?(): boolean;
 	/** Hands over, and forgets, every queued cell of a dead kernel that never started. */
 	drainPending?(): readonly PendingCell[];
+	/**
+	 * Ends the kernel only when nothing is alive in it. True: it ended itself and is closed exactly as after `close()`.
+	 * False: something a cell left is alive, or a cell is running or queued; the kernel stays, state intact. Only a
+	 * kernel whose runtime can tell (JavaScript) has it.
+	 */
+	retireIfIdle?(): Promise<boolean>;
 	/** Describes this kernel's registered kernel tools; only an in-process JS kernel has them. */
 	describeKernelTools?(names: readonly string[]): Promise<KernelToolsDescribeResult>;
 	/** Invokes one of this kernel's kernel tools; present exactly when `describeKernelTools` is. */
@@ -315,6 +324,7 @@ export type EvalCellResult = {
 	readonly runtime?: EvalRuntimeInfo;
 	readonly status: "pending" | "queued" | "running" | "detached" | "complete" | "error" | "cancelled";
 	readonly queuedBehind?: readonly string[];
+	readonly waitingFor?: QueuedWait;
 	readonly exitCode?: number;
 	readonly durationMs?: number;
 	/** Epoch ms when the cell started; lets renderers tick elapsed time between update events. */
@@ -329,6 +339,7 @@ export interface EvalListedCell {
 	readonly state: "queued" | "running" | "detached" | "completed" | "failed" | "cancelled";
 	readonly startedAtMs: number;
 	readonly queuedBehind?: readonly string[];
+	readonly waitingFor?: QueuedWait;
 	readonly summary?: string;
 }
 
@@ -373,6 +384,12 @@ export interface EvalToolDetails {
 	readonly jsonOutputs?: readonly unknown[];
 	readonly notice?: string;
 	readonly meta?: TruncationMeta;
+	/** Optional observations: absence means the producer supplied no measurement, not zero. */
+	readonly host?: { readonly overheadMs: number };
+	readonly scan?: { readonly ran: boolean; readonly ms: number; readonly reason: string };
+	readonly admission?: { readonly waitedMs: number; readonly reason: string };
+	readonly truncation?: { readonly keptBytes: number; readonly totalBytes: number; readonly artifactPath?: string };
+	readonly kernel?: { readonly restarted: boolean; readonly lostGlobals: readonly string[] };
 	/** Kernel memory after the cell; its notice text is delivered as its own content part. */
 	readonly memory?: EvalMemoryDetails;
 	/** What a kernel death did to this cell's state, when one did. */

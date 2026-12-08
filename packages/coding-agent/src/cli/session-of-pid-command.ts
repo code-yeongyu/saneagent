@@ -1,6 +1,7 @@
 import { APP_NAME } from "../config.ts";
 import { sessionOfPid } from "../engine/session-of-pid.ts";
 import { exitAfterOutput } from "./print-then-exit.ts";
+import { SESSION_OF_PID_DISPATCH_ARGV } from "./entry-dispatch-argv.ts";
 
 /**
  * `session-of-pid <pid> --json` (senpi#6972): which session spawned `pid`, from the kernel's ancestry and the spawning
@@ -9,7 +10,7 @@ import { exitAfterOutput } from "./print-then-exit.ts";
  * nothing.
  */
 export async function dispatchSessionOfPidCommand(args: readonly string[]): Promise<void> {
-	if (args[0] !== "session-of-pid") return;
+	if (args[0] !== SESSION_OF_PID_DISPATCH_ARGV[0]) return;
 	const result = args.length === 3 && args[2] === "--json" ? await sessionOfPid({ pid: Number(args[1]) }) : undefined;
 	if (result === undefined || result.kind === "error") {
 		await exitAfterOutput(

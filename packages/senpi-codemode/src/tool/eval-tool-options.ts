@@ -48,6 +48,7 @@ export interface CreateEvalToolOptions {
 	readonly runBudgetSeconds?: number;
 	readonly maxDetachedCells?: number;
 	readonly executeTool: ExecuteTool;
+	readonly executeToolFor?: (ctx: ExtensionToolContext) => ExecuteTool;
 	readonly listTools?: () => readonly EvalSchemaToolInfo[];
 	readonly complete?: (request: CompletionRequest, ctx: ExtensionContext) => Promise<CompletionResult>;
 	readonly settings?: ResolvedCodemodeSettings;

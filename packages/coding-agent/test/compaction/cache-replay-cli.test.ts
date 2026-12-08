@@ -27,8 +27,10 @@ it("compares statically loaded engines using the identical in-memory snapshot", 
 		);
 		child.stdin?.end(input);
 	});
-	const result: { baseline: ReturnType<typeof replayContextCache>; branch: ReturnType<typeof replayContextCache> } =
-		JSON.parse(stdout);
+	const result: {
+		baseline: Awaited<ReturnType<typeof replayContextCache>>;
+		branch: Awaited<ReturnType<typeof replayContextCache>>;
+	} = JSON.parse(stdout);
 	expect(result.branch.requests).toBe(2);
 	expect(result.baseline).toEqual(result.branch);
 	expect(result.branch.blockBudgetPercent).toBe(10);

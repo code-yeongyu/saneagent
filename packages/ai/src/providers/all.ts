@@ -165,6 +165,55 @@ export function getBuiltinProviders(): BuiltinProvider[] {
 	return Object.keys(BUILTIN_CATALOGS) as BuiltinProvider[];
 }
 
+/**
+ * Compat fields that describe the model itself, so another route serving the same id and API shares them. Every other
+ * field (vendor body fields such as `veniceParameters`, session-affinity headers, cache-control conventions, reasoning
+ * wire formats, token-field names, endpoint feature switches) belongs to the route that declares it and never crosses
+ * to another provider. Every field here is boolean, so routes agree exactly when their values are `===`.
+ */
+const MODEL_INTRINSIC_COMPAT_FIELDS: ReadonlySet<string> = new Set([
+	"supportsStrictMode",
+	"mixedStrictTools",
+	"supportsDeveloperRole",
+	"supportsReasoningEffort",
+	"requiresReasoningContentOnAssistantMessages",
+	"supportsDisabledThinking",
+	"supportsMidConvoSystemMessages",
+	"supportsMidConvoToolAdditions",
+	"supportsMidConvoEffort",
+	"supportsTemperature",
+	"forceAdaptiveThinking",
+]);
+
+function intrinsicCompatFields(compat: Model<Api>["compat"]): Map<string, unknown> {
+	return new Map(
+		Object.entries(compat ?? {}).filter(
+			([key, value]) => MODEL_INTRINSIC_COMPAT_FIELDS.has(key) && value !== undefined,
+		),
+	);
+}
+
+/**
+ * The compat a custom route serving `modelId` over `api` inherits from the built-in catalogs. The same provider's own
+ * entry is returned whole. Another provider's entries contribute only their model-intrinsic fields, and when several
+ * routes serve the id only the fields they all agree on.
+ */
+export function findBuiltinModelCompat(providerId: string, modelId: string, api: Api): Model<Api>["compat"] {
+	let shared: Map<string, unknown> | undefined;
+	for (const [provider, catalog] of Object.entries(BUILTIN_CATALOGS)) {
+		const models = catalog as Record<string, Model<Api>>;
+		if (!Object.hasOwn(models, modelId)) continue;
+		const model = models[modelId];
+		if (model?.api !== api) continue;
+		const compat = normalizeBuiltinModel(model)?.compat;
+		if (provider === providerId) return compat;
+		const fields = intrinsicCompatFields(compat);
+		if (shared === undefined) shared = fields;
+		else for (const [key, value] of shared) if (fields.get(key) !== value) shared.delete(key);
+	}
+	return shared && shared.size > 0 ? Object.fromEntries(shared) : undefined;
+}
+
 /** Generation timestamp shared by all built-in provider catalogs. */
 export function getBuiltinModelDataGeneratedAt(): number | undefined {
 	const generatedAt = Date.parse(modelDataManifest.generatedAt);

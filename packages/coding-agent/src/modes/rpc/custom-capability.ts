@@ -22,11 +22,20 @@ export const CUSTOM_UNSUPPORTED_CAPABILITY = "custom_unsupported";
 export const EXTENSION_EVENTS_CAPABILITY = "extension_events";
 /** Host protocol support; a session without codemode returns `eval_cells_unavailable`. */
 export const EVAL_CELLS_CAPABILITY = "eval_cells";
+/**
+ * The live background set (senpi#7862): a host advertising it answers `list_background` and stops the whole set on
+ * `interrupt { background: "stop" }`; a client that declares it receives the `background_set` event.
+ */
+export const BACKGROUND_SET_CAPABILITY = "background_set";
 export const AUTO_TITLE_SESSIONS_CAPABILITY = "auto_title_sessions";
 /** `unload_session { graceful, waitMs }` on a host and on a terminal's control endpoint (oh-my-openagent#14313). */
 export const UNLOAD_GRACEFUL_CAPABILITY = "unload_graceful";
 /** Host capability: the `continue_from_leaf` command starts a turn with no new prompt (#1930). */
 export const CONTINUE_FROM_LEAF_CAPABILITY = "continue_from_leaf";
+/** Host capability: `abort` / `interrupt` take `keepQueued: true`, so the input queued behind the ended run runs next. */
+export const ABORT_KEEP_QUEUED_CAPABILITY = "abort_keep_queued";
+/** Host capability: a person's Stop takes `keepQueued: true`, so the person's queued input runs next (senpi#7983). */
+export const STOP_KEEP_PERSON_QUEUED_CAPABILITY = "stop_keep_person_queued";
 /** HOST capability: the shared router guards foreign holders at every writing RPC admission. */
 export const SESSION_HELD_CAPABILITY = "session_held";
 /** Host supports explicit held-wake release; its command reply acknowledges admission. */
@@ -63,6 +72,9 @@ export const RETAIN_ON_DISCONNECT_CAPABILITY = "retain_on_disconnect";
 /** An `open_session` that names a session file and no `cwd` works where that file's header says (senpi#6427). */
 export const OPEN_SESSION_HEADER_CWD_CAPABILITY = "open_session_header_cwd";
 
+/** `open_session { forkFrom }` forks a session file of this host instead of starting a blank session (omo#13031). */
+export const OPEN_SESSION_FORK_CAPABILITY = "open_session_fork";
+
 /**
  * HOST capability: a connection that proved the launch key can `declare_delegation`, and the host then enforces its own
  * method-class table on every record of that connection before dispatch; `classify_record` answers (senpi#5632).
@@ -96,10 +108,18 @@ export const DETACH_CONNECTION_CAPABILITY = "detach_connection";
  * client's own `set_client_info` and fixed at that first declaration (see `connection-roles.ts`).
  */
 export const INTERACTIVE_USER_CAPABILITY = "interactive_user";
+/**
+ * Connection role, and the HOST capability that names it in `get_protocol_info`: the connection may mark an individual
+ * `prompt` / `steer` / `follow_up` as a person's with `origin: "person"`; its unmarked input stays automatic. For a client
+ * that carries several senders over one connection. Declared and fixed like `interactive_user`.
+ */
+export const PERSON_INPUTS_CAPABILITY = "person_inputs";
 /** `get_state` and `get_entries` accept `observe: true` and then never count as an attachment (senpi#4267). */
 export const OBSERVE_READS_CAPABILITY = "observe_reads";
 /** `get_entries` accepts `before` and `tail` and answers `next_before` (senpi#4267). */
 export const ENTRIES_TAIL_CAPABILITY = "entries_tail";
+/** Session state (`get_state`, `open_session.state`) carries the effective `streamStartTimeoutMs`; 0 means the guard is off. */
+export const STREAM_START_TIMEOUT_STATE_CAPABILITY = "stream_start_timeout_state";
 /** A terminal control endpoint serves the host's observe-and-drive command set (senpi#4267). */
 export const TUI_OBSERVER_CAPABILITY = "tui_observer";
 /** The connection owns this session as a task child; only it may pause or resume the session for its run (senpi#3811). */
@@ -196,6 +216,50 @@ export const SESSION_ENV_CAPABILITY = "session_env";
 export const RETRY_FALLBACK_PROFILE_CAPABILITY = "retry_fallback_profile";
 
 /**
+ * HOST capability: this host honors `open_session.persona` (`{ appendSystemPrompt?, tools?, excludeTools? }`). The
+ * persona is that session's own: it narrows the host's tool flags (never widens them), its prompt is appended as
+ * literal text, a successor generation reopens the session with it, and an attach naming another persona is refused.
+ * A caller sends a persona only to a host that names this.
+ */
+export const SESSION_PERSONA_CAPABILITY = "session_persona";
+/**
+ * HOST capability: a session's persona is recorded in its file at open (senpi#7979) and every later open of that file
+ * runs under it: a reopen by path naming none, a restore after a park or a handoff, a fresh host, `--session`. Another
+ * persona is refused `persona_mismatch`, another folder `persona_cwd_mismatch`, a record it cannot restore
+ * `persona_record_invalid`. A client that opens restricted sessions requires this.
+ */
+export const SESSION_PERSONA_DURABLE_CAPABILITY = "session_persona_durable";
+/**
+ * HOST capability: this host honors `open_session.persona.grants` (senpi#7944), a per-session policy: present, only
+ * the listed grants hold. The engine enforces `context.files`, `skills`, `prompt_templates` and `extensions.prompt`
+ * (without it only `{ policySafe: true }` handlers change the prompt) and hands every grant verbatim to the session's
+ * extensions as `ctx.session.grants`. A host without it may ignore the field and give the session everything, so a
+ * caller that needs a policy fails closed without it.
+ */
+export const SESSION_GRANTS_CAPABILITY = "session_grants";
+/**
+ * HOST capability: `admit_external_message` takes `deliverAs: "notice"` (senpi#7964), a delivery that never starts a
+ * turn and never adds one. A caller that must not wake a session sends a notice only to a host that names this.
+ */
+export const DELIVERY_NOTICE_CAPABILITY = "delivery_notice";
+export const SESSION_RETIREMENT_CAPABILITY = "session_retirement";
+/** `retire_session`: retire a session this host holds only as a file, by its durable id (oh-my-openagent#15268). */
+export const RETIRE_SESSION_CAPABILITY = "retire_session";
+
+/**
+ * HOST capability: this host honors `open_session.persistence: "none"` (senpi#7567), a session that lives in memory
+ * only and never creates or extends a file. A host without it would ignore the field and persist the session, so a
+ * controller that needs an unwritten session refuses to start on a host that does not name this.
+ */
+export const SESSION_PERSISTENCE_NONE_CAPABILITY = "session_persistence_none";
+
+/**
+ * HOST capability: a session opened with no tools (`open_session.persona.tools: []`) is refused, with `tools_disabled`,
+ * every RPC command that would run a process for it (`bash`), not only the tools its model sees (senpi#7567).
+ */
+export const SESSION_TOOLS_NONE_ENFORCED_CAPABILITY = "session_tools_none_enforced";
+
+/**
  * HOST capability: this host takes each caller's live telemetry answer (senpi#7446) on `open_session.telemetry`,
  * `attach_session.telemetry` and `set_telemetry_consent`, and decides a session's telemetry from the host's own
  * setting AND every caller of that session. A caller sends its answer only to a host that names this.
@@ -215,6 +279,13 @@ export const RETRY_FALLBACK_COMMAND_CAPABILITY = "retry_fallback_command";
  * so a gateway sends `chat` only after seeing this and otherwise falls back to `app`.
  */
 export const PROMPT_SURFACE_CHAT_CAPABILITY = "prompt_surface_chat";
+
+/**
+ * Client opt-in (senpi#6346): this client shows a completed `show_html_page` call to its reader inline. A session whose
+ * extension UI is bound to such a connection tells the model the page was shown; any other session, whatever its
+ * prompt surface, is told the page was only written to a file.
+ */
+export const INLINE_HTML_CAPABILITY = "inline_html";
 
 /**
  * Env var carrying client capabilities to a single-connection stdio RPC host

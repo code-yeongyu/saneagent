@@ -8,7 +8,7 @@ import {
 	textResult,
 } from "./context.ts";
 
-export const bashResizeSchema = Type.Object({
+const bashResizeSchema = Type.Object({
 	bash_id: Type.String({ description: "Session id returned by a run_in_background bash call." }),
 	cols: Type.Number({ description: "New PTY width in columns." }),
 	rows: Type.Number({ description: "New PTY height in rows." }),
