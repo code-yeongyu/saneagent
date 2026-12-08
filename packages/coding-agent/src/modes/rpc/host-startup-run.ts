@@ -11,6 +11,7 @@ import type { HostProtocolInfo } from "./host-decision.ts";
 import { HOST_PROTOCOL_VERSION, REQUIRED_HOST_CAPABILITIES } from "./host-decision.ts";
 import { HOST_STARTUP_EVENTS_ENV } from "./host-identity-env.ts";
 import { type ChildExit, pollProtocolInfo } from "./host-readiness.ts";
+import type { PresenterRelayResult } from "./mcp-presenter-bootstrap.ts";
 import { attachStartupEvents } from "./host-startup-events.ts";
 import {
 	STARTUP_DECISION_BUDGET_MS,
@@ -133,14 +134,14 @@ function incompatibleMessage(protocol: HostProtocolInfo): string {
 }
 
 export type StartupResult =
-	| { readonly ready: true; readonly hold: HostAttachHold }
+	| { readonly ready: true; readonly hold: HostAttachHold; readonly presenterEnrollment?: PresenterRelayResult }
 	| { readonly ready: false; readonly outcome: Exclude<StartupOutcome, { readonly kind: "ready" }> };
 
 export async function driveStartupToReady(options: {
 	readonly attempt: StartupAttempt;
 	readonly socket: string;
 	readonly childExit: Promise<ChildExit>;
-	readonly presenterEnrollment: Promise<unknown> | undefined;
+	readonly presenterEnrollment: Promise<PresenterRelayResult> | undefined;
 	readonly isCompatible: (protocol: HostProtocolInfo | undefined) => boolean;
 }): Promise<StartupResult> {
 	const { controller } = options.attempt;
@@ -149,13 +150,15 @@ export async function driveStartupToReady(options: {
 		if (outcome.kind === "ready") throw new Error("startup controller reported READY on a failure path");
 		return { ready: false, outcome };
 	};
+	let enrollment: PresenterRelayResult | undefined;
 	if (options.attempt.coordinated) {
 		if (!(await controller.whenPhase("presenter_resolved"))) return failure();
 		const presenter = await Promise.race([
-			(options.presenterEnrollment ?? Promise.resolve()).then(() => "resolved" as const),
+			options.presenterEnrollment,
 			controller.settled().then(() => "terminal" as const),
 		]);
 		if (presenter === "terminal" || controller.complete("presenter_resolved") !== "accepted") return failure();
+		enrollment = presenter;
 	}
 	const result = await pollProtocolInfo(
 		options.socket,
@@ -169,8 +172,8 @@ export async function driveStartupToReady(options: {
 			return failure();
 		}
 		// A legacy launch keeps today's order: the presenter result after the public answer.
-		if (!options.attempt.coordinated) await options.presenterEnrollment;
-		return { ready: true, hold: result.hold };
+		if (!options.attempt.coordinated) enrollment = await options.presenterEnrollment;
+		return { ready: true, hold: result.hold, ...(enrollment !== undefined && { presenterEnrollment: enrollment }) };
 	}
 	// An answer the host did give, or its exit, is an explicit cause: it is never relabelled as the timeout the
 	// poll ran into while it kept retrying that incompatible answer (A-amended section 6).

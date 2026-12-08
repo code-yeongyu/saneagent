@@ -1,7 +1,7 @@
 import type { AgentSession, PromptDisposition, PromptOptions } from "../../core/agent-session.ts";
 import { clientMessageIdentity } from "../../core/client-message-identity.ts";
 import type { ConnectionOrigin } from "../../core/turn-origin.ts";
-import { SessionMovedAwayError } from "../../core/session-move/ownership.ts";
+import { movedAwayError } from "../../core/session-move/ownership.ts";
 import type { ClientMessageAdmission, RpcClientInput } from "./client-admission-record.ts";
 import { admitInputChain } from "./chain-admission.ts";
 import { ClientAdmissions } from "./client-admissions.ts";
@@ -111,9 +111,8 @@ async function admitClientInput(
 	const admission = await clientInputContext.run(clientMessageIdentity(command), () =>
 		admissions.admit(command, async (hooks) => {
 			// A sealed file would refuse this input only when the turn writes it, after `prompt` was accepted (senpi#5889).
-			const ownership = session.sessionManager.getOwnership();
-			if (!ownership.writable)
-				throw new SessionMovedAwayError(session.sessionManager.getSessionFile() ?? "", ownership);
+			const movedAway = movedAwayError(session.sessionManager);
+			if (movedAway !== undefined) throw movedAway;
 			// `prompt` and `steer`/`follow_up { whenIdle: "start" }` share one path: the session decides
 			// atomically whether the input starts a turn or joins the running one.
 			const promptPath = (options: PromptPathOptions): Promise<PromptDisposition> => {
