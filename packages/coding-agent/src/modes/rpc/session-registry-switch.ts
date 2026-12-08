@@ -4,6 +4,7 @@
  * resolving against the entry's CURRENT runtime rather than the one built at `open_session`.
  */
 import { AgentSessionRuntime, holdRuntimeSession } from "../../core/agent-session-runtime.ts";
+import { assertSessionPersistable } from "../../core/session-persistence.ts";
 import { ClientAdmissions } from "./client-admissions.ts";
 import { EffectLedger } from "./effect-ledger.ts";
 import { adoptRuntimePersona } from "./session-entry-persona.ts";
@@ -25,6 +26,8 @@ export function createEntrySwitchSession(
 			const runtime = entry.runtime;
 			const cwdOverride = options?.cwdOverride;
 			const cwdChanged = cwdOverride !== undefined && runtime.session.sessionManager.getCwd() !== cwdOverride;
+			// An unpersisted session can switch onto no file at all: that refusal stands before whose the file is.
+			assertSessionPersistable(runtime.launchProfile, "switch to a session file");
 			const giveBack = reserveTarget(sessionPath);
 			let result: Awaited<ReturnType<SessionRuntime["switchSession"]>>;
 			try {
