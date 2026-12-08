@@ -356,7 +356,7 @@ export function estimateContextTokens(messages: AgentMessage[]): ContextUsageEst
 export type RequestPrefix = { systemPrompt: string; tools: readonly Tool[] };
 
 /** Tokens the request prefix adds to a provider request, measured as the request itself serializes it. */
-export function estimateRequestPrefixTokens(requestPrefix: RequestPrefix): number {
+function estimateRequestPrefixTokens(requestPrefix: RequestPrefix): number {
 	return estimateProviderContextTokens(
 		normalizeContext({ systemPrompt: requestPrefix.systemPrompt, messages: [], tools: [...requestPrefix.tools] }),
 	).tokens;
