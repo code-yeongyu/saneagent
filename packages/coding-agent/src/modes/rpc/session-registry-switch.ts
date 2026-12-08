@@ -15,6 +15,7 @@ export function createEntrySwitchSession(
 	createRuntime: PreparableRuntimeFactory,
 	syncRuntimeMetadata: () => void,
 	followRunningSession: () => void,
+	reserveTarget: (sessionPath: string) => () => void,
 ): SessionRuntime["switchSession"] {
 	return (sessionPath, options) => {
 		const operation = entry.lifecycleMutex.then(async () => {
@@ -24,7 +25,13 @@ export function createEntrySwitchSession(
 			const runtime = entry.runtime;
 			const cwdOverride = options?.cwdOverride;
 			const cwdChanged = cwdOverride !== undefined && runtime.session.sessionManager.getCwd() !== cwdOverride;
-			const result = await runtime.switchSession(sessionPath, options);
+			const giveBack = reserveTarget(sessionPath);
+			let result: Awaited<ReturnType<SessionRuntime["switchSession"]>>;
+			try {
+				result = await runtime.switchSession(sessionPath, options);
+			} finally {
+				giveBack();
+			}
 			if (!result.cancelled) adoptRuntimePersona(entry, runtime.launchProfile?.persona);
 			if (result.cancelled || !cwdChanged) return result;
 
