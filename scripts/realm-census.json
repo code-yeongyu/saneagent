@@ -1666,6 +1666,10 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
+		"packages/ai/src/providers/all.ts#MODEL_INTRINSIC_COMPAT_FIELDS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/ai/src/providers/all.ts#XIAOMI_MIMO_PRO_IDS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
