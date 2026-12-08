@@ -5,7 +5,8 @@
  * turn by itself.
  */
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/compat";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SessionPendingInputJournal } from "../../../src/core/pending-input-journal.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import { requeueInput } from "../../../src/core/session-move/requeue.ts";
 import { parseMoveId } from "../../../src/core/session-move/bundle.ts";
@@ -13,6 +14,7 @@ import { createHarness, getUserTexts, type Harness } from "../harness.ts";
 
 const harnesses: Harness[] = [];
 afterEach(() => {
+	vi.restoreAllMocks();
 	for (const harness of harnesses.splice(0)) harness.cleanup();
 });
 
@@ -55,6 +57,42 @@ describe("input a move put back is queued when the session is next opened (senpi
 		expect(getUserTexts(opened).slice(-2)).toEqual(["new message", "put back"]);
 		expect(opened.session.pendingMessageCount).toBe(0);
 
+		const again = await reopen(file);
+		expect(again.session.pendingMessageCount).toBe(0);
+	});
+
+	it("stays cleared when the queue is cleared while the journal is still opening", async () => {
+		const file = await sessionWithOneTurn();
+		await requeueInput(file, parseMoveId("move-6481-clear"), ["put back"]);
+
+		// Hold the journal read the reopened session starts eagerly, so the clear lands while it is opening.
+		const readReleased = Promise.withResolvers<void>();
+		const read = SessionPendingInputJournal.prototype.read;
+		const heldRead = vi
+			.spyOn(SessionPendingInputJournal.prototype, "read")
+			.mockImplementationOnce(async function (this: SessionPendingInputJournal) {
+				await readReleased.promise;
+				return read.call(this);
+			});
+		const opened = await createHarness({
+			sessionManager: await SessionManager.openAsync(file),
+			restoreSessionContext: true,
+		});
+		harnesses.push(opened);
+		expect(heldRead).toHaveBeenCalledTimes(1);
+
+		opened.session.clearQueue();
+		const clearRecorded = opened.session.whenQueueClearRecorded();
+		readReleased.resolve();
+		await clearRecorded;
+		await opened.session.getPendingInputs();
+		expect(opened.session.pendingMessageCount).toBe(0);
+
+		opened.setResponses([fauxAssistantMessage("second reply")]);
+		await opened.session.prompt("new message");
+		expect(getUserTexts(opened)).not.toContain("put back");
+
+		// The clear retired the moved input in the journal, so a later open does not queue it again.
 		const again = await reopen(file);
 		expect(again.session.pendingMessageCount).toBe(0);
 	});

@@ -116,6 +116,11 @@ export class SessionPendingInputs {
 	private attempts = 0;
 	/** Bumped synchronously by every clear, so a change can tell a clear it raced from a real divergence. */
 	private clears = 0;
+	/**
+	 * Moved inputs the store did not restore because a clear ran while it was opening: they never reached the native
+	 * queue, so that clear retires them in the journal instead (senpi#6481).
+	 */
+	private unrestoredRequeued: readonly string[] = [];
 	private nativeRecovery:
 		| {
 				readonly clientMessageId: string;
@@ -288,8 +293,12 @@ export class SessionPendingInputs {
 			...(this.nativeRecovery ? [this.nativeRecovery.clientMessageId] : []),
 			...(this.port?.retainedClientMessageIds() ?? []),
 		];
-		if (this.storeOpening === undefined || ids.length === 0) return;
+		// Even with nothing native to clear, a clear that raced the opening store waits for it: the moved inputs that
+		// opening withheld are retired before the clear is acknowledged.
+		if (this.storeOpening === undefined) return;
 		const store = await this.storeOpening;
+		ids.push(...this.unrestoredRequeued);
+		if (ids.length === 0) return;
 		// One record for the whole clear: it lands or not as a unit, never split around a later entry.
 		await store.transaction(async (tx) => {
 			const held = new Set(this.port?.retainedClientMessageIds() ?? []);
@@ -382,7 +391,9 @@ export class SessionPendingInputs {
 	}
 
 	private store(): Promise<PendingInputStore> {
-		this.storeOpening ??= PendingInputStore.open({
+		if (this.storeOpening !== undefined) return this.storeOpening;
+		const clearsAtOpen = this.clears;
+		this.storeOpening = PendingInputStore.open({
 			journal: this.options.journal ?? new SessionPendingInputJournal(this.options.sessionManager),
 			lifetimeId: this.lifetimeId,
 			nextQueuedId: this.options.nextQueuedId,
@@ -395,7 +406,10 @@ export class SessionPendingInputs {
 				native?.finish(inputs, refuseTurn);
 			},
 		}).then((store) => {
-			this.options.restoreRequeued?.(requeuedInputs(store));
+			const requeued = requeuedInputs(store);
+			// A clear acknowledged while the journal was opening covers these too: they are retired, never queued.
+			if (this.clears === clearsAtOpen) this.options.restoreRequeued?.(requeued);
+			else this.unrestoredRequeued = requeued.map((input) => input.clientMessageId);
 			const onChange = this.options.onChange;
 			if (onChange !== undefined)
 				store.subscribe((projections, cursor) =>
