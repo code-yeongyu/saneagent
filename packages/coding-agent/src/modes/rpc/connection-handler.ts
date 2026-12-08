@@ -138,13 +138,8 @@ import {
 	TOOL_BARRIER_CAPABILITY,
 	TASK_PARENT_CAPABILITY,
 } from "./custom-capability.ts";
-import {
-	type EffectCommandContext,
-	runAbort,
-	runGetEffectStatus,
-	runQueuedInputChange,
-	runSetThinkingLevel,
-} from "./effect-commands.ts";
+import type { EffectCommandContext } from "./effect-answers.ts";
+import { runAbort, runGetEffectStatus, runQueuedInputChange, runSetThinkingLevel } from "./effect-commands.ts";
 import { EffectLedger } from "./effect-ledger.ts";
 import { EFFECT_LEDGER_CAPABILITY } from "./effect-record.ts";
 import { handleModelCommand } from "./handlers-model.ts";
@@ -266,6 +261,8 @@ export interface RpcConnectionOptions {
 			incarnation?: number,
 		) => "stale" | void;
 		hasCapability?: (connectionId: string, capability: string) => boolean;
+		/** senpi#6443: keeps the name a connection declared, once this session accepted the declaration that carried it. */
+		setClientId?: (connectionId: string | undefined, clientId: string) => void;
 	};
 	bindSecurityPresentation?: (
 		session: AgentSessionRuntime["session"],
@@ -1323,6 +1320,9 @@ export function createRpcConnectionHandler(
 		try {
 			const callbacks: OAuthLoginCallbacks = {
 				onAuth: (info) => {
+					// The launch event keeps the full authorize URL, `id_token_hint` included, because the client opens
+					// the browser with it; it is the only place that URL goes. Clients must not log or render it, and
+					// every in-process display passes `redactOAuthUrl` (senpi#5107, the #5046 launch-channel decision).
 					outputEvent({ type: "auth_login_url", provider, url: info.url });
 				},
 				onDeviceCode: (info) => {
