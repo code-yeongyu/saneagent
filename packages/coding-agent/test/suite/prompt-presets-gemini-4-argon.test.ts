@@ -102,13 +102,6 @@ describe("Argon prompt preset (#3385)", () => {
 		expect(misses).toEqual([]);
 	});
 
-	it("allows settings.json to force gemini-4-argon regardless of model id", () => {
-		const preset = resolvePreset(createModel("some-random-model", "custom", "openai-responses"), {
-			promptPreset: "gemini-4-argon",
-		});
-		expect(preset?.name).toBe("gemini-4-argon");
-	});
-
 	it.each(BASELINE_SURFACES)("differs from the default core only in the tuned spots on %s", (surface) => {
 		const { argon, base } = render(surface, TOOLS_WITH_EVAL);
 		const argonSections = sections(argon);

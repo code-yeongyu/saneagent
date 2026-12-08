@@ -157,6 +157,7 @@ describe("config module brand integration", () => {
 		expect(config.CONFIG_FLAT_LAYOUT).toBe(false);
 		expect(config.DISPLAY_VERSION).toBe(config.VERSION);
 		expect(config.ENV_AGENT_DIR).toBe("SENPI_CODING_AGENT_DIR");
+		expect(config.agentDirLabel()).toBe("~/.senpi/agent");
 	});
 
 	test("branded install renames the product", async () => {

@@ -56,6 +56,21 @@ function endpoint(revoke: (init?: RequestInit) => Response | Promise<Response>) 
 describe("SIWC storage logout (#5003 W7)", () => {
 	afterEach(() => vi.unstubAllGlobals());
 
+	// senpi#5107: a typo in the account name is not an unconfirmed revocation.
+	it("refuses to sign out an account name the provider does not hold, changing nothing", async () => {
+		const { models, credentials } = await connected();
+		const before = structuredClone(await credentials.read(PROVIDER));
+		const fetchMock = endpoint(() => new Response(null, { status: 200 }));
+		await expect(models.logout(PROVIDER, { slotId: "no-such-account" })).rejects.toMatchObject({
+			name: "UnknownCredentialAccountError",
+			code: "auth",
+			slotId: "no-such-account",
+		});
+		expect(await credentials.read(PROVIDER)).toEqual(before);
+		expect(await models.getAuth(PROVIDER)).toBeDefined();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
 	it.each([200, 400])("does not resurrect a refresh racing logout (rotated revoke HTTP %i)", async (status) => {
 		const refreshing = Promise.withResolvers<void>();
 		const rotated = Promise.withResolvers<OAuthCredential>();
@@ -173,7 +188,7 @@ describe("SIWC storage logout (#5003 W7)", () => {
 		expect(await models.getAuth(PROVIDER)).toBeUndefined();
 	});
 
-	it("keeps auth blocked until both overlapping slot logouts finish", async () => {
+	it("keeps unnamed auth blocked until both overlapping slot logouts finish, never the survivor", async () => {
 		const { models, credentials, credential } = await connected();
 		await credentials.modify(PROVIDER, async () => ({
 			...credential,
@@ -198,23 +213,13 @@ describe("SIWC storage logout (#5003 W7)", () => {
 		await started[1].promise;
 		responses[0].resolve(new Response(null, { status: 200 }));
 		await first;
-		const during = await models.getAuth(PROVIDER, { slotName: "survivor" });
+		const unnamedDuring = await models.getAuth(PROVIDER);
+		const survivorDuring = await models.getAuth(PROVIDER, { slotName: "survivor" });
 		responses[1].resolve(new Response(null, { status: 200 }));
 		await second;
-		expect(during).toBeUndefined();
-		expect(await models.getAuth(PROVIDER, { slotName: "survivor" })).toMatchObject({
-			auth: { apiKey: "survivor-access" },
-		});
-	});
-
-	it("does not confirm revocation for an unknown slot", async () => {
-		const { models, credentials, credential } = await connected();
-		const fetchMock = endpoint(() => new Response(null, { status: 200 }));
-		expect(await models.logout(PROVIDER, { slotId: "missing" })).toEqual({
-			status: "remote_revocation_unconfirmed",
-		});
-		expect(await credentials.read(PROVIDER)).toEqual(credential);
-		expect(fetchMock).not.toHaveBeenCalled();
+		expect(unnamedDuring).toBeUndefined();
+		expect(survivorDuring).toMatchObject({ auth: { apiKey: "survivor-access" } });
+		expect(await models.getAuth(PROVIDER)).toMatchObject({ auth: { apiKey: credential.access } });
 	});
 
 	it("revokes once with the issued client ID then clears tokens but retains registration", async () => {

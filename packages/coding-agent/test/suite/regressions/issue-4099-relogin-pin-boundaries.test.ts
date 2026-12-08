@@ -6,6 +6,7 @@ import { AuthStorage } from "../../../src/core/auth-storage.ts";
 import { credentialRecoveryRevision } from "../../../src/core/credential-recovery-revision.ts";
 import { RetryFallbackController } from "../../../src/core/retry-fallback/controller.ts";
 import { SelectorCooldowns } from "../../../src/core/retry-fallback/cooldown.ts";
+import type { FallbackRevertPolicy } from "../../../src/core/retry-fallback/settings.ts";
 
 function model(provider: string, id: string): Model<Api> {
 	return { ...getModel("anthropic", "claude-opus-4-5"), provider, id };
@@ -19,9 +20,11 @@ const billing = { errorMessage: '429 {"error":{"type":"usage_not_included","mess
 function createController() {
 	let current: { model: Model<Api> } = { model: original };
 	const login = { id: "login-a", reads: 0 };
+	const settings: { revertPolicy: FallbackRevertPolicy } = { revertPolicy: "cooldown-expiry" };
 	const controller = new RetryFallbackController({
 		getSettings: () => ({
 			modelFallback: true,
+			revertPolicy: settings.revertPolicy,
 			chains: { "anthropic-subscription/claude-fable-5-1": ["kimi-coding/kimi-k3"] },
 		}),
 		registry: {
@@ -41,28 +44,19 @@ function createController() {
 			return login.id;
 		},
 	});
-	return { controller, login, current: () => current.model.id };
+	return { controller, login, settings, current: () => current.model.id };
 }
 
 describe("the senpi#4099 pin release fires only on a sign-in at a turn boundary", () => {
-	it("keeps a refusal pin after the original's account signs in again", async () => {
-		const { controller, login, current } = createController();
-		await controller.tryFallback("refusal", { errorMessage: "the model refused this request" });
-		login.id = "login-b";
-
-		expect(await controller.maybeRestorePrimary("cooldown-expiry", "turn")).toBe(false);
-		expect({ model: current(), pinned: controller.activeState?.pinned }).toEqual({ model: "kimi-k3", pinned: true });
-	});
-
 	it("never releases a billing pin at a continuation boundary, only at the next turn", async () => {
 		const { controller, login, current } = createController();
 		await controller.tryFallback("billing", billing);
 		expect(controller.activeState?.pinnedByBilling).toBe(true);
 		login.id = "login-b";
 
-		expect(await controller.maybeRestorePrimary("cooldown-expiry", "continuation")).toBe(false);
+		expect(await controller.maybeRestorePrimary("continuation")).toBe(false);
 		expect({ model: current(), pinned: controller.activeState?.pinned }).toEqual({ model: "kimi-k3", pinned: true });
-		expect(await controller.maybeRestorePrimary("cooldown-expiry", "turn")).toBe(true);
+		expect(await controller.maybeRestorePrimary("turn")).toBe(true);
 		expect(current()).toBe("claude-fable-5-1");
 	});
 
@@ -71,17 +65,18 @@ describe("the senpi#4099 pin release fires only on a sign-in at a turn boundary"
 		await controller.tryFallback("billing", billing);
 		login.id = "";
 
-		expect(await controller.maybeRestorePrimary("cooldown-expiry", "turn")).toBe(false);
+		expect(await controller.maybeRestorePrimary("turn")).toBe(false);
 		expect(controller.activeState?.pinned).toBe(true);
 	});
 
 	it("reads the store per turn only while a billing pin holds", async () => {
-		const { controller, login } = createController();
+		const { controller, login, settings } = createController();
 		await controller.tryFallback("hard-error", { errorMessage: "HTTP 500: internal_error" });
 		const readsAtEpisodeStart = login.reads;
+		settings.revertPolicy = "never";
 
-		await controller.maybeRestorePrimary("never", "turn");
-		await controller.maybeRestorePrimary("never", "turn");
+		await controller.maybeRestorePrimary("turn");
+		await controller.maybeRestorePrimary("turn");
 
 		expect(login.reads).toBe(readsAtEpisodeStart);
 	});

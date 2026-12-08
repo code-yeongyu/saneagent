@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { connect, createServer as createNetServer, Server as NetServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { LoopbackCallbackServer } from "../../src/core/extensions/builtin/mcp/auth/callback.ts";
 import {
 	type AuthCommandDeps,
@@ -14,9 +14,20 @@ import { McpTokenStore } from "../../src/core/extensions/builtin/mcp/auth/token-
 import type { McpServerConfig } from "../../src/core/extensions/builtin/mcp/config-schema.ts";
 import { type IdpFixture, spawnOAuthIdp } from "./fixtures/spawn-idp.ts";
 
+interface TrackedAuthFlow {
+	abort: () => void;
+	settle: () => Promise<void>;
+}
+
+const activeFlows: TrackedAuthFlow[] = [];
+const idpCleanups: (() => Promise<void>)[] = [];
 const openServers: LoopbackCallbackServer[] = [];
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
+	// Tear down any unsettled runAuth flows before removing temp dirs so no 5-minute loopback listener leaks across tests.
+	for (const flow of activeFlows) flow.abort();
+	await Promise.all(idpCleanups.splice(0).map((fn) => fn()));
+	await Promise.all(activeFlows.splice(0).map((flow) => flow.settle()));
 	await Promise.all(openServers.splice(0).map((server) => server.close()));
 	await Promise.all(cleanups.splice(0).map((fn) => fn()));
 });
@@ -41,7 +52,7 @@ async function freePort(): Promise<number> {
 
 async function idp(args: string[] = []): Promise<IdpFixture> {
 	const fixture = await spawnOAuthIdp(args);
-	cleanups.push(fixture.cleanup);
+	idpCleanups.push(fixture.cleanup);
 	return fixture;
 }
 
@@ -51,14 +62,33 @@ async function agentDir(): Promise<string> {
 	return dir;
 }
 
+function abortLoopbackCallback(url: URL): Promise<void> {
+	const redirectUri = url.searchParams.get("redirect_uri");
+	const state = url.searchParams.get("state");
+	if (redirectUri === null || state === null) return Promise.resolve();
+	const abortUrl = new URL(redirectUri);
+	abortUrl.searchParams.set("state", state);
+	abortUrl.searchParams.set("error", "access_denied");
+	abortUrl.searchParams.set("error_description", "test cleanup");
+	return fetch(abortUrl).then(
+		() => undefined,
+		() => undefined,
+	);
+}
+
 interface Harness {
 	deps: AuthCommandDeps;
 	browsered: URL[];
+	onBrowser: (listener: (url: URL) => void) => () => void;
+	beginTeardown: () => void;
 	store: McpTokenStore;
 }
 
 function makeHarness(dir: string, mcpUrl: string, overrides: Partial<McpServerConfig> = {}): Harness {
 	const browsered: URL[] = [];
+	const activeAuth = new Set<string>();
+	const browserListeners = new Set<(url: URL) => void>();
+	let tearingDown = false;
 	const config: McpServerConfig = {
 		type: "http",
 		url: mcpUrl,
@@ -81,11 +111,84 @@ function makeHarness(dir: string, mcpUrl: string, overrides: Partial<McpServerCo
 		notify: () => undefined,
 		openBrowser: (url) => {
 			browsered.push(url);
+			for (const listener of [...browserListeners]) listener(url);
+			if (tearingDown) void abortLoopbackCallback(url);
 		},
 		onReconnect: () => Promise.resolve(),
 		pending: new Map<string, McpOAuthProvider>(),
+		// Per-harness guard isolates each test's in-progress lock from the module-level fallback (senpi#8171).
+		interactiveGuard: {
+			begin: (name) => {
+				if (activeAuth.has(name)) return false;
+				activeAuth.add(name);
+				return true;
+			},
+			end: (name) => {
+				activeAuth.delete(name);
+			},
+		},
 	};
-	return { deps, browsered, store: new McpTokenStore({ agentDir: dir, serverName: "fix", serverUrl: mcpUrl }) };
+	return {
+		deps,
+		browsered,
+		onBrowser: (listener) => {
+			browserListeners.add(listener);
+			return () => {
+				browserListeners.delete(listener);
+			};
+		},
+		beginTeardown: () => {
+			tearingDown = true;
+			for (const url of browsered) void abortLoopbackCallback(url);
+		},
+		store: new McpTokenStore({ agentDir: dir, serverName: "fix", serverUrl: mcpUrl }),
+	};
+}
+
+interface StartedAuth {
+	auth: Promise<void>;
+	browserOpened: Promise<URL>;
+}
+
+function startAuth(harness: Harness): StartedAuth {
+	let resolveBrowser!: (url: URL) => void;
+	const rawBrowserOpened = new Promise<URL>((resolve) => {
+		resolveBrowser = resolve;
+	});
+	const unsubscribe = harness.onBrowser((url) => {
+		unsubscribe();
+		resolveBrowser(url);
+	});
+	const auth = runAuth(harness.deps);
+	let settled = false;
+	const settledPromise = auth.then(
+		() => {
+			settled = true;
+			unsubscribe();
+		},
+		() => {
+			settled = true;
+			unsubscribe();
+		},
+	);
+	activeFlows.push({
+		abort: () => {
+			if (!settled) harness.beginTeardown();
+		},
+		settle: () => settledPromise,
+	});
+	const settledBeforeBrowser = auth.then(
+		() => {
+			throw new Error("runAuth resolved without opening a browser");
+		},
+		(error: unknown) => {
+			throw error;
+		},
+	);
+	settledBeforeBrowser.catch(() => undefined);
+	const browserOpened = Promise.race([rawBrowserOpened, settledBeforeBrowser]);
+	browserOpened.catch(() => undefined);
+	return { auth, browserOpened };
 }
 
 async function followAuthorize(url: URL): Promise<Response> {
@@ -133,28 +236,24 @@ describe("LoopbackCallbackServer", () => {
 		expect(result).toEqual({ code: "abc123", state: "good" });
 	});
 
-	it("requires a state parameter even when the validator is permissive", async () => {
-		const server = new LoopbackCallbackServer({ serverName: "s", validateState: () => true });
-		openServers.push(server);
-		const redirectUrl = await server.start();
-		const waiter = server.waitForCode();
-		const rejected = expect(waiter).rejects.toMatchObject({ oauthKind: "state_mismatch" });
-		const response = await fetch(`${redirectUrl}?code=abc`);
-		expect(response.status).toBe(400);
-		await rejected;
-	});
-
-	it("rejects a wrong/replayed state with 400 and does NOT complete the flow", async () => {
+	// D-21: an answer without the sign-in's state is discarded with a 400; the sign-in waits for its own answer.
+	it.each([
+		{ name: "a missing state", query: "code=abc" },
+		{ name: "a wrong or replayed state", query: "code=abc&state=replayed" },
+	])("answers $name with 400 and keeps waiting for the answer carrying the real state", async ({ query }) => {
 		const port = await freePort();
-		const server = new LoopbackCallbackServer({ serverName: "s", port, validateState: () => false });
+		const server = new LoopbackCallbackServer({ serverName: "s", port, validateState: (state) => state === "good" });
 		openServers.push(server);
 		const redirectUrl = await server.start();
 		const waiter = server.waitForCode();
-		const rejected = expect(waiter).rejects.toMatchObject({ oauthKind: "state_mismatch" });
-		const response = await fetch(`${redirectUrl}?code=abc&state=replayed`);
-		expect(response.status).toBe(400);
-		await rejected;
-		expect(await portOpen(port)).toBe(false);
+
+		const stray = await fetch(`${redirectUrl}?${query}`);
+		expect(stray.status).toBe(400);
+		expect(await portOpen(port)).toBe(true);
+		const answer = await fetch(`${redirectUrl}?code=real&state=good`);
+
+		expect(answer.status).toBe(200);
+		await expect(waiter).resolves.toMatchObject({ code: "real", state: "good" });
 	});
 
 	it("tears down the listener on timeout without leaking active server handles", async () => {
@@ -184,18 +283,45 @@ describe("LoopbackCallbackServer", () => {
 		const dir = await agentDir();
 		const harness = makeHarness(dir, fixture.mcpUrl);
 
-		const first = runAuth(harness.deps);
-		await vi.waitFor(() => expect(harness.browsered).toHaveLength(1));
+		const first = startAuth(harness);
+		const authorizationUrl = await first.browserOpened;
 
 		await expect(runAuth(harness.deps)).rejects.toThrow(/already in progress/);
 		expect(harness.browsered).toHaveLength(1);
 
-		const authorizationUrl = harness.browsered[0];
-		if (authorizationUrl === undefined) throw new Error("no authorization URL");
 		const callback = await followAuthorize(authorizationUrl);
 		expect(callback.status).toBe(200);
-		await first;
+		await first.auth;
 		expect(harness.store.read()?.accessToken).toMatch(/^SENTINEL_AT_/);
+	});
+
+	it("isolates interactive auth per harness, surfaces early rejections, and tears down abandoned flows (senpi#8171)", async () => {
+		const fixture = await idp();
+		const firstHarness = makeHarness(await agentDir(), fixture.mcpUrl);
+		const secondHarness = makeHarness(await agentDir(), fixture.mcpUrl);
+
+		// First flow stays parked on its loopback listener, holding "fix" in its own guard.
+		const first = startAuth(firstHarness);
+		const firstUrl = await first.browserOpened;
+		const firstPort = Number(new URL(firstUrl.searchParams.get("redirect_uri") ?? "").port);
+		expect(await portOpen(firstPort)).toBe(true);
+
+		// An early rejection on a second flow for the same harness surfaces directly from browserOpened (never masked).
+		const duplicate = startAuth(firstHarness);
+		await expect(duplicate.browserOpened).rejects.toThrow(/already in progress/);
+		await expect(duplicate.auth).rejects.toThrow(/already in progress/);
+
+		// A separate harness for the same server name is isolated and completes cleanly while the first is still open.
+		const second = startAuth(secondHarness);
+		const secondUrl = await second.browserOpened;
+		expect((await followAuthorize(secondUrl)).status).toBe(200);
+		await second.auth;
+		expect(secondHarness.store.read()?.accessToken).toMatch(/^SENTINEL_AT_/);
+
+		// Aborting the abandoned flow closes its loopback listener and settles runAuth instead of leaving a 5-minute leak.
+		firstHarness.beginTeardown();
+		await expect(first.auth).rejects.toMatchObject({ oauthKind: "authorization_denied" });
+		expect(await portOpen(firstPort)).toBe(false);
 	});
 
 	it("runAuth uses the configured fixed callback port for a pre-registered client", async () => {
@@ -204,23 +330,14 @@ describe("LoopbackCallbackServer", () => {
 		const port = await freePort();
 		const harness = makeHarness(dir, fixture.mcpUrl, { oauth: { clientId: "static-client", callbackPort: port } });
 
-		const auth = runAuth(harness.deps);
-		await vi.waitFor(() => expect(harness.browsered).toHaveLength(1));
+		const { auth, browserOpened } = startAuth(harness);
+		const authorizationUrl = await browserOpened;
 
-		const authorizationUrl = harness.browsered[0];
-		if (authorizationUrl === undefined) throw new Error("no authorization URL");
-		let completed = false;
-		try {
-			expect(authorizationUrl.searchParams.get("redirect_uri")).toBe(`http://127.0.0.1:${port}/callback`);
-			expect(await portOpen(port)).toBe(true);
-			const callback = await followAuthorize(authorizationUrl);
-			expect(callback.status).toBe(200);
-			await auth;
-			completed = true;
-		} finally {
-			if (!completed) await followAuthorize(authorizationUrl).catch(() => undefined);
-			await auth.catch(() => undefined);
-		}
+		expect(authorizationUrl.searchParams.get("redirect_uri")).toBe(`http://127.0.0.1:${port}/callback`);
+		expect(await portOpen(port)).toBe(true);
+		const callback = await followAuthorize(authorizationUrl);
+		expect(callback.status).toBe(200);
+		await auth;
 		expect(harness.store.read()?.accessToken).toMatch(/^SENTINEL_AT_/);
 	});
 
@@ -260,5 +377,79 @@ describe("LoopbackCallbackServer", () => {
 		await runAuthComplete(harness.deps, redirect);
 		expect(await portOpen(port)).toBe(false);
 		expect(harness.store.read()?.accessToken).toMatch(/^SENTINEL_AT_/);
+	});
+});
+
+describe("loopback callback answers (D-21)", () => {
+	function callbackFor(authorizationUrl: URL, params: Record<string, string>): string {
+		const redirect = new URL(authorizationUrl.searchParams.get("redirect_uri") ?? "");
+		for (const [key, value] of Object.entries(params)) redirect.searchParams.set(key, value);
+		return redirect.href;
+	}
+
+	it("answers a callback with an unknown state 400 and keeps the sign-in waiting for its own answer", async () => {
+		const fixture = await idp();
+		const harness = makeHarness(await agentDir(), fixture.mcpUrl);
+		const { auth, browserOpened } = startAuth(harness);
+		const authorizationUrl = await browserOpened;
+
+		const stray = await fetch(callbackFor(authorizationUrl, { state: "not-this-flow", code: "forged" }));
+		expect(stray.status).toBe(400);
+		const callback = await followAuthorize(authorizationUrl);
+
+		expect(callback.status).toBe(200);
+		await auth;
+		expect(harness.store.read()?.accessToken).toMatch(/^SENTINEL_AT_/);
+	});
+
+	it("reports the authorization server's error and description for a refused sign-in", async () => {
+		const fixture = await idp();
+		const harness = makeHarness(await agentDir(), fixture.mcpUrl);
+		const { auth, browserOpened } = startAuth(harness);
+		const authorizationUrl = await browserOpened;
+		const state = authorizationUrl.searchParams.get("state") ?? "";
+		const failure = auth.then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+
+		const denied = await fetch(
+			callbackFor(authorizationUrl, { state, error: "access_denied", error_description: "Denied by user" }),
+		);
+
+		expect(denied.status).toBe(400);
+		expect(await failure).toMatchObject({
+			oauthKind: "authorization_denied",
+			terminal: true,
+			oauthError: "access_denied",
+			oauthErrorDescription: "Denied by user",
+		});
+		expect(harness.store.read()?.accessToken).toBeUndefined();
+	});
+
+	it("refuses an error answer naming another issuer, when the server promises iss, as an issuer problem", async () => {
+		const fixture = await idp(["--iss-supported"]);
+		const harness = makeHarness(await agentDir(), fixture.mcpUrl);
+		const { auth, browserOpened } = startAuth(harness);
+		const authorizationUrl = await browserOpened;
+		const state = authorizationUrl.searchParams.get("state") ?? "";
+		const failure = auth.then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+
+		await fetch(
+			callbackFor(authorizationUrl, {
+				state,
+				error: "access_denied",
+				error_description: "Forged by a mix-up attacker",
+				iss: "https://attacker.example",
+			}),
+		);
+
+		const error = await failure;
+		expect(error).toMatchObject({ name: "OAuthFlowError", oauthKind: "needs_auth" });
+		expect(error).not.toHaveProperty("oauthErrorDescription", "Forged by a mix-up attacker");
+		expect(String(error)).not.toContain("Forged by a mix-up attacker");
 	});
 });

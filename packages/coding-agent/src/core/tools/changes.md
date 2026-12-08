@@ -1,5 +1,61 @@
 # core/tools changes
 
+## 2026-11-27 - The read path variants take an injected existence check (senpi#4565, senpi#7574)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/path-utils.ts`: `resolveReadPathWith(filePath, cwd, exists)` is `resolveReadPath` over an injected existence check; `resolveReadPath` keeps its synchronous one. The permission parser passes its prefetched path facts, so classifying a `read` call no longer stats the path on the host thread.
+
+### Why
+
+- The permission decision runs on the host thread for every tool call; a synchronous probe of a path on a mount that does not answer froze the host (senpi#4565).
+
+### Why an extension could not handle it
+
+- The read tool and the permission parser share this resolver; both must agree on the file a read opens.
+
+### Expected merge conflict zones
+
+- LOW: `path-utils.ts`, the head of `resolveReadPath`.
+
+## 2026-11-27 - Read path variants skip paths under an unmounted automount (senpi#4565, senpi#7557)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/path-utils.ts`: the synchronous `fileExists` behind `resolveReadPath` answers `false` for a path under an unmounted automount trigger (`automountTriggerPathSync`) instead of calling `accessSync` on it.
+
+### Why
+
+- `resolveReadPath` runs on the host thread while the permission system parses a `read` call. A synchronous access of a path under a macOS `/home` whose automounter does not answer never returns and stops the whole host (senpi#4565).
+
+### Why an extension could not handle it
+
+- The permission system and the read tool share this resolver; it is core tool code.
+
+### Expected merge conflict zones
+
+- LOW: `path-utils.ts`, the top of `fileExists`.
+
+## 2026-11-27 - find, ls and grep apply a policy's entry pruning before counting (senpi#7576)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/ls.ts`: entries a policy excludes are dropped before the limit and notices.
+- `packages/coding-agent/src/core/tools/find.ts`: entries a policy excludes are dropped; a page left short of `limit` is refilled by asking the walk for twice as many, so the page and its limit notice read as if those entries did not exist.
+- `packages/coding-agent/src/core/tools/grep/index.ts`, `grep/engine.ts`, `grep/rg-engine.ts`, `grep/rg/enumerate.ts`: a walk that may prune runs on the rg engine, whose candidate enumeration drops excluded files before ordinals, binary counts, `filesSearched` and the search argv. A walk below a root no policy prunes keeps the native engine.
+
+### Why
+
+- omo#12466: a pruned entry must leave no trace in the result: no line, no count, no notice beyond what an empty directory would give.
+
+### Why an extension could not handle it
+
+- Counts, limits and scan statistics are computed inside the tools.
+
+### Expected merge conflict zones
+
+- LOW: the policy check blocks in `find.ts`, `ls.ts` and `grep/index.ts`; `enumerateCandidates` in `grep/rg/enumerate.ts`.
+
 ## 2026-11-22 - edit and write warn when a JS, TS or JSON file stops parsing (senpi#7256)
 
 ### What changed

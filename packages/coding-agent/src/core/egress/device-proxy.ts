@@ -124,6 +124,8 @@ export function createDeviceProxyEgress(deps: DeviceProxyEgressDeps): DeviceProx
 				await waitsOf(run).hold({ reason: "claim-expired", steer, waitFor }, deps.claims.renew(code));
 			}
 			row = await ledger.replaceRefused(outcome.row, crypto.randomUUID());
+			// The refused row is gone: an abort from here on cancels its replacement (senpi#6241).
+			run.live.row = row;
 		}
 	};
 
@@ -186,6 +188,9 @@ export function createDeviceProxyEgress(deps: DeviceProxyEgressDeps): DeviceProx
 				hooksApplied: plan.hooksApplied,
 			};
 			const row = await ledger.dispatch(next, plan.requestJson, previous);
+			// W4 retired `previous` in that same write: an abort before `followCall` takes over cancels the new row,
+			// never the retired one (senpi#6241).
+			run.live.row = row;
 			const outcome = await startWithClaim(run, row, decision, plan);
 			if (outcome.kind === "ended") return;
 			previous = await retire(run, outcome);

@@ -7,7 +7,7 @@ import { mapPiToolNameToSdk } from "./tools.ts";
 
 export { mapPiToolNameToSdk } from "./tools.ts";
 
-export function contentToText(
+function contentToText(
 	content: AssistantMessage["content"],
 	customToolNameToSdk?: ReadonlyMap<string, string>,
 ): string {

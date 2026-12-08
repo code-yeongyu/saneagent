@@ -85,10 +85,10 @@ describe("3072 session-scoped eval cell RPC", () => {
 		await detach(f);
 		f.kernel.completeDeferredRun({ type: "result", cellId: "cell", ok: true, durationMs: 0 });
 		await vi.advanceTimersByTimeAsync(0);
-		const before = history(f.harness);
+		const before = await history(f.harness);
 		for (const type of ["eval_cells.list", "eval_cells.peek", "eval_cells.stop"]) {
 			expect(await rpc(f, type, { cellId: "cell" })).toMatchObject({ success: true });
-			expect(history(f.harness)).toEqual(before);
+			expect(await history(f.harness)).toEqual(before);
 		}
 		expect(f.harness.session.getAllTools().some((tool) => tool.name.startsWith("eval_cells."))).toBe(false);
 	});

@@ -5,14 +5,14 @@ import { createConnection, createServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HostAdmission } from "../../src/modes/rpc/host-admission.ts";
+import { HostAdmission, type HostSessionCensus } from "../../src/modes/rpc/host-admission.ts";
 import { ClientOccupancy } from "../../src/modes/rpc/host-client-occupancy.ts";
 import { closeServer, createPublicProxy, listen } from "../../src/modes/rpc/host-lifecycle-proxy.ts";
 import { attachJsonlLineReader, MAX_RPC_LINE_CHARACTERS } from "../../src/modes/rpc/jsonl.ts";
 
 const cleanups: Array<() => Promise<void>> = [];
 
-async function proxy(holdOpen = false, publicSecret?: Buffer) {
+async function proxy(holdOpen = false, publicSecret?: Buffer, census?: HostSessionCensus) {
 	const dir = await mkdtemp(join(tmpdir(), "admit-"));
 	const peers: Socket[] = [];
 	const internalLines: string[] = [];
@@ -31,12 +31,15 @@ async function proxy(holdOpen = false, publicSecret?: Buffer) {
 		});
 	});
 	await listen(internal, internalPath);
-	const admission = new HostAdmission({
-		protocolVersion: 1,
-		serverVersion: "fixture",
-		capabilities: [],
-		instanceId: "proxy",
-	});
+	const admission = new HostAdmission(
+		{
+			protocolVersion: 1,
+			serverVersion: "fixture",
+			capabilities: [],
+			instanceId: "proxy",
+		},
+		census,
+	);
 	const clients = new ClientOccupancy(() => {});
 	const server = createPublicProxy({
 		internalSocket: internalPath,
@@ -213,6 +216,50 @@ describe.skipIf(process.platform === "win32")("supervisor admission framing", ()
 		]);
 	});
 
+	// senpi#7132: a client accepted after the stop has no hop; the census answers its listing, nothing else gets through.
+	it("answers a late client's list_sessions from the census and refuses everything else", async () => {
+		const asked: unknown[] = [];
+		let answer: Record<string, unknown> | undefined = {
+			type: "response",
+			id: "census-1",
+			command: "list_sessions",
+			success: true,
+			data: { sessions: [{ sessionId: "live" }] },
+		};
+		const p = await proxy(false, undefined, async (request) => {
+			asked.push(request);
+			return answer;
+		});
+		p.admission.stop();
+		const late = createConnection(p.publicPath);
+		const replies: Record<string, unknown>[] = [];
+		attachJsonlLineReader(late, (line) => {
+			replies.push(JSON.parse(line));
+			late.emit("reply");
+		});
+		cleanups.push(async () => {
+			late.destroy();
+		});
+		await once(late, "connect");
+		const take = async (count: number) => {
+			const signal = AbortSignal.timeout(5_000);
+			while (replies.length < count) await once(late, "reply", { signal });
+			return replies.splice(0, count);
+		};
+		late.write(
+			'{"id":"list","type":"list_sessions","include_workers":true,"hold_host":true}\n{"id":"prompt","type":"prompt"}\n',
+		);
+		expect(await take(2)).toMatchObject([
+			{ id: "list", command: "list_sessions", success: true, data: { sessions: [{ sessionId: "live" }] } },
+			{ id: "prompt", errorCode: "host_stopping" },
+		]);
+		expect(asked).toEqual([{ id: "list", type: "list_sessions", include_workers: true, hold_host: true }]);
+		answer = undefined;
+		late.write('{"id":"unanswered","type":"list_sessions"}\n');
+		expect(await take(1)).toMatchObject([{ id: "unanswered", errorCode: "host_stopping" }]);
+		expect(p.internalLines).toEqual([]);
+	});
+
 	it("keeps whole response records when stopping races outbound backpressure", async () => {
 		const p = await proxy();
 		let blocked!: () => void;
@@ -275,5 +322,61 @@ describe.skipIf(process.platform === "win32")("a failed connection to the host",
 		const lines = stderr.split("\n").filter((line) => line.startsWith("senpi rpc host supervisor:"));
 		expect(lines).toHaveLength(1);
 		expect(lines[0]).toContain("connection to the host failed");
+	});
+});
+
+// senpi#7425: a connection refused with host_unavailable stays open to read its refusals, but it can never reach the
+// host, so it must not count as attached occupancy and hold the supervisor's idle exit. A working hop still counts.
+describe.skipIf(process.platform === "win32")("occupancy of a refused connection", () => {
+	it.each([
+		["a refused connection does not", false, 0],
+		["a connection that reached the host does", true, 1],
+	])("%s count as attached occupancy while it stays connected", async (_, hostListens, expected) => {
+		const dir = await mkdtemp(join(tmpdir(), "refused-occ-"));
+		const internalPath = join(dir, "i.sock");
+		const publicPath = join(dir, "p.sock");
+		const internal = hostListens
+			? createServer((peer) =>
+					attachJsonlLineReader(peer, (line) => {
+						const command = JSON.parse(line);
+						peer.write(
+							`${JSON.stringify({ type: "response", id: command.id, command: command.type, success: true })}\n`,
+						);
+					}),
+				)
+			: undefined;
+		if (internal) await listen(internal, internalPath);
+		const clients = new ClientOccupancy(() => {});
+		const server = createPublicProxy({
+			internalSocket: internalPath,
+			clients,
+			admission: new HostAdmission({
+				protocolVersion: 1,
+				serverVersion: "fixture",
+				capabilities: [],
+				instanceId: "occ",
+			}),
+			onDetach: () => {},
+		});
+		await listen(server, publicPath);
+		const client = createConnection(publicPath);
+		cleanups.push(async () => {
+			client.destroy();
+			clients.destroyAll();
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+			if (internal) await new Promise<void>((resolve) => internal.close(() => resolve()));
+			await rm(dir, { recursive: true, force: true });
+		});
+		const reply = new Promise<Record<string, unknown>>((resolve) =>
+			attachJsonlLineReader(client, (line) => resolve(JSON.parse(line))),
+		);
+		await once(client, "connect");
+		client.write(`${JSON.stringify({ id: "open-1", type: "open_session", cwd: dir })}\n`);
+
+		expect((await reply).success).toBe(hostListens);
+		expect(client.destroyed).toBe(false);
+		expect(clients.attachedCount).toBe(expected);
+		expect(clients.occupancy(undefined)).toBe(expected);
+		expect(clients.unclassifiedCount).toBe(0);
 	});
 });

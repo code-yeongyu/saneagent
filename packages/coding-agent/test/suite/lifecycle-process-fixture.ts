@@ -110,7 +110,7 @@ faux.setResponses(
 			],
 );
 const custody = new Map<string, { state: string }>();
-for (const entry of manager.getEntries()) {
+for (const entry of await manager.getEntries()) {
 	if (entry.type !== "custom" || entry.customType !== "work-custody") continue;
 	const record = entry.data as { id?: string; state: string };
 	if (record.id) custody.set(record.id, record);
@@ -119,7 +119,7 @@ const queuedOnOpen = [...custody.values()].some((record) => record.state === "qu
 await session.bindExtensions({ mode: "rpc" });
 if (reopenPath) {
 	if (phase === "reopen" && queuedOnOpen) await done.promise;
-	emit("restored", { lifecycle: session.lifecycle, entries: manager.getEntries() });
+	emit("restored", { lifecycle: session.lifecycle, entries: await manager.getEntries() });
 } else {
 	await manager.persistHeaderNow();
 	if (phase === "queued")
@@ -133,7 +133,7 @@ if (reopenPath) {
 		{ triggerTurn: true, ticket },
 	);
 	await done.promise;
-	emit("sealed", { lifecycle: session.lifecycle, entries: manager.getEntries() });
+	emit("sealed", { lifecycle: session.lifecycle, entries: await manager.getEntries() });
 }
 // The parent kills this process at a subscribed checkpoint; no clock drives the test.
 process.stdin.resume();

@@ -30,10 +30,13 @@ function runAutoCompaction(harness: Harness, reason: "overflow" | "threshold", w
 	return Promise.resolve(run.call(harness.session, reason, willRetry));
 }
 
-function seedLargeContext(harness: Harness): void {
+async function seedLargeContext(harness: Harness): Promise<void> {
 	const model = harness.getModel("faux-1");
 	if (!model) throw new Error("Primary model was not registered");
 	const now = Date.now();
+	// The large history is what compaction summarizes, not the session's brief: compaction pins the first user
+	// message verbatim (oh-my-openagent#9570), so a small brief leads.
+	harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: now - 1500 });
 	harness.sessionManager.appendMessage({
 		role: "user",
 		content: [{ type: "text", text: "history ".repeat(22_000) }],
@@ -56,7 +59,7 @@ function seedLargeContext(harness: Harness): void {
 		stopReason: "stop",
 		timestamp: now - 500,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("Regression: compaction state during model fallback", () => {
@@ -83,13 +86,14 @@ describe("Regression: compaction state during model fallback", () => {
 					enabled: true,
 					maxRetries: 0,
 					baseDelayMs: 1,
+					fallbackRevertPolicy: "cooldown-expiry",
 					fallbackChains: { "faux/faux-1": ["faux/faux-2"] },
 				},
 			},
 			extensionFactories: [compactionExtension],
 		});
 		harnesses.push(harness);
-		seedLargeContext(harness);
+		await seedLargeContext(harness);
 
 		const response: FauxResponseFactory = async (context, _options, _state, model) => {
 			const prompt = lastUserText(context);
@@ -164,7 +168,7 @@ describe("Regression: compaction state during model fallback", () => {
 						keepRecentTokens: 0,
 						speculativeEnabled: false,
 					},
-					retry: { fallbackChains: { "*": [] } },
+					retry: { fallbackRevertPolicy: "cooldown-expiry", fallbackChains: { "*": [] } },
 				},
 				extensionFactories: [
 					(pi) => {
@@ -251,7 +255,7 @@ describe("Regression: compaction state during model fallback", () => {
 				},
 				timestamp,
 			});
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			harness.setResponses([
 				() => {
 					providerCompactionCounts.push(
