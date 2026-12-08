@@ -13,9 +13,10 @@ Admission rests on the recording load being the one the interpreter calls, so th
 runs with: the `_find_and_load` binding and the class of importlib._bootstrap, and the code, defaults, closure contents
 and every global or builtin read by each of its functions. The hook lists (sys.meta_path, sys.path_hooks) and the
 three sys attributes stay as captured at install, enforced or not. Any of these changes is tampering too. A change to
-the module dict or a sys attribute refuses while it stands, so the restored registry decides again (senpi#4392). A
-rebound recording load or a changed hook list is reported at every later decision, even once undone: while it stood,
-the machinery could admit modules the record can no longer vouch for. The contents of the ledger's own containers (the record, the
+the module dict or a sys attribute refuses while it stands, so a registry restored to the record by identity decides
+again (senpi#4392). A rebound recording load or a changed hook list latches once a decision detects it: it is reported
+at every later decision, even once undone, because while it stood the machinery could admit modules the record can no
+longer vouch for. A change made and undone between two decisions is not observed. The contents of the ledger's own containers (the record, the
 names loading) are trusted like the layer's other private state: reaching them takes the closure introspection the
 layer does not defend against (permission-core.md).
 """

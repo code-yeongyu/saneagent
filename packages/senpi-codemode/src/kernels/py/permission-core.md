@@ -148,7 +148,7 @@ only for a name that was absent when the load began; a name it is still loading
 may be present unrecorded. Every enforced decision then refuses with
 `ImportRegistryTamperError` (code `cell_permission_denied`) when a name was
 added outside a load, or a recorded name was removed or bound to another object,
-and keeps refusing. Changes made while nothing is enforced belong to the
+for as long as the mismatch stands. Changes made while nothing is enforced belong to the
 session, so the registry as it stands is recorded again at the first enforced
 decision after such a period; a cell that tampers with the real dict before its
 first decision in the first enforced cell after rules were turned on is
@@ -161,11 +161,13 @@ defaults and closure contents of each of its functions (the original loader,
 the record and the names loading included), every global or builtin they read,
 the three `sys` registry attributes and the entries of `sys.meta_path` and
 `sys.path_hooks`. A change to any of them is refused as tampering (`rebound`,
-`replaced` or `changed`). A rebound recording load or a changed hook list is
-reported at every later enforced decision, even once undone, because while it
-stood the machinery could admit modules the record can no longer vouch for; a
-change to the module dict or a `sys` registry attribute refuses while it stands,
-and the restored registry decides again (senpi#4392). The contents of the
+`replaced` or `changed`). A rebound recording load or a changed hook list
+latches once an enforced decision detects it: it is reported at every later
+enforced decision, even once undone, because while it stood the machinery could
+admit modules the record can no longer vouch for. A change made and undone
+between two decisions is not observed. A change to the module dict or a `sys`
+registry attribute refuses while it stands, and a registry restored to the
+record by identity decides again (senpi#4392). The contents of the
 ledger's own containers are trusted like the layer's other private state.
 
 A cell may still decide where one of its own imports is served from (a finder in

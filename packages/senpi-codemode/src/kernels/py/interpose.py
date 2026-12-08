@@ -171,8 +171,10 @@ def install(check, enforcing, refuse, tamper, runtime):
         # own objects, the hooks holding their captured entries, the module dict exactly what the import machinery made
         # it, and the recording load the one the interpreter calls. Cells reach them only through the views below,
         # which refuse; this also refuses the decision when a reference obtained past those views (a base descriptor
-        # such as types.ModuleType.__getattribute__) was used to tamper with one, and every decision after it, so no
-        # checked operation proceeds on a changed registry.
+        # such as types.ModuleType.__getattribute__) was used to tamper with one, so no checked operation proceeds on a
+        # changed registry. A module-entry mismatch refuses while it stands and the registry decides again once restored
+        # to the ledger by identity; tampering with the recording load or the hook lists latches once a decision
+        # detects it. A change made and undone between two decisions is not observed.
         if not shielding():
             return False
         change = registry_tampering()
