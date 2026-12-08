@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { estimateCacheKey, isTransientMessage, serializeForEstimate } from "./estimate-cache-key.ts";
-import { estimateTokens } from "./compaction.ts";
+// Through the barrel, like every caller before the move: tests inject the estimator at `compaction/index.ts`.
+import { estimateTokens } from "./index.ts";
 
 /**
  * Overflow-retry policy for summarization requests (issue #650).
