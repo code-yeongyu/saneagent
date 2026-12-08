@@ -7,8 +7,14 @@
 // one job alone oversubscribes the host. When the variable holds a positive
 // integer, run-workspaces.mjs divides it between the lanes it runs at once
 // (passing each child its share under the same name), and run-tests.mjs turns the
-// share it receives into the runner's own worker flag. Unset or not a positive
+// share it receives into the runner's own worker cap. Unset or not a positive
 // integer, nothing changes: CI and developer machines keep the runners' defaults.
+//
+// The budget only ever lowers a runner's worker count. Vitest's `--maxWorkers`
+// flag (and `VITEST_MAX_WORKERS`) replaces the config's own bound, so a budget
+// passed that way raised the CI fork bound of 2 that the subprocess-heavy suites
+// declare to the budget (8 on an 8-vCPU sandbox). Vitest configs therefore apply
+// the budget themselves through `vitestMaxWorkers`.
 
 import { basename } from "node:path";
 
@@ -27,21 +33,41 @@ export function laneEnv(env, budget, lanes) {
 }
 
 /**
- * The runner arguments with the runner's own worker cap added. Vitest takes
- * `--maxWorkers`; `node --test` takes `--test-concurrency` before its file list.
- * A worker flag the caller already passed is lowered to the budget, never
- * duplicated (Vitest refuses a repeated `--maxWorkers`). Every other runner here
- * (`bun test` without `--parallel`) runs its files in one process already and is
- * left unchanged.
+ * The `maxWorkers` a Vitest config declares: its own `bound` (undefined is Vitest's
+ * default) lowered to the budget, never raised above it.
+ * @param {number | undefined} [bound]
+ * @returns {number | undefined}
+ */
+export function vitestMaxWorkers(bound, env = process.env) {
+	const budget = workerBudget(env);
+	if (budget === undefined) return bound;
+	return bound === undefined ? budget : Math.min(bound, budget);
+}
+
+/**
+ * The runner arguments with the runner's own worker cap applied. `node --test`
+ * takes `--test-concurrency` before its file list. Vitest gets no inserted flag,
+ * because a flag would replace the config's own bound (its config applies the
+ * budget through `vitestMaxWorkers`); a `--maxWorkers` the caller already passed
+ * is lowered to the budget, never duplicated (Vitest refuses a repeated
+ * `--maxWorkers`). Every other runner here (`bun test` without `--parallel`) runs
+ * its files in one process already and is left unchanged.
  */
 export function cappedRunnerArguments(runner, args, budget) {
 	if (budget === undefined) return args;
-	if (runner === "vitest") return withCap(args, "--maxWorkers", budget, args.length);
+	if (runner === "vitest") return lowerExisting(args, "--maxWorkers", budget);
 	const testFlag = args.indexOf("--test");
 	if (basename(runner, ".exe") === "node" && testFlag >= 0) {
 		return withCap(args, "--test-concurrency", budget, testFlag + 1);
 	}
 	return args;
+}
+
+/** Lowers an existing `<flag>=N` / `<flag> N` to the budget; without one the arguments are unchanged. */
+function lowerExisting(args, flag, budget) {
+	return args.some((arg) => arg === flag || arg.startsWith(`${flag}=`))
+		? withCap(args, flag, budget, args.length)
+		: args;
 }
 
 /** Lowers an existing `<flag>=N` / `<flag> N` to the budget, or inserts `<flag>=budget` at `at`. */

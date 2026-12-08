@@ -1,7 +1,6 @@
 /**
  * The host-side wire of the conditional idle handover: the `begin_handover` request a CLI sends,
- * the answers it gets, the refusal new work gets while a handover is pending, the identity fields
- * `get_protocol_info` gains, and the idle judgement over the session registry.
+ * the answers it gets and the identity fields `get_protocol_info` gains.
  *
  * `begin_handover` is answered with `success: true` whatever the verdict, so a client reads one
  * `data` shape: `{ state, operation_id, ... }` for an operation, `{ refused, detail }` for a refusal.
@@ -16,8 +15,6 @@ import type { HandoverAnswer, HandoverOutcome, HandoverView, IdleHandoverRequest
 import { probeProtocolInfo } from "./host-probe.ts";
 import { parseEngineOrdinal } from "./host-protocol-info.ts";
 import type { RpcResponse } from "./rpc-types.ts";
-import { selectDrainVerdicts } from "./session-drain.ts";
-import type { RpcSessionRegistry } from "./session-registry.ts";
 import type { Duplex } from "node:stream";
 
 export const BEGIN_HANDOVER_COMMAND = "begin_handover";
@@ -103,47 +100,7 @@ function handoverWire(view: HandoverView): Record<string, unknown> {
 		target_runtime_build_id: view.targetRuntimeBuildId,
 		...(view.reason !== undefined && { reason: view.reason }),
 		...(view.successor !== undefined && { successor: view.successor }),
-		...(view.admitsAgainAt !== undefined && { admits_again_at: new Date(view.admitsAgainAt).toISOString() }),
 	};
-}
-
-/** What a command carrying new work gets while a handover holds it back. */
-export function handoverRefusal(command: { readonly id?: string; readonly type: string }, view: HandoverView): object {
-	return {
-		...(command.id !== undefined && { id: command.id }),
-		type: "response",
-		command: command.type,
-		success: false,
-		error: `handover_pending: ${refusalDetail(view)}`,
-		errorCode: "handover_pending",
-		errorData: {
-			state: view.state,
-			operationId: view.operationId,
-			targetRuntimeBuildId: view.targetRuntimeBuildId,
-			successor: view.successor ?? null,
-			...(view.admitsAgainAt !== undefined && { admitsAgainAt: new Date(view.admitsAgainAt).toISOString() }),
-		},
-	};
-}
-
-/** Only a completed handover has a successor that admits work; before that, say when this host admits it again. */
-function refusalDetail(view: HandoverView): string {
-	const handover = `runtime ${view.targetRuntimeBuildId} (operation ${view.operationId})`;
-	switch (view.state) {
-		case "handover_pending": {
-			const reopens =
-				view.admitsAgainAt === undefined
-					? "when the handover ends"
-					: `when the handover ends, at the latest at ${new Date(view.admitsAgainAt).toISOString()}`;
-			return `this host waits for its running work to finish before it hands over to ${handover}; no successor runs yet, and this host admits new work again ${reopens}`;
-		}
-		case "handover_switching":
-			return `this host is starting its successor for ${handover}; retry once the handover completes`;
-		case "handover_completed":
-			return `this host handed over to ${handover}; new work is admitted by its successor`;
-		case "handover_blocked":
-			return `the handover to ${handover} was abandoned; retry`;
-	}
 }
 
 export function withHostIdentity(
@@ -162,27 +119,6 @@ export function withHostIdentity(
 			...(handover !== undefined && { handover: handoverWire(handover) }),
 		},
 	};
-}
-
-/**
- * The safe idle point: no session opening (an in-flight request without a session), and every
- * listed session open, without an in-flight request and not busy by its activity snapshot - the
- * same per-session judgement a drain parks by. A retained session with no work is idle.
- */
-export function isHostIdle(
-	registry: Pick<RpcSessionRegistry, "list" | "peek">,
-	inFlight: ReadonlyMap<string | undefined, number>,
-): boolean {
-	if ((inFlight.get(undefined) ?? 0) > 0) return false;
-	const sessions = registry.list();
-	// Idle counts park and gone alike, so whether a transcript directory is gone never changes the answer.
-	const verdicts = selectDrainVerdicts(
-		registry,
-		(sessionId) => (inFlight.get(sessionId) ?? 0) > 0,
-		() => {},
-		() => false,
-	);
-	return verdicts.park.length + verdicts.gone.length === sessions.length;
 }
 
 /**

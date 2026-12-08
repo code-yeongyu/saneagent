@@ -226,12 +226,14 @@ The shared `SessionLifecycle` type is exported by `@code-yeongyu/senpi`:
   start carries the same ID, not the next observed start. This field is additive and optional:
   older clients ignore it, and clients talking to older engines without it keep their existing
   association behavior.
-- Optional `waitingOn`: `{ children, background, human, childSources?, childReports?, childReportsOmitted? }`.
+- Optional `waitingOn`: `{ children, background, backgroundOmitted?, human, childSources?, childReports?, childReportsOmitted? }`.
   `children` and each source's `activeCount` are the authoritative counts; every named list below is
   supplemental and may be incomplete, so never derive a count from a list's length. `children` is the
   larger of the nonterminal child reports and the summed `childSources` counts.
-  Background entries carry `source`, `activeCount`, optional `items`, optional `omittedItems`, and
-  optional `retryAtMs`. `childSources` entries carry `source`, `activeCount`, optional `items`, and
+  `background` names at most 32 sources and `backgroundOmitted` counts the sources cut by that cap, so
+  `background.length + (backgroundOmitted ?? 0)` is the number of open background sources; the
+  `session-lifecycle` record carries the same capped list. Background entries carry `source`, `activeCount`,
+  optional `items`, optional `omittedItems`, and optional `retryAtMs`. `childSources` entries carry `source`, `activeCount`, optional `items`, and
   optional `omittedItems`. Each item is `{ id, label?, startedAt? }` (`startedAt` is ISO time), taken
   from the producer's `wake_source_state` snapshot: its `items`, or the legacy `monitors` list when
   `items` is missing or null. Terminal monitors are named by their stable `mon_` id, or by the runtime id for a snapshot without one. Each list is a
@@ -2235,7 +2237,7 @@ asks: neither `host ensure` nor an idle handover moves a host to an install of i
 install is present, and two live installs of one build never hand the host back and forth (senpi#7086). Once the
 serving install is gone (`installPresent: false`), `host ensure --policy upgrade` from a client of the same
 engine whose extension set covers the host's hands it over (`reason: "install_gone"`), and an idle handover to
-the same build is accepted and waits for the host's idle point like any other.
+the same build is accepted and hands over at once like any other.
 
 `host ensure` and `host handoff` also print `clientRuntimeBuildId`: the id a host launched from that launch
 spec by THIS client would report. A client compares it with `runtimeBuildId` to know whether the host serving
@@ -2259,34 +2261,30 @@ owns the operation:
    successor runs) is older than the host's engine by the generation handoff's rule. A request without
    `target_engine` comes from a CLI before senpi#7018, whose engine predates the guard, and is refused
    `older_engine` too. `allow_downgrade: true` (`--allow-downgrade`) skips the check;
-2. it stops admitting new work: `prompt`, `steer`, `follow_up`, `send_custom_message`, `append_user_message`,
-   `bash`, `compact`, `wake` and the two message edits answer `success: false` with an error starting
-   `handover_pending:`, `errorCode: "handover_pending"` and `errorData { state, operationId,
-   targetRuntimeBuildId, successor, admitsAgainAt? }`. `successor` is `null` until a handover completes (no
-   successor runs while one is pending), and `admitsAgainAt` (ISO time, pending only) is when the wait limit
-   below reopens admission on this host at the latest. Running turns keep running and keep their control
-   traffic (`abort` included);
-3. it waits for its next safe idle point: no request in flight and no open session busy by the same activity
-   judgement a drain parks by. A retained session with no work is idle. A long turn delays the handover and is
-   never aborted for it, but the wait is bounded at 10 minutes (senpi#7427): a host that finds no idle point by
-   then abandons the operation as `handover_blocked` with a `reason` starting `idle_wait_expired:`, keeps
-   serving and admits work again, so work that never stops cannot keep it refusing everything. A new
-   `host handoff --when idle` may then be asked for;
-4. it hands the socket over through the generation handoff above, launched from the CLI's runtime with the
-   CLI's daemon environment, and drains. The successor is told the target id and exits before it listens when
-   its own runtime digests to another one (its files changed since the request). A successor that never
-   answers is stopped, the host keeps serving and admits work again (`handover_blocked`).
+2. it starts the successor at once (`handover_switching`) through the generation handoff above, launched from
+   the CLI's runtime with the CLI's daemon environment, whatever its sessions are doing (senpi#8345). Nothing
+   is refused for the handover: until the successor serves, this host admits work as before. The successor is
+   told the target id and exits before it listens when its own runtime digests to another one (its files
+   changed since the request). A successor that never answers is stopped, and the host keeps serving
+   (`handover_blocked`);
+3. once the successor serves the socket (`handover_completed`), every new connection, and with it all new
+   work, reaches the successor, and this host drains like any generation handoff: a session it runs keeps its
+   prompts, steering and queued input here and parks as its turn settles, for its client (or, retained, the
+   successor) to reopen by path, so a session runs on one generation at a time. Opening a session by path
+   through the successor while this host still runs it reaches this host's live runtime, never a second one.
+   The host exits after its last session and machine terminal. The drain's bound is the handoff grace
+   (`SENPI_RPC_HANDOFF_GRACE_MS`, 10 minutes): past it the supervisor records `rpc-host-drain-overdue` and
+   no turn is ended.
 
-The answer is exit 0 `{ action: "handover_completed" | "handover_pending", operationId, handover, ... }`: a host
-idle at once hands over before answering, and a request whose target already serves the socket answers
-`handover_completed` without touching anything. A repeated `operationId` answers with the operation that
-already exists; another id for the same target joins the pending operation (the answer names its id), and
-one for another target while one is pending refuses `handover_in_progress`. A
-blocked operation refuses `handover_blocked` with the successor's failure in `detail`; a lost reply exits 1
-`handover_reply_lost` after checking whether the target now serves the socket. `host status` shows the
-operation as `handover: { operation_id, state, target_runtime_build_id, reason?, successor?, admits_again_at? }`
-(`admits_again_at` while pending) with `state`
-`handover_pending`, `handover_switching`, `handover_completed` or `handover_blocked`.
+The answer is exit 0 `{ action: "handover_completed" | "handover_pending", operationId, handover, ... }`: the
+host hands over before answering (`handover_pending` comes only from a host before senpi#8345, which waited
+for its idle point), and a request whose target already serves the socket answers `handover_completed`
+without touching anything. A repeated `operationId` answers with the operation that already exists; another id
+for the same target joins the operation (the answer names its id), and one for another target while one runs
+refuses `handover_in_progress`. A blocked operation refuses `handover_blocked` with the successor's failure in
+`detail`; a lost reply exits 1 `handover_reply_lost` after checking whether the target now serves the socket.
+`host status` shows the operation as `handover: { operation_id, state, target_runtime_build_id, reason?,
+successor? }` with `state` `handover_switching`, `handover_completed` or `handover_blocked`.
 
 #### Daemon state directory (layout 2)
 
@@ -3726,7 +3724,7 @@ open --(turns)--> idle --unload_session / idle sweep--> unloaded (session_parked
                                                         close_session / release_session --> closed (session_closed, terminal for this handle)
 ```
 
-`unload_session { sessionId, effectId?, interrupt?, clearQueue?, children?: "refuse" | "detach", force?, deliveries?: "refuse" }` frees a session this host keeps loaded. The transcript stays on disk; queued input stays in the admission ledger and is restored on the reopen (input sent without a `clientMessageId` too) unless `clearQueue`; every attached client receives `session_parked { sessionId, sessionPath, reason: "unloaded" }` (the idle sweep's park says `reason: "idle"`); the session leaves `list_sessions`; `open_session { sessionPath }` reopens it.
+`unload_session { sessionId, effectId?, interrupt?, clearQueue?, children?: "refuse" | "detach", force?, deliveries?: "refuse", dryRun? }` frees a session this host keeps loaded. The transcript stays on disk; queued input stays in the admission ledger and is restored on the reopen (input sent without a `clientMessageId` too) unless `clearQueue`; every attached client receives `session_parked { sessionId, sessionPath, reason: "unloaded" }` (the idle sweep's park says `reason: "idle"`); the session leaves `list_sessions`; `open_session { sessionPath }` reopens it.
 
 The answer is always `success: true` with `data.outcome`: `unloaded` (with `sessionPath`), or `refused` with `reason`, `detail` and `action`, changing nothing:
 
@@ -3754,6 +3752,10 @@ With `effectId` the unload is a ledger effect (`kind: "unload"`): `done` with `d
 The answer is `outcome: "unloaded"` with `sessionPath`, `dropped` and `graceful: { turn, waited_ms, stopped }`. `turn_active` and `work_pending` are what a graceful close waits for, and `extension_work` is what it stops, so neither refuses it; every other reason refuses before anything is fenced. A drain that outlives `waitMs` answers `outcome: "refused"`, `reason: "turn_active"`, `timed_out: true`, `open: true`, `admission: "reopened"`, `turn` and `waited_ms`, plus `dropped`: the hold is released and admission reopened, so the session keeps running as before, minus the input already handed back. With `effectId` the effect is `done` only when the session closed, so its `updatedAt` is the close.
 
 A terminal's control endpoint takes the same record, `graceful: true` only (anything else is refused `unsupported`). It also refuses `composer_draft` while the composer holds unsent text or an attachment, before the fence and again after the drain, so a close never discards what a person typed. After the answer, the terminal exits by itself as a quit does, and its session file keeps the same clean-stop record.
+
+**Who holds a session** is counted per CLIENT, not per connection (capability `client_identity`, senpi#6443): a connection that sent `set_client_info { client_id }` is the same client as every other connection carrying that id, so a client's own second connection (an automated send, a reconnect) is never "another client" for the `attached` refusal of `unload_session` and `release_session`, nor for the dry run below. `client_id` is an opaque string of 1 to 256 characters, compared byte for byte; a connection that sends none is its own client, which is the behaviour without the capability. The name counts on either form of the declaration, with a `sessionId` or without, and only once that declaration was accepted: a refused `set_client_info` (an unknown session, `connection_role_fixed`, `delegation_incarnation_stale`) keeps no name, a declaration that is never answered (no `id`, under the compact flag) keeps none either when it names a session this host does not have, and one that carries `client_id` under a retired incarnation is refused `delegation_incarnation_stale` whether or not it carries capabilities. The name belongs to one incarnation of the connection: within it, a later `set_client_info` without `client_id` keeps the name (a client sends the declaration again on every resize) and one with another id replaces it; `detach_connection` drops it with the roles, so the next viewer on that socket is another client until it declares its own name. A delegated connection is named by `client_id` only: the device its forwarder declared does not name the client, so two delegated connections for one device that send no `client_id` are two clients, and a forwarder that carries several clients gives each its own connection and its own `client_id`. On a host that runs sessions in worker isolates, `unload_session` and `release_session` do not apply to those sessions, so no holds are counted for them and a name declared with such a session's `sessionId` is not used.
+
+**A dry run** (`dryRun: true`, capability `unload_session_dry_run`, senpi#6443) answers what this unload would do now and does nothing else: it interrupts no run, clears no queue, unloads nothing and records no effect, so an `effectId` it carried stays free for the real call. An `effectId` this session already recorded for an unload is not judged again: the real call replays that record, so the dry run answers the same replay (`dry_run: true` and `replayed: true`, with the recorded `outcome`, `reason`, `detail` and `action`, the effect's fields, and no `blockers` list). The same id with another payload (`interrupt`, `clearQueue`, `children` or `force` changed), or an id recorded for another kind of effect, is refused `effect_id_conflict` by the real call, and the dry run answers that same refusal. The answer carries `dry_run: true` and `outcome: "ready"` (no standing blocker) or `refused` with the `reason`, `detail` and `action` the real call would refuse with now, plus `blockers` (every standing blocker, in the order the real call checks them; the first is the one it refuses on) and `interruptible` (the `turn_active` and `work_pending` blockers this call would interrupt instead, because it carries `interrupt: true`). Send it with the same `interrupt`, `children` and `force` as the real call: they decide which blockers stand. It answers only for the moment it is asked: work that starts after it, or a client that attaches after it, is caught by the real call's own check. A client that must stop work of its own before it unloads (cancel child tasks, take back queued input, stop the run) asks first, so it never does that work for an unload the engine would refuse.
 
 ### Multi-session host lifecycle (cold start + idle exit)
 
@@ -3935,6 +3937,22 @@ presenter permit only at that phase, so the 30 s permit covers the exchange and 
 presenter channel itself waits up to 180 s for its first frame; the existing 30 s exchange window starts with that
 frame. A successor started by a command that is not the engine's own keeps the old order and waits for its public
 answer under the 180 s legacy phase (formerly a fixed 30 s).
+
+Three consequences a launcher must plan for (senpi#4376):
+
+- `host ensure` picks its route itself: an upgrade ends in a successor started as `replacement`, while a fresh
+  start (also next to a stranded predecessor) starts as `initial`. A launcher commits the presenter `launchKind` and
+  predecessor before it knows the route, and a mismatch drops the enrollment while `ensure` still exits 0. Read
+  `presenterEnrollment` on the ensure JSON (`enrolled`, `unavailable`, `closed`) instead of assuming the exchange
+  ran.
+- A deferred idle handover waits up to 30 s for the enrolled owner to answer `mcp_presenter_successor_prepare`. For
+  that window the host reports `handover_switching` and refuses new work; an owner that never answers costs that
+  wait, and the successor then starts without presenter authority.
+- On shutdown the supervisor first stops its child and records the child's exit, then waits for its own startup
+  writes (the endpoint publication and the public socket identity) to settle, with no separate time limit on that
+  join, so it never removes a directory one of those writes is still filling. Only then does it stop its
+  public-socket-loss and drain-request watchers. The watchers therefore stay armed through the child's SIGTERM/SIGKILL grace window;
+  both are inert by then, because shutdown already set `shuttingDown` and stopped the drain.
 
 Every rename or remove of the public socket entry - the successor's adoption, a generation's close-time shield and
 its final unlink - runs under one short cross-process fence per canonical endpoint (an exclusive SQLite lock next to
@@ -4204,7 +4222,9 @@ registrant opens no socket and writes no registry directory.
   - `get_protocol_info`: `mode: "tui"`, `endpoint_kind: "tui"`, `capabilities: ["tui_control", "session_status",
     "tui_observer", "observe_reads", "entries_tail", "stream_start_timeout_state", "snapshot_cursor", "ui_answer_ledger", "unload_graceful"]`
     (`tui_observer`: the observe-and-drive set below; `stream_start_timeout_state`: see [get_state](#get_state)), `generation: 0`, the endpoint's
-    `instanceId`, `commands`: every command this endpoint accepts, and `method_classes`: the same table and digest a
+    `instanceId`, `commands`: every command this endpoint accepts (the MCP presenter frames, `mcp_presenter_context`,
+    `mcp_form_presented`, `mcp_form_response`, `mcp_form_sync` and `mcp_presenter_secret_answer`, are listed only when
+    the terminal has a presenter surface, that is when MCP presenter enforcement is on), and `method_classes`: the same table and digest a
     host's answer carries (one builder serves both). A terminal from before the session controls below lists no
     `commands`; one from before senpi#6158 carries no `method_classes`.
   - `list_sessions`: exactly one row, `kind: "interactive"`, `surface: "tui"`, `attachments: 1`, plus the same
@@ -4684,9 +4704,11 @@ REPORT: nothing here aborts a turn, kills a session, or refuses an `open_session
   full collection (`Bun.gc(true)`; `gc()` on Node only with `--expose-gc`) and, one second later, broadcasts
   `host_trimmed { footprintBeforeMb, footprintAfterMb, measure, collected, sessions, pauseMs }` - the allocator returns
   freed pages lazily, so the after reading waits for it. At most one trim per minute; idle exit is unchanged.
-- **Busy-host trim**: a host whose footprint is at least 2 GB also collects when its session count drops while other
-  sessions still run (`sessions` > 0 in the record), because a host whose sessions keep allocating never idles long
-  enough to return freed pages (#3218). Each collection is timed (`pauseMs`), and the next busy-host trim waits at least
+- **Busy-host trim**: a host whose footprint grew at least 2 GiB past what its last collection left (or past its
+  footprint at start) also collects while sessions are open (`sessions` > 0 in the record): when its session count
+  drops, and on any 30 s memory reading, so a host whose count only rose or held still - one that restored hundreds of
+  parked sessions - collects too (#3218, #8168). A collection that returns nothing moves the baseline, so memory that
+  stays live is not collected again until it grows another 2 GiB. Each collection is timed (`pauseMs`), and the next busy-host trim waits at least
   60 s and at least 100 times that pause, which keeps collection near 1% of a busy host's loop in steady state. A drop that
   lands inside that wait is held and collected when it ends. The
   first busy-host trim has no earlier pause to wait on, and one collection on a multi-GB live heap can itself exceed
@@ -7660,7 +7682,7 @@ Events are streamed to stdout as JSON lines during agent operation. Events do no
 | `host_stalled` | Multi-session host: the event loop was blocked past `SENPI_RPC_LOOP_LAG_ERROR_MS`, with the drift and the session/tool blamed for it |
 | `host_memory_pressure` | Multi-session host: the memory footprint is above `SENPI_RPC_HOST_RSS_WARN_MB`, with RSS beside it and the live session count |
 | `subscription_limits` | A subscription account reported new limit windows: `{ provider, account, windows, reportedAt }`, the same shape as one `get_subscription_limits` account; every connection hears it once per report |
-| `host_trimmed` | Multi-session host: it collected (at zero sessions, or at 2 GB+ after a session-count drop), with the footprint before and after, the sessions still open and the pause |
+| `host_trimmed` | Multi-session host: it collected (at zero sessions, or after growing 2 GiB past its last collection), with the footprint before and after, the sessions still open and the pause |
 | `session_opened` | Multi-session host: a session was created on this host (`sessionId`, `durableSessionId`, `sessionPath`, `kind`, `cwd`); a worker's reaches only attached connections and `subscribe_sessions` subscribers with `include_workers` |
 | `session_status` | Multi-session host: a `subscribe_sessions` subscription's per-session status change; see [Session status stream](#session-status-stream-subscribe_sessions) |
 | `session_closed` | Multi-session host: a routing handle ended, with an optional `reason` (`handoff_parked` = a generation handoff put the session back on disk; reopen it by `sessionPath`) |
@@ -8877,6 +8899,17 @@ Expected response: `extension_ui_response` with `value` (the selected option str
 
 A permission prompt (title `Permission required: <permission>`) also carries `toolCallId`, the id of the tool call it approves, and `parentToolCallId` when another tool (for example a codemode script) issued that call. Clients bind the prompt to that call by id: the engine raises the prompts for every call of a message before any of them runs, so the order of `tool_execution_start` events does not say which call a prompt belongs to. The `input` that follows a "Deny with feedback" choice carries the same fields.
 
+A permission prompt also carries `permissionRequest`, the request as fields, so a client can render an approval card without parsing the title (the title and options stay as they are for older clients):
+
+- `permission`: what is asked for (`read`, `edit`, `bash`, `eval`, `external_directory`, or a tool's own name).
+- `patterns`: what "Allow once" approves; `always`: what "Allow always" approves. "Allow always" is remembered for the rest of the session and saved as an approved rule for the project.
+- `widerAlways` (optional): `{label, patterns}` for the extra wider option some tools get; its `label` is the option string to answer with.
+- `target`: `{kind, values}` with `kind` one of `file`, `path`, `pattern`, `command`, `query`, `directory`, `tool`. `values` is empty when the call did not name a target.
+- `description` (`bash`, optional): the description the call gave its command.
+- `requestedPaths` (`external_directory`, optional): the paths as the call spelled them, before resolving.
+- `preview` (`bash`, `eval`, optional): `{language, text}`, the command or code the call runs.
+- `pendingRejectCount`: how many other requests of the session were pending when the prompt was raised. Answering `Deny` refuses them too.
+
 ```json
 {
   "type": "extension_ui_request",
@@ -8884,7 +8917,14 @@ A permission prompt (title `Permission required: <permission>`) also carries `to
   "method": "select",
   "title": "Permission required: read\n\nPath: /project/a.txt\n\nPatterns:\n  - /project/a.txt",
   "options": ["Allow once", "Allow always", "Deny", "Deny with feedback"],
-  "toolCallId": "call-a"
+  "toolCallId": "call-a",
+  "permissionRequest": {
+    "permission": "read",
+    "patterns": ["/project/a.txt"],
+    "always": ["/project/a.txt"],
+    "target": {"kind": "path", "values": ["/project/a.txt"]},
+    "pendingRejectCount": 2
+  }
 }
 ```
 

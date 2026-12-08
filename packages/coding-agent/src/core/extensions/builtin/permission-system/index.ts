@@ -58,8 +58,10 @@ function getReason(error: unknown): string {
 }
 
 /**
- * A DeniedError's refusal: the model-facing sentence that tells it not to retry, then the exact
- * settings rule and its layer so the user can change it.
+ * A DeniedError's refusal as the model receives it: the error's own message (which tells it not to reach the
+ * result another way), followed by the deciding settings rule and its layer when one can be found. With no
+ * settings manager or no matching rule, the message is returned alone; an unblock hint is added only when no
+ * other layer still denies the call.
  */
 function denyReason(
 	error: DeniedError,
@@ -450,7 +452,11 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 					noAnswerer: noAnswerer(),
 				});
 			if (ctx.hasUI && !refusedByOpener && !noAnswerer()) {
-				const shown = await showPermissionPrompt(ctx, request, signal);
+				// A "Deny" refuses every other pending request of the session too (PendingRequests.reply).
+				const otherPending = activeService
+					.list()
+					.filter((pending) => pending.sessionID === request.sessionID && pending.id !== request.id).length;
+				const shown = await showPermissionPrompt(ctx, request, signal, otherPending);
 				const reply = shown.reply === "reject" && shown.message === undefined && noAnswerer() ? noUI() : shown;
 				activeService.reply(reply);
 				if (reply.reply === "always") {

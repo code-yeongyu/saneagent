@@ -8,9 +8,9 @@
  * the host serving the socket is the named generation, and it advertises the handover - and then
  * hands the operation to the HOST (`begin_handover`), which owns it from there (`host-idle-handover.ts`).
  *
- * Answers, exit 0: `handover_completed` (the host was idle and the successor now serves, or the target
- * already serves the socket - a repeated request after completion), `handover_pending` (the host is
- * waiting for its running work; `host status` shows the operation). Exit 3: `stale_generation`,
+ * Answers, exit 0: `handover_completed` (the successor now serves, or the target already serves the
+ * socket - a repeated request after completion), `handover_pending` (a host before senpi#8345, which
+ * waits for its running work before it starts the successor; `host status` shows the operation). Exit 3: `stale_generation`,
  * `handover_blocked`, `handover_in_progress`, `target_build_mismatch`, `handover_unsupported`, `no_host`.
  * Exit 1 `handover_reply_lost`: the host did not answer and the socket does not serve the target, so
  * the operation's fate is unknown until `host status` is read again.

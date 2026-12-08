@@ -113,6 +113,10 @@ def install(check, enforcing, refuse, tamper, runtime):
     path_os = types.SimpleNamespace(fspath=fspath)
     def capture(function, **dependencies):
         function = getattr(function, "__wrapped__", function)
+        # A C builtin (Windows ntpath.isfile is nt._path_isfile since Python 3.12) reads no module globals, so there
+        # is nothing to freeze, and it has no __code__ to rebind.
+        if not isinstance(function, function_type):
+            return function
         captured = function_type(function.__code__, {**function.__globals__, "__builtins__": __builtins__, **dependencies},
                                  function.__name__, function.__defaults__, function.__closure__)
         captured.__kwdefaults__ = function.__kwdefaults__

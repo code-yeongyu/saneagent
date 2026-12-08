@@ -19,6 +19,7 @@ import {
 	loadedFileIdentities,
 } from "./session-file-identity.ts";
 import type { FileEntry } from "./session-manager.ts";
+import { entryAfterTornPrefix } from "./session-torn-line.ts";
 import { backupTornBytes, type SessionRecovery, type SessionRecoveryCause } from "./session-write-recovery.ts";
 
 export const SESSION_READ_BUFFER_SIZE = 1024 * 1024;
@@ -28,8 +29,8 @@ export function parseSessionEntryLine(line: string): FileEntry | null {
 	try {
 		return JSON.parse(line) as FileEntry;
 	} catch {
-		// Skip malformed lines
-		return null;
+		// A malformed line is skipped, except for a whole entry another writer appended after a torn fragment.
+		return entryAfterTornPrefix<FileEntry>(line)?.entry ?? null;
 	}
 }
 

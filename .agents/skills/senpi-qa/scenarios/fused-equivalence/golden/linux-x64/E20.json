@@ -4214,6 +4214,8 @@
          "isolation": "process"
         },
         "summary": "a cell that never finishes",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -4231,6 +4233,7 @@
           },
           "output": "",
           "status": "queued",
+          "durationMs": "<duration>",
           "queuedBehind": []
          }
         ]
@@ -4265,6 +4268,8 @@
          "isolation": "process"
         },
         "summary": "a cell that never finishes",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -4282,6 +4287,7 @@
           },
           "output": "",
           "status": "running",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:1>"
          }
         ]
@@ -4293,7 +4299,7 @@
       "id": "<uuid:20>",
       "method": "setStatus",
       "statusKey": "eval-cells",
-      "statusText": "↗ js · a cell that never finishes (<elapsed>)"
+      "statusText": "↗ js · a cell that never finishes (<duration>)"
      },
      {
       "type": "entry_appended",
@@ -4554,6 +4560,8 @@
          "isolation": "process"
         },
         "summary": "a cell that never finishes",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -4571,6 +4579,7 @@
           },
           "output": "",
           "status": "detached",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:2>"
          }
         ]
@@ -4602,6 +4611,8 @@
          "isolation": "process"
         },
         "summary": "a cell that never finishes",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -4619,6 +4630,7 @@
           },
           "output": "",
           "status": "detached",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:3>"
          }
         ]
@@ -4651,6 +4663,8 @@
          "isolation": "process"
         },
         "summary": "a cell that never finishes",
+        "durationMs": "<duration>",
+        "wallDurationMs": "<duration>",
         "toolCallCount": 0,
         "toolCalls": [],
         "truncated": false,
@@ -4668,6 +4682,7 @@
           },
           "output": "",
           "status": "detached",
+          "durationMs": "<duration>",
           "startedAt": "<ts:cells.startedAt:4>"
          }
         ]
@@ -4705,6 +4720,8 @@
           "isolation": "process"
          },
          "summary": "a cell that never finishes",
+         "durationMs": "<duration>",
+         "wallDurationMs": "<duration>",
          "toolCallCount": 0,
          "toolCalls": [],
          "truncated": false,
@@ -4722,6 +4739,7 @@
            },
            "output": "",
            "status": "detached",
+           "durationMs": "<duration>",
            "startedAt": "<ts:cells.startedAt:5>"
           }
          ]
@@ -4799,6 +4817,8 @@
           "isolation": "process"
          },
          "summary": "a cell that never finishes",
+         "durationMs": "<duration>",
+         "wallDurationMs": "<duration>",
          "toolCallCount": 0,
          "toolCalls": [],
          "truncated": false,
@@ -4816,6 +4836,7 @@
            },
            "output": "",
            "status": "detached",
+           "durationMs": "<duration>",
            "startedAt": "<ts:cells.startedAt:6>"
           }
          ]
@@ -5236,6 +5257,8 @@
           "isolation": "process"
          },
          "summary": "a cell that never finishes",
+         "durationMs": "<duration>",
+         "wallDurationMs": "<duration>",
          "toolCallCount": 0,
          "toolCalls": [],
          "truncated": false,
@@ -5253,6 +5276,7 @@
            },
            "output": "",
            "status": "detached",
+           "durationMs": "<duration>",
            "startedAt": "<ts:cells.startedAt:7>"
           }
          ]
@@ -6684,6 +6708,8 @@
         "isolation": "process"
        },
        "summary": "a cell that never finishes",
+       "durationMs": "<duration>",
+       "wallDurationMs": "<duration>",
        "toolCallCount": 0,
        "toolCalls": [],
        "truncated": false,
@@ -6701,6 +6727,7 @@
          },
          "output": "",
          "status": "detached",
+         "durationMs": "<duration>",
          "startedAt": "<ts:cells.startedAt:1>"
         }
        ]
