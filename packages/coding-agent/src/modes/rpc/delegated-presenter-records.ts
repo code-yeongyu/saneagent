@@ -13,7 +13,7 @@ const SECRET_ANSWER = "mcp_presenter_secret_answer";
  * The presenter client records the private handler takes (`session-event-writer-presenters.ts`,
  * `mcp-presenter-forms.ts`), the sealed secret answer included (senpi#6086).
  */
-export const PRESENTER_CLIENT_RECORDS: ReadonlySet<string> = new Set([
+const PRESENTER_CLIENT_RECORDS: ReadonlySet<string> = new Set([
 	"mcp_presenter_context",
 	"mcp_form_presented",
 	"mcp_form_response",
