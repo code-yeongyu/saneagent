@@ -70,18 +70,9 @@ export async function readClaudeCliLogin(accountDir: string, now: number): Promi
 	try {
 		const [dirStats, fileStats] = await Promise.all([lstat(accountDir), lstat(file)]);
 		if (!dirStats.isDirectory() || !fileStats.isFile()) return { kind: "unreadable" };
-		// Checked, then read: a link swapped in between must not be followed. The open refuses a final link where the
-		// platform can (O_NOFOLLOW; Windows has none), and the opened handle must be the very file that was checked.
-		// O_NONBLOCK keeps a FIFO swapped in from blocking the open, so the handle check refuses it (senpi#5768).
-		const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-		try {
-			const opened = await handle.stat();
-			if (!opened.isFile() || opened.ino !== fileStats.ino || opened.dev !== fileStats.dev)
-				return { kind: "unreadable" };
-			parsed = JSON.parse(await handle.readFile("utf8"));
-		} finally {
-			await handle.close();
-		}
+		const text = await readFileAsChecked(file, fileStats);
+		if (text === undefined) return { kind: "unreadable" };
+		parsed = JSON.parse(text);
 		// The dir is not opened, so a dir swapped for a link during the read shows up as a changed dir afterwards.
 		const dirAfter = await lstat(accountDir);
 		if (!dirAfter.isDirectory() || dirAfter.ino !== dirStats.ino || dirAfter.dev !== dirStats.dev)
@@ -90,6 +81,23 @@ export async function readClaudeCliLogin(accountDir: string, now: number): Promi
 		return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "missing" } : { kind: "unreadable" };
 	}
 	return parseClaudeCliLogin(parsed, now);
+}
+
+/**
+ * The text of `file`, if it is still the very regular file `checked` describes; undefined otherwise. Checked, then
+ * read: a link swapped in between must not be followed. The open refuses a final link where the platform can
+ * (O_NOFOLLOW; Windows has none), and the opened handle must be the very file that was checked. O_NONBLOCK keeps a
+ * FIFO swapped in from blocking the open, so the handle check refuses it (senpi#5768).
+ */
+export async function readFileAsChecked(file: string, checked: Stats): Promise<string | undefined> {
+	const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+	try {
+		const opened = await handle.stat();
+		if (!opened.isFile() || opened.ino !== checked.ino || opened.dev !== checked.dev) return undefined;
+		return await handle.readFile("utf8");
+	} finally {
+		await handle.close();
+	}
 }
 
 /** The `claudeAiOauth` record both stores hold (the file, the Keychain item), told as a login read. */
