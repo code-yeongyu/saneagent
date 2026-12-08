@@ -93,6 +93,8 @@ describe("modern tasks HTTP routing", () => {
 				await expect(pending).rejects.toMatchObject({ code: "MCP_MRTR_CANCELLED" });
 			}
 			expect(updates).toEqual([expect.stringContaining(`MCP task ${id}: working - processing batch`)]);
+			// senpi#4376: a task status line is not a progress counter.
+			expect(updates[0]).not.toContain("progress 0");
 			const followup = seen[1];
 			expect(followup?.method).toBe(mode === "complete" ? "tasks/get" : "tasks/cancel");
 			expect(followup?.headers.get("Mcp-Name")).toBe(id);

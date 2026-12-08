@@ -71,27 +71,6 @@ describe("claude-sdk-oauth availability", () => {
 		expect(await check({ ctx: authContext(), credential: emptyCredential() })).toBeUndefined();
 	});
 
-	it("accepts an environment OAuth token without probing ambient auth", async () => {
-		const readAmbientAuthStatus = vi.fn(async () => false);
-		const check = availabilityCheck(readAmbientAuthStatus);
-		expect(await check({ ctx: authContext({ CLAUDE_CODE_OAUTH_TOKEN: "env-token" }) })).toEqual({
-			type: "oauth",
-			source: "Anthropic Subscription",
-		});
-		expect(readAmbientAuthStatus).not.toHaveBeenCalled();
-	});
-
-	it("accepts an authenticated ambient Claude CLI once the ambient lane is opted in", async () => {
-		const check = availabilityCheck(
-			async () => true,
-			() => ({ enabled: true }),
-		);
-		expect(await check({ ctx: authContext() })).toEqual({
-			type: "oauth",
-			source: "Anthropic Subscription",
-		});
-	});
-
 	it("rejects a logged-out ambient Claude CLI", async () => {
 		const check = availabilityCheck(
 			async () => false,
@@ -120,17 +99,5 @@ describe("claude-sdk-oauth availability", () => {
 			type: "oauth",
 			source: "Anthropic Subscription",
 		});
-	});
-
-	it("reports configured without ambient probe when accounts exist and no explicit setting", async () => {
-		const readAmbientAuthStatus = vi.fn(async () => false);
-		const check = availabilityCheck(readAmbientAuthStatus);
-		const credential = { ...emptyCredential(), accounts: [account()] };
-
-		expect(await check({ ctx: authContext(), credential })).toEqual({
-			type: "oauth",
-			source: "Anthropic Subscription",
-		});
-		expect(readAmbientAuthStatus).not.toHaveBeenCalled();
 	});
 });

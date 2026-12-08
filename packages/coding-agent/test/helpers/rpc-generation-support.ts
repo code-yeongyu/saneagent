@@ -17,6 +17,7 @@ import {
 	sendSocketHandshake,
 	socketSecretPath,
 } from "../../src/modes/rpc/socket-transport.ts";
+import { connectAuthenticatedRpcSocket } from "../../src/modes/rpc/rpc-auth-client.ts";
 import { hermeticProviderEnv, MOCK_MODEL, MOCK_PROVIDER } from "./rpc-hermetic.ts";
 
 export { MOCK_MODEL, MOCK_PROVIDER } from "./rpc-hermetic.ts";
@@ -50,6 +51,14 @@ export function generationScratch(label: string): GenerationScratch {
 
 export function hostLifecycleEntry(): string {
 	return join(import.meta.dirname, "..", "..", "src", "modes", "rpc", "host-lifecycle.ts");
+}
+
+/**
+ * Whether a spawn starts a generation's supervisor. Where a user systemd manager answers, the launch is wrapped in
+ * `systemd-run --user --scope ... -- <node> host-lifecycle.ts ...` (senpi#7099), so the entry is not argv[0].
+ */
+export function isSupervisorSpawn(args: readonly string[]): boolean {
+	return args.some((arg) => arg.endsWith("host-lifecycle.ts"));
 }
 
 /** The launch seam both ensure and handoff take: supervisor argv in, spawnable command out. */
@@ -116,6 +125,12 @@ export class JsonlPeer {
 			socket.once("error", reject);
 		});
 		if (secret) sendSocketHandshake(socket, secret);
+		return new JsonlPeer(socket);
+	}
+
+	/** A connection that proved the endpoint's launch key, as delegated forwarders and machine ops require. */
+	static async connectProven(socketPath: string, keyRoot: string): Promise<JsonlPeer> {
+		const { socket } = await connectAuthenticatedRpcSocket(socketPath, undefined, { keyRoot });
 		return new JsonlPeer(socket);
 	}
 
@@ -187,41 +202,91 @@ export class JsonlPeer {
 	}
 }
 
-/** Anthropic-Messages fake whose single answer is withheld until release(), holding a turn open. */
+interface KeyedHold {
+	readonly arrived: PromiseWithResolvers<void>;
+	readonly released: PromiseWithResolvers<void>;
+}
+
+/**
+ * Anthropic-Messages fake whose single answer is withheld until release(), holding a turn open. With `midStream` the
+ * answer's first delta is already on the wire when the hold begins, so the turn is held while it streams. With `keyed`
+ * only a turn whose newest user text names a key (`[hold:<key>]`) is held, each until `release(key)`; every other turn
+ * is answered at once, so several turns can be held and ended one at a time.
+ */
 export class HeldAnthropicModel {
 	private readonly server: Server;
 	private readonly releaseHolds: () => void;
+	private readonly holds: Map<string, KeyedHold>;
 	readonly requested: Promise<void>;
 
-	private constructor(server: Server, releaseHolds: () => void, requested: Promise<void>) {
+	private constructor(
+		server: Server,
+		releaseHolds: () => void,
+		requested: Promise<void>,
+		holds: Map<string, KeyedHold>,
+	) {
 		this.server = server;
 		this.releaseHolds = releaseHolds;
 		this.requested = requested;
+		this.holds = holds;
 	}
 
-	static async start(): Promise<HeldAnthropicModel> {
+	static async start(
+		options: { readonly midStream?: boolean; readonly keyed?: boolean } = {},
+	): Promise<HeldAnthropicModel> {
 		let releaseHolds: () => void = () => {};
+		const holds = new Map<string, KeyedHold>();
 		const held = new Promise<void>((resolve) => {
 			releaseHolds = resolve;
 		});
 		const requested = Promise.withResolvers<void>();
 		const server = createServer((req, res) => {
-			req.resume();
+			const chunks: Buffer[] = [];
+			req.on("data", (chunk: Buffer) => chunks.push(chunk));
 			req.on("end", () => {
+				if (options.keyed === true) {
+					const key = heldKey(Buffer.concat(chunks).toString("utf8"));
+					const hold = key === undefined ? undefined : keyedHold(holds, key);
+					hold?.arrived.resolve();
+					void (hold?.released.promise ?? Promise.resolve()).then(() => {
+						writeHeldAnswerHead(res, "held turn complete");
+						writeHeldAnswerTail(res);
+					});
+					return;
+				}
+				// Mid-stream, the answer is two deltas and only the first is on the wire during the hold; otherwise it is one.
+				if (options.midStream === true) writeHeldAnswerHead(res, "held turn ");
 				requested.resolve();
-				void held.then(() => writeHeldAnswer(res));
+				void held.then(() => {
+					if (options.midStream === true) writeHeldAnswerTail(res, "complete");
+					else {
+						writeHeldAnswerHead(res, "held turn complete");
+						writeHeldAnswerTail(res);
+					}
+				});
 			});
 		});
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		return new HeldAnthropicModel(server, releaseHolds, requested.promise);
+		return new HeldAnthropicModel(server, releaseHolds, requested.promise, holds);
 	}
 
 	get origin(): string {
 		return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
 	}
 
-	release(): void {
+	/** Keyed: resolves once the turn holding `key` reached the model. */
+	arrived(key: string): Promise<void> {
+		return keyedHold(this.holds, key).arrived.promise;
+	}
+
+	/** Ends the turn holding `key`, or every held turn when no key is named. */
+	release(key?: string): void {
+		if (key !== undefined) {
+			keyedHold(this.holds, key).released.resolve();
+			return;
+		}
 		this.releaseHolds();
+		for (const hold of this.holds.values()) hold.released.resolve();
 	}
 
 	close(): Promise<void> {
@@ -232,11 +297,38 @@ export class HeldAnthropicModel {
 	}
 }
 
-function writeHeldAnswer(res: ServerResponse): void {
+function keyedHold(holds: Map<string, KeyedHold>, key: string): KeyedHold {
+	let hold = holds.get(key);
+	if (hold === undefined) {
+		hold = { arrived: Promise.withResolvers<void>(), released: Promise.withResolvers<void>() };
+		holds.set(key, hold);
+	}
+	return hold;
+}
+
+/** The `[hold:<key>]` named by the newest user message of a Messages request, if any. */
+function heldKey(body: string): string | undefined {
+	const messages = (JSON.parse(body) as { messages?: Array<{ role: string; content: unknown }> }).messages ?? [];
+	const newest = messages.findLast((message) => message.role === "user");
+	const text =
+		typeof newest?.content === "string"
+			? newest.content
+			: Array.isArray(newest?.content)
+				? newest.content
+						.map((part: { text?: unknown }) => (typeof part.text === "string" ? part.text : ""))
+						.join("")
+				: "";
+	return /\[hold:([\w-]+)\]/u.exec(text)?.[1];
+}
+
+function sendHeldEvent(res: ServerResponse, event: string, data: Record<string, unknown>): void {
+	res.write(`event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`);
+}
+
+/** The held answer up to and including its first text delta. */
+function writeHeldAnswerHead(res: ServerResponse, firstDelta: string): void {
 	res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-	const send = (event: string, data: Record<string, unknown>): void => {
-		res.write(`event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`);
-	};
+	const send = (event: string, data: Record<string, unknown>): void => sendHeldEvent(res, event, data);
 	send("message_start", {
 		message: {
 			id: "msg-held-generation",
@@ -250,7 +342,14 @@ function writeHeldAnswer(res: ServerResponse): void {
 		},
 	});
 	send("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
-	send("content_block_delta", { index: 0, delta: { type: "text_delta", text: "held turn complete" } });
+	send("content_block_delta", { index: 0, delta: { type: "text_delta", text: firstDelta } });
+}
+
+/** The rest of the held answer: an optional last delta, then the end of the message. */
+function writeHeldAnswerTail(res: ServerResponse, lastDelta?: string): void {
+	const send = (event: string, data: Record<string, unknown>): void => sendHeldEvent(res, event, data);
+	if (lastDelta !== undefined)
+		send("content_block_delta", { index: 0, delta: { type: "text_delta", text: lastDelta } });
 	send("content_block_stop", { index: 0 });
 	send("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } });
 	send("message_stop", {});

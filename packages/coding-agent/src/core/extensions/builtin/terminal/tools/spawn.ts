@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { getAgentDir } from "../../../../../config.ts";
 import { getShellConfig } from "../../../../../utils/shell.ts";
+import { createSessionLogger } from "../../../../session-log.ts";
 import { attestSessionSpawn } from "../../../../session-spawn-attestation.ts";
 import type { CreatedTerminalSession } from "../manager.ts";
 import type { TerminalExitView, TerminalToolContext } from "./context.ts";
@@ -58,6 +60,11 @@ export async function spawnCommandSession(
 		timeoutMs: request.timeoutMs,
 		redactSecretsInOutput: ctx.redactSecretsInOutput,
 		...(goLine === undefined ? {} : { goLine }),
+		onTreeKillFallback: ({ pid, signal }) =>
+			(ctx.sessionLogger ?? createSessionLogger(getAgentDir())).warn("bash_tree_kill_snapshot_unavailable", {
+				pid,
+				signal,
+			}),
 	});
 
 	const session = created.runtime.session;

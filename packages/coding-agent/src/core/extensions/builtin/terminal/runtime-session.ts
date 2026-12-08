@@ -2,12 +2,13 @@ import type {
 	TerminalScreen,
 	TerminalScreenSnapshot,
 	TerminalSession,
+	TerminalSessionDependencies,
 	TerminalSessionExit,
 	TerminalSessionOptions,
 } from "@earendil-works/pi-pty";
 import { SecretOutputRedactor } from "../../../tools/secret-output-redactor.ts";
 import { GoLineEchoFilter } from "./go-line-echo.ts";
-import { type ChildProcessIdentity, processBootAtMs } from "./process-identity.ts";
+import type { ChildProcessIdentity } from "./process-identity.ts";
 import { loadPty } from "./pty.lazy.ts";
 import { DEFAULT_SCROLLBACK, MAX_SESSION_OUTPUT_CHARS } from "./shared.ts";
 
@@ -18,6 +19,7 @@ export interface TerminalRuntimeOptions extends TerminalSessionOptions {
 	readonly redactSecretsInOutput?: boolean;
 	/** The go-line a gated command waits for (`tools/spawn.ts`); its echo is not output (`GoLineEchoFilter`). */
 	readonly goLine?: string;
+	readonly onTreeKillFallback?: TerminalSessionDependencies["onTreeKillFallback"];
 }
 
 export interface DeltaRead {
@@ -61,7 +63,11 @@ export class TerminalRuntimeSession {
 	private readonly disposeListeners = new Set<() => void>();
 	private unsubscribeData: (() => void) | null = null;
 
-	constructor(command: string, options: TerminalRuntimeOptions) {
+	/** The boot instant this process recorded for its children, resolved by the async creator (the read is async). */
+	readonly bootAtMs: number;
+
+	constructor(command: string, options: TerminalRuntimeOptions, bootAtMs: number) {
+		this.bootAtMs = bootAtMs;
 		this.redactor = options.redactSecretsInOutput === true ? new SecretOutputRedactor() : undefined;
 		this.goLineEcho = options.goLine === undefined ? undefined : new GoLineEchoFilter(options.goLine);
 		this.command = command;
@@ -71,7 +77,10 @@ export class TerminalRuntimeSession {
 			rows: options.rows,
 			scrollback: options.scrollback ?? DEFAULT_SCROLLBACK,
 		});
-		this.session = new pty.TerminalSession(options);
+		this.session = new pty.TerminalSession(
+			options,
+			options.onTreeKillFallback === undefined ? {} : { onTreeKillFallback: options.onTreeKillFallback },
+		);
 		this.unsubscribeData = this.session.onData((chunk) => {
 			const decoded = this.decoder.decode(chunk, { stream: true });
 			const text = this.goLineEcho ? this.goLineEcho.push(decoded) : decoded;
@@ -134,7 +143,7 @@ export class TerminalRuntimeSession {
 			pid,
 			...(processGroupId === undefined ? {} : { processGroupId }),
 			startedAtMs: this.startedAtMs,
-			bootAtMs: processBootAtMs(),
+			bootAtMs: this.bootAtMs,
 			argv: this.argv,
 		};
 	}

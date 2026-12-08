@@ -43,7 +43,10 @@ export async function teardownChildProcessesAndRoots<T extends ChildProcess>(
 		if (awaitTermAcknowledged) await awaitTermAcknowledged(child);
 		if (await waitForExit(child, timeoutMs)) continue;
 		child.kill("SIGKILL");
-		if (!(await waitForExit(child, timeoutMs))) {
+		// SIGKILL cannot be caught, so the exit comes; `timeoutMs` is the escalation deadline, not a bound on that
+		// delivery (under load it can take longer than a short deadline, senpi#7676). Only a real survivor (wrong pid,
+		// a stuck process) reaches the default circuit breaker.
+		if (!(await waitForExit(child, Math.max(timeoutMs, DEFAULT_EXIT_TIMEOUT_MS)))) {
 			throw new Error("Child process did not exit after SIGKILL");
 		}
 	}

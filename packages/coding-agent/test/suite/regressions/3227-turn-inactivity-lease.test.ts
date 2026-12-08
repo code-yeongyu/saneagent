@@ -192,7 +192,7 @@ describe("turn inactivity lease and max runtime (senpi#3227)", () => {
 		await vi.advanceTimersByTimeAsync(INACTIVITY_MS + 10_000);
 		await ended;
 		await first;
-		expect(deadlineStopPendingSinceLastTurn(h.session.sessionManager.getBranch())).toMatchObject({
+		expect(deadlineStopPendingSinceLastTurn(await h.session.sessionManager.getBranch())).toMatchObject({
 			kind: "inactivity",
 		});
 
@@ -201,6 +201,6 @@ describe("turn inactivity lease and max runtime (senpi#3227)", () => {
 		await vi.advanceTimersByTimeAsync(10_000);
 		await resume;
 		expect(getAssistantTexts(h).some((text) => text.includes("recovered answer"))).toBe(true);
-		expect(deadlineStopPendingSinceLastTurn(h.session.sessionManager.getBranch())).toBeUndefined();
+		expect(deadlineStopPendingSinceLastTurn(await h.session.sessionManager.getBranch())).toBeUndefined();
 	}, 60_000);
 });

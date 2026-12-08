@@ -152,10 +152,7 @@ describe.skipIf(process.platform === "win32")("a terminal session's controls ove
 		// senpi#2870: a pane's selection never rewrites the default other sessions start on, and it is attributed.
 		expect(harness.settingsManager.getDefaultModel()).toBe(defaultBefore);
 		expect(
-			harness.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "model_change")
-				.at(-1),
+			(await harness.sessionManager.getEntries()).filter((entry) => entry.type === "model_change").at(-1),
 		).toMatchObject({ source: "control" });
 	});
 

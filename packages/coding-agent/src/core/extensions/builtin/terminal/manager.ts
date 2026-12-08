@@ -1,4 +1,5 @@
 import type { SessionRegistry, SessionRegistryCapacityError, TerminalSession } from "@earendil-works/pi-pty";
+import { processBootAtMs } from "./process-identity.ts";
 import { loadedPty, loadPty } from "./pty.lazy.ts";
 import type { TerminalRuntimeOptions, TerminalRuntimeSession } from "./runtime-session.ts";
 import { DEFAULT_MAX_SESSIONS } from "./shared.ts";
@@ -10,6 +11,8 @@ export interface TerminalManagerOptions {
 	readonly scrollback?: number;
 	/** Scopes this manager's session ids (`bash_<scope>_N`); a tool child's manager sets it so its ids never match the host's. */
 	readonly idScope?: string;
+	/** Reads the boot instant each spawned session is stamped with; defaults to {@link processBootAtMs}. */
+	readonly readBootAtMs?: () => Promise<number>;
 }
 
 export interface CreatedTerminalSession {
@@ -31,12 +34,20 @@ export class TerminalManager {
 	private readonly scrollback?: number;
 	private readonly idScope?: string;
 	private readonly maxSessions: number;
+	private readonly readBootAtMs: () => Promise<number>;
 	private readonly exited = new Set<string>();
 	private reservations = 0;
+	/** Spawns in flight: a teardown joins them, so one that registers during it is stopped with the rest. */
+	private readonly creations = new Set<Promise<CreatedTerminalSession>>();
+	/** Teardowns in progress: no spawn starts while one runs. */
+	private closing = 0;
+	/** Set by {@link close}: no spawn starts on this manager again. */
+	private closed = false;
 
 	constructor(options: TerminalManagerOptions = {}) {
 		this.maxSessions = options.maxSessions ?? DEFAULT_MAX_SESSIONS;
 		this.scrollback = options.scrollback;
+		this.readBootAtMs = options.readBootAtMs ?? (() => processBootAtMs());
 		if (options.idScope !== undefined) this.idScope = options.idScope;
 	}
 
@@ -63,7 +74,20 @@ export class TerminalManager {
 
 	/** Spawn a new terminal session and register it under an allocated `bash_N` id. */
 	async create(command: string, options: TerminalRuntimeOptions): Promise<CreatedTerminalSession> {
+		this.refuseWhileClosing();
+		const creation = this.spawn(command, options);
+		this.creations.add(creation);
+		try {
+			return await creation;
+		} finally {
+			this.creations.delete(creation);
+		}
+	}
+
+	private async spawn(command: string, options: TerminalRuntimeOptions): Promise<CreatedTerminalSession> {
+		const bootAtMs = await this.readBootAtMs();
 		const pty = await loadPty();
+		this.refuseWhileClosing();
 		const release = this.reserve();
 		if (!release) throw new pty.SessionRegistryCapacityError(this.maxSessions);
 		this.registry ??= new pty.SessionRegistry<TerminalSession>({
@@ -73,7 +97,11 @@ export class TerminalManager {
 		const registry = this.registry;
 		const runtimeOptions: TerminalRuntimeOptions = { ...options, scrollback: this.scrollback };
 		const { TerminalRuntimeSession } = await import("./runtime-session.ts");
-		const runtime = new TerminalRuntimeSession(command, runtimeOptions);
+		if (this.closed || this.closing > 0) {
+			release();
+			this.refuseWhileClosing();
+		}
+		const runtime = new TerminalRuntimeSession(command, runtimeOptions, bootAtMs);
 		let entry: { id: string };
 		try {
 			entry = await registry.create({ command, session: runtime.session });
@@ -143,15 +171,35 @@ export class TerminalManager {
 		return stopped;
 	}
 
-	/** Tree-kill every session and dispose all runtime wrappers. */
+	/**
+	 * Tree-kill every session and dispose all runtime wrappers. Spawns already in flight are joined first: one still
+	 * starting is refused, and one that registers is torn down with the rest, so none outlives the teardown.
+	 */
 	async teardown(): Promise<void> {
-		const registry = this.registry;
-		if (registry) await registry.teardown();
-		this.registry = undefined;
-		for (const runtime of this.runtimes.values()) runtime.dispose();
-		this.runtimes.clear();
-		this.exited.clear();
-		this.monitorIds.clear();
+		this.closing += 1;
+		try {
+			await Promise.allSettled([...this.creations]);
+			const registry = this.registry;
+			if (registry) await registry.teardown();
+			this.registry = undefined;
+			for (const runtime of this.runtimes.values()) runtime.dispose();
+			this.runtimes.clear();
+			this.exited.clear();
+			this.monitorIds.clear();
+		} finally {
+			this.closing -= 1;
+		}
+	}
+
+	/** Tear down for good: the owner is gone, so no session starts on this manager again. */
+	async close(): Promise<void> {
+		this.closed = true;
+		await this.teardown();
+	}
+
+	private refuseWhileClosing(): void {
+		if (this.closed || this.closing > 0)
+			throw new Error("The terminal sessions here are being stopped, so no new session was started.");
 	}
 
 	/** Dispose runtime wrappers whose registry entry was pruned (capacity/LRU eviction). */

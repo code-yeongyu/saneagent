@@ -52,6 +52,10 @@ export async function stopTerminalSession(session: SessionRegistrySession): Prom
  */
 export async function forceKillTerminalSession(session: SessionRegistrySession): Promise<boolean> {
 	// Call through `session` so class methods keep their `this` binding.
+	if (session.killTree) {
+		await session.killTree(FORCE_SIGNAL);
+		return true;
+	}
 	if (session.kill) {
 		await session.kill(FORCE_SIGNAL);
 		return true;

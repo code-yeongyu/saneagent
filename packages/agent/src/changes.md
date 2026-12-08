@@ -1,3 +1,144 @@
+## 2026-11-06 - Session listing skips files that vanish mid-list; listDir fails when its directory is removed (senpi#5621)
+
+### What changed
+
+- `packages/agent/src/harness/session/jsonl/repo.ts`: `readSessionMetadata` skips a session file whose header read fails with `not_found` (deleted or renamed after `listDir` returned it); any other read error still fails the listing.
+- `packages/agent/src/harness/env/nodejs.ts`: `listDir` re-checks the listed directory when an entry was skipped as missing, so a directory removed mid-call fails with `not_found` instead of silently returning a partial list. The re-check follows a symlink as `readdir` did, so a listed link left dangling by the removal fails the same way.
+- `packages/agent/src/harness/types.ts`: documents the `listDir` race contract on `FileSystem.listDir`.
+
+### Why
+
+A session file can disappear between listing and reading (the same race as #5272, one step later), and a directory can disappear mid-list so every remaining `lstat` reports ENOENT; the first failure aborted the whole listing and the second silently returned a partial list.
+
+### Why an extension could not handle it
+
+Session listing and the Node filesystem adapter are harness internals; no extension point wraps `JsonlSessionRepo` listing or `NodeExecutionEnv.listDir`.
+
+### Expected merge conflict zones
+
+- LOW: `packages/agent/src/harness/session/jsonl/repo.ts` `readSessionMetadata`; `packages/agent/src/harness/env/nodejs.ts` `listDir`.
+
+## 2026-12-05 - Nested execution boundaries (#8073)
+
+### What changed
+- `packages/agent/src/agent-loop.ts` signals the boundaries before and after execution to callers of `runToolCall`.
+
+### Why
+- A validation or preflight failure must not be counted as tool execution.
+
+### Why an extension could not handle it
+- Only the pipeline knows if the prepared tool body actually ran.
+
+### Expected merge conflict zones
+- LOW: `RunToolCallOptions` and `runToolCall` in `packages/agent/src/agent-loop.ts`.
+
+## 2026-11-22 - Queue-scoped removal of a queued message (senpi#7316)
+
+### What changed
+
+- `packages/agent/src/agent.ts`: `removeQueuedMessage(message, queue?)` removes only from the named steering or follow-up queue when one is given; without it, behavior is unchanged.
+
+### Why
+
+- Post-compaction requeue must never move a message between queues (senpi#4068).
+
+### Why an extension could not handle it
+
+- The steering and follow-up queues are private to `Agent`.
+
+### Expected merge conflict zones
+
+- LOW: `removeQueuedMessage` in `agent.ts`.
+
+## 2026-11-29 - The read tool uses the package's one base64 encoder (senpi#7703)
+
+### What changed
+
+- `packages/agent/src/harness/tools/image.ts`: the hand-rolled `encodeBase64` is removed; the read tool uses the exported `encodeBase64` of `execution/device-files.ts` (btoa over 32 KiB chunks). Both emit standard padded base64. (Landed in 4d521a6714 without its tracker entry; recorded here so the whole-tree audit passes.)
+
+### Why
+
+- Two encoders for the same output is duplicate code with two places to fix.
+
+### Why an extension could not handle it
+
+- The read tool's image encoding is part of the agent harness, not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `image.ts` lost one function; an upstream change to that encoder would conflict there.
+
+## 2026-11-22 - Expose transport activity to Agent callers (#5018)
+
+### What changed
+- `packages/agent/src/agent.ts` adds `Agent.onTransportActivity(listener)` and forwards the loop's `onTransportActivity` (SSE pings, keep-alive comments of the active request) to its subscribers.
+
+### Why
+- `packages/agent/src/agent.ts` kept transport bytes inside the loop, so the session retry watchdog could not tell a provider that was alive but not yet streaming from a wedged one.
+
+### Why an extension could not handle it
+- Transport bytes are reported only through the loop config `packages/agent/src/agent.ts` builds; no event or extension hook carries them.
+
+### Expected merge conflict zones
+- `packages/agent/src/agent.ts`: the public fields block, the method next to `subscribe`, and the loop config object (`streamKeepAliveTimeoutMs` neighbourhood).
+
+## 2026-11-29 - The read tool uses the package's one base64 encoder (senpi#7729, part of senpi#7703)
+
+### What changed
+
+- `packages/agent/src/harness/tools/image.ts`: the hand-rolled `encodeBase64` next to `detectSupportedImageMimeType` is removed; `harness/tools/read.ts` imports the exported `encodeBase64` from `execution/device-files.ts` instead. Both emit standard padded base64, so the read tool's image output is byte-for-byte unchanged.
+
+### Why
+
+- Two base64 encoders with the same contract in one package; the read tool now shares the one the device file transfer already uses.
+
+### Why an extension could not handle it
+
+- This is an internal helper of a built-in tool, not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the import block of `harness/tools/read.ts` and the tail of `harness/tools/image.ts`.
+
+## 2026-11-04 - Thinking-off is never sent to a thinking-only model (senpi#5720)
+
+### What changed
+
+- `packages/agent/src/agent-loop.ts`: `streamAssistantResponse` sends thinking-off to a model whose level map vetoes `off` at that model's lowest supported level (`clampThinkingLevel(model, "off")`), and records that level on the reply. Explicit levels and models that support `off` are unchanged.
+
+### Why
+
+- A level carried over from another model (a mid-session switch to Kimi K3.1 Pro at `off`) reached the provider unclamped; K3.1 Pro rejects thinking-off with a 400 on every attempt (code-yeongyu/oh-my-openagent#12316).
+
+### Why an extension could not handle it
+
+- The request's model and level are fixed inside the loop after `prepareRequest`; only the loop sees the pair that is actually sent.
+
+### Expected merge conflict zones
+
+- LOW: the `streamFunction` call and the `result()` thinking-level stamp in `streamAssistantResponse`.
+
+## 2026-11-20 - parked follow-ups join the next run's first turn; `all` lists every queued message (oh-my-openagent#14428)
+
+### What changed
+
+- `packages/agent/src/agent.ts`: a run that ends in a provider error with follow-ups still queued marks them parked, whoever owns that run's post-run decision (a retry, a compaction or `agent_before_settle`, which suppress the core's own drain). The next run started from new input (a prompt, a started delivery, a goal continuation's message) sets `takeFollowUpsAtStart`, so those follow-ups enter it at its first turn boundary instead of only after its first response; a retry or other `continue()` leaves the mark for that run, so follow-up work still waits behind a retry. A run that starts from the follow-up queue itself clears the mark. `peekQueuedMessages({ all: true })` returns every queued steering and follow-up message (new `PendingMessageQueue.all()`); in `one-at-a-time` mode it returned only each queue's next drain.
+- `packages/agent/src/agent-loop.ts`: the loop's first queue poll also drains follow-ups when `takeFollowUpsAtStart` is set and no steering is queued.
+- `packages/agent/src/internal-events.ts`: `InternalLoopConfig` carries the internal `takeFollowUpsAtStart` flag; the public `AgentLoopConfig` is unchanged.
+
+### Why
+
+- oh-my-openagent#14428: follow-ups another session queued while a run was failing were parked, and every later run whose request failed too (a started delivery, a goal continuation) settled without writing them, so they stayed pending for hours. The transcript entry is the delivery: the next run writes them before its request, whatever that request returns.
+- `takeQueuedDeliveries()`, `clearQueue()` and the ticket lookups used `peekQueuedMessages({ all: true })` as "every queued message". With user input queued ahead of a delivery, an interrupt dropped the delivery from the admission ledger while it stayed queued, so the sender's redelivery was written twice.
+
+### Why an extension could not handle it
+
+- Queue polling inside a run and the queue snapshot are agent-loop internals; no extension hook runs at a run's first turn boundary or owns the native queues.
+
+### Expected merge conflict zones
+
+- LOW: `runWithLifecycle()`, `createLoopConfig()` and `peekQueuedMessages()` in `agent.ts`; the first steering poll in `runLoop()` in `agent-loop.ts`.
+
 ## 2026-11-15 - What a closed hand link suppresses, stated exactly (senpi#6777, PR #6801)
 
 ### What changed

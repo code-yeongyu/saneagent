@@ -7,7 +7,7 @@ import {
 	boundSummarizationInput,
 	estimateTotalTokens,
 	summarizationHistoryBudget,
-} from "../../src/core/extensions/builtin/compaction/overflow-retry.ts";
+} from "../../src/core/compaction/overflow-retry.ts";
 import {
 	runExtensionCompaction,
 	type SpeculativeCompactionContext,

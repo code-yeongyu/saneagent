@@ -82,16 +82,6 @@ This runs in the TUI and in RPC mode, when a run ends without being aborted or r
 
 If a prompt reaches the threshold while a background summary is still being written, the prompt starts anyway, as long as the context stays below the smaller of `threshold + lead` and `contextWindow - reserve`. Past that point, or with `graceBandEnabled: false`, the prompt waits for compaction.
 
-#### Budget reminder
-
-When the context is within twice the lead of the threshold, senpi adds one hidden note to the prompt:
-
-```
-[context budget] Approximately <n> tokens remain before automatic compaction. Wrap up verbose exploration, prefer concise summaries over full dumps, and front-load conclusions.
-```
-
-It is sent once between two compactions. `reminderEnabled: false` turns it off.
-
 #### Tool-result admission
 
 A tool result whose text is larger than the admission cap is sent to the model as its head and tail with a marker between them:
@@ -359,6 +349,8 @@ Extensions can intercept and customize both compaction and branch summarization.
 ### session_before_compact
 
 Fired before auto-compaction or `/compact`. Can cancel or provide custom summary. See `SessionBeforeCompactEvent` and `CompactionPreparation` in the types file.
+
+A non-builtin extension that registers this handler is the session's compaction owner. With `compaction.enabled: false`, resuming a session whose context is over the model budget is refused unless an owner is registered; with one, the resume is admitted and the first prompt asks the owner to compact before the provider request.
 
 ```typescript
 pi.on("session_before_compact", async (event, ctx) => {

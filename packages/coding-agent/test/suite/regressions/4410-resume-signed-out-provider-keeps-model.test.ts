@@ -86,7 +86,7 @@ interface Fixture {
 	sessionPath: string;
 }
 
-function seedSession(scratch: string): Fixture {
+async function seedSession(scratch: string): Promise<Fixture> {
 	const cwd = join(scratch, "cwd");
 	const agentDir = join(scratch, "agent");
 	mkdirSync(cwd, { recursive: true });
@@ -110,9 +110,10 @@ function seedSession(scratch: string): Fixture {
 			model: SAVED.id,
 		});
 	}
-	const liveTokens = sessionManager
-		.buildSessionContext()
-		.messages.reduce((total, message) => total + estimateTokens(message), 0);
+	const liveTokens = (await sessionManager.buildSessionContext()).messages.reduce(
+		(total, message) => total + estimateTokens(message),
+		0,
+	);
 	expect(liveTokens).toBeGreaterThan(REPLACEMENT.contextWindow);
 	expect(liveTokens).toBeGreaterThan(LIVE_CONTEXT_TOKENS - 10_000);
 	expect(liveTokens).toBeLessThan(LIVE_CONTEXT_TOKENS + 10_000);
@@ -219,7 +220,7 @@ describe("resume keeps a saved model whose provider is signed out (senpi#4410, o
 	it.each(ENTRY_POINTS)(
 		"%s keeps the saved model, switches nothing, and the first prompt asks for a login",
 		async (_name, resume) => {
-			const fixture = seedSession(scratch);
+			const fixture = await seedSession(scratch);
 			const resumed = await resume(fixture);
 			try {
 				expect({ provider: resumed.model?.provider, id: resumed.model?.id }).toEqual({
@@ -230,14 +231,16 @@ describe("resume keeps a saved model whose provider is signed out (senpi#4410, o
 				const session = resumed.session;
 				if (!session) return;
 
-				const branch = session.sessionManager.getBranch();
+				const branch = await session.sessionManager.getBranch();
 				expect(branch.filter((entry) => entry.type === "model_change" && entry.modelId !== SAVED.id)).toEqual([]);
 				expect(branch.filter((entry) => entry.type === "compaction")).toEqual([]);
 				expect(session.agent.state.messages).toHaveLength(TURNS * 2);
 
 				await expect(session.prompt("continue")).rejects.toThrow(formatNoApiKeyFoundMessage(SAVED.provider));
 				expect(session.model?.provider).toBe(SAVED.provider);
-				expect(session.sessionManager.getBranch().filter((entry) => entry.type === "compaction")).toEqual([]);
+				expect((await session.sessionManager.getBranch()).filter((entry) => entry.type === "compaction")).toEqual(
+					[],
+				);
 			} finally {
 				await resumed.close();
 			}
@@ -246,16 +249,18 @@ describe("resume keeps a saved model whose provider is signed out (senpi#4410, o
 	);
 
 	it("createAgentSession keeps a saved anthropic model when only the subscription lane is signed in", async () => {
-		const fixture = seedSession(scratch);
+		const fixture = await seedSession(scratch);
 		fixture.sessionManager.appendModelChange(SAVED_ANTHROPIC.provider, SAVED_ANTHROPIC.id);
-		const modelChangesBefore = fixture.sessionManager
-			.getBranch()
-			.filter((entry) => entry.type === "model_change").length;
+		const modelChangesBefore = (await fixture.sessionManager.getBranch()).filter(
+			(entry) => entry.type === "model_change",
+		).length;
 		const resumed = await ENTRY_POINTS[0][1](fixture);
 		try {
 			expect({ provider: resumed.model?.provider, id: resumed.model?.id }).toEqual(SAVED_ANTHROPIC);
 			expect(resumed.fallbackMessage).toBeUndefined();
-			const modelChanges = fixture.sessionManager.getBranch().filter((entry) => entry.type === "model_change");
+			const modelChanges = (await fixture.sessionManager.getBranch()).filter(
+				(entry) => entry.type === "model_change",
+			);
 			expect(modelChanges).toHaveLength(modelChangesBefore);
 			expect(modelChanges.at(-1)).toMatchObject({ provider: SAVED_ANTHROPIC.provider, modelId: SAVED_ANTHROPIC.id });
 		} finally {
@@ -264,7 +269,7 @@ describe("resume keeps a saved model whose provider is signed out (senpi#4410, o
 	}, 60_000);
 
 	it("still substitutes when the saved model is gone from the catalog", async () => {
-		const fixture = seedSession(scratch);
+		const fixture = await seedSession(scratch);
 		fixture.sessionManager.appendModelChange(SAVED.provider, "retired-model");
 		const resumed = await ENTRY_POINTS[0][1](fixture);
 		try {

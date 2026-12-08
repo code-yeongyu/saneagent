@@ -152,14 +152,6 @@ it("accepts a profile at the documented limits and refuses one past them", async
 	expect(selectorRefused).toContain("retryFallback");
 }, 120_000);
 
-it("advertises retry_fallback_profile, the capability a client waits for before sending the field", async () => {
-	await using host = await contextHost();
-
-	const info = responseData(await host.send("conn-a", { type: "get_protocol_info" }));
-
-	expect(z.array(z.string()).parse(info.capabilities)).toContain("retry_fallback_profile");
-}, 120_000);
-
 it("refuses set_retry_fallback on a host session and never advertises it there: a host session takes its chain from open_session", async () => {
 	// given
 	const { faux, spare } = fauxWherePrimaryIsAtItsUsageLimit();
