@@ -6,7 +6,7 @@ import { SessionManager } from "../../../src/core/session-manager.ts";
 // senpi#3864: retaining invisible bookkeeping must not pull an earlier conversation turn into the kept tail.
 it.each(["session-lifecycle", "extension-note"])(
 	"keeps a whole-turn boundary when %s precedes its user message",
-	(customType) => {
+	async (customType) => {
 		// Given a completed turn followed by bookkeeping and an unanswered prompt.
 		const manager = SessionManager.inMemory();
 		manager.appendMessage({ role: "user", content: "Earlier question", timestamp: 1 });
@@ -15,7 +15,7 @@ it.each(["session-lifecycle", "extension-note"])(
 		manager.appendMessage({ role: "user", content: "Next question", timestamp: 2 });
 
 		// When compaction keeps only the latest prompt.
-		const preparation = prepareCompaction(manager.getBranch(), {
+		const preparation = prepareCompaction(await manager.getBranch(), {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1,
 		});
@@ -33,7 +33,7 @@ it.each(["session-lifecycle", "extension-note"])(
 	},
 );
 
-it("advances past the first message cut when lifecycle bookkeeping precedes it", () => {
+it("advances past the first message cut when lifecycle bookkeeping precedes it", async () => {
 	// Given an overflowing first turn whose failed answer must be retried.
 	const manager = SessionManager.inMemory();
 	manager.appendCustomEntry("session-lifecycle", { seq: 1 });
@@ -44,15 +44,17 @@ it("advances past the first message cut when lifecycle bookkeeping precedes it",
 
 	// When recovery forces progress beyond the first semantic cut point.
 	const preparation = prepareCompaction(
-		manager.getBranch(),
+		await manager.getBranch(),
 		{ ...DEFAULT_COMPACTION_SETTINGS, keepRecentTokens: 1 },
 		true,
 	);
 
-	// Then the original prompt is summarized instead of choosing that same prompt again.
+	// Then the original prompt is summarized instead of choosing that same prompt again. It is the session's
+	// first user message, so the compaction also pins it verbatim (oh-my-openagent#9570).
 	expect(preparation).toMatchObject({
 		firstKeptEntryId: failureId,
-		isSplitTurn: true,
-		turnPrefixMessages: [expect.objectContaining({ role: "user" })],
+		isSplitTurn: false,
+		messagesToSummarize: [expect.objectContaining({ role: "user" })],
+		turnPrefixMessages: [],
 	});
 });

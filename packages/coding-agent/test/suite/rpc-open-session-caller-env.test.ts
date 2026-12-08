@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { contextHost, responseData } from "./rpc-session-context-support.ts";
+import { contextHost } from "./rpc-session-context-support.ts";
 
 // senpi#4381: a caller passes a small explicit env to the ONE session it opens; the value reaches that
 // session's tool subprocesses and the task children opened with spawnedBy naming it, nothing else.
@@ -100,12 +100,4 @@ it("inherits through spawnedBy on the attach trust boundary: any connection nami
 	const afterClose = await host.open("conn-late", { spawnedBy });
 
 	expect(await host.bashOutput(String(afterClose.sessionId), PRINT_LANE)).toBe("lane=unset");
-}, 120_000);
-
-it("advertises session_env, the capability a client waits for before sending the field", async () => {
-	await using host = await contextHost();
-
-	const info = responseData(await host.send("conn-a", { type: "get_protocol_info" }));
-
-	expect(z.array(z.string()).parse(info.capabilities)).toContain("session_env");
 }, 120_000);

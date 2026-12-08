@@ -93,8 +93,19 @@ export function mergeTokensIntoStoredAuth(current: McpStoredAuth, tokens: OAuthT
 		refreshToken: tokens.refresh_token ?? current.refreshToken,
 		scope: normalizeGrantedScope(tokens.scope),
 		expiresAt: tokens.expires_in === undefined ? undefined : Date.now() + tokens.expires_in * 1000,
+		obtainedAt: tokens.expires_in === undefined ? undefined : Date.now(),
 		issuer: tokens.issuer ?? current.issuer,
 	};
+}
+
+/** The record once its grant is spent: no tokens, no granted scope or authorization; the client and discovery stay. */
+export function withoutGrantTokens(record: McpStoredAuth): McpStoredAuth {
+	const next: McpStoredAuth = { ...record, scope: undefined, refreshScope: undefined, authorization: undefined };
+	delete next.accessToken;
+	delete next.refreshToken;
+	delete next.expiresAt;
+	delete next.obtainedAt;
+	return next;
 }
 
 export interface McpTokenResponse {

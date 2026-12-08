@@ -1,4 +1,4 @@
-export function pinSenpiPeerDependency(manifest) {
+function pinSenpiPeerDependency(manifest) {
 	if (manifest.peerDependencies?.["@code-yeongyu/senpi"] !== undefined) {
 		manifest.peerDependencies["@code-yeongyu/senpi"] = manifest.version;
 	}

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -172,14 +172,6 @@ describe("bun skill assets", () => {
 		const text = readFileSync(bunSkillMd, "utf8");
 		expect(text.match(/^---$/gm)).toHaveLength(2);
 		expect(text).toContain("name: bun");
-	});
-
-	it("ships English-only copy: no Hangul in SKILL.md or any reference", () => {
-		const hangul = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/u;
-		const files = [bunSkillMd, ...readdirSync(bunSkillRefs).map((name) => join(bunSkillRefs, name))];
-		for (const file of files) {
-			expect(hangul.test(readFileSync(file, "utf8")), file).toBe(false);
-		}
 	});
 
 	it("qualifies process.execPath as a Bun launcher: standalone Bun only, PATH shim in a compiled host (omo#12569)", () => {

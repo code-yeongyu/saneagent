@@ -11,10 +11,16 @@ import { isAbsolute, join } from "node:path";
  * the caller keeps its static result and reports a typed skip (senpi#5939, senpi#5940; design in
  * senpi#5940 issuecomment-6651347167).
  *
- * Two session modes: `incognito` renders a page the user did not list in an incognito Agent Window,
- * so none of the profile's cookies are sent; `signed-in` renders a listed host in a normal window
- * with the user's session. Wire shapes follow `crates/bsk-protocol` (JSON Lines over the daemon's
- * Unix socket or Windows named pipe).
+ * Two session modes: `incognito` renders an unlisted app shell in an incognito Agent Window, so none of
+ * the profile's cookies are sent; `signed-in` renders a host the user listed in
+ * `webfetch.signedInBrowser.hosts` (`signed-in-hosts.ts`) in a normal window with their session, through
+ * the browser they pinned there, if any. This module never reads that list: `tool.ts` checks the URL
+ * before the read and the page's final URL after it, and discards a read that left the list
+ * (`host_not_allowed`). Wire shapes follow `crates/bsk-protocol` (JSON Lines over the daemon's Unix
+ * socket or Windows named pipe).
+ *
+ * A render returns by its deadline: cancelling a timed-out call and stopping the session wait only for
+ * the time left, then finish detached while the session slot stays held (senpi#6048).
  */
 
 export interface RenderedPage {
@@ -285,6 +291,18 @@ function delay(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Waits for `work`, but no longer than `ms`; the work itself carries on either way. */
+function waitAtMost(work: Promise<void>, ms: number): Promise<void> {
+	if (ms <= 0) return Promise.resolve();
+	return new Promise((resolve) => {
+		const timer = setTimeout(resolve, ms);
+		void work.then(() => {
+			clearTimeout(timer);
+			resolve();
+		});
+	});
+}
+
 class Semaphore {
 	#free: number;
 	readonly #waiters: Array<() => void> = [];
@@ -373,6 +391,8 @@ export function createBrowserSkillRenderer(options: BrowserSkillOptions = {}): P
 			let startCall: DaemonCall | undefined;
 			let startAnswered = false;
 			let pending: DaemonCall | undefined;
+			// Cancels for calls that timed out; teardown waits for them before stopping the session.
+			const cancels: Promise<unknown>[] = [];
 			const onAbort = (): void => pending?.abort();
 			signal?.addEventListener("abort", onAbort, { once: true });
 			const settleCall = async (
@@ -387,7 +407,7 @@ export function createBrowserSkillRenderer(options: BrowserSkillOptions = {}): P
 					signal?.throwIfAborted();
 					if (error instanceof DaemonTimeout) {
 						const cancel = callDaemon(sockPath, "cancel", { rpc_id: handle.id }, CANCEL_TIMEOUT_MS);
-						await cancel.reply.catch(() => undefined);
+						cancels.push(cancel.reply.catch(() => undefined));
 					}
 					throw error;
 				} finally {
@@ -532,15 +552,19 @@ export function createBrowserSkillRenderer(options: BrowserSkillOptions = {}): P
 				);
 			} finally {
 				signal?.removeEventListener("abort", onAbort);
-				if (sessionId === undefined && startCall !== undefined && !startAnswered) {
-					sessionId = await abandonedSession(sockPath, controllerName, statusTimeoutMs);
-				}
-				if (sessionId !== undefined) {
-					await callDaemon(sockPath, "session.stop", { session_id: sessionId }, STOP_TIMEOUT_MS).reply.catch(
-						() => undefined,
-					);
-				}
-				sessions.release();
+				const teardown = (async () => {
+					await Promise.all(cancels);
+					if (sessionId === undefined && startCall !== undefined && !startAnswered) {
+						sessionId = await abandonedSession(sockPath, controllerName, statusTimeoutMs);
+					}
+					if (sessionId !== undefined) {
+						await callDaemon(sockPath, "session.stop", { session_id: sessionId }, STOP_TIMEOUT_MS).reply.catch(
+							() => undefined,
+						);
+					}
+				})().finally(() => sessions.release());
+				// A stalled daemon must not hold the caller past its deadline; the window still closes in the background.
+				await waitAtMost(teardown, left());
 			}
 		},
 	};

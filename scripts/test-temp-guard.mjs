@@ -27,7 +27,7 @@ export function tempEntries(directory) {
 	return names.sort();
 }
 
-export function repoTempName(name) {
+function repoTempName(name) {
 	return /^(?:senpi-|pi-|pip-|tsx-|st-|sj-|rpc1370-|hc-|pc-|ps-|pes-|pew-|per-|pet-|ped-|sa-|dh-tmp-|tui-)/.test(name) ||
 		name === "tui" || /^[A-Za-z0-9_-]{21}$/.test(name);
 }

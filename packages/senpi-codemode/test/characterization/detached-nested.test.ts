@@ -179,7 +179,10 @@ describe("G4 characterization: detached nested completion() and agent()", () => 
 
 		cell.kernel.emit({ type: "tool-call", callId: "late", toolName: RESERVED_AGENT_TOOL, args: { prompt: "late" } });
 		cell.kernel.emit({ type: "tool-call", callId: "late-c", toolName: "completion", args: { prompt: "late" } });
-		await vi.advanceTimersByTimeAsync(0);
+		// Drain every timer and the microtasks between them (senpi#4630): a late call re-enabled after a few extra async
+		// hops, or after a macrotask, is dispatched before this returns, so the empty-call assertions can fail.
+		await vi.runAllTimersAsync();
+		await cell.manager.flushNotifications();
 
 		expect(cell.tasks.calls).toEqual([]);
 		expect(cell.completions.calls).toEqual([]);

@@ -57,6 +57,14 @@ describe("senpi#4092 Cursor CLI OAuth pool refusal carries a typed diagnostic", 
 			code: "account_pool_blocked",
 			evidence: "structured_code",
 			resetsAt: soon,
+			accountPool: {
+				accounts: [
+					{ name: "a", reason: "rate_limit", blockedUntil: soon },
+					{ name: "b", reason: "rate_limit", blockedUntil: NOW + 60 * 60_000 },
+					{ name: "c", reason: "auth_error" },
+				],
+				nextStep: { kind: "wait", resetsAt: soon },
+			},
 		});
 		expect(providerRetryAt(failedTurn(diagnostic), NOW)).toBe(soon);
 	});
@@ -70,6 +78,13 @@ describe("senpi#4092 Cursor CLI OAuth pool refusal carries a typed diagnostic", 
 			category: "auth",
 			code: "account_pool_auth_blocked",
 			evidence: "structured_code",
+			accountPool: {
+				accounts: [
+					{ name: "a", reason: "auth_error" },
+					{ name: "b", reason: "auth_error" },
+				],
+				nextStep: { kind: "relogin", accounts: ["a", "b"] },
+			},
 		});
 	});
 

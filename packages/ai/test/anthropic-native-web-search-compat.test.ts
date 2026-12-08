@@ -2,10 +2,10 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import { stream as streamAnthropic } from "../src/api/anthropic-messages.ts";
-import { getModel } from "../src/compat.ts";
 import type { Context, Model } from "../src/types.ts";
 
 import { normalizeContext } from "../src/utils/transcript.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 function createSseResponse(events: Array<{ event: string; data: string }>): Response {
 	const body = events.map(({ event, data }) => `event: ${event}\ndata: ${data}\n`).join("\n");
@@ -74,8 +74,13 @@ const webSearchFunctionTool = {
 	parameters: Type.Object({ query: Type.String() }),
 };
 
+// Thinking stays off by default on a budget-thinking row, so a forced tool choice survives the request.
 const kimiCodingModel: Model<"anthropic-messages"> = {
-	...getModel("anthropic", "claude-sonnet-4-5"),
+	...catalogModel(
+		"anthropic",
+		"anthropic-messages",
+		(model) => model.reasoning && model.compat?.forceAdaptiveThinking !== true,
+	),
 	provider: "kimi-coding",
 	baseUrl: "https://api.kimi.com/coding",
 };
@@ -161,14 +166,14 @@ describe("Anthropic native web_search tool guard", () => {
 	});
 
 	it("keeps web_search_* tools for the first-party Anthropic endpoint", async () => {
-		const params = await captureParams(getModel("anthropic", "claude-sonnet-4-5"));
+		const params = await captureParams(catalogModel("anthropic", "anthropic-messages"));
 
 		expect(toolTypes(params)).toContain("web_search_20250305");
 	});
 
 	it("strips web_search_* tools when the Anthropic provider is redirected to a custom endpoint", async () => {
 		const params = await captureParams({
-			...getModel("anthropic", "claude-sonnet-4-5"),
+			...catalogModel("anthropic", "anthropic-messages"),
 			baseUrl: "https://anthropic-proxy.example/v1",
 		});
 
@@ -243,7 +248,7 @@ describe("Anthropic web-search replay guard", () => {
 	});
 
 	it("keeps same-model web-search server-tool blocks for the first-party endpoint", async () => {
-		const content = await captureReplayedAssistantContent(getModel("anthropic", "claude-sonnet-4-5"));
+		const content = await captureReplayedAssistantContent(catalogModel("anthropic", "anthropic-messages"));
 
 		expect(content).toEqual([serverToolUse, webSearchToolResult, { type: "text", text: "answer" }]);
 	});
@@ -305,9 +310,13 @@ describe("Anthropic server_tool_use input streaming", () => {
 			minimalEvents[2],
 		]);
 
-		const stream = streamAnthropic(getModel("anthropic", "claude-sonnet-4-5"), normalizeContext(createContext()), {
-			client: createCapturingClient(response),
-		});
+		const stream = streamAnthropic(
+			catalogModel("anthropic", "anthropic-messages"),
+			normalizeContext(createContext()),
+			{
+				client: createCapturingClient(response),
+			},
+		);
 		const result = await stream.result();
 
 		expect(result.errorMessage).toBeUndefined();

@@ -74,6 +74,12 @@ export type OAuthRevocationResult = { status: "revoked" | "remote_revocation_unc
 
 export interface LogoutOptions extends AuthOperationOptions {
 	slotId?: string;
+	/**
+	 * Sign out only the sign-in the caller showed: the store compares this with the entry's `loginId` inside its
+	 * write exclusion and, on any difference (a newer sign-in, none, or no id), refuses with `ModelsError`
+	 * `stale_login` and changes nothing (senpi#7406). Absent keeps the unconditional sign-out.
+	 */
+	expectedLoginId?: string;
 	/** Injectable backoff scheduler; production defaults to an abortable timer. */
 	sleep?: (milliseconds: number) => Promise<void>;
 }
@@ -145,6 +151,13 @@ export interface CredentialStore {
 
 	/** Remove a credential (logout). Implementations serialize this against `modify`. */
 	delete(providerId: string, options?: AuthOperationOptions): Promise<void>;
+
+	/**
+	 * Remove the entry only while its `loginId` equals `loginId`, under the same exclusion as `modify` and
+	 * `delete`; resolves whether it was removed. Optional: a logout with `expectedLoginId` refuses on a store
+	 * without it rather than removing unconditionally (senpi#7406).
+	 */
+	deleteLogin?(providerId: string, loginId: string, options?: AuthOperationOptions): Promise<boolean>;
 }
 
 /** Environment access for auth resolution. Injectable for tests and browsers. */
@@ -166,6 +179,13 @@ export interface AuthResult {
 	 * that exists for other tools too, not from a credential configured for this provider.
 	 */
 	ambient?: true;
+	/**
+	 * The provider's client authenticates the request itself at send time (AWS SDK signing, Google ADC,
+	 * Anthropic workload identity federation), so `auth` carries no key or credential header although the
+	 * provider is configured. Independent of `ambient`: a profile stored by `/login` is request-time auth
+	 * the user configured for this provider (senpi#3840).
+	 */
+	requestTimeAuth?: true;
 }
 
 export interface AuthCheck {
@@ -211,7 +231,11 @@ export type AuthEvent =
 export interface AccountLoginReceipt {
 	readonly providerId: string;
 	readonly name: string;
-	readonly origin: "generated" | "provider";
+	/**
+	 * `generated`: a new account named by the store; `provider`: a new account the provider named; `replaced`: the
+	 * login signed a saved account in again, which keeps its name and display name (senpi#5107).
+	 */
+	readonly origin: "generated" | "provider" | "replaced";
 }
 
 /**
@@ -299,8 +323,11 @@ export interface LoginOptions {
 	 * the ID on first use and must return the same ID on every later call.
 	 */
 	getDeviceId?: () => string;
-	/** Explicitly enable ChatGPT plan usage for a saved SIWC registration. */
-	planUsageConsent?: { clientId: string };
+	/**
+	 * Ask the saved SIWC account in `reauthorize` to consent to ChatGPT plan usage. It is a reauthorization, so it
+	 * keeps that account's issued client, hints, and client and subject checks; without `reauthorize` it is refused.
+	 */
+	planUsageConsent?: boolean;
 }
 
 /**

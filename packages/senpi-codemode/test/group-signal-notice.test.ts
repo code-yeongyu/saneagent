@@ -123,6 +123,12 @@ describe("process-group signal detection (senpi#2995)", () => {
 		expect(signalsProcessGroup(command)).toBe(false);
 	});
 
+	// senpi#4930: each byte of an unquoted heredoc body is charged once, so a body just under the scan budget is masked
+	// instead of falling back to the raw text, where its `kill -- -5` line would read as a group signal.
+	it("Given an unquoted heredoc body just under the scan budget when scanned then its body stays masked", () => {
+		expect(signalsProcessGroup(`cat <<EOF\n${"x".repeat(250_000)}\nkill -- -5\nEOF`)).toBe(false);
+	});
+
 	// senpi#3019: advisory scanning must not exhaust the worker's stack or work on hostile shell text.
 	it.each([
 		["deep quoted substitutions", `echo ${'"$('.repeat(50_000)}printf ok${')"'.repeat(50_000)}`],
