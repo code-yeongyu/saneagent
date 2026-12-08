@@ -12,7 +12,8 @@ export interface FixtureShape {
 	readonly customPerTurn: number;
 }
 
-const filler = (label: string, bytes: number): string => `${label} ${"x".repeat(Math.max(0, bytes - label.length - 1))}`;
+const filler = (label: string, bytes: number): string =>
+	`${label} ${"x".repeat(Math.max(0, bytes - label.length - 1))}`;
 
 function assistant(text: string) {
 	return {

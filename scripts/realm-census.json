@@ -4363,6 +4363,18 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/session-liveness/child-tasks.ts#batch": {
+			"class": "per-copy-safe",
+			"reason": "marks one poll batch of the copy that runs it; another copy lists its directories in its own batch"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/session-liveness/child-tasks.ts#directories": {
+			"class": "per-copy-safe",
+			"reason": "derived-value cache; a split only recomputes or misses"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/session-liveness/watcher.ts#sharedPolls": {
+			"class": "per-copy-safe",
+			"reason": "poll timer of the copy whose sessions subscribe; another copy runs its own, which only costs one more timer"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/history-search/indexer.ts#SYSTEM_PREFIXES": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"

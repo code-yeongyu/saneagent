@@ -8,7 +8,16 @@
 //   bun .../8168-restore-soak.ts --n 0 --minutes 10        (the same host with nothing restored)
 //   bun .../8168-restore-soak.ts --n 200 --host-arg --extension --host-arg <omo plugin> --runtime-arg --cpu-prof
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -44,13 +53,25 @@ writeFileSync(join(agentDir, "trust.json"), `${JSON.stringify({ [cwd]: true })}\
 const taskDir = join(cwd, ".omo", "senpi-task", "tasks");
 mkdirSync(taskDir, { recursive: true });
 for (let index = 0; index < Number(value("task-records", "0")); index++) {
-	const record = { id: `st_${index}`, status: "completed", root_session_id: `root-${index}`, output: "x".repeat(12_000) };
+	const record = {
+		id: `st_${index}`,
+		status: "completed",
+		root_session_id: `root-${index}`,
+		output: "x".repeat(12_000),
+	};
 	writeFileSync(join(taskDir, `st_${index}.json`), JSON.stringify(record));
 }
 const fixtureStart = performance.now();
 const paths = writeFixtureSessions(cwd, fixtureSessionDir(agentDir), shape);
 const fixtureBytes = paths.reduce((sum, path) => sum + readFileSync(path).byteLength, 0);
-console.log(JSON.stringify({ phase: "fixtures", shape, fixtureMb: Math.round(fixtureBytes / 1048576), ms: Math.round(performance.now() - fixtureStart) }));
+console.log(
+	JSON.stringify({
+		phase: "fixtures",
+		shape,
+		fixtureMb: Math.round(fixtureBytes / 1048576),
+		ms: Math.round(performance.now() - fixtureStart),
+	}),
+);
 
 const env: Record<string, string> = {};
 for (const [key, entry] of Object.entries(process.env))
@@ -66,10 +87,22 @@ Object.assign(env, {
 	SENPI_MEMORY_REPORT_SNAPSHOT: argv.includes("--snapshot") ? "1" : "0",
 });
 const socketPath = join(root, "h.sock");
-const hostArgs = ["--mode", "rpc", "--multi-session", "--listen", `unix://${socketPath}`, "--session-runtime", "in-process"];
+const hostArgs = [
+	"--mode",
+	"rpc",
+	"--multi-session",
+	"--listen",
+	`unix://${socketPath}`,
+	"--session-runtime",
+	"in-process",
+];
 hostArgs.push("-e", provider, "--provider", "bench3110", "--model", "m1", "--no-skills", "--no-context-files");
 hostArgs.push(...values("host-arg"));
-const host = spawn(process.execPath, [...values("runtime-arg"), cli, ...hostArgs], { cwd, env, stdio: ["ignore", "ignore", "pipe"] });
+const host = spawn(process.execPath, [...values("runtime-arg"), cli, ...hostArgs], {
+	cwd,
+	env,
+	stdio: ["ignore", "ignore", "pipe"],
+});
 const hostPid = host.pid ?? 0;
 let stderrTail = "";
 host.stderr?.on("data", (chunk: Buffer) => {
@@ -147,7 +180,15 @@ for (const sessionPath of paths) {
 	ids.push(String(opened.data?.sessionId));
 }
 opener.socket.destroy();
-console.log(JSON.stringify({ phase: "opened", sessions: ids.length, ms: Math.round(performance.now() - openStart), empty, host: readHost(hostPid) }));
+console.log(
+	JSON.stringify({
+		phase: "opened",
+		sessions: ids.length,
+		ms: Math.round(performance.now() - openStart),
+		empty,
+		host: readHost(hostPid),
+	}),
+);
 
 let previousTicks = ticks(readFileSync(`/proc/${hostPid}/stat`, "utf8"));
 let previousThreads = threadTicks();
@@ -160,7 +201,10 @@ while (performance.now() < deadline) {
 	const total = ticks(readFileSync(`/proc/${hostPid}/stat`, "utf8"));
 	const threads = threadTicks();
 	const busiest = [...threads]
-		.map(([name, count]) => [name, Math.round(((count - (previousThreads.get(name) ?? 0)) / clockTicks / seconds) * 100)] as const)
+		.map(
+			([name, count]) =>
+				[name, Math.round(((count - (previousThreads.get(name) ?? 0)) / clockTicks / seconds) * 100)] as const,
+		)
 		.filter(([, percent]) => percent > 0)
 		.sort((left, right) => right[1] - left[1])
 		.slice(0, 5);
@@ -178,7 +222,14 @@ if (ids[0] !== undefined) {
 	await sleep(5000);
 	const afterCollection = readHost(hostPid);
 	const { heapSnapshot: _path, ...summary } = report.data ?? {};
-	const line = { phase: "memory_report", success: report.success, error: report.error, beforeCollection, afterCollection, summary };
+	const line = {
+		phase: "memory_report",
+		success: report.success,
+		error: report.error,
+		beforeCollection,
+		afterCollection,
+		summary,
+	};
 	console.log(JSON.stringify(line).slice(0, 6000));
 	const snapshotPath = report.data?.heapSnapshot;
 	if (typeof snapshotPath === "string") {
@@ -194,7 +245,12 @@ if (ids[0] !== undefined) {
 			byClass.set(name, row);
 		}
 		const top = [...byClass].sort((left, right) => right[1].bytes - left[1].bytes).slice(0, 25);
-		console.log(JSON.stringify({ phase: "snapshot", classes: top.map(([name, row]) => ({ name, count: row.count, mb: Math.round(row.bytes / 104857.6) / 10 })) }));
+		console.log(
+			JSON.stringify({
+				phase: "snapshot",
+				classes: top.map(([name, row]) => ({ name, count: row.count, mb: Math.round(row.bytes / 104857.6) / 10 })),
+			}),
+		);
 	} else console.log(JSON.stringify({ phase: "snapshot", error: report.error ?? "no snapshot" }));
 }
 await stop();
