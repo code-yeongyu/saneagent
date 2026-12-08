@@ -174,6 +174,21 @@ describe("a failed OAuth refresh blocks the account only when the grant itself w
 					] as const,
 			),
 		),
+		// A lazily bundled chunk carries its own copy of the endpoint error classes, so the pool reads the
+		// refusal from the brand, not from `instanceof`; a dead slot of that kind must fail over, not end the turn.
+		[
+			"a refused grant thrown by another copy of the endpoint error class",
+			() =>
+				refreshFailed(
+					Object.assign(new Error("OAuth refresh requires reauthorization (invalid_grant)"), {
+						[Symbol.for("senpi.oauthTokenEndpointError")]: true,
+						status: 400,
+						oauthError: "invalid_grant",
+						credentialRefused: true,
+					}),
+				),
+			SIGN_IN,
+		],
 		[
 			"a token that expires too soon after refresh",
 			() => new ModelsError("oauth", `OAuth refresh returned a token that expires too soon for ${PROVIDER}`),

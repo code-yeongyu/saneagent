@@ -4,7 +4,7 @@ import { normalizeProviderError } from "@earendil-works/pi-ai/utils/error-body";
 import { ModelsError } from "@earendil-works/pi-ai/utils/models-error";
 import {
 	isOAuthRefreshUnavailableError,
-	OAuthTokenEndpointError,
+	isOAuthTokenEndpointError,
 } from "@earendil-works/pi-ai/utils/oauth-refresh-error";
 import { getOverflowPatterns } from "@earendil-works/pi-ai/utils/overflow";
 import { extract429RetryAfterMs, parseRetryAfterMsMarker } from "@earendil-works/pi-ai/utils/retry-hint";
@@ -263,7 +263,7 @@ function oauthBodyErrorCode(message: string): string | undefined {
  */
 function refreshAuthBlock(refresh: ModelsError): Extract<CredentialBlock, { reason: "auth_error" }> | undefined {
 	const cause: unknown = refresh.cause;
-	if (!(cause instanceof OAuthTokenEndpointError)) return undefined;
+	if (!isOAuthTokenEndpointError(cause)) return undefined;
 	const code = cause.oauthError ?? oauthBodyErrorCode(cause.message);
 	if (code !== undefined && CLIENT_FAULT_CODES.has(code)) return undefined;
 	if (code !== undefined && REFUSED_GRANT_CODES.has(code) && [400, 401, 403, 404].includes(cause.status)) {
@@ -291,7 +291,7 @@ function isRefreshNetworkFault(refresh: ModelsError, text: string): boolean {
 	let error: unknown = refresh.cause;
 	while (typeof error === "object" && error !== null && !seen.has(error) && seen.size < MAX_CAUSE_LINKS) {
 		seen.add(error);
-		if (error instanceof OAuthTokenEndpointError) return false;
+		if (isOAuthTokenEndpointError(error)) return false;
 		const code: unknown = Reflect.get(error, "code");
 		if (typeof code === "string") return NETWORK_FAULT_CODES.has(code);
 		error = Reflect.get(error, "cause");

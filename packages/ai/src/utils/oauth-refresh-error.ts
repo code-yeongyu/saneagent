@@ -1,6 +1,13 @@
 import { ModelsError } from "./models-error.ts";
 
+/**
+ * Brand read by {@link isOAuthTokenEndpointError}. A bundled lazy chunk can carry its own copy of these
+ * classes, so `instanceof` alone misses an error thrown from the other copy.
+ */
+const TOKEN_ENDPOINT = Symbol.for("senpi.oauthTokenEndpointError");
+
 export class OAuthTokenEndpointError extends Error {
+	readonly [TOKEN_ENDPOINT] = true;
 	readonly status: number;
 	/** The OAuth `error` code of the response body (RFC 6749 section 5.2), when the adapter read one. */
 	readonly oauthError?: string;
@@ -17,6 +24,10 @@ export class OAuthTokenEndpointError extends Error {
 		this.oauthError = facts.oauthError;
 		this.credentialRefused = facts.credentialRefused ?? false;
 	}
+}
+
+export function isOAuthTokenEndpointError(error: unknown): error is OAuthTokenEndpointError {
+	return typeof error === "object" && error !== null && Reflect.get(error, TOKEN_ENDPOINT) === true;
 }
 
 export type OAuthReauthorizationCode =
