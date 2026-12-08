@@ -4,6 +4,7 @@
  * replaces that one. Both steps ask this one question, so they cannot come to disagree: `prepare` asks before the
  * source releases and only reads, and the import asks again inside its commit, because the folder can change between.
  */
+import type { Stats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { loadEntriesFromFileAsync } from "../session-manager.ts";
 import { headerSessionId, sessionOwnership } from "./ownership.ts";
@@ -23,21 +24,24 @@ export class MoveTargetOccupiedError extends Error {
 export type LandingFile = "free" | "predecessor" | "occupied";
 
 /**
- * Whether a name stands at `target`. Only "nothing by that name" is absence. A link counts as a name even when it leads
- * nowhere, and any other failure to look is thrown: a place that cannot be looked at is never free.
+ * What stands at `target`, without following a link; `undefined` only for "nothing by that name". Any other failure to
+ * look is thrown: a place that cannot be looked at is never free.
  */
-async function nameStands(target: string): Promise<boolean> {
+async function nameAt(target: string): Promise<Stats | undefined> {
 	try {
-		await lstat(target);
-		return true;
+		return await lstat(target);
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 		throw error;
 	}
 }
 
 export async function landingFile(target: string, sessionId: string): Promise<LandingFile> {
-	if (!(await nameStands(target))) return "free";
+	const stands = await nameAt(target);
+	if (stands === undefined) return "free";
+	// A link (wherever it leads, even to a sealed copy of this session) or any other non-file keeps the name: only a
+	// regular file is ever read, and only a regular file can be a predecessor the import replaces.
+	if (!stands.isFile()) return "occupied";
 	const entries = await loadEntriesFromFileAsync(target);
 	return headerSessionId(entries) !== sessionId || sessionOwnership(entries).writable ? "occupied" : "predecessor";
 }
