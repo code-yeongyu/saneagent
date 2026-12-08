@@ -199,19 +199,15 @@ export {
 } from "./execution/plane.ts";
 export {
 	createLoopHookHost,
-	loopHookCallKey,
 	type LoopHookHost,
 	type LoopHookHostOptions,
-	LoopHookClosedError,
 	LoopHookFailedError,
-	LoopHookRefusedError,
 	LoopHookRestartedError,
 } from "./execution/loop-hook-host.ts";
 export {
 	type LoopHookHand,
 	type LoopHookHandOptions,
 	type LoopHookPoint,
-	type LoopHookRecord,
 	type LoopHookRunner,
 	serveLoopHooks,
 } from "./execution/loop-hook-host-hand.ts";
@@ -265,13 +261,7 @@ export {
 	type WakeReceipt,
 	type WakeRefusal,
 } from "./execution/wake-types.ts";
-export type { LoopHookRefusal } from "./execution/loop-hook-host-protocol.ts";
-export {
-	createRemoteToolHost,
-	type HandPlacement,
-	type RemoteToolHostOptions,
-	remoteExecutionId,
-} from "./execution/remote-tool-host.ts";
+export { createRemoteToolHost, type HandPlacement, type RemoteToolHostOptions } from "./execution/remote-tool-host.ts";
 export { canonicalJson } from "./execution/canonical-digest.ts";
 export { toStoreValue } from "./execution/prepared/executor-freeze.ts";
 export type { ConsentClassifier } from "./execution/prepared/executor-types.ts";

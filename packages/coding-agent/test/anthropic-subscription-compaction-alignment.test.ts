@@ -18,7 +18,7 @@ import {
 	ANTHROPIC_SUBSCRIPTION_COMPACT_BOUNDARY_DIAGNOSTIC,
 	SDK_NATIVE_LANE_REJECTION_REASON,
 } from "../src/core/extensions/builtin/compaction/lane-policy.ts";
-import { estimateTotalTokens } from "../src/core/extensions/builtin/compaction/overflow-retry.ts";
+import { estimateTotalTokens } from "../src/core/compaction/overflow-retry.ts";
 import type {
 	AgentEndEvent,
 	BeforeAgentStartEvent,
