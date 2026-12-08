@@ -1,18 +1,10 @@
 import { execFileSync } from "node:child_process";
-import {
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-	statSync,
-	utimesSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, it } from "vitest";
+import { pinMtime, untilFilesystemClockPasses } from "./source-clock.ts";
 
 const importerPath = fileURLToPath(new URL("../../src/core/extensions/bun-extension-importer.ts", import.meta.url));
 const roots: string[] = [];
@@ -170,6 +162,8 @@ assert.deepEqual((await importer.import(entry, { default: true }))(), ["helper",
 		// Given: an extension whose cache entry was written a minute after its last edit (past the racy window).
 		const root = fixture('export default () => "first";');
 		const entry = join(root, "extension.ts");
+		// A whole-second mtime, so restoring it after the edit below leaves `mtimeNs` byte-identical.
+		pinMtime(entry);
 		const cacheDir = join(root, "prepared-cache");
 		const later = `const realNow = Date.now;
 Date.now = () => realNow() + 60_000;
@@ -192,12 +186,16 @@ ${later}
 assert.equal((await importer.import(entry, { default: true }))(), "first");`,
 		);
 
-		// When: a same-size edit restores the old mtime.
-		const { mtime } = statSync(entry);
+		// When: a same-size edit restores the old mtime, once the filesystem clock has passed the recorded ctime.
+		const before = statSync(entry, { bigint: true });
+		untilFilesystemClockPasses(root, before.ctimeNs);
 		writeFileSync(entry, 'export default () => "other";');
-		utimesSync(entry, mtime, mtime);
+		pinMtime(entry);
+		const after = statSync(entry, { bigint: true });
+		assert.deepEqual([after.size, after.ino, after.mtimeNs], [before.size, before.ino, before.mtimeNs]);
+		assert.notEqual(after.ctimeNs, before.ctimeNs);
 
-		// Then: the changed inode metadata misses the fast path and the new source loads.
+		// Then: only the moved ctime tells the edit apart; it misses the fast path and the new source loads.
 		run(root, `${later}\nassert.equal((await importer.import(entry, { default: true }))(), "other");`);
 	});
 

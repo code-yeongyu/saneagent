@@ -85,10 +85,14 @@ export function createPreparedSourceCache(directory: string, keyParts: readonly 
 		write(filename: string, fingerprint: string, prepared: PreparedSource, identity?: SourceIdentity): void {
 			const target = entryPath(filename);
 			const temporary = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+			// Only the prepared fields: an entry read back from disk carries the identity it was recorded under, which a
+			// rewrite under a racy identity must clear, not copy (senpi#3726 review).
+			const { token, contents, commonJs, esmByType, edges } = prepared;
 			const settled = identity?.stable ? { identity: identity.key } : {};
+			const entry: Entry = { token, contents, commonJs, esmByType, edges, key, fingerprint, ...settled };
 			try {
 				mkdirSync(directory, { recursive: true });
-				writeFileSync(temporary, JSON.stringify({ ...prepared, key, fingerprint, ...settled } satisfies Entry));
+				writeFileSync(temporary, JSON.stringify(entry));
 				renameSync(temporary, target);
 				if (!pruned) {
 					pruned = true;

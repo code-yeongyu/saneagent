@@ -6386,7 +6386,7 @@
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
 		},
-		"packages/coding-agent/src/core/extensions/extension-module-cache.ts#verifiedSources": {
+		"packages/coding-agent/src/core/extensions/extension-source-identity.ts#verifiedSources": {
 			"class": "per-copy-safe",
 			"reason": "derived-value cache; a split only recomputes or misses"
 		},
