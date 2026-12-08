@@ -352,10 +352,17 @@ export function estimateContextTokens(messages: AgentMessage[]): ContextUsageEst
 	};
 }
 
-/** Estimate projected context without trusting usage captured before a later edit or compaction. */
 /** What the next provider request carries ahead of the transcript: the current system prompt and tool schemas. */
 export type RequestPrefix = { systemPrompt: string; tools: readonly Tool[] };
 
+/** Tokens the request prefix adds to a provider request, measured as the request itself serializes it. */
+export function estimateRequestPrefixTokens(requestPrefix: RequestPrefix): number {
+	return estimateProviderContextTokens(
+		normalizeContext({ systemPrompt: requestPrefix.systemPrompt, messages: [], tools: [...requestPrefix.tools] }),
+	).tokens;
+}
+
+/** Estimate projected context without trusting usage captured before a later edit or compaction. */
 export function estimateProjectedContextTokens(
 	projection: SessionProjection,
 	branchEntries: SessionEntry[],
@@ -390,13 +397,7 @@ export function estimateProjectedContextTokens(
 	// any persisted system snapshot, which describes an earlier request (senpi#3159).
 	const currentSystem = getCurrentSystemMessage(projection.messages);
 	let tokens = requestPrefix
-		? estimateProviderContextTokens(
-				normalizeContext({
-					systemPrompt: requestPrefix.systemPrompt,
-					messages: [],
-					tools: [...requestPrefix.tools],
-				}),
-			).tokens
+		? estimateRequestPrefixTokens(requestPrefix)
 		: currentSystem
 			? estimateTokens(currentSystem)
 			: 0;
