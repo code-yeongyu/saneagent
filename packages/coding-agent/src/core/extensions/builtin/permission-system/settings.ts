@@ -27,6 +27,8 @@ export function loadPermissionSettings(
 	projectDir: string,
 	cliPresetOverride?: PermissionPresetName,
 	agentDir?: string,
+	/** The session's trust decision for the project; defaults to the decision `settingsManager` holds (senpi#8324). */
+	projectTrusted = settingsManager.isProjectTrusted(),
 ): { staticRuleset: Ruleset; approved: Ruleset; preset: PermissionPresetName; notice: string | undefined } {
 	const globalSettings = settingsManager.getGlobalSettings() as Settings & PermissionSettings;
 	const globalPreset = parseSettingsPreset(globalSettings.permissionPreset, "global");
@@ -35,7 +37,7 @@ export function loadPermissionSettings(
 
 	const projectSettings = settingsManager.getProjectSettings() as Settings & PermissionSettings;
 	const { preset: projectPreset, notice } = honouredProjectPreset(
-		settingsManager,
+		projectTrusted,
 		parseSettingsPreset(projectSettings.permissionPreset, "project"),
 		globalPreset,
 	);
@@ -66,16 +68,12 @@ export function loadPermissionSettings(
  * the default). A wider or incomparable one is ignored, with its rules, and the notice names it. Unknown trust is untrusted.
  */
 function honouredProjectPreset(
-	settingsManager: SettingsManager,
+	projectTrusted: boolean,
 	projectPreset: PermissionPresetName | undefined,
 	globalPreset: PermissionPresetName | undefined,
 ): { preset: PermissionPresetName | undefined; notice: string | undefined } {
 	const ownPreset = globalPreset ?? DEFAULT_PERMISSION_PRESET;
-	if (
-		projectPreset === undefined ||
-		presetWithin(projectPreset, ownPreset) ||
-		settingsManager.isProjectSettingsTrusted()
-	) {
+	if (projectPreset === undefined || presetWithin(projectPreset, ownPreset) || projectTrusted) {
 		return { preset: projectPreset, notice: undefined };
 	}
 	return {
@@ -103,7 +101,7 @@ export function resolvePermissionPreset(
 	const globalPreset = parseSettingsPreset(globalSettings.permissionPreset, "global");
 	return pickPermissionPreset(
 		cliPresetOverride,
-		honouredProjectPreset(settingsManager, projectPreset, globalPreset).preset,
+		honouredProjectPreset(settingsManager.isProjectTrusted(), projectPreset, globalPreset).preset,
 		globalPreset,
 	);
 }
