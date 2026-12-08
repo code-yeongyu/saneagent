@@ -3134,10 +3134,6 @@
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
-		"packages/coding-agent/src/core/compaction/compaction.ts#CJK_RUN_RE": {
-			"class": "per-copy-safe",
-			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
-		},
 		"packages/coding-agent/src/core/compaction/compaction.ts#SOURCE_CONTEXT_UPDATE_SUMMARIZATION_PROMPT": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
@@ -4027,11 +4023,15 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/compaction/overflow-retry.ts#CJK_RUN_RE": {
+		"packages/coding-agent/src/core/compaction/overflow-retry.ts#CJK_RUN_RE": {
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/compaction/overflow-retry.ts#wireEstimateCache": {
+		"packages/coding-agent/src/core/compaction/overflow-retry.ts#cutOrigins": {
+			"class": "per-copy-safe",
+			"reason": "provenance of this copy's own bound output, read only by the same copy's summary serializer"
+		},
+		"packages/coding-agent/src/core/compaction/overflow-retry.ts#wireEstimateCache": {
 			"class": "per-copy-safe",
 			"reason": "derived-value cache; a split only recomputes or misses"
 		},
@@ -12301,6 +12301,38 @@
 		"packages/coding-agent/src/core/extensions/builtin/ask-user/typed-message.ts#typedMessageImages": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
+		"packages/coding-agent/src/core/extensions/error-notice.ts#CONTROL_CHARACTERS": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/error-notice.ts#ANSI_SEQUENCES": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/error-notice.ts#EXTENSION_MODULE_URL": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/error-notice.ts#FILESYSTEM_PATH": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/error-notice.ts#QUOTED_PATH": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/error-notice.ts#HOME_FILE_PATH": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/user-facing-error.ts#TERMINAL_SEQUENCES": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/user-facing-error.ts#CONTROL_CHARACTERS": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		}
 	}
 }
