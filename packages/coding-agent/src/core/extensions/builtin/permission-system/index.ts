@@ -141,6 +141,11 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	let staticRuleset: Ruleset = [];
 	let activePreset: PermissionPresetName | null = null;
 	let setupError: string | null = null;
+	// The ignored untrusted project preset of the last load (senpi#8324), shown when a context attaches.
+	let presetNotice: string | undefined;
+	// The attached session's own trust decision (senpi#8324): the rules' settings manager reads the project file whatever
+	// was decided, so a declined project can still narrow, but only this decides whether it may widen.
+	let sessionProjectTrusted: () => boolean = () => false;
 	let activeSettingsManager: SettingsManager | null = null;
 	// The `permission-preset` flag value the rules were last loaded from; absent until session_start.
 	let loadedPresetFlag: { readonly value: boolean | string | undefined } | undefined;
@@ -196,6 +201,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 
 	const attach = (ctx: ExtensionContext): void => {
 		cellSession = contextKey(ctx);
+		sessionProjectTrusted = () => ctx.isProjectTrusted();
 		retireCellAuthorizers.get(contextKey(ctx))?.();
 		retireCellAuthorizers.set(
 			contextKey(ctx),
@@ -235,6 +241,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 			if (cellSession) updateCellEnforcement(cellSession, staticRuleset, activePreset, true);
 			throw error;
 		}
+		if (presetNotice !== undefined) ctx.ui.notify(presetNotice, "warning");
 		retireAuthorizers.get(contextKey(ctx))?.();
 		retireAuthorizers.set(contextKey(ctx), registerDispatchAuthorizer(contextKey(ctx), dispatchAuthorizer));
 	};
@@ -260,9 +267,17 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 			);
 		}
 
-		const loadedSettings = loadPermissionSettings(settingsManager, cliRuleset, cwd, cliPreset, agentDir);
+		const loadedSettings = loadPermissionSettings(
+			settingsManager,
+			cliRuleset,
+			cwd,
+			cliPreset,
+			agentDir,
+			sessionProjectTrusted(),
+		);
 		staticRuleset = loadedSettings.staticRuleset;
 		activePreset = loadedSettings.preset;
+		presetNotice = loadedSettings.notice;
 		const approved = loadedSettings.approved;
 		parserRegistry = createBuiltinParserRegistry();
 		const previous = service;
