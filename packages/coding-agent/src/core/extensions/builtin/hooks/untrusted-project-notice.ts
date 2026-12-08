@@ -6,7 +6,7 @@ import type { ExecutableHookHandler } from "./types.ts";
  * The one line that tells the person why their project hooks did not run (senpi#8324): an untrusted project's hooks
  * never run, and saying nothing made a skipped hook look like a broken one. Undefined when nothing was held back.
  */
-export function untrustedProjectHooksNotice(
+function untrustedProjectHooksNotice(
 	handlers: readonly ExecutableHookHandler[],
 	cwd: string,
 	projectTrusted: boolean,

@@ -2499,7 +2499,6 @@ export class DefaultPackageManager implements PackageManager {
 			);
 		}
 		if (projectTrusted && resolve(legacyProjectBaseDir) !== resolve(projectBaseDir)) {
-
 			addResources(
 				"extensions",
 				collectAutoExtensionEntries(legacyProjectDirs.extensions, accumulator.unsupportedExtensionFiles),

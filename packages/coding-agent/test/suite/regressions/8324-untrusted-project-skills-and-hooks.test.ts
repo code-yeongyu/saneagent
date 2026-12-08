@@ -34,7 +34,10 @@ async function project() {
 	const skill = (root: string, name: string, frontmatter = "", files: Record<string, string> = {}) => {
 		const dir = join(cwd, root, name);
 		mkdirSync(dir, { recursive: true });
-		writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${name} skill\n${frontmatter}---\nDo the ${name} thing.\n`);
+		writeFileSync(
+			join(dir, "SKILL.md"),
+			`---\nname: ${name}\ndescription: ${name} skill\n${frontmatter}---\nDo the ${name} thing.\n`,
+		);
 		for (const [file, text] of Object.entries(files)) {
 			mkdirSync(join(dir, file, ".."), { recursive: true });
 			writeFileSync(join(dir, file), text);
@@ -42,7 +45,11 @@ async function project() {
 	};
 	const load = async (trusted: boolean) => {
 		if (trusted) await new ProjectTrustStore(agentDir).set(cwd, true);
-		const loader = new DefaultResourceLoader({ cwd, agentDir, settingsManager: SettingsManager.create(cwd, agentDir) });
+		const loader = new DefaultResourceLoader({
+			cwd,
+			agentDir,
+			settingsManager: SettingsManager.create(cwd, agentDir),
+		});
 		await loader.reload();
 		const { skills, diagnostics } = loader.getSkills();
 		return {
@@ -114,6 +121,8 @@ describe("project hooks in a project that is not trusted (senpi#8324)", () => {
 	it("does not run them and tells the person why, with how to trust the project", async () => {
 		const dirs = await handDirs("s8324-hooks");
 		writeLifecycleHook(dirs.cwd, "SessionStart");
+		// A project settings file asks for a trust decision; with none saved the project is untrusted.
+		writeFileSync(join(dirs.cwd, ".senpi", "settings.json"), "{}\n");
 		const machine = createLooplessHand(handConfiguration(dirs), { twoSidedHome: "hand" });
 		const sessionId = `loop-${crypto.randomUUID()}`;
 
