@@ -948,7 +948,8 @@ export class SettingsManager {
 		if (projectLoad.error) {
 			initialErrors.push(toSettingsError("project", projectLoad.error, settingsPaths.project));
 		}
-		for (const warning of globalLoad.warnings) initialErrors.push(toSettingsError("global", warning, settingsPaths.global));
+		for (const warning of globalLoad.warnings)
+			initialErrors.push(toSettingsError("global", warning, settingsPaths.global));
 		for (const warning of projectLoad.warnings)
 			initialErrors.push(toSettingsError("project", warning, settingsPaths.project));
 
