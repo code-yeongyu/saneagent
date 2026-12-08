@@ -2264,7 +2264,11 @@ owns the operation:
    `older_engine` too. `allow_downgrade: true` (`--allow-downgrade`) skips the check;
 2. it stops admitting new work: `prompt`, `steer`, `follow_up`, `send_custom_message`, `append_user_message`,
    `bash`, `compact`, `wake` and the two message edits answer `success: false` with an error starting
-   `handover_pending:`. Running turns keep running and keep their control traffic (`abort` included);
+   `handover_pending:`, `errorCode: "handover_pending"` and `errorData { state, operationId,
+   targetRuntimeBuildId, successor, admitsAgainAt? }`. `successor` is `null` until a handover completes (no
+   successor runs while one is pending), and `admitsAgainAt` (ISO time, pending only) is when the wait limit
+   below reopens admission on this host at the latest. Running turns keep running and keep their control
+   traffic (`abort` included);
 3. it waits for its next safe idle point: no request in flight and no open session busy by the same activity
    judgement a drain parks by. A retained session with no work is idle. A long turn delays the handover and is
    never aborted for it, but the wait is bounded at 10 minutes (senpi#7427): a host that finds no idle point by
@@ -2283,7 +2287,8 @@ already exists; another id for the same target joins the pending operation (the 
 one for another target while one is pending refuses `handover_in_progress`. A
 blocked operation refuses `handover_blocked` with the successor's failure in `detail`; a lost reply exits 1
 `handover_reply_lost` after checking whether the target now serves the socket. `host status` shows the
-operation as `handover: { operation_id, state, target_runtime_build_id, reason?, successor? }` with `state`
+operation as `handover: { operation_id, state, target_runtime_build_id, reason?, successor?, admits_again_at? }`
+(`admits_again_at` while pending) with `state`
 `handover_pending`, `handover_switching`, `handover_completed` or `handover_blocked`.
 
 #### Daemon state directory (layout 2)
