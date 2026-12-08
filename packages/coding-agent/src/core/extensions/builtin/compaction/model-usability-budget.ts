@@ -160,7 +160,11 @@ export function projectModelUsabilityBudget<TApi extends Api>(
 			postCompactionRequiredTokens <= input.model.contextWindow &&
 			keptFirstMessageFits
 		) {
-			requiredTokens = Math.max(compactionRequiredTokens, postCompactionRequiredTokens, keptFirstMessageRequiredTokens);
+			requiredTokens = Math.max(
+				compactionRequiredTokens,
+				postCompactionRequiredTokens,
+				keptFirstMessageRequiredTokens,
+			);
 			shortfallTokens = 0;
 			usable = true;
 		}
