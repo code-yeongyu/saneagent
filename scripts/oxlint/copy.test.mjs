@@ -21,10 +21,10 @@ const fixtureRoot = () => {
 	return dir;
 };
 
-const lint = (filename, source) => {
+const lint = (filename, source, sourceDir = join("packages", "coding-agent", "src")) => {
 	const dir = fixtureRoot();
 	try {
-		const file = join(dir, "packages", "coding-agent", "src", filename);
+		const file = join(dir, sourceDir, filename);
 		mkdirSync(join(file, ".."), { recursive: true });
 		writeFileSync(file, source);
 		const result = spawnSync(
@@ -86,6 +86,20 @@ describe("no-em-dash-copy through the product lint configuration", () => {
 					? 'module.exports = "Refresh failed — retry";'
 					: 'export const label = "Refresh failed — retry";';
 			const findings = lint(`copy.${extension}`, source).filter((d) => d.code === code);
+			assert.equal(findings.length, 1);
+		});
+	}
+
+	// senpi#4123: session-backends sources are product code too; the ignore list once reopened only five extensions there.
+	for (const extension of ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"]) {
+		it(`checks session-backends .${extension} files`, () => {
+			const source =
+				extension === "cjs"
+					? 'module.exports = "Refresh failed — retry";'
+					: 'export const label = "Refresh failed — retry";';
+			const findings = lint(`copy.${extension}`, source, join("packages", "session-backends", "demo", "src")).filter(
+				(d) => d.code === code,
+			);
 			assert.equal(findings.length, 1);
 		});
 	}

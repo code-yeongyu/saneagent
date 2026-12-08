@@ -1,3 +1,5 @@
+# senpi-codemode fork changes
+
 ## 2026-12-05 - Enforcing sessions refuse JS kernels that cannot enforce (senpi#8177, refs senpi#6574, senpi#8174)
 
 ### What changed
@@ -1097,9 +1099,6 @@ When a nested tool that streamed lines settled, the cell emitted one live update
 ### Expected merge conflict zones
 
 - The listed copy strings and adjacent lint comments only.
-
-
-# senpi-codemode fork changes
 
 ## 2026-10-20 - Remove the built-in llama.cpp image exception (senpi#3202)
 
