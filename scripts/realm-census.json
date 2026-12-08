@@ -158,6 +158,18 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
+		"packages/agent/src/execution/remote-link.ts#ABORTED": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/agent/src/execution/remote-link.ts#CLOSED": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/agent/src/execution/remote-link.ts#OPEN": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/agent/src/execution/remote-protocol.ts#EPOCH_REFUSALS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
