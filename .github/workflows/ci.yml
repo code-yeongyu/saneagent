@@ -261,25 +261,28 @@ jobs:
         shell: bash
         run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
 
-      # Export coverage never shrinks: every file knip export-checks under the base branch's knip.jsonc stays
-      # export-checked (scripts/check-knip-export-coverage.mjs; senpi#4421). The shallow checkout lacks the base, and for
-      # a pull request its own commits (used when the base has no knip.jsonc yet), so fetch both first. The server can refuse
-      # the --shallow-exclude fetch ("error processing shallow info") for a stacked PR whose base just merged; then fetch
-      # the PR head with a bounded depth instead (senpi#4714).
+      # Export coverage never shrinks: every file knip export-checks under the knip.jsonc a pull request forked from (the
+      # merge base of the base branch and the PR head, not the base tip, senpi#8360) stays export-checked
+      # (scripts/check-knip-export-coverage.mjs; senpi#4421). The shallow checkout lacks the base and, for a pull request,
+      # the PR head and its own commits, so fetch both at growing depths until their merge base is in the local graph. A
+      # plain --depth, not --shallow-exclude: refetching a PR head that merged the base after a --shallow-exclude fetch dies
+      # with "error in object: unshallow", and the server can refuse --shallow-exclude for a stacked PR (senpi#4714).
       - name: Knip export coverage
         env:
           BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          refs=("+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}")
           history=HEAD
           if [ -n "$PR_NUMBER" ]; then
-            if ! git fetch --no-tags --shallow-exclude="refs/heads/${BASE_REF}" origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"; then
-              echo "knip-export-coverage: --shallow-exclude fetch of the PR head failed; falling back to --depth=500 (senpi#4714)"
-              git fetch --no-tags --depth=500 origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"
-            fi
+            refs+=("+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head")
             history=origin/pr-head
           fi
+          for depth in 1 64 256 1024 4096; do
+            git fetch --no-tags --depth="$depth" origin "${refs[@]}"
+            git merge-base "origin/${BASE_REF}" "$history" > /dev/null && break
+            echo "knip-export-coverage: no merge base of origin/${BASE_REF} and ${history} at depth ${depth}; fetching deeper (senpi#8360)"
+          done
           KNIP_COVERAGE_BASE="origin/${BASE_REF}" KNIP_COVERAGE_HISTORY="$history" node scripts/run-tests.mjs node --test scripts/check-knip-export-coverage.mjs
 
       - name: Real CLI text-tool recovery self-test
