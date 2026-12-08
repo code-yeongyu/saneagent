@@ -273,7 +273,7 @@ export class MonitorAwareGoalContinuation {
 			this.#endedTurnWasUserInitiated = false;
 			this.#cancelTimer();
 			if (immediateVerdict.kind === "continue") {
-				this.#schedule(goal, this.#activeWakeSourceCount() > 0 ? "monitor" : "userGrace");
+				this.#schedule(goal, "userGrace");
 				return goal;
 			}
 			switch (immediateVerdict.reason) {
