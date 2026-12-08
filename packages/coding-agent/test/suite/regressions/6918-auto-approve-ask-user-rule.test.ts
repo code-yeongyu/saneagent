@@ -16,7 +16,7 @@ const PRESET: Ruleset = rulesForPreset("workspace");
 /** Whether `ask` with autoApproveAsk prompted: a prompt is answered "reject" so the call settles. */
 async function prompted(ruleset: Ruleset): Promise<boolean> {
 	const emitter = createLocalEventEmitter();
-	const service = new PermissionService(ruleset, [], emitter, "workspace");
+	const service = new PermissionService(ruleset, [], emitter, { name: "workspace", layer: "cli" });
 	let asked = false;
 	emitter.onAsked((pending) => {
 		asked = true;
@@ -33,7 +33,7 @@ async function prompted(ruleset: Ruleset): Promise<boolean> {
 }
 
 function dispatchAction(ruleset: Ruleset): string {
-	const service = new PermissionService(ruleset, [], createLocalEventEmitter(), "workspace");
+	const service = new PermissionService(ruleset, [], createLocalEventEmitter(), { name: "workspace", layer: "cli" });
 	const tool = {
 		name: "thread_close",
 		permissionParser: () => [
