@@ -67,7 +67,7 @@ async function kernelIn(decide: CellDecider) {
 		cwd,
 		connection: { port: bridge.port, token: bridge.token },
 		memory: { gcWatermarkBytes: 0, noticeBytes: 0, ceilingBytes: 0 },
-		permissions: { state: () => ({ epoch: 1, active: true, rules: [rule] }), decide, checkDeadlineMs: 5_000 },
+		permissions: { state: () => ({ epoch: 1, active: true, rules: [rule] }), decide },
 	});
 	return {
 		cwd,
