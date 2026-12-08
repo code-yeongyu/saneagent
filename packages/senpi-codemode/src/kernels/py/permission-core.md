@@ -127,6 +127,16 @@ replaced between the lookup's `isfile`/`X_OK` checks and exec is not caught.
 The class-4 working-directory lock stabilizes the directory from check to run;
 it does not lock the executable file or prevent another actor from replacing
 it. These checks do not provide filesystem-level atomic check-and-exec.
+The executed path string never changes, so a path rule still matches what the
+OS is asked to run; a rule matched on the resolved canonical identity can be
+outrun by swapping a symlink in one of the path's directories. The window is
+accepted because it is bounded: a swap is a write to the path or one of its
+ancestors, and a cell's own writes, renames and symlinks are checked like any
+other operation, so only an actor that already holds that write authority (an
+authorized child, or a process outside the kernel) can use it. Closing it would
+mean executing from a held descriptor (`fexecve`), which `posix_spawn`, Popen
+and Windows do not offer and macOS does not have. Every path the layer checks
+before handing it to its original has the same window.
 
 This is API interposition, not a sandbox against deliberate introspection or
 already-loaded native code.
