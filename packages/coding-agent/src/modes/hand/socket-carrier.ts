@@ -141,7 +141,7 @@ export function attachSocketCarrier(
 }
 
 /** How long a new connection has to answer the hand's device challenge before it is closed. */
-export const HAND_DEVICE_PROOF_TIMEOUT_MS = 10_000;
+const HAND_DEVICE_PROOF_TIMEOUT_MS = 10_000;
 
 /** The transport endpoint a hand serves an authenticated device's carrier on. */
 export type CarrierBinding = (device: HandDevice) => CarrierSide;

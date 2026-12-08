@@ -55,7 +55,7 @@ export function handWakeStorePath(agentDir: string, platform: NodeJS.Platform = 
 }
 
 /** The hand's epoch floors (S35, senpi#5924), beside its socket: one live hand per agent dir writes them. */
-export function handEpochStorePath(agentDir: string, platform: NodeJS.Platform = process.platform): string {
+function handEpochStorePath(agentDir: string, platform: NodeJS.Platform = process.platform): string {
 	return (platform === "win32" ? win32 : posix).join(agentDir, "rpc", "hand-epochs.json");
 }
 

@@ -151,7 +151,7 @@ it("the authenticated device runs its calls, and after a move the old device is 
 	]);
 });
 
-it("a carrier that names a roster device id or another device's key without that key's signature is refused", async () => {
+it("a forged roster device id, or another device's key without that key's signature, is refused", async () => {
 	const hand = await startHand("5924-forged");
 	const victim = generateKeyPairSync("ed25519");
 	const forger = deviceKey();

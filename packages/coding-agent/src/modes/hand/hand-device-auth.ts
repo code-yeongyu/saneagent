@@ -66,14 +66,6 @@ export function verifyHandDeviceProof(challenge: HandChallenge, line: string): H
 	return thumbprint === undefined ? undefined : `dk-${thumbprint}`;
 }
 
-/** The device a hand assigns `key`: what the fence will see for a carrier this key authenticates. */
-export function handDeviceOf(key: KeyObject): HandDevice {
-	const spki = createPublicKey(key).export({ type: "spki", format: "der" });
-	const thumbprint = presenterKeyThumbprint(spki);
-	if (thumbprint === undefined) throw new Error("A hand device key must be an Ed25519 key");
-	return `dk-${thumbprint}`;
-}
-
 /**
  * A carrier client's answer to a challenge line, signed with the device's private key; `undefined` when the line is
  * not a challenge.
