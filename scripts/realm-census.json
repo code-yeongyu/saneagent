@@ -974,10 +974,6 @@
 			"class": "per-copy-safe",
 			"reason": "test seam or dependency override set and read inside one copy"
 		},
-		"packages/ai/src/api/cursor-agent.ts#CURSOR_NATIVE_TOOL_NAMES": {
-			"class": "constant",
-			"reason": "lookup collection filled at load; never written after load"
-		},
 		"packages/ai/src/api/cursor-agent.ts#CURSOR_RESERVED_HEADERS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
@@ -1411,6 +1407,18 @@
 			"reason": "value computed or aliased at load; never written after load"
 		},
 		"packages/ai/src/cursor/catalog-grouping.ts#STATIC_TARGETS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/ai/src/cursor/composer-prompt.ts#CURSOR_COMPOSER_PROMPT": {
+			"class": "constant",
+			"reason": "prompt string built once at load from constant parts; never written after load"
+		},
+		"packages/ai/src/cursor/composer-prompt.ts#CURSOR_NATIVE_STAND_INS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/ai/src/cursor/composer-prompt.ts#CURSOR_NATIVE_TOOL_NAMES": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
