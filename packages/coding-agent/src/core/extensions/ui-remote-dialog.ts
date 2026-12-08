@@ -71,7 +71,7 @@ export function remoteDialogs(
 }
 
 /** Where the loop runs: asks a hand's dialog on this runner's UI (the attached client's, or RPC answerers'). */
-export function serveDialog(runner: ExtensionRunner): PlaneHandler {
+export function serveDialog(runner: Pick<ExtensionRunner, "getUIContext">): PlaneHandler {
 	return serveDialogPlane(async ({ method, args, timeoutMs }, signal) => {
 		const { arity } = DIALOGS[method];
 		const own = args.slice(0, arity).map((arg) => (arg === null ? undefined : arg));

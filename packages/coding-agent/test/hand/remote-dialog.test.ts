@@ -10,9 +10,11 @@ import type { ExtensionFactory, ExtensionUIContext } from "../../src/core/extens
 import { servePresentation, UI_PRESENTATION_PLANE } from "../../src/core/extensions/ui-presentation.ts";
 import { serveDialog } from "../../src/core/extensions/ui-remote-dialog.ts";
 import { createRpcUiPresenter } from "../../src/core/runtime/ui-broker.ts";
+import { createHandSelection } from "../../src/modes/headless/hand-selection.ts";
+import { createLooplessHandScopes } from "../../src/modes/rpc/remote-executor-scope.ts";
 import type { RpcExtensionUIRequest } from "../../src/modes/rpc/rpc-types.ts";
 import { createHarness, type Harness } from "../suite/harness.ts";
-import { cleanupHands, handDirs, openLink, startHand } from "./remote-hand-fixture.ts";
+import { cleanupHands, handConfiguration, handDirs, openLink, startHandOn } from "./remote-hand-fixture.ts";
 
 const harnesses: Harness[] = [];
 afterEach(async () => {
@@ -53,10 +55,20 @@ interface Split {
 	readonly results: Promise<string[]>;
 }
 
+/**
+ * `selected`: the hand is chosen the way a headless engine chooses it (`createHandSelection`), not wired by hand.
+ * `wakes`: the hand has a wake route to the loop, as the production hand entry does.
+ */
+interface HandSetup {
+	readonly selected?: boolean;
+	readonly wakes?: boolean;
+}
+
 async function split(
 	calls: readonly [string, JsonObject][],
 	brain: { serves: boolean } = { serves: true },
 	handArgs: readonly string[] = [],
+	hand: HandSetup = {},
 ): Promise<Split> {
 	const harness = await createHarness({ extensionFactories: [asker] });
 	harnesses.push(harness);
@@ -82,15 +94,30 @@ async function split(
 	runner.setUIContext(presenter.ui, "rpc");
 	const dirs = await handDirs("s26b");
 	const link = openLink();
-	startHand(link, dirs, [asker], handArgs);
-	harness.agent.toolHost = createRemoteToolHost({
-		transport: link.brain,
-		placement: "split-local",
-		planes: {
-			[UI_PRESENTATION_PLANE]: servePresentation(runner),
-			...(brain.serves ? { [UI_DIALOG_PLANE]: serveDialog(runner) } : {}),
-		},
-	});
+	const wakes = hand.wakes === true ? { offer: () => {}, closeScope: () => {} } : undefined;
+	startHandOn(
+		link,
+		createLooplessHandScopes(handConfiguration(dirs, handArgs), {
+			extensionFactories: [asker],
+			...(wakes === undefined ? {} : { wakes }),
+		}),
+	);
+	if (hand.selected === true) {
+		const selection = createHandSelection({
+			list: () => [{ device: "dev-b", label: "Studio", platform: "linux", reachable: true }],
+			link: () => ({ transport: link.brain, placement: "split-local" }),
+		});
+		expect(selection.select(harness.session.sessionId, harness.session, "dev-b")).toEqual({ ok: true });
+	} else {
+		harness.agent.toolHost = createRemoteToolHost({
+			transport: link.brain,
+			placement: "split-local",
+			planes: {
+				[UI_PRESENTATION_PLANE]: servePresentation(runner),
+				...(brain.serves ? { [UI_DIALOG_PLANE]: serveDialog(runner) } : {}),
+			},
+		});
+	}
 	harness.setResponses([
 		fauxAssistantMessage(
 			calls.map(([name, args], index) => ({ ...fauxToolCall(name, args), id: `call-${index}` })),
@@ -108,6 +135,16 @@ async function split(
 			),
 		);
 	return { frames, raised, respond: presenter.respond, results };
+}
+
+/** The dialog raised where the session runs; a hand that settled without asking fails here with what it answered. */
+function asked(run: Split, method: string): Promise<RpcExtensionUIRequest> {
+	return Promise.race([
+		run.raised(method),
+		run.results.then((results) => {
+			throw new Error(`the hand settled without asking the session: ${results.join(" | ")}`);
+		}),
+	]);
 }
 
 const ANSWERS = {
@@ -174,6 +211,38 @@ describe("C5.c: a hand's dialog is answered where the session runs (S26b)", () =
 		expect(prompt).toMatchObject({ method: "select", toolCallId: "call-0" });
 		if (prompt.method !== "select") throw new Error("the permission prompt is a select");
 		expect(prompt.title).toContain("Permission required: bash");
+		expect(run.respond({ type: "extension_ui_response", id: prompt.id, value: "Allow once" })).toBe(true);
+
+		const [result] = await run.results;
+		expect(result).toContain("hand-ran");
+	});
+
+	it("a hand chosen through the engine's hand selection asks its dialogs where the session runs", async () => {
+		const run = await split([["ask", { kind: "confirm" }]], { serves: true }, [], { selected: true });
+
+		const frame = await asked(run, "confirm");
+		expect(run.respond({ type: "extension_ui_response", id: frame.id, confirmed: true })).toBe(true);
+
+		expect(await run.results).toEqual(["confirm=true hasUI=true"]);
+	});
+
+	it("a hand with a wake route to the loop still has a UI while the session answers its dialogs", async () => {
+		const run = await split([["ask", { kind: "confirm" }]], { serves: true }, [], { wakes: true });
+
+		const frame = await asked(run, "confirm");
+		expect(run.respond({ type: "extension_ui_response", id: frame.id, confirmed: true })).toBe(true);
+
+		expect(await run.results).toEqual(["confirm=true hasUI=true"]);
+	});
+
+	it("a selected hand with a wake route asks its permission prompt where the session runs", async () => {
+		const run = await split([["bash", { command: "echo hand-ran" }]], { serves: true }, ["--permission-preset", "ask"], {
+			selected: true,
+			wakes: true,
+		});
+
+		const prompt = await asked(run, "select");
+		expect(prompt).toMatchObject({ method: "select", toolCallId: "call-0" });
 		expect(run.respond({ type: "extension_ui_response", id: prompt.id, value: "Allow once" })).toBe(true);
 
 		const [result] = await run.results;

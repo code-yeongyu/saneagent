@@ -5,7 +5,7 @@ import { RuntimeUiBroker } from "../runtime/ui-broker.ts";
 import { type ExtensionRunner, noOpUIContext } from "./runner.ts";
 import type { ExtensionUIContext } from "./types.ts";
 import { survivesPlane } from "./ui-plane-data.ts";
-import { remoteDialogs } from "./ui-remote-dialog.ts";
+import { remoteDialogs, serveDialog } from "./ui-remote-dialog.ts";
 
 /**
  * The presentation port (brain/hand split S30). UI an extension produces on the hand while it runs a call (widgets,
@@ -124,8 +124,11 @@ export function openPresentationPort(
 	);
 	// With the loop serving dialogs (S26b) the port answers them, so the hand has a UI; without, it only presents.
 	const answers = dialogs ? remoteDialogs(nested, base, () => closed) : { [PRESENTATION_ONLY]: true };
+	const ui = { ...base, ...presentations, ...answers } as ExtensionUIContext;
+	// `base` can itself be presentation-only (the wake route's late UI); a port that answers dialogs is a UI either way.
+	if (dialogs) Reflect.deleteProperty(ui, PRESENTATION_ONLY);
 	return {
-		ui: { ...base, ...presentations, ...answers } as ExtensionUIContext,
+		ui,
 		close() {
 			closed = true;
 			return chain;
@@ -134,13 +137,21 @@ export function openPresentationPort(
 }
 
 /** Where the loop runs: presents a forwarded presentation on this runner's UI (the attached client's). */
-export function servePresentation(runner: ExtensionRunner): PlaneHandler {
+export function servePresentation(runner: Pick<ExtensionRunner, "getUIContext">): PlaneHandler {
 	return async (body) => {
 		const { method, args } = parsePresentation(body);
 		const ui = runner.getUIContext();
 		(ui[method] as PresentationFn | undefined)?.apply(ui, decode(args));
 		return null;
 	};
+}
+
+/**
+ * The UI planes a session serves for the calls it sends to a hand: the hand's presentations are presented, and its
+ * dialogs asked, on the session's own UI (S30, S26b).
+ */
+export function sessionUiPlanes(runner: Pick<ExtensionRunner, "getUIContext">): Record<string, PlaneHandler> {
+	return { [UI_PRESENTATION_PLANE]: servePresentation(runner), [UI_DIALOG_PLANE]: serveDialog(runner) };
 }
 
 function parsePresentation(body: JsonValue): { method: PresentationMethod; args: readonly JsonValue[] } {
