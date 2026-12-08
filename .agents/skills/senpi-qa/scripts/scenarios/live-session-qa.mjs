@@ -94,6 +94,7 @@ async function liveRun(options) {
 		"--model",
 		options.modelId,
 		"--no-skills",
+		"--approve",
 		...setup.extensions.flatMap((p) => ["--extension", p]),
 	];
 	const session = await driveSession({
