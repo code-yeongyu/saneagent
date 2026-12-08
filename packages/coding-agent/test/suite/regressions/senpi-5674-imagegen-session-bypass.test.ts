@@ -128,14 +128,16 @@ describe("senpi#5674 native bypass is per session", () => {
 		expect(imageCalls).toBe(1);
 	});
 
-	it("#given a native session that shuts down #when the other session calls generate_image #then it is unaffected", async () => {
-		const client = await startSession(clientModel);
-		const native = await startSession(nativeModel);
-		native.cleanup();
-		harnesses.splice(harnesses.indexOf(native), 1);
+	it("#given two native sessions #when one shuts down #then the surviving native session still defers", async () => {
+		const survivor = await startSession(nativeModel);
+		const leaving = await startSession(nativeModel);
+		leaving.cleanup();
+		harnesses.splice(harnesses.indexOf(leaving), 1);
+		// session_shutdown runs asynchronously from dispose; wait for it so a process-global reset would have landed.
+		await leaving.session.whenToolChildClosed();
 
-		const clientResult = await generate(client);
-		expect(clientResult.details.reason).toBeUndefined();
-		expect(imageCalls).toBe(1);
+		const survivorResult = await generate(survivor);
+		expect(survivorResult.details.reason).toBe("provider_native_bypass");
+		expect(imageCalls).toBe(0);
 	});
 });
