@@ -5347,6 +5347,18 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#PRESETS_WITHIN": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/untrusted-project-skills.ts#TEXT_EXTENSIONS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/untrusted-project-skills.ts#IGNORE_FILES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#presetRules": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -11749,6 +11761,14 @@
 		"packages/tui/src/terminal-image.ts#probedImageProtocol": {
 			"class": "per-copy-safe",
 			"reason": "terminal or TUI render state and stats of the copy that owns the terminal; a split only loses caches or counters"
+		},
+		"packages/tui/src/terminal-string-tail.ts#C1_STRING_CONTROLS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/tui/src/terminal-string-tail.ts#REPORT_BODY_START": {
+			"class": "constant",
+			"reason": "lookup data literal of sticky-free regexes used with test(); never written after load"
 		},
 		"packages/tui/src/terminal-text.ts#TERMINAL_ESCAPE_PATTERN": {
 			"class": "per-copy-safe",
