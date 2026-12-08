@@ -7262,7 +7262,7 @@
 				"legacyContracts/test/power-throttling.test.ts/installKernelPowerThrottlingOptOut opts the kernel process and every child of both launchers out with ControlMask=EXECUTION_SPEED, StateMask=0",
 				"legacyContracts/test/power-throttling.test.ts/installKernelPowerThrottlingOptOut never turns a launch into an exception when kernel32 throws"
 			],
-			"reason": "senpi#6131 (Fixes #6125): the JavaScript kernel entries (worker-entry.js, inline-worker-entry.js, process-entry.js) import power-throttling-startup.js first, which opts the kernel realm's children out of Windows EcoQoS throttling. Reviewed additions only: the two new modules in the firstKernel import graph (off Windows they import nothing and patch nothing) and the three contract titles of test/power-throttling.test.ts.",
+			"reason": "senpi#6131 (Fixes #6125): worker-entry.js, inline-worker-entry.js, process-entry.js and permission-worker-entry.js import power-throttling-startup.js first, which opts the kernel realm's children out of Windows EcoQoS throttling. Reviewed additions only: the two new modules in the firstKernel import graph (off Windows they import nothing and patch nothing) and the three original contract titles of test/power-throttling.test.ts.",
 			"changes": []
 		},
 		"senpi#6181": {
@@ -8476,6 +8476,14 @@
 				"legacyContracts/test/py-kernel.test.ts/PythonKernel live reports a run preparation error without resetting earlier globals"
 			],
 			"reason": "senpi#7238 (senpi#6583): the run's env-root activation moved inside run_cell's error boundary, so a failing preparation answers that run with an error instead of escaping _handle_message; the new live test proves earlier globals survive. No prompt cell change.",
+			"changes": []
+		},
+		"senpi#7274": {
+			"additions": [
+				"legacyContracts/test/js-kernel-worker-power-preference.test.ts/a Bun worker kernel keeps the host's SENPI_KEEP_POWER_THROTTLING=1 in a cell Worker started with a custom env",
+				"legacyContracts/test/js-kernel-worker-power-preference.test.ts/a Bun inline kernel keeps the host's SENPI_KEEP_POWER_THROTTLING=1 in a cell Worker started with a custom env"
+			],
+			"reason": "senpi#7274 (fixes #6134): a Worker a cell starts with a custom env on a Bun worker or inline kernel keeps the host's SENPI_KEEP_POWER_THROTTLING=1, so Windows EcoQoS stays as the user asked. The two contracts spawn a real Bun kernel (test/fixtures/worker-power-preference-driver.ts) with configured, inactive permission rules, the only Bun case that still routes cell Workers through the permission host after senpi#6574. No prompt, schema or import changes.",
 			"changes": []
 		}
 	}
