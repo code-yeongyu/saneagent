@@ -48,6 +48,7 @@ export function createDispatchAuthorizer(
 					pattern,
 					{
 						presetBound: state.preset === "auto",
+						autoApproveAsk: permission.autoApproveAsk === true,
 						ruleAliases: permission.ruleAliases,
 						originalPaths: permission.originalPaths,
 						facts,
@@ -57,7 +58,7 @@ export function createDispatchAuthorizer(
 			);
 			for (const decision of rules) {
 				if (decision.action === "deny") action = "deny";
-				else if (decision.action === "ask" && !permission.autoApproveAsk && action !== "deny") action = "ask";
+				else if (decision.action === "ask" && action !== "deny") action = "ask";
 			}
 			return { permission, rules };
 		});

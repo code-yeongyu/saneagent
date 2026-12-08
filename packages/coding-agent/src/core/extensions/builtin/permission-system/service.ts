@@ -327,6 +327,7 @@ export class PermissionService {
 		if (identity) this.requestIdentities.set(info.id, identity);
 		const options: DecisionOptions = {
 			approveBlanketAsk,
+			autoApproveAsk,
 			presetBound,
 			ruleAliases,
 			originalPaths: info.originalPaths,
@@ -350,9 +351,7 @@ export class PermissionService {
 				deniedPatterns.push(pattern);
 				continue;
 			}
-			if (action === "ask" && !autoApproveAsk) {
-				needsAsk = true;
-			}
+			if (action === "ask") needsAsk = true;
 		}
 
 		if (deniedPatterns.length > 0) {
