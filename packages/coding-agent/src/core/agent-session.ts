@@ -222,6 +222,7 @@ import {
 import { createToolHtmlRenderer } from "./export-html/tool-renderer.ts";
 import { reportExtensionHandlerStall } from "./extension-handler-stall-report.ts";
 import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./extensions/builtin/anthropic-subscription/account-management.ts";
+import { TOOL_CALL_WORK_SETTLE_MS } from "./extensions/tool-call-work.ts";
 import { isSignInAgainError } from "./extensions/builtin/anthropic-subscription/sign-in-again.ts";
 import { askUserAnswerDisplayText } from "./extensions/builtin/ask-user/format.ts";
 import { hasBlockingQuestion } from "./extensions/builtin/ask-user/registry.ts";
@@ -3845,6 +3846,15 @@ export class AgentSession {
 		}
 		if (settlementEpoch !== this._settlementEpoch) return;
 		if (this._isAgentRunActive || this._sessionWorkBarrier.hasActiveWork) return;
+		// What extension work started inside this run's tool calls writes lands before its terminal record (senpi#5470).
+		const toolCallWork = this._extensionRunner.toolCallWork;
+		if (toolCallWork.pending > 0) {
+			await toolCallWork.settled(TOOL_CALL_WORK_SETTLE_MS, (pending) =>
+				this._sessionLogger.warn("tool_call_work_settle_timed_out", { pending, timeoutMs: TOOL_CALL_WORK_SETTLE_MS }),
+			);
+			if (settlementEpoch !== this._settlementEpoch) return;
+			if (this._isAgentRunActive || this._sessionWorkBarrier.hasActiveWork) return;
+		}
 		// Roles, custom types and a correction's rule names are structural: no read, so a dispose cannot strand it (senpi#3968).
 		if (settledRepetitiveTurnPause(this.sessionManager.getBranchStructure())) {
 			try {
