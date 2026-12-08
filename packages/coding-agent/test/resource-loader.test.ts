@@ -658,11 +658,13 @@ Content`,
 			writeFileSync(join(agentDir, "AGENTS.md"), "Global instructions");
 			writeFileSync(join(cwd, "AGENTS.md"), "Project instructions");
 			writeFileSync(join(extensionsDir, "project.ts"), `throw new Error("should not load");`);
+			// allowed-tools makes it a skill that waits for trust; a text-only skill loads untrusted (senpi#8422).
 			writeFileSync(
 				join(skillDir, "SKILL.md"),
 				`---
 name: project-skill
 description: Project skill
+allowed-tools: Bash
 ---
 Project skill content`,
 			);
