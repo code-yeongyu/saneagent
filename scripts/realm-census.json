@@ -4403,6 +4403,10 @@
 			"class": "per-copy-safe",
 			"reason": "the facts of the synchronous permission section running now; set and restored within one synchronous call of one copy, never read across copies or across an await"
 		},
+		"packages/coding-agent/src/core/model-window-overlays.ts#modelsWithWindowOverlay": {
+			"class": "per-copy-safe",
+			"reason": "WeakSet of the model objects this copy's own extension generations widened; another copy keeps its own marks, which is what its own window state means"
+		},
 		"packages/coding-agent/src/extensions/html-render/bootstrap.ts#BOOTSTRAP_SCRIPT": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
