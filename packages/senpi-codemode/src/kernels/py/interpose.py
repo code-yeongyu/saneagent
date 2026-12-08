@@ -61,8 +61,13 @@ create_program_lookup = _load_private("program_path.py")["create_program_lookup"
 create_registry_ledger = _load_private("registry_ledger.py")["create_registry_ledger"]
 # senpi#4507: what the layer's own guarded paths import on first use, made before the registry ledger is taken.
 # Measured under enforcement with an import audit hook on every guarded path: only importlib.resources.files imports
-# (importlib.readers); _posixsubprocess is subprocess's own fork_exec, loaded with it and held as subprocess._fork_exec.
-FIRST_USE_IMPORTS = ("importlib.readers", *(("_posixsubprocess",) if os.name == "posix" else ()))
+# (importlib.readers, and from 3.13 importlib.resources._adapters, which _common.from_package defers until first
+# use); _posixsubprocess is subprocess's own fork_exec, loaded with it and held as subprocess._fork_exec.
+FIRST_USE_IMPORTS = (
+    "importlib.readers",
+    *(("importlib.resources._adapters",) if sys.version_info >= (3, 13) else ()),
+    *(("_posixsubprocess",) if os.name == "posix" else ()),
+)
 
 
 def install(check, enforcing, refuse, tamper, runtime):

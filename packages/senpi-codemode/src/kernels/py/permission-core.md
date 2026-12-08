@@ -173,7 +173,8 @@ A cell may still decide where one of its own imports is served from (a finder in
 records that module legitimately. That never reaches a guarded path: measured
 under enforcement with an import audit hook over every guarded path, none
 imports anything after install once `FIRST_USE_IMPORTS` is loaded (without it,
-`importlib.resources.files` loads `importlib.readers`), every module the guards
+`importlib.resources.files` loads `importlib.readers`, and from Python 3.13
+`importlib.resources._adapters`), every module the guards
 and the authorized implementations use is held by a reference taken at install,
 and code a fake module runs inside an authorized spawn is not trusted code, so
 the spawn's own operations are checked again (`trusted_region.py`).
