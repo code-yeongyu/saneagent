@@ -28,6 +28,10 @@ export const SESSION_WORKER_LIMITS = {
 	reservations: 64,
 	openMs: 30_000,
 	controlMs: 5_000,
+	// A worker waiting for host credit keeps waiting while the host lives: a host stall (GC, CPU starvation) only
+	// delays the answer, and a host that ends the worker interrupts the wait with the thread (senpi#4696). This is
+	// only the deadlock backstop, far past any real stall, and it fails as `session_worker_credit_deadlock`.
+	creditDeadlockMs: 120_000,
 	// Secret frames ride the control exchange, outside `outputBytes`, so the host bounds them itself (senpi#5192).
 	// One `secret_frame` record: a secret prompt's title and placeholder are a few hundred bytes, so 64 KiB is
 	// generous for any real prompt yet keeps the side channel far below the 16 MiB payload frame.
