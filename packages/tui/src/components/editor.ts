@@ -966,7 +966,11 @@ export class Editor implements Component, Focusable {
 			return;
 		}
 
-		if (kb.matches(data, "tui.select.confirm") && this.autocompleteState === "regular" && this.isCursorPastAnyToken()) {
+		if (
+			kb.matches(data, "tui.select.confirm") &&
+			this.autocompleteState === "regular" &&
+			this.isCursorPastAnyToken()
+		) {
 			this.cancelAutocomplete();
 		}
 
