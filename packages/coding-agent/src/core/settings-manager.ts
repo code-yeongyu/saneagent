@@ -1360,6 +1360,16 @@ export class SettingsManager {
 		return this.projectTrusted;
 	}
 
+	/**
+	 * True when the loaded project settings come from a trusted project: a manager created without a trust decision has
+	 * only the decision saved for the folder, and no saved decision is not trust (senpi#8324).
+	 */
+	isProjectSettingsTrusted(): boolean {
+		if (!this.projectTrusted) return false;
+		if (this.savedTrustFolder === undefined) return true;
+		return savedProjectTrusted(this.savedTrustFolder.cwd, this.savedTrustFolder.agentDir);
+	}
+
 	private projectTrustLocked = false;
 
 	/** True when the launch named the project trust explicitly; a trust decision saved in the session cannot apply. */
