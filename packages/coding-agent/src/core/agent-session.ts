@@ -39,6 +39,7 @@ import type {
 	ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
 import {
+	CompactionAbortError,
 	ProviderRetryWatchdogAbortError,
 	prepareAgentToolCall,
 	resolveToolNameAlias,
@@ -11424,7 +11425,8 @@ export class AgentSession {
 		this._userAbortGeneration += 1;
 	}
 
-	private async _abortActiveAgentAndRetry(source: "user" | "system"): Promise<void> {
+	/** `reason` reaches the aborted run: a compaction passes `CompactionAbortError` so the turn reads as paused (senpi#4172). */
+	private async _abortActiveAgentAndRetry(source: "user" | "system", reason?: Error): Promise<void> {
 		this.abortRetry();
 		this.abortBranchSummary();
 		if (this._userAbortPromise === undefined) {
@@ -11432,21 +11434,21 @@ export class AgentSession {
 			if (boundaryJoin !== undefined) {
 				if (boundaryJoin.userOwned) this._recordUserAbort();
 				// Signal the raw subscriber holding core finalization, without awaiting this boundary from itself.
-				if (!this.agent.signal?.aborted) this.agent.abort();
+				if (!this.agent.signal?.aborted) this.agent.abort(reason);
 				return;
 			}
 		}
 		if (this._userAbortPromise) {
 			const joined = this._abortProvenance.join(source, this.isStreaming);
 			if (joined.userOwned) this._recordUserAbort();
-			if (joined.abortCurrentAgent) this.agent.abort();
+			if (joined.abortCurrentAgent) this.agent.abort(reason);
 			await this._userAbortPromise;
 			return;
 		}
 		if (this.isStreaming && this._abortProvenance.begin(source)) this._recordUserAbort();
 
 		const abortPromise = (async () => {
-			this.agent.abort();
+			this.agent.abort(reason);
 			await this._waitForIdleAfterAbort();
 		})();
 		this._userAbortPromise = abortPromise;
@@ -11617,7 +11619,7 @@ export class AgentSession {
 			// The session stays subscribed to its agent for the whole compaction. The abort's agent_end clears the
 			// active-run and retry state waitForIdle() depends on, and a run this abort does not stop (a continuation
 			// the ending run schedules, a run the session does not own) still has every message written (omo#14428).
-			await this._abortActiveAgentAndRetry("system");
+			await this._abortActiveAgentAndRetry("system", new CompactionAbortError());
 			this._emit({ type: "compaction_start", reason: "manual", requestId });
 			const execution = await this._executeCompaction({
 				controller,
@@ -13761,7 +13763,7 @@ export class AgentSession {
 						// throwing callback skips the admission release and the queue recovery (senpi#7482 review).
 						try {
 							try {
-							await this._abortActiveAgentAndRetry("system");
+							await this._abortActiveAgentAndRetry("system", new CompactionAbortError());
 							this._emit({
 								type: "compaction_start",
 								reason: "extension",
