@@ -170,7 +170,7 @@ describe("issue #2441 Bedrock ambient auth compaction", () => {
 		const registry = await createInMemoryModelRegistry(storage);
 		const model = registry.find("amazon-bedrock", BEDROCK_CLAUDE_ID);
 		if (!model) throw new Error("expected built-in Bedrock model");
-		const { context, snapshot } = createContext(model, registry);
+		const { context, snapshot } = await createContext(model, registry);
 
 		const result = await runExtensionCompaction(context, snapshot);
 
@@ -187,7 +187,7 @@ describe("issue #2441 Bedrock ambient auth compaction", () => {
 		const registry = await createInMemoryModelRegistry(AuthStorage.inMemory());
 		const model = registry.find("amazon-bedrock", BEDROCK_CLAUDE_ID);
 		if (!model) throw new Error("expected built-in Bedrock model");
-		const { context, snapshot } = createContext(model, registry);
+		const { context, snapshot } = await createContext(model, registry);
 
 		const result = await runExtensionCompaction(context, snapshot);
 
