@@ -8,6 +8,7 @@ import { ExtensionRunner } from "../../src/core/extensions/runner.ts";
 import type { ExtensionFactory } from "../../src/core/extensions/types.ts";
 import { ModelRegistry } from "../../src/core/model-registry.ts";
 import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
+import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { createTestExtensionsResult } from "../utilities.ts";
 
@@ -211,6 +212,7 @@ describe("builtin hooks extension registration and resource plumbing", () => {
 		const loader = new DefaultResourceLoader({
 			cwd,
 			agentDir,
+			settingsManager: SettingsManager.create(cwd, agentDir, { projectTrusted: true }),
 			additionalExtensionPaths: [temporaryPackage],
 			additionalHookPaths: [additionalHookPath],
 			noExtensions: true,

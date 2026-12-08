@@ -148,6 +148,8 @@ export interface HarnessOptions {
 	transportImageBudget?: { budgetBytes: number; alwaysKeepNewest: number };
 	modelsJson?: Record<string, unknown>;
 	fileSettings?: boolean;
+	/** The trust decision the harness session's caller made for its temp project (default: trusted). */
+	projectTrusted?: boolean;
 	settingsFileName?: "settings.json" | "settings.jsonc";
 	settingsContent?: string;
 	retryProfile?: RetryPolicyProfile;
@@ -230,8 +232,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		);
 	}
 	const settingsManager = options.fileSettings
-		? SettingsManager.create(tempDir, agentDir)
-		: SettingsManager.inMemory(options.settings);
+		? SettingsManager.create(tempDir, agentDir, { projectTrusted: options.projectTrusted ?? true })
+		: SettingsManager.inMemory(options.settings, { projectTrusted: options.projectTrusted ?? true });
 
 	const authStorage = sibling?.authStorage ?? options.authStorage ?? AuthStorage.inMemory();
 	if (withConfiguredAuth && !sibling && !options.authStorage) {
