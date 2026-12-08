@@ -64,7 +64,8 @@ async function createSwitchHarness(harnesses: Harness[]): Promise<Harness> {
 	return harness;
 }
 
-async function expectKeptBriefRefusal(harness: Harness): Promise<void> {
+// Returns the refused projection's live context so each case can say what usage it was charged.
+async function expectKeptBriefRefusal(harness: Harness): Promise<number> {
 	const target = harness.getModel("272k");
 	if (!target) throw new Error("missing 272k target fixture");
 	const refusal = await harness.session.setModel(target).then(
@@ -72,9 +73,8 @@ async function expectKeptBriefRefusal(harness: Harness): Promise<void> {
 		(error: unknown) => error,
 	);
 	expect(refusal).toBeInstanceOf(ModelUsabilityBudgetError);
-	if (!(refusal instanceof ModelUsabilityBudgetError)) return;
+	if (!(refusal instanceof ModelUsabilityBudgetError)) throw new Error("switch was not refused");
 	const fixedTokens = refusal.projection.requiredTokens - refusal.projection.keptFirstMessageTokens;
-	expect(refusal.projection.liveContextTokens).toBeGreaterThan(0);
 	expect(refusal.projection.liveContextTokens + fixedTokens).toBeLessThanOrEqual(target.contextWindow);
 	expect(refusal.projection.verdict).toBe("impossible");
 	expect(refusal.projection.usable).toBe(false);
@@ -84,6 +84,7 @@ async function expectKeptBriefRefusal(harness: Harness): Promise<void> {
 	expect(harness.session.pendingModelSwitch).toBeUndefined();
 	expect(harness.eventsOfType("compaction_start")).toHaveLength(0);
 	expect(harness.session.model?.id).toBe("million");
+	return refusal.projection.liveContextTokens;
 }
 
 describe("senpi#8411: the model-switch prediction counts the first message compaction keeps", () => {
@@ -135,7 +136,16 @@ describe("senpi#8411: the model-switch prediction counts the first message compa
 		await seedOversizedBrief(harness, 200_000);
 
 		// When / Then: the kept brief is a floor on the requirement, so `fits-now` cannot win.
-		await expectKeptBriefRefusal(harness);
+		expect(await expectKeptBriefRefusal(harness)).toBeGreaterThan(0);
+	});
+
+	it("refuses when the reported usage is at or below the fixed prefix, so the downswitch charges 0 live tokens", async () => {
+		// Given: the oversized brief with a positive usage report the fixed prefix absorbs entirely.
+		const harness = await createSwitchHarness(harnesses);
+		await seedOversizedBrief(harness, 1);
+
+		// When / Then: a downswitch at zero charged live tokens still carries the kept brief.
+		expect(await expectKeptBriefRefusal(harness)).toBe(0);
 	});
 
 	it("refuses the same way once a compaction pins the brief", async () => {
@@ -146,6 +156,15 @@ describe("senpi#8411: the model-switch prediction counts the first message compa
 		expect(compaction?.type === "compaction" ? compaction.firstUserMessage : undefined).toBeDefined();
 
 		// When / Then
-		await expectKeptBriefRefusal(harness);
+		expect(await expectKeptBriefRefusal(harness)).toBeGreaterThan(0);
+	});
+
+	it("refuses a pinned brief when the reported usage charges the downswitch 0 live tokens", async () => {
+		// Given: the pinned brief with a usage report the fixed prefix absorbs.
+		const harness = await createSwitchHarness(harnesses);
+		await seedPinnedOversizedBrief(harness, 1);
+
+		// When / Then
+		expect(await expectKeptBriefRefusal(harness)).toBe(0);
 	});
 });
