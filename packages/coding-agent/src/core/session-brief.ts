@@ -1,5 +1,5 @@
 import type { UserMessage } from "@earendil-works/pi-ai";
-import type { SessionEntry } from "./session-manager.ts";
+import type { ProjectedSessionEntry, SessionEntry } from "./session-manager.ts";
 
 /**
  * The session's first user message (its brief), which every compaction keeps verbatim (oh-my-openagent#9570).
@@ -18,18 +18,19 @@ export interface LocatedSessionBrief {
 	holder: SessionEntry;
 }
 
-/** Locate the brief on a branch path: the newest compaction's pin, else the path's first user message. */
-export function findSessionBrief(path: readonly SessionEntry[]): LocatedSessionBrief | undefined {
-	for (let index = path.length - 1; index >= 0; index--) {
-		const entry = path[index];
-		if (entry.type === "compaction" && entry.firstUserMessage)
-			return { brief: entry.firstUserMessage, holder: entry };
-	}
-	for (let index = 0; index < path.length; index++) {
-		const entry = path[index];
-		if (entry.type === "message" && entry.message.role === "user") {
-			return { brief: { entryId: entry.id, message: entry.message }, holder: entry };
-		}
+/**
+ * Locate the brief in a session projection: the first user message the model still sees, either the newest
+ * compaction's pin (projected first) or a message entry's own. It is read from the projection, never the raw path,
+ * so a message the projection leaves out (a `context_edit` exclusion, a policy-refused turn, senpi#7989) is never
+ * pinned back into context.
+ */
+export function findSessionBrief(entries: readonly ProjectedSessionEntry[]): LocatedSessionBrief | undefined {
+	for (const { sourceEntry, messages } of entries) {
+		if (!messages.some((message) => message.role === "user")) continue;
+		if (sourceEntry.type === "compaction" && sourceEntry.firstUserMessage)
+			return { brief: sourceEntry.firstUserMessage, holder: sourceEntry };
+		if (sourceEntry.type === "message" && sourceEntry.message.role === "user")
+			return { brief: { entryId: sourceEntry.id, message: sourceEntry.message }, holder: sourceEntry };
 	}
 	return undefined;
 }

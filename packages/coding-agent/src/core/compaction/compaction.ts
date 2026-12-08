@@ -1306,14 +1306,13 @@ function findProjectedCutPoint(
  * past it (to the newest whole turn at most) so the brief is pinned and the rest summarized.
  */
 function findCutPointWithPinnedBrief(
-	pathEntries: SessionEntry[],
 	entries: ProjectedSessionEntry[],
 	startIndex: number,
 	endIndex: number,
 	keepRecentTokens: number,
 ): CutPointResult {
 	const cutPoint = findProjectedCutPoint(entries, startIndex, endIndex, keepRecentTokens);
-	const located = findSessionBrief(pathEntries);
+	const located = findSessionBrief(entries);
 	if (!located) return cutPoint;
 	const briefTokens = estimateTokens(located.brief.message);
 	const briefIndex =
@@ -1362,13 +1361,7 @@ export function prepareCompaction(
 	}
 	const boundaryEnd = projectedEntries.length;
 	const tokensBefore = estimateProjectedContextTokens(projection, pathEntries).tokens;
-	let cutPoint = findCutPointWithPinnedBrief(
-		pathEntries,
-		projectedEntries,
-		boundaryStart,
-		boundaryEnd,
-		settings.keepRecentTokens,
-	);
+	let cutPoint = findCutPointWithPinnedBrief(projectedEntries, boundaryStart, boundaryEnd, settings.keepRecentTokens);
 
 	if (forceProgress && cutPoint.firstKeptEntryIndex === boundaryStart) {
 		const nextCutPoint = findProjectedValidCutPoints(projectedEntries, boundaryStart, boundaryEnd)[1];

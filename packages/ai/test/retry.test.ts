@@ -186,6 +186,11 @@ describe("provider retry classification", () => {
 			true,
 			true,
 		],
+		[
+			"Provider transport went silent and timed out after 60000ms (raise transportSilenceTimeoutMs: retry.provider.transportSilenceTimeoutMs in senpi settings; 0 disables)",
+			true,
+			true,
+		],
 		["Idle timeout waiting for provider stream after 5ms (x)", false, false],
 		["WebSocket liveness timeout after 70000ms (2 pings unanswered)", true, true],
 		["WebSocket liveness timeout after 70000ms (2 pings unanswered) extra", false, false],

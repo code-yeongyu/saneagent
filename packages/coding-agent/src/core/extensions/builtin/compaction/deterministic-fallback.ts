@@ -10,6 +10,7 @@ import { filterContextExcludedMessages } from "../../../messages.ts";
 import { findSessionBrief } from "../../../session-brief.ts";
 import {
 	buildSessionContext,
+	buildSessionProjection,
 	type CompactionEntry,
 	getSessionContextEntryId,
 	type SessionEntry,
@@ -353,7 +354,7 @@ export function createRequiredCompactionFallback(
 	}
 	const summaryIndex = messageIndexesByEntryId.get(syntheticCompaction.id);
 	// The checkpoint pins the session's first user message unless the retained suffix holds it (oh-my-openagent#9570).
-	const brief = findSessionBrief(branchEntries);
+	const brief = findSessionBrief(buildSessionProjection(branchEntries).entries);
 	const briefTokens = brief ? estimateTokens(brief.brief.message) : 0;
 	const retainedBriefIndex =
 		brief?.holder.type === "message" ? messageIndexesByEntryId.get(brief.holder.id) : undefined;
