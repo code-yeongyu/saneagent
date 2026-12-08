@@ -12,7 +12,7 @@ import {
 	waitForPidGone,
 	type WireRecord,
 } from "../../helpers/rpc-generation-support.ts";
-import type { HandoverRig } from "../../helpers/rpc-idle-handover-support.ts";
+import { dataOf, type HandoverRig } from "../../helpers/rpc-idle-handover-support.ts";
 import { probeSandboxHost } from "../../helpers/rpc-sandbox-host.ts";
 import { type HeldSession, heldTurn, OverlapLane, type Successor } from "./8345-drain-overlap-support.ts";
 
@@ -74,10 +74,18 @@ describe.skipIf(process.platform === "win32")("senpi#8345: the successor dies af
 			const reopened = openedSessionId(
 				await client.request({ id: `reopen-${text}`, type: "open_session", cwd: host.qa.cwd, sessionPath: file }),
 			);
-			const transcript = JSON.stringify(
+			const messages = dataOf(
 				await client.request({ id: `messages-${text}`, type: "get_messages", sessionId: reopened }),
-			);
-			expect(transcript.split(text).length - 1).toBe(1);
+			).messages as WireRecord[];
+			const dump = JSON.stringify(messages.map((message) => [message.role, JSON.stringify(message.content)]));
+			expect(
+				messages.filter((message) => message.role === "user" && JSON.stringify(message.content).includes(text)),
+				dump,
+			).toHaveLength(1);
+			expect(
+				messages.filter((message) => message.role === "assistant"),
+				dump,
+			).toHaveLength(1);
 		}
 	});
 });
