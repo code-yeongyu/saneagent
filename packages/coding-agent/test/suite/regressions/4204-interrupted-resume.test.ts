@@ -13,6 +13,7 @@ import { goalStoreRef } from "../../../src/core/extensions/builtin/goal/store-re
 import { sessionHeld, userStopped } from "../../../src/core/extensions/builtin/loop/session-hold.ts";
 import type { ExtensionContext, SessionHoldRecord } from "../../../src/core/extensions/types.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
+import { RESUME_REPEAT_RULE, stopResumeDirective } from "../../../src/core/stop-resume-directive.ts";
 import { resumeCommandTarget } from "../../../src/modes/interactive/pause-footer.ts";
 import { createHarness, getMessageText, type Harness, type HarnessOptions } from "../harness.ts";
 import { createIdentityHarness } from "../rpc-client-identity-harness.ts";
@@ -234,6 +235,10 @@ it("preserves a genuine Stop's precedence over the interruption gate", async () 
 	);
 	expect(directive).toBeDefined();
 	expect(directive).not.toHaveProperty("details.resumeCause", "interrupted");
+	// senpi#7689: a person's own Stop then Resume gets the Stop text, which does not hold every repeat for the user.
+	const text = directive === undefined ? "" : getMessageText(directive);
+	expect(text).toContain(stopResumeDirective("stop").content);
+	expect(text).not.toContain(RESUME_REPEAT_RULE);
 });
 
 it.each(["resume", "input"])("attributes %s recovery to interruption rather than user Stop", async (action) => {
@@ -248,6 +253,13 @@ it.each(["resume", "input"])("attributes %s recovery to interruption rather than
 			details: expect.objectContaining({ resumeCause: "interrupted" }),
 		}),
 	);
+	// senpi#7689: interrupted recovery gets the interrupted text, which carries the repeat rule.
+	const directive = session.messages.find(
+		(message) => message.role === "custom" && message.customType === "session-resumed",
+	);
+	const text = directive === undefined ? "" : getMessageText(directive);
+	expect(text).toContain(stopResumeDirective("interrupted").content);
+	expect(text).toContain(RESUME_REPEAT_RULE);
 });
 
 for (const [name, stopped] of [

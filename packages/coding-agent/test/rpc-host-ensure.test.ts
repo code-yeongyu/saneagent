@@ -146,6 +146,8 @@ describe("ensureHost", () => {
 			socket: qa.socket,
 			reused: false,
 			release: expect.any(Function),
+			// senpi#7818: a start it performed carries its phases; this fixture is an uncoordinated (legacy) launch.
+			startup: [{ phase: "public_verified", atMs: expect.any(Number) }],
 		});
 		expect(second).toEqual({ pid: first.pid, socket: qa.socket, reused: true, release: expect.any(Function) });
 		expect((await protocolInfo(qa.socket)).data).toMatchObject({ serverVersion: VERSION });
@@ -277,7 +279,13 @@ describe("ensureHost", () => {
 			const failure = await ensureFixtureHost(qa).catch((error: unknown) => error);
 
 			expect(failure).toBeInstanceOf(HostEnsureRefusedError);
-			expect((failure as HostEnsureRefusedError).reason).toBe("endpoint_occupied");
+			const refused = failure as HostEnsureRefusedError;
+			expect(refused.reason).toBe("endpoint_occupied");
+			// oh-my-openagent#14251: the refusal names the process in the way and what to do about it.
+			expect(refused.detail).toContain(`held by pid ${listener.pid}`);
+			expect(refused.detail).toContain(process.execPath);
+			expect(refused.detail).toMatch(/running for \d+[smhd]/);
+			expect(refused.detail).toContain(`end pid ${listener.pid}`);
 			expect(processIsLive(listener.pid ?? 0)).toBe(true);
 			await expect(access(qa.socket)).resolves.toBeUndefined();
 			expect(await readHostRegistration(daemonPaths(qa))).toBeUndefined();

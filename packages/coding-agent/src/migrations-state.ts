@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { getAgentDir } from "./config.ts";
 
-export const MIGRATIONS_STATE_SCHEMA_VERSION = 1;
+const MIGRATIONS_STATE_SCHEMA_VERSION = 1;
 export const MIGRATIONS_STATE_FILENAME = "migrations-state.json";
 
 export const SCAN_MIGRATIONS = [

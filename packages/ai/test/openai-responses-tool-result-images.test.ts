@@ -8,6 +8,7 @@ import type { Api, Context, Model, StreamOptions, Tool, ToolResultMessage } from
 import { complete, getModel } from "../src/compat.ts";
 import { hasAzureOpenAICredentials, resolveAzureDeploymentName } from "./azure-utils.ts";
 import { resolveApiKey } from "./oauth.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 type StreamOptionsWithExtras = StreamOptions & Record<string, unknown>;
 
@@ -162,8 +163,8 @@ describe("Responses API tool result images", () => {
 		});
 	});
 
-	describe("GitHub Copilot Responses Provider (gpt-5-mini)", () => {
-		const model = getModel("github-copilot", "gpt-5-mini");
+	describe("GitHub Copilot Responses Provider (reasoning model)", () => {
+		const model = catalogModel("github-copilot", "openai-responses", (model) => model.reasoning);
 
 		it.skipIf(!githubCopilotToken)(
 			"should send tool result images in function_call_output",

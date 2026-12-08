@@ -93,7 +93,7 @@ export function renderAgentTelemetrySchemaMarkdown(): string {
 	return `${lines.join("\n").trimEnd()}\n`;
 }
 
-export function generateTelemetryDocs(outputPath: string, check: boolean): void {
+function generateTelemetryDocs(outputPath: string, check: boolean): void {
 	const expected = renderAgentTelemetrySchemaMarkdown();
 	if (check) {
 		let actual = "";

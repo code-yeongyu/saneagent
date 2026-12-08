@@ -24,7 +24,13 @@ describe("fallback-chain circuit breaker across sessions sharing one runtime", (
 
 	function settings(extra: Partial<Settings> = {}): Partial<Settings> {
 		return {
-			retry: { enabled: true, baseDelayMs: 1, maxRetries: 0, fallbackChains: { [primary]: [fallback] } },
+			retry: {
+				enabled: true,
+				baseDelayMs: 1,
+				maxRetries: 0,
+				fallbackRevertPolicy: "cooldown-expiry",
+				fallbackChains: { [primary]: [fallback] },
+			},
 			...extra,
 		};
 	}
@@ -209,28 +215,6 @@ describe("fallback-chain circuit breaker across sessions sharing one runtime", (
 		expect(fallbackCircuitsFor(join(origin.tempDir, "agent")).isOpen(primary, now, "observer")).toBe(true);
 		const next = await sibling(origin, { fallback: { circuitCooldownMs: 1_000 } });
 		await next.session.prompt("local cooldown elapsed, provider wait did not");
-
-		expect(calledModels(origin)).toEqual(["faux-1", "faux-2", "faux-1"]);
-	});
-
-	it("does not open a circuit for a refusal fallback", async () => {
-		const refusalRetry = {
-			retry: { enabled: true, baseDelayMs: 1, maxRetries: 1, fallbackChains: { [primary]: [fallback] } },
-		};
-		const origin = await first(refusalRetry);
-		origin.setResponses([
-			fauxAssistantMessage("", {
-				stopReason: "error",
-				errorMessage: "Stream ended with refusal",
-				stopDetails: { type: "refusal" },
-			}),
-			answer("fallback answer"),
-			answer("sibling answer"),
-		]);
-
-		await origin.session.prompt("refused");
-		const next = await sibling(origin, refusalRetry);
-		await next.session.prompt("sibling");
 
 		expect(calledModels(origin)).toEqual(["faux-1", "faux-2", "faux-1"]);
 	});

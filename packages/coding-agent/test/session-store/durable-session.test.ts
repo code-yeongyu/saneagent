@@ -64,7 +64,7 @@ describe("a SessionManager bound to the durable store (S20b)", () => {
 
 		const file = fileOf(session);
 		expect(readFileSync(file, "utf8")).toBe(await storeImage(session.getSessionId()));
-		expect(SessionManager.open(file, dir).getEntries()).toEqual(session.getEntries());
+		expect(await SessionManager.open(file, dir).getEntries()).toEqual(await session.getEntries());
 	});
 
 	// #5955 review: a burst of appends (a message and its tool result) commits before the ledger records run, so only
@@ -122,7 +122,7 @@ describe("a SessionManager bound to the durable store (S20b)", () => {
 			chmodSync(dir, 0o755);
 		}
 		expect(warnings.map((warning) => warning.code)).toEqual(["EACCES"]);
-		expect(session.getEntries()).toHaveLength(1);
+		expect(await session.getEntries()).toHaveLength(1);
 
 		session.appendMessage(assistantMsg("answer"));
 		await session.settleDurableProjection();
@@ -190,7 +190,7 @@ describe("a SessionManager bound to the durable store (S20b)", () => {
 		const originalId = session.getSessionId();
 		const before = await storeImage(originalId);
 
-		session.createBranchedSession(keep);
+		await session.createBranchedSession(keep);
 		session.appendMessage(userMsg("on the branch"));
 		await session.settleDurableProjection();
 
@@ -216,12 +216,12 @@ describe("a SessionManager bound to the durable store (S20b)", () => {
 		session.appendMessage(userMsg("question"));
 		const file = fileOf(session);
 		const before = readFileSync(file, "utf8");
-		const entries = session.getEntries();
+		const entries = await session.getEntries();
 		await openMemoryStore(medium).claim(1, 2);
 
 		expect(() => session.appendMessage(assistantMsg("answer"))).toThrow();
 
-		expect(session.getEntries()).toEqual(entries);
+		expect(await session.getEntries()).toEqual(entries);
 		expect(readFileSync(file, "utf8")).toBe(before);
 	});
 
@@ -233,7 +233,7 @@ describe("a SessionManager bound to the durable store (S20b)", () => {
 
 		const id = session.appendMessage(assistantMsg("answer"));
 
-		expect(session.getEntries().map((entry) => entry.id)).toContain(id);
+		expect((await session.getEntries()).map((entry) => entry.id)).toContain(id);
 		expect(warnings).toEqual([expect.objectContaining({ path: file, code: "EACCES" })]);
 		session.appendCustomEntry("note", { after: true });
 		await session.settleDurableProjection();
@@ -269,7 +269,7 @@ describe("a SessionManager bound to the durable store (S20b)", () => {
 
 		const reopened = await durableSession(file);
 
-		expect(reopened.session.getEntries().map((entry) => entry.id)).toContain(lost);
+		expect((await reopened.session.getEntries()).map((entry) => entry.id)).toContain(lost);
 		expect(readFileSync(file, "utf8")).toBe(await storeImage(sessionId));
 	});
 });

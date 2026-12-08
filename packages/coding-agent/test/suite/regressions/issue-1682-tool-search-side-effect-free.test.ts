@@ -42,9 +42,8 @@ async function makeHarness(): Promise<Harness> {
 	return harness;
 }
 
-function toolResultTexts(harness: Harness): string[] {
-	return harness.sessionManager
-		.getEntries()
+async function toolResultTexts(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getEntries())
 		.filter((entry) => entry.type === "message")
 		.filter((entry) => entry.message.role === "toolResult")
 		.map((entry) => JSON.stringify(entry.message));
@@ -71,7 +70,7 @@ describe("regression senpi#1682: tool_search is side-effect-free and answers hid
 
 		await harness.session.prompt("find a shell tool");
 
-		const searchResult = toolResultTexts(harness).find((text) => text.includes("tool_search"));
+		const searchResult = (await toolResultTexts(harness)).find((text) => text.includes("tool_search"));
 		expect(searchResult).toContain("No catalog tools matched");
 		expect(searchResult).toContain("hidden in this session");
 		expect(searchResult).toContain('tool.bash({ command: \\"...\\" })');
@@ -103,7 +102,7 @@ describe("regression senpi#1682: tool_search is side-effect-free and answers hid
 		expect(providerTools[0]).not.toContain(GENERATE_IMAGE_TOOL_NAME);
 		expect(providerTools[1]).not.toContain(GENERATE_IMAGE_TOOL_NAME);
 		expect(harness.session.getActiveToolNames()).not.toContain(GENERATE_IMAGE_TOOL_NAME);
-		const results = toolResultTexts(harness);
+		const results = await toolResultTexts(harness);
 		expect(results.some((text) => text.includes('tool.generate_image({ prompt: \\"...\\" })'))).toBe(true);
 	});
 });

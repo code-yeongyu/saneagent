@@ -96,12 +96,12 @@ export async function admitAndQueueGoalContinuation(
 	return recordedGoal;
 }
 
-export function buildCurrentGoalContinuationSignature(
+export async function buildCurrentGoalContinuationSignature(
 	ctx: ExtensionContext,
 	goal: Goal,
 	lastAssistantText: string,
-): string {
-	const entries = ctx.sessionManager.getBranch();
+): Promise<string> {
+	const entries = await ctx.sessionManager.getBranch();
 	const openTodos = openTodoTaskContents(entries).length;
 	const totalTodos = getLatestPhasesFromBranchEntries(entries).reduce((count, phase) => count + phase.tasks.length, 0);
 	return buildGoalContinuationSignature(goal, openTodos, totalTodos, hashAssistantText(lastAssistantText));
@@ -183,7 +183,7 @@ async function handleDeniedContinuation(
 	try {
 		if (
 			(reason === "stale" || reason === "repetition") &&
-			!enginePauseSinceLastTurn(ctx.sessionManager.getBranch())
+			!enginePauseSinceLastTurn(await ctx.sessionManager.getBranch())
 		) {
 			pi.appendEntry("engine-paused", {
 				reason: reason === "stale" ? "goal-stale" : "goal-repeat",
@@ -216,7 +216,7 @@ export async function recoverMissingGoalContinuationStop(
 	const at = goal.continuationStoppedAt;
 	const detail = goal.continuationStoppedDetail;
 	if (at === undefined || detail === undefined) return;
-	const branch = ctx.sessionManager.getBranch();
+	const branch = await ctx.sessionManager.getBranch();
 	const logger = createSessionLogger(ctx.agentDir);
 	if (!hasStopEntrySince(branch, goal.id, at)) {
 		try {

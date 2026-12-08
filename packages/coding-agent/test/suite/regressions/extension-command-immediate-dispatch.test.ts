@@ -5,6 +5,7 @@ import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExtensionAPI } from "../../../src/index.ts";
 import { createHarness, getAssistantTexts, getUserTexts, type Harness } from "../harness.ts";
+import { createHarnessWithMinimalRequestPrefix } from "../minimal-request-prefix.ts";
 
 type Deferred = {
 	readonly promise: Promise<void>;
@@ -145,7 +146,7 @@ describe("extension command immediate dispatch", () => {
 		const commandRuns: string[] = [];
 		const compactionStarted = createDeferred();
 		const compactionRelease = createDeferred();
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "tiny-context", contextWindow: 128, maxTokens: 64 }],
 			settings: { compaction: { enabled: true, reserveTokens: 64, keepRecentTokens: 1 } },
 			extensionFactories: [

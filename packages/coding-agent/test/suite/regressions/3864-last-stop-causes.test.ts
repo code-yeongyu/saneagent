@@ -43,7 +43,7 @@ async function controllerOn(manager: SessionManager) {
 	const { SessionLifecycleController } = await import("../../../src/core/session-lifecycle.ts");
 	const controller = new SessionLifecycleController({
 		sessionId: manager.getSessionId(),
-		entries: manager.getEntries(),
+		entries: await manager.getEntries(),
 		append: (record) => {
 			manager.appendCustomEntry("session-lifecycle", record);
 		},
@@ -71,9 +71,8 @@ async function controllerOn(manager: SessionManager) {
 	return controller;
 }
 
-function records(manager: SessionManager): LifecycleRecord[] {
-	return manager
-		.getEntries()
+async function records(manager: SessionManager): Promise<LifecycleRecord[]> {
+	return (await manager.getEntries())
 		.filter((entry) => entry.type === "custom" && entry.customType === "session-lifecycle")
 		.map((entry) => (entry as { data: LifecycleRecord }).data);
 }
@@ -82,7 +81,7 @@ async function startedRun() {
 	const manager = SessionManager.inMemory();
 	const controller = await controllerOn(manager);
 	controller.startRun();
-	const runId = records(manager).at(-1)?.runId;
+	const runId = (await records(manager)).at(-1)?.runId;
 	if (!runId) throw new Error("the run's opening record carries no runId");
 	return { manager, controller, runId };
 }
@@ -99,14 +98,14 @@ it("names an exhausted todo chain from the returned outcome, once, through resto
 		lastStop: { cause: "todo_guard", todo: "cap", runId, epoch: 1 },
 	});
 	const first = controller.snapshot.lastStop;
-	const written = records(manager).length;
+	const written = (await records(manager)).length;
 
 	// When the same run is observed again, now with the backstop's repeated `cap` outcome.
 	controller.goalFacts(null, capped, { runId, todo: "cap" });
 	controller.goalFacts(null, capped, { runId, todo: "cap" });
 
 	// Then nothing is rewritten and the stop keeps its first time.
-	expect(records(manager)).toHaveLength(written);
+	expect(await records(manager)).toHaveLength(written);
 	expect(controller.snapshot.lastStop).toEqual(first);
 
 	// And a reload restores it for that run, and the next run clears it.
@@ -114,7 +113,7 @@ it("names an exhausted todo chain from the returned outcome, once, through resto
 	expect(restored.snapshot.lastStop).toEqual(first);
 	restored.startRun("automatic");
 	expect(restored.snapshot.lastStop).toBeUndefined();
-	expect(records(manager).at(-1)?.lastStop).toBeUndefined();
+	expect((await records(manager)).at(-1)?.lastStop).toBeUndefined();
 });
 
 it.each([
@@ -152,7 +151,7 @@ it("sets nothing when a run's turn end arrives after the next run started", asyn
 	// Given run A, whose queued turn end has not been processed when the core drains queued input into run B.
 	const { manager, controller, runId: runA } = await startedRun();
 	controller.startRun("automatic");
-	const runB = records(manager).at(-1)?.runId;
+	const runB = (await records(manager)).at(-1)?.runId;
 	expect(runB).not.toBe(runA);
 
 	// When A's own end arrives, bound to A at its emission, with an exhausted todo chain.
@@ -163,7 +162,7 @@ it("sets nothing when a run's turn end arrives after the next run started", asyn
 
 	// Then neither the live snapshot nor any record of B carries A's stop.
 	expect(controller.snapshot.lastStop).toBeUndefined();
-	for (const record of records(manager).filter((entry) => entry.runId === runB))
+	for (const record of (await records(manager)).filter((entry) => entry.runId === runB))
 		expect(record.lastStop).toBeUndefined();
 });
 
@@ -177,7 +176,7 @@ it("sets nothing from a fact refresh that carries no bound turn end", async () =
 
 	// Then it sets no stop on the current run.
 	expect(controller.snapshot.lastStop).toBeUndefined();
-	for (const record of records(manager).filter((entry) => entry.runId === runId))
+	for (const record of (await records(manager)).filter((entry) => entry.runId === runId))
 		expect(record.lastStop).toBeUndefined();
 });
 

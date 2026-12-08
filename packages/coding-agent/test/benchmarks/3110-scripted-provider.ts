@@ -1,5 +1,6 @@
-// senpi#3110 benchmark provider, loaded into the host with `-e`: each run makes `BENCH_TOOLS_PER_RUN` `read`
-// calls, then answers with text, so a run stays active the way a working task child does. No call log is kept.
+// senpi#3110 benchmark provider, loaded into the host with `-e`: each run makes `BENCH_TOOLS_PER_RUN` tool calls
+// (`read` of README.md, or `BENCH_TOOL_NAME` with the JSON arguments `BENCH_TOOL_ARGS`), then answers with text, so a
+// run stays active the way a working task child does. No call log is kept.
 import {
 	type AssistantMessage,
 	type AssistantMessageEventStream,
@@ -12,6 +13,10 @@ import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
 
 const TOOLS_PER_RUN = Number(process.env.BENCH_TOOLS_PER_RUN ?? "20");
 const LATENCY_MS = Number(process.env.BENCH_LATENCY_MS ?? "200");
+const TOOL_NAME = process.env.BENCH_TOOL_NAME ?? "read";
+const TOOL_ARGS: Extract<AssistantMessage["content"][number], { type: "toolCall" }>["arguments"] = JSON.parse(
+	process.env.BENCH_TOOL_ARGS ?? '{"path":"README.md"}',
+);
 const USAGE = {
 	input: 0,
 	output: 0,
@@ -35,7 +40,7 @@ function reply(model: Model<string>, context: TranscriptContext): AssistantMessa
 	const base = { role: "assistant" as const, api: model.api, provider: model.provider, model: model.id, usage: USAGE };
 	if (assistantTurnsSinceUser(context) < TOOLS_PER_RUN) {
 		const id = `bench-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-		const call = { type: "toolCall" as const, id, name: "read", arguments: { path: "README.md" } };
+		const call = { type: "toolCall" as const, id, name: TOOL_NAME, arguments: TOOL_ARGS };
 		return { ...base, content: [call], stopReason: "toolUse", timestamp: Date.now() };
 	}
 	return { ...base, content: [{ type: "text", text: "run done" }], stopReason: "stop", timestamp: Date.now() };

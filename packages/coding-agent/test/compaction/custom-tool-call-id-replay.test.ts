@@ -229,7 +229,7 @@ describe("compaction replay of custom tool calls over the wire", () => {
 		server = await startWiremockServer();
 		const context = createWiremockContext(server.url);
 		// getSummarizationTools() strips `freeform` — mirror that exact shape.
-		const snapshot = createSpeculativeCompactionSnapshot(context, {
+		const snapshot = await createSpeculativeCompactionSnapshot(context, {
 			generation: 1,
 			tools: [
 				{
