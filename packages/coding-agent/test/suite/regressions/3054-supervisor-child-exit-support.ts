@@ -64,7 +64,7 @@ async function childIdentityWritten(generation: HostGenerationPaths): Promise<vo
 	}
 }
 
-export async function rig(mode: string) {
+async function rig(mode: string) {
 	const qa = generationScratch("3054");
 	const paths = createHostDaemonPaths({ socket: qa.socket, agentDir: qa.agentDir });
 	const instanceId = "child-exit";
@@ -103,7 +103,9 @@ export async function rig(mode: string) {
 		)
 			messages.push({ type: "startup-ready" });
 	});
-	const exited = once(child, "exit", { signal: AbortSignal.timeout(20_000) });
+	// Listening from spawn keeps the exit observed in the same turn as the supervisor's other exit listeners.
+	const exitBound = new AbortController();
+	const exited = once(child, "exit", { signal: exitBound.signal });
 	void exited.catch(() => {});
 	child.on("message", (message: unknown) => {
 		if (typeof message !== "object" || message === null) return;
@@ -155,6 +157,9 @@ export async function rig(mode: string) {
 		generation: 0,
 		launchProfileId: "child-exit-test",
 	});
+	// senpi#8442: the exit bound belongs to the case, so its timer starts once startup is over, not at spawn.
+	const exitTimer = setTimeout(() => exitBound.abort(), MESSAGE_WAIT_MS).unref();
+	void exited.finally(() => clearTimeout(exitTimer)).catch(() => {});
 	return {
 		qa,
 		paths,
