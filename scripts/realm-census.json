@@ -1166,6 +1166,10 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
+		"packages/ai/src/api/openai-responses-unissued-reasoning.ts#unissuedReasoningItems": {
+			"class": "per-copy-safe",
+			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
+		},
 		"packages/ai/src/api/openai-responses.ts#OPENAI_TOOL_CALL_PROVIDERS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"

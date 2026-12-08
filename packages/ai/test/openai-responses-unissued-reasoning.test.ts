@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { stream as streamOpenAIResponses } from "../src/api/openai-responses.ts";
-import { getModel } from "../src/compat.ts";
 import { cleanupSessionResources } from "../src/session-resources.ts";
 import type { AssistantMessage, Message, Model } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 // senpi#1836: a gateway rejects reasoning whose encrypted_content was issued to another caller. The rejection is
 // verbatim from the report (OpenCode Go); the session must recover by dropping the replayed reasoning items.
@@ -110,7 +110,7 @@ async function runTurn(
 }
 
 describe("openai-responses reasoning issued to another caller (#1836)", () => {
-	const model = getModel("openai", "gpt-5.4");
+	const model = catalogModel("openai", "openai-responses", (candidate) => candidate.reasoning, "reasoning");
 	const sessionId = "session-1836";
 
 	afterEach(() => cleanupSessionResources(sessionId));
