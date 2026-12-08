@@ -185,7 +185,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-
 function runWithHookStateLockRelease<T>(release: () => void, operation: () => T): T {
 	let result: T;
 	try {
