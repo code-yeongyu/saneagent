@@ -57,6 +57,10 @@ export interface ModelUsabilityBudgetProjection {
 	readonly postCompactionRequiredTokens: number;
 	/** Live context plus the overhead a summarization request itself must carry. */
 	readonly compactionRequiredTokens: number;
+	/** The session's first user message, which every compaction keeps verbatim (senpi#8411). */
+	readonly keptFirstMessageTokens: number;
+	/** True when only that kept message makes the verdict `impossible`: compaction cannot shrink below it. */
+	readonly keptFirstMessageOutgrowsWindow: boolean;
 }
 
 export interface ModelUsabilityBudgetInput<TApi extends Api> {
@@ -68,6 +72,11 @@ export interface ModelUsabilityBudgetInput<TApi extends Api> {
 	/** Defaults to true. Resume/startup must pass false so speculation can run after admit. */
 	readonly includeSpeculationLead?: boolean;
 	readonly admission?: ModelUsabilityAdmission;
+	/**
+	 * Tokens of the session's first user message, which compaction keeps verbatim (#8305): no reduction takes the
+	 * context below it, so a window that cannot hold it beside the fixed overhead is `impossible` (senpi#8411).
+	 */
+	readonly keptFirstMessageTokens?: number;
 }
 
 function matchesFamilyMarker(modelId: string, marker: string): boolean {
@@ -130,13 +139,15 @@ export function projectModelUsabilityBudget<TApi extends Api>(
 		baseThresholdRatioForWindow(input.model.contextWindow),
 	);
 	const postCompactionRequiredTokens = effectiveKeepRecentTokens + baseRequiredTokens;
+	const keptFirstMessageTokens = input.keptFirstMessageTokens ?? 0;
+	const keptFirstMessageFits = keptFirstMessageTokens + baseRequiredTokens <= input.model.contextWindow;
 
 	let requiredTokens = uncompactedRequiredTokens;
 	let shortfallTokens = Math.max(0, requiredTokens - input.model.contextWindow);
 	let usable = shortfallTokens === 0;
 	const verdict: ModelUsabilityVerdict = usable
 		? "fits-now"
-		: postCompactionRequiredTokens <= input.model.contextWindow
+		: postCompactionRequiredTokens <= input.model.contextWindow && keptFirstMessageFits
 			? "fits-after-compaction"
 			: "impossible";
 
@@ -169,6 +180,9 @@ export function projectModelUsabilityBudget<TApi extends Api>(
 		verdict,
 		postCompactionRequiredTokens,
 		compactionRequiredTokens,
+		keptFirstMessageTokens,
+		keptFirstMessageOutgrowsWindow:
+			verdict === "impossible" && !keptFirstMessageFits && postCompactionRequiredTokens <= input.model.contextWindow,
 	};
 }
 
@@ -180,7 +194,9 @@ export class ModelUsabilityBudgetError extends Error {
 		const message =
 			projection.admission === "resume"
 				? `Model "${projection.model}" cannot resume: target context window ${projection.contextWindow} tokens is ${projection.shortfallTokens} tokens short of the ${projection.requiredTokens}-token requirement (live context ${projection.liveContextTokens}, ${breakdown}).`
-				: projection.admission === "switch"
+				: projection.admission === "switch" && projection.keptFirstMessageOutgrowsWindow
+					? `Model "${projection.model}" cannot switch: the session's first user message (${projection.keptFirstMessageTokens} tokens) is kept verbatim through every compaction, so target context window ${projection.contextWindow} tokens cannot hold it beside the ${projection.requiredTokens - projection.liveContextTokens}-token fixed requirement (${breakdown}). Compacting cannot make this model fit; choose a model with a larger context window.`
+					: projection.admission === "switch"
 					? `Model "${projection.model}" cannot switch: target context window ${projection.contextWindow} tokens is ${projection.shortfallTokens} tokens short of the ${projection.requiredTokens}-token requirement (live context ${projection.liveContextTokens}, ${breakdown}). Compact the session, then revalidate and retry the model switch.`
 					: `Model "${projection.model}" cannot start: context window ${projection.contextWindow} tokens is ${projection.shortfallTokens} tokens short of the ${projection.requiredTokens}-token minimum (${breakdown}).`;
 		super(message);
