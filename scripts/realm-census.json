@@ -4663,6 +4663,10 @@
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/job-widgets/view-build.ts#RESTATED_NUMBER": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/job-widgets/view-build.ts#TREND_AGGS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
