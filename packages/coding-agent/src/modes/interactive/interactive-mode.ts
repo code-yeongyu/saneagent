@@ -212,6 +212,7 @@ import {
 	transferCompactionQueue,
 	waitForPromptDisposition,
 } from "./compaction-queue-transfer.ts";
+import { afterFirstRender } from "./components/after-first-render.ts";
 import { ArminComponent } from "./components/armin.ts";
 import { getAskUserAnswerHeaders, parseAskUserAnswerFrame } from "./components/ask-user-answer-chip.ts";
 import { matchesAskUserAnswerKey } from "./components/ask-user-answer-key.ts";
@@ -1000,8 +1001,11 @@ export interface InteractiveModeOptions {
 	legacyPiEditNotice?: string;
 	/** Runtime diagnostics collected during session creation. */
 	startupDiagnostics?: Array<{ type: "info" | "warning" | "error"; message: string }>;
-	/** Credential notices to show once at startup; `markSeen` runs after they are shown (senpi#3486). */
-	authNotices?: { readonly messages: readonly string[]; readonly markSeen: () => void };
+	/**
+	 * Credential notices to show once at startup; `markSeen` runs after the first frame that shows them and returns
+	 * any failure to record them, which is shown too (senpi#3486, senpi#3499).
+	 */
+	authNotices?: { readonly messages: readonly string[]; readonly markSeen: () => readonly string[] };
 	/** Warning message if session model couldn't be restored */
 	modelFallbackMessage?: string;
 	/** Cwd to trust after reload if it gained a .pi directory during this implicitly trusted session. */
@@ -2085,7 +2089,12 @@ export class InteractiveMode {
 		}
 		if (authNotices && authNotices.messages.length > 0) {
 			for (const message of authNotices.messages) this.showWarning(message);
-			authNotices.markSeen();
+			// Seen only once a frame holding the notices was written; a failed record is shown as well (senpi#3499).
+			this.chatContainer.addChild(
+				afterFirstRender(() => {
+					for (const failure of authNotices.markSeen()) this.showWarning(failure);
+				}),
+			);
 		}
 
 		const modelsJsonError = this.session.modelRuntime.getError();
