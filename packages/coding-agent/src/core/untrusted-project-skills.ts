@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { parseFrontmatter } from "../utils/frontmatter.ts";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
@@ -16,12 +16,17 @@ const TEXT_EXTENSIONS = new Set([".md", ".mdx", ".markdown", ".txt"]);
 /** The ignore files skill discovery itself reads (senpi#5060). */
 const IGNORE_FILES = new Set([".gitignore", ".ignore", ".fdignore"]);
 
-/** The first file under `dir` that is not instruction text, relative to `dir`; undefined when there is none. */
-function firstNonTextFile(dir: string, root = dir): string | undefined {
+/**
+ * The first file under `dir` that is not instruction text, relative to `dir`; undefined when there is none. `recurse`
+ * false looks only at the files directly in `dir`: its folders are other skills, judged on their own.
+ */
+function firstNonTextFile(dir: string, recurse: boolean, root = dir): string | undefined {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		const path = join(dir, entry.name);
+		if (!recurse && entry.isSymbolicLink() && statSync(path).isDirectory()) continue;
 		if (entry.isDirectory()) {
-			const found = firstNonTextFile(path, root);
+			if (!recurse) continue;
+			const found = firstNonTextFile(path, recurse, root);
 			if (found !== undefined) return found;
 			continue;
 		}
@@ -44,11 +49,12 @@ export function untrustedProjectSkillBlockers(skillFile: string): string[] {
 		return ["unreadable skill file"];
 	}
 	for (const key of CODE_OR_PERMISSION_KEYS) if (frontmatter[key] !== undefined) reasons.push(`${key} frontmatter`);
-	// Only a SKILL.md owns its folder; a root markdown skill shares the skills folder with its siblings.
-	if (basename(skillFile) !== "SKILL.md") return reasons;
+	// Every skill form reads its MCP sidecar from its own directory (skills.ts `join(baseDir, "mcp.json")`), so that
+	// directory is checked for every form (senpi#8433). A SKILL.md owns its whole folder; a root or other markdown skill
+	// shares its directory with sibling skills, so only the files directly beside it count, never sibling folders.
 	let bundled: string | undefined;
 	try {
-		bundled = firstNonTextFile(dirname(skillFile));
+		bundled = firstNonTextFile(dirname(skillFile), basename(skillFile) === "SKILL.md");
 	} catch {
 		return [...reasons, "unreadable skill folder"];
 	}
