@@ -9,6 +9,7 @@ import type { RunSlot } from "./failover.ts";
 import { hasRefusedGrant } from "./auth-reprobe.ts";
 import { STORE_BUSY, writeHealthUnlessStoreBusy } from "./health-write.ts";
 import { activeModelBlockUntil } from "./model-scope.ts";
+import { withoutUsageLiftedBlock } from "./usage-lift.ts";
 import type { AccountStrategy } from "./selection-order.ts";
 import {
 	acquireHalfOpenLease,
@@ -223,7 +224,12 @@ export async function listRotationSlots(
 			const storedRevision = revisions.account;
 			const materialRevision = revisions.material;
 			// A verdict on the account survives a token refresh; a rejected token retires with its material (senpi#4093).
-			const applicable = applicableStoredState(persisted, revisions);
+			const applicable = withoutUsageLiftedBlock(
+				providerId,
+				slot.name,
+				applicableStoredState(persisted, revisions),
+				now(),
+			);
 			const modelUntil = activeModelBlockUntil(applicable?.modelBlocks, modelId, now());
 			// A slot still blocked for this model never takes the half-open probe lease:
 			// it cannot run, and holding the lease would starve other models' requests.

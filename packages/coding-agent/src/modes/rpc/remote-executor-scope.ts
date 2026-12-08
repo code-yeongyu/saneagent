@@ -146,6 +146,7 @@ export function createLooplessHand(
 								call.signal,
 								call.nested,
 								callFacts(call),
+								call.planes,
 							)
 						: Promise.resolve(notFound(call.name)),
 				isSequential: (name) => runtime.definitions.get(name)?.definition.executionMode === "sequential",

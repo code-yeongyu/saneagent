@@ -11,6 +11,8 @@ compaction/
 │                             # generateSummary, prepareCompaction, compact orchestration
 ├── branch-summarization.ts   # Branch collection/preparation/generation for forked sessions
 ├── utils.ts                  # Conversation serialization + file-operation tracking
+├── overflow-retry.ts         # Summary input bound shared with the builtin: presize, geometric shrink, attempt cap
+├── summarization-input-text.ts # A bounded summary input as text, each omitted gap marked in place
 ├── lifecycle.ts              # Compaction lifecycle state/coordinator (imported directly, not via barrel)
 ├── stream-watchdog.ts        # Idle + duration watchdogs over provider summary streams
 └── warm-anchor.ts            # Warm-anchor validation for speculative results

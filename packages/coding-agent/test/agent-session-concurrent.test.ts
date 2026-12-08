@@ -19,6 +19,7 @@ import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentSession } from "../src/core/agent-session.ts";
 import { AuthStorage } from "../src/core/auth-storage.ts";
+import { ToolCallWork } from "../src/core/extensions/tool-call-work.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import type { BuildSystemPromptOptions } from "../src/core/system-prompt.ts";
@@ -78,6 +79,7 @@ type TestExtensionRunner = {
 	) => Promise<undefined>;
 	invalidate: (message?: string) => void;
 	whenRetired: () => Promise<void>;
+	takeRunToolCallWork: () => ToolCallWork;
 };
 
 function installTestExtensionRunner(session: AgentSession, runner: TestExtensionRunner): void {
@@ -472,6 +474,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			emitBeforeAgentStart: async () => undefined,
 			invalidate: () => {},
 			whenRetired: async () => {},
+			takeRunToolCallWork: () => new ToolCallWork(),
 		};
 		installTestExtensionRunner(session, testRunner);
 
@@ -597,6 +600,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			emitBeforeAgentStart: async () => undefined,
 			invalidate: () => {},
 			whenRetired: async () => {},
+			takeRunToolCallWork: () => new ToolCallWork(),
 		};
 		installTestExtensionRunner(session, testRunner);
 

@@ -21,6 +21,7 @@ import {
 	isCursorExecResolved,
 	isAssistantProgress,
 	normalizeContext,
+	sendsTransportKeepAlives,
 	type SystemMessage,
 	supportsAllowedToolChoice,
 	type Tool,
@@ -43,6 +44,7 @@ import { type InternalLoopConfig, internalProgressSink } from "./internal-events
 import { getDefaultStreamFn, withEmptyAssistantRecovery } from "./stream-fn.ts";
 import { createTransportLiveness, StreamKeepAliveTimeoutError, type TransportLiveness } from "./stream-keepalive.ts";
 import { prepareAgentToolCallArguments } from "./tool-arguments.ts";
+import { StreamTransportSilentError, type TransportSilenceWatch, watchTransportSilence } from "./transport-silence.ts";
 import { withToolNameCorrection } from "./tool-name-alias.ts";
 import { createPreparedToolHost } from "./execution/prepared/pipeline-prepared.ts";
 import { BatchStoreMissingError, PreflightCarryMissingError, type ToolHost } from "./execution/tool-host.ts";
@@ -681,6 +683,7 @@ async function streamAssistantResponse(
 	// request down itself (idle timeout), not only when the caller aborts.
 	const requestAbortController = new AbortController();
 	const liveness = createTransportLiveness(normalizeTimeoutMs(config.streamKeepAliveTimeoutMs));
+	let silence: TransportSilenceWatch | undefined;
 	let detachCallerAbort: (() => void) | undefined;
 	if (signal !== undefined) {
 		if (signal.aborted) {
@@ -708,6 +711,14 @@ async function streamAssistantResponse(
 			(config.getApiKey ? await preStream.run(config.getApiKey(config.model.provider)) : undefined) || config.apiKey;
 
 		const reasoning = sendableReasoning(config.model, config.reasoning);
+		const requestSilence = watchTransportSilence({
+			timeoutMs: sendsTransportKeepAlives(config.model)
+				? normalizeTimeoutMs(config.transportSilenceTimeoutMs)
+				: undefined,
+			onExpire: (error) => requestAbortController.abort(error),
+			onStatus: config.onTransportSilence,
+		});
+		silence = requestSilence;
 		responseTiming.requested();
 		const response = await preStream.run(
 			streamFunction(config.model, llmContext, {
@@ -717,6 +728,7 @@ async function streamAssistantResponse(
 				apiKey: resolvedApiKey,
 				signal: requestAbortController.signal,
 				onTransportActivity: () => {
+					requestSilence.activity();
 					liveness.noteActivity();
 					config.onTransportActivity?.();
 				},
@@ -762,6 +774,7 @@ async function streamAssistantResponse(
 			while (true) {
 				const next = await eventReader.next();
 				if (next.done) break;
+				requestSilence.activity();
 				const event = next.value;
 				if (isAssistantProgress(event)) {
 					await sink?.(event);
@@ -913,6 +926,7 @@ async function streamAssistantResponse(
 			signal?.aborted === true &&
 			(error instanceof StreamStartTimeoutError ||
 				error instanceof StreamKeepAliveTimeoutError ||
+				error instanceof StreamTransportSilentError ||
 				isStreamIdleTimeoutError(error) ||
 				error === signal.reason);
 		const finalMessage = createTerminalFailureAssistantMessage(
@@ -931,6 +945,7 @@ async function streamAssistantResponse(
 		await emit({ type: "message_end", message: finalMessage });
 		return { message: finalMessage, providerToolResults };
 	} finally {
+		silence?.dispose();
 		requestAbortController.abort();
 		detachCallerAbort?.();
 	}
@@ -1242,12 +1257,14 @@ async function executeToolCalls(
 			scope: config.executionScope ?? { id: crypto.randomUUID(), root: "" },
 			calls: toolCalls,
 			mode: config.toolExecution ?? "parallel",
+			turn: `${assistantMessage.timestamp}:${assistantMessage.responseId ?? ""}`,
 		},
 		{
 			signal,
 			emit,
 			recordWitness: config.onExecutionPipeline,
 			local: { context: currentContext, assistantMessage },
+			...(config.messageRecorded === undefined ? {} : { recorded: config.messageRecorded }),
 		},
 	);
 
