@@ -91,7 +91,7 @@ export async function readProjectTrust(session: AgentSession): Promise<RpcProjec
 	return {
 		cwd,
 		projectTrusted: session.settingsManager.isProjectTrusted(),
-		requiresTrust: await hasTrustRequiringProjectResourcesAsync(cwd),
+		requiresTrust: await hasTrustRequiringProjectResourcesAsync(cwd, session.agentDir),
 		saved: entry === null ? null : { path: entry.path, trusted: entry.decision },
 		locked: session.settingsManager.isProjectTrustLocked(),
 		choices: trustChoices(cwd).map(({ choice, option }) => ({
@@ -148,7 +148,7 @@ export async function writeProjectTrust(
 	}
 	return inTrustChangeOrder(async (): Promise<ProjectCommandResult<RpcProjectTrust>> => {
 		// As resolveProjectTrusted: a folder with nothing trust gates is trusted whatever is saved or decided.
-		const requiresTrust = await hasTrustRequiringProjectResourcesAsync(cwd);
+		const requiresTrust = await hasTrustRequiringProjectResourcesAsync(cwd, session.agentDir);
 		const decided = requiresTrust ? await extensionTrustDecision(session, cwd) : undefined;
 		const noInherit = selected.choice === "no_inherit";
 		// no_inherit saves no decision, so a handler's decision does not contradict it: the handler keeps deciding.

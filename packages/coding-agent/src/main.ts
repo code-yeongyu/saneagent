@@ -927,7 +927,7 @@ export function createCliRuntimeFactory(
 	}) => {
 		const timer = startOpenTimer("runtime-services");
 		const projectTrustDiagnostics: AgentSessionRuntimeDiagnostic[] = [];
-		const hasTrustRequiringResources = hasTrustRequiringProjectResources(cwd);
+		const hasTrustRequiringResources = hasTrustRequiringProjectResources(cwd, agentDir);
 		// The saved decision, including the one a linked git worktree inherits from its main checkout (senpi#4388).
 		const savedState = await getSavedProjectTrustState(trustStore, cwd);
 		const savedProjectTrust = savedState === "no_inherit" ? null : savedState;
@@ -974,6 +974,13 @@ export function createCliRuntimeFactory(
 			projectTrusted,
 			trustFromFullAccess,
 			projectTrustLocked: parsed.projectTrustOverride !== undefined,
+			// Trusted only because nothing in the folder asked for a decision: content that does withdraws it.
+			trustLapsesWithProjectResources:
+				!hasTrustRequiringResources &&
+				cachedProjectTrust === undefined &&
+				parsed.projectTrustOverride === undefined &&
+				!fullAccessTrust &&
+				savedProjectTrust !== true,
 		});
 		// The opener's per-session fallback policy is an in-memory override: never saved, never shared.
 		if (launchProfile?.retryFallback) applyRetryFallbackProfile(runtimeSettingsManager, launchProfile.retryFallback);
@@ -990,6 +997,7 @@ export function createCliRuntimeFactory(
 						resolveProjectTrust: async ({ extensionsResult }) => {
 							const trusted = await resolveProjectTrusted({
 								cwd,
+								agentDir,
 								trustStore,
 								trustOverride: parsed.projectTrustOverride,
 								defaultProjectTrust: startupSettingsManager.getDefaultProjectTrust(),
@@ -1594,7 +1602,7 @@ export async function main(args: string[], options?: MainOptions) {
 
 	const sessionCwd = sessionManager.getCwd();
 	const autoTrustOnReloadCwd =
-		parsed.projectTrustOverride === undefined && !hasTrustRequiringProjectResources(sessionCwd)
+		parsed.projectTrustOverride === undefined && !hasTrustRequiringProjectResources(sessionCwd, agentDir)
 			? sessionCwd
 			: undefined;
 

@@ -72,6 +72,7 @@ import {
 	resolveRetryFallbackSettings,
 } from "./retry-fallback/settings.ts";
 import { executableSettingPathsIn, savedProjectTrusted, withoutSettingPaths } from "./project-executable-settings.ts";
+import { hasTrustRequiringProjectResources } from "./trust-requiring-resources.ts";
 import { parseSettingsJson } from "./settings-json.ts";
 import { withoutOverride } from "./settings-overrides.ts";
 import { misplacedSettingsKeyWarnings } from "./settings-misplaced-keys.ts";
@@ -558,6 +559,12 @@ export interface SettingsManagerCreateOptions {
 	trustFromFullAccess?: boolean;
 	/** The launch named the project trust explicitly (`--approve`/`--no-approve`): nothing in the session may change it. */
 	projectTrustLocked?: boolean;
+	/**
+	 * The project trust exists only because the folder held nothing that asks for a trust decision when the session
+	 * opened: nobody decided. It lapses the moment the folder holds something that does (project hooks, settings, an
+	 * extension, an MCP file), so that content waits for a decision instead of running under the open's trust.
+	 */
+	trustLapsesWithProjectResources?: boolean;
 }
 
 /** The project settings file as stored, read whether or not the project is trusted (reading runs nothing). */
@@ -875,6 +882,8 @@ export class SettingsManager {
 	private savedTrustFolder: { readonly cwd: string; readonly agentDir: string } | undefined;
 	/** The decision saved for `savedTrustFolder`, read with the project file; only meaningful without a decision. */
 	private savedTrust = false;
+	/** Set by `create()` with `trustLapsesWithProjectResources`: the folder whose trust-requiring content withdraws trust. */
+	private trustLapseFolder: { readonly cwd: string; readonly agentDir: string } | undefined;
 	/** CLI/SDK overrides (`applyOverrides`): never persisted, re-applied on every recompute. */
 	private runtimeOverrides: Settings = {};
 	private modifiedFields = new Set<keyof Settings>(); // Track global fields modified during session
@@ -922,11 +931,13 @@ export class SettingsManager {
 		// senpi#6362: settings that name an executable or a command line are honoured only from global settings or a
 		// trusted project. A reader that passes no trust decision gets the one the person saved for this folder, each
 		// time the project file is read (senpi#7635).
-		return SettingsManager.build(
+		const manager = SettingsManager.build(
 			new FileSettingsStorage(cwd, agentDir),
 			options,
 			options.projectTrusted === undefined ? { cwd, agentDir } : undefined,
 		);
+		if (options.trustLapsesWithProjectResources === true) manager.trustLapseFolder = { cwd, agentDir };
+		return manager;
 	}
 
 	/** Create a SettingsManager from an arbitrary storage backend; no `projectTrusted` means an untrusted project. */
@@ -1388,7 +1399,15 @@ export class SettingsManager {
 
 	/** True only from a real decision: the one given, else the one saved for the folder (`create()`); never a default. */
 	isProjectTrusted(): boolean {
+		this.withdrawLapsedTrust();
 		return this.projectTrusted ?? this.savedTrust;
+	}
+
+	/** Withdraws a trust nobody decided once the folder holds content that asks for a decision. */
+	private withdrawLapsedTrust(): void {
+		const folder = this.trustLapseFolder;
+		if (folder === undefined || this.projectTrusted !== true) return;
+		if (hasTrustRequiringProjectResources(folder.cwd, folder.agentDir)) this.setProjectTrusted(false);
 	}
 
 	private projectTrustLocked = false;
@@ -1421,6 +1440,7 @@ export class SettingsManager {
 	}
 
 	setProjectTrusted(trusted: boolean): void {
+		this.trustLapseFolder = undefined;
 		if (this.projectTrusted === trusted) {
 			return;
 		}
@@ -1451,6 +1471,7 @@ export class SettingsManager {
 
 	async reload(): Promise<void> {
 		await this.writeQueue;
+		this.withdrawLapsedTrust();
 		this.selectAndPublishSource("global");
 		const globalLoad = SettingsManager.tryLoadFromStorage(this.storage, "global");
 		if (!globalLoad.error) {

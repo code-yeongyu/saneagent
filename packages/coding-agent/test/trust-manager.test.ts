@@ -109,16 +109,49 @@ describe("ProjectTrustStore", () => {
 		}
 	});
 
+	it("asks for trust for a root .mcp.json only while the user's MCP settings import Claude configs", () => {
+		const originalHome = process.env.HOME;
+		process.env.HOME = tempDir;
+		try {
+			const agentDir = join(tempDir, "agent");
+			mkdirSync(agentDir, { recursive: true });
+			writeFileSync(join(cwd, ".mcp.json"), "{}");
+			const requiresTrustWith = (mcpSettings: string | undefined): boolean => {
+				rmSync(join(agentDir, "mcp.json"), { force: true });
+				if (mcpSettings !== undefined) writeFileSync(join(agentDir, "mcp.json"), mcpSettings);
+				return hasTrustRequiringProjectResources(cwd, agentDir);
+			};
+			expect({
+				noSettings: requiresTrustWith(undefined),
+				importOff: requiresTrustWith(JSON.stringify({ settings: { importConfigs: [] } })),
+				importOn: requiresTrustWith(JSON.stringify({ settings: { importConfigs: ["claude"] } })),
+				valueTheLoaderDrops: requiresTrustWith(JSON.stringify({ settings: { importConfigs: ["claude", "x"] } })),
+				unreadable: requiresTrustWith("{"),
+			}).toEqual({
+				noSettings: false,
+				importOff: false,
+				importOn: true,
+				valueTheLoaderDrops: false,
+				unreadable: false,
+			});
+			rmSync(join(cwd, ".mcp.json"), { force: true });
+			expect(requiresTrustWith(JSON.stringify({ settings: { importConfigs: ["claude"] } }))).toBe(false);
+		} finally {
+			if (originalHome === undefined) {
+				delete process.env.HOME;
+			} else {
+				process.env.HOME = originalHome;
+			}
+		}
+	});
+
 	it("asks for trust for each project file that names commands or MCP servers, in both config dirs", () => {
 		const originalHome = process.env.HOME;
 		process.env.HOME = tempDir;
 		try {
-			const cases = [
-				...[CONFIG_DIR_NAME, ".pi"].flatMap((dir) =>
-					["hooks.json", "hooks-state.json", "settings.jsonc"].map((name) => join(dir, name)),
-				),
-				".mcp.json",
-			];
+			const cases = [CONFIG_DIR_NAME, ".pi"].flatMap((dir) =>
+				["hooks.json", "hooks-state.json", "settings.jsonc"].map((name) => join(dir, name)),
+			);
 			for (const relative of cases) {
 				const path = join(cwd, relative);
 				mkdirSync(join(path, ".."), { recursive: true });

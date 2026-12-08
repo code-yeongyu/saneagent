@@ -7071,7 +7071,10 @@ export class InteractiveMode {
 	}
 
 	private renderProjectTrustWarningIfNeeded(): void {
-		if (this.settingsManager.isProjectTrusted() || !hasTrustRequiringProjectResources(this.sessionManager.getCwd())) {
+		if (
+			this.settingsManager.isProjectTrusted() ||
+			!hasTrustRequiringProjectResources(this.sessionManager.getCwd(), this.runtimeHost.services.agentDir)
+		) {
 			return;
 		}
 
@@ -8782,7 +8785,10 @@ export class InteractiveMode {
 		if (this.autoTrustOnReloadCwd !== cwd) {
 			return false;
 		}
-		if (!this.settingsManager.isProjectTrusted() || !hasTrustRequiringProjectResources(cwd)) {
+		if (
+			!this.settingsManager.isProjectTrusted() ||
+			!hasTrustRequiringProjectResources(cwd, this.runtimeHost.services.agentDir)
+		) {
 			return false;
 		}
 

@@ -36,7 +36,7 @@ export async function resolveLooplessSettings(
 	const { cwd, launchProfile } = profile;
 	const trustStore = new ProjectTrustStore(agentDir);
 	const flagValues = sessionExtensionFlagValues(parsed.unknownFlags, launchProfile);
-	const hasTrustRequiringResources = hasTrustRequiringProjectResources(cwd);
+	const hasTrustRequiringResources = hasTrustRequiringProjectResources(cwd, agentDir);
 	const savedProjectTrust = await getSavedProjectTrust(trustStore, cwd);
 	const globalPreset = (startupSettingsManager.getGlobalSettings() as { readonly permissionPreset?: unknown })
 		.permissionPreset;
@@ -56,12 +56,19 @@ export async function resolveLooplessSettings(
 		projectTrusted,
 		trustFromFullAccess,
 		projectTrustLocked: parsed.projectTrustOverride !== undefined,
+		// Trusted only because nothing in the folder asked for a decision: content that does withdraws it.
+		trustLapsesWithProjectResources:
+			!hasTrustRequiringResources &&
+			parsed.projectTrustOverride === undefined &&
+			!fullAccessTrust &&
+			savedProjectTrust !== true,
 	});
 	const reloadOptions: ResourceLoaderReloadOptions | undefined = shouldResolveProjectTrust
 		? {
 				resolveProjectTrust: ({ extensionsResult }) =>
 					resolveProjectTrusted({
 						cwd,
+						agentDir,
 						trustStore,
 						trustOverride: parsed.projectTrustOverride,
 						defaultProjectTrust: startupSettingsManager.getDefaultProjectTrust(),
