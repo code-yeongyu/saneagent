@@ -320,10 +320,7 @@ Use `completionId` to deduplicate root completion/failure, not `agent_settled` o
 `agent_idle`: a queued result or background source can still own unfinished work.
 An ordinary reply completing is not itself a request to mark a thread Done.
 
-Clients order lifecycle content by session + `seq`, never by wall clock. An equal lifecycle
-`seq` may refresh receipt information and, under the activity ordering rule, the activity projection.
-It never re-runs ordinary state or completion effects. Activity revisions and `observedAt` never
-authorize replacing ordinary lifecycle content at an equal or older lifecycle `seq`.
+Clients order lifecycle content by session + `seq` (the equal-`seq` rules above), never by wall clock.
 An older `seq` never replaces a newer one. Measure "last seen" age on the client's own receipt clock,
 not from `observedAt`. A disconnect never infers a terminal state and never erases a known
 `done`, `failed`, or `cancelled`. An old `running` means "last known running".
@@ -2238,7 +2235,7 @@ asks: neither `host ensure` nor an idle handover moves a host to an install of i
 install is present, and two live installs of one build never hand the host back and forth (senpi#7086). Once the
 serving install is gone (`installPresent: false`), `host ensure --policy upgrade` from a client of the same
 engine whose extension set covers the host's hands it over (`reason: "install_gone"`), and an idle handover to
-the same build is accepted and waits for the host's idle point like any other.
+the same build is accepted and hands over at once like any other.
 
 `host ensure` and `host handoff` also print `clientRuntimeBuildId`: the id a host launched from that launch
 spec by THIS client would report. A client compares it with `runtimeBuildId` to know whether the host serving
@@ -2262,29 +2259,30 @@ owns the operation:
    successor runs) is older than the host's engine by the generation handoff's rule. A request without
    `target_engine` comes from a CLI before senpi#7018, whose engine predates the guard, and is refused
    `older_engine` too. `allow_downgrade: true` (`--allow-downgrade`) skips the check;
-2. it stops admitting new work: `prompt`, `steer`, `follow_up`, `send_custom_message`, `append_user_message`,
-   `bash`, `compact`, `wake` and the two message edits answer `success: false` with an error starting
-   `handover_pending:`. Running turns keep running and keep their control traffic (`abort` included);
-3. it waits for its next safe idle point: no request in flight and no open session busy by the same activity
-   judgement a drain parks by. A retained session with no work is idle. A long turn delays the handover and is
-   never aborted for it, but the wait is bounded at 10 minutes (senpi#7427): a host that finds no idle point by
-   then abandons the operation as `handover_blocked` with a `reason` starting `idle_wait_expired:`, keeps
-   serving and admits work again, so work that never stops cannot keep it refusing everything. A new
-   `host handoff --when idle` may then be asked for;
-4. it hands the socket over through the generation handoff above, launched from the CLI's runtime with the
-   CLI's daemon environment, and drains. The successor is told the target id and exits before it listens when
-   its own runtime digests to another one (its files changed since the request). A successor that never
-   answers is stopped, the host keeps serving and admits work again (`handover_blocked`).
+2. it starts the successor at once (`handover_switching`) through the generation handoff above, launched from
+   the CLI's runtime with the CLI's daemon environment, whatever its sessions are doing (senpi#8345). Nothing
+   is refused for the handover: until the successor serves, this host admits work as before. The successor is
+   told the target id and exits before it listens when its own runtime digests to another one (its files
+   changed since the request). A successor that never answers is stopped, and the host keeps serving
+   (`handover_blocked`);
+3. once the successor serves the socket (`handover_completed`), every new connection, and with it all new
+   work, reaches the successor, and this host drains like any generation handoff: a session it runs keeps its
+   prompts, steering and queued input here and parks as its turn settles, for its client (or, retained, the
+   successor) to reopen by path, so a session runs on one generation at a time. Opening a session by path
+   through the successor while this host still runs it reaches this host's live runtime, never a second one.
+   The host exits after its last session and machine terminal. The drain's bound is the handoff grace
+   (`SENPI_RPC_HANDOFF_GRACE_MS`, 10 minutes): past it the supervisor records `rpc-host-drain-overdue` and
+   no turn is ended.
 
-The answer is exit 0 `{ action: "handover_completed" | "handover_pending", operationId, handover, ... }`: a host
-idle at once hands over before answering, and a request whose target already serves the socket answers
-`handover_completed` without touching anything. A repeated `operationId` answers with the operation that
-already exists; another id for the same target joins the pending operation (the answer names its id), and
-one for another target while one is pending refuses `handover_in_progress`. A
-blocked operation refuses `handover_blocked` with the successor's failure in `detail`; a lost reply exits 1
-`handover_reply_lost` after checking whether the target now serves the socket. `host status` shows the
-operation as `handover: { operation_id, state, target_runtime_build_id, reason?, successor? }` with `state`
-`handover_pending`, `handover_switching`, `handover_completed` or `handover_blocked`.
+The answer is exit 0 `{ action: "handover_completed" | "handover_pending", operationId, handover, ... }`: the
+host hands over before answering (`handover_pending` comes only from a host before senpi#8345, which waited
+for its idle point), and a request whose target already serves the socket answers `handover_completed`
+without touching anything. A repeated `operationId` answers with the operation that already exists; another id
+for the same target joins the operation (the answer names its id), and one for another target while one runs
+refuses `handover_in_progress`. A blocked operation refuses `handover_blocked` with the successor's failure in
+`detail`; a lost reply exits 1 `handover_reply_lost` after checking whether the target now serves the socket.
+`host status` shows the operation as `handover: { operation_id, state, target_runtime_build_id, reason?,
+successor? }` with `state` `handover_switching`, `handover_completed` or `handover_blocked`.
 
 #### Daemon state directory (layout 2)
 
@@ -2532,13 +2530,17 @@ which prints the bare socket path).
 
   `pointer` (additive) says which generation the daemon directory names as the one serving the socket:
   `{ state: "current", instanceId, candidates: [] }` normally. When the pruned pointer named a dead generation
-  (or none exists), the read gives it back to the ONE generation whose record proves it still serves this socket
-  (its own instance id and this public socket path, a live pid with the recorded start time, and no stop intent or
-  drain request), reported as `{ state: "elected", instanceId, candidates: [instanceId] }`. With zero or several
+  (or none exists), the read gives it back to the ONE generation whose record names this socket and whose process is
+  alive (its own instance id and this public socket path, a live pid with the recorded start time, and no stop intent
+  or drain request). The socket itself is not probed, so a successor that registered but is not serving yet can be
+  elected; its own registration replaces the pointer when it is ready, and a failed start releases it. It is reported as `{ state: "elected", instanceId, candidates: [instanceId] }`. With zero or several
   such generations nothing is elected: `{ state: "missing", instanceId: null, candidates }` lists the ones it saw,
   and `host stop` / `host handoff` then refuse `unknown_owner`. `host stop` and `host handoff` run the same
   election under the ensure lock; `status --all` only reports it. An election never replaces a pointer another
   writer created meanwhile, and a prune never removes a pointer a registration replaced after the prune read it.
+  A prune moves the pointer aside before it decides, so a reader can briefly find no pointer; a prune or election
+  that dies in that window leaves `host.pid.prune-*.tmp` / `host.pid.elect-*.tmp`, which the next prune settles: a
+  parked pointer goes back when none stands, and every staging file of a dead writer is removed.
 
   The last five fields and `memory_pressure` are additive (a client that does not know them ignores them):
   - `memory_pressure`: whether the ANSWERING generation's memory sampler currently reads its footprint above
@@ -3929,6 +3931,22 @@ presenter permit only at that phase, so the 30 s permit covers the exchange and 
 presenter channel itself waits up to 180 s for its first frame; the existing 30 s exchange window starts with that
 frame. A successor started by a command that is not the engine's own keeps the old order and waits for its public
 answer under the 180 s legacy phase (formerly a fixed 30 s).
+
+Three consequences a launcher must plan for (senpi#4376):
+
+- `host ensure` picks its route itself: an upgrade ends in a successor started as `replacement`, while a fresh
+  start (also next to a stranded predecessor) starts as `initial`. A launcher commits the presenter `launchKind` and
+  predecessor before it knows the route, and a mismatch drops the enrollment while `ensure` still exits 0. Read
+  `presenterEnrollment` on the ensure JSON (`enrolled`, `unavailable`, `closed`) instead of assuming the exchange
+  ran.
+- A deferred idle handover waits up to 30 s for the enrolled owner to answer `mcp_presenter_successor_prepare`. For
+  that window the host reports `handover_switching` and refuses new work; an owner that never answers costs that
+  wait, and the successor then starts without presenter authority.
+- On shutdown the supervisor first stops its child and records the child's exit, then waits for its own startup
+  writes (the endpoint publication and the public socket identity) to settle, with no separate time limit on that
+  join, so it never removes a directory one of those writes is still filling. Only then does it stop its
+  public-socket-loss and drain-request watchers. The watchers therefore stay armed through the child's SIGTERM/SIGKILL grace window;
+  both are inert by then, because shutdown already set `shuttingDown` and stopped the drain.
 
 Every rename or remove of the public socket entry - the successor's adoption, a generation's close-time shield and
 its final unlink - runs under one short cross-process fence per canonical endpoint (an exclusive SQLite lock next to

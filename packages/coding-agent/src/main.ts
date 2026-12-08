@@ -157,10 +157,10 @@ export async function collectAuthDiagnostics(
 	].map((message) => ({ type: "warning", message: `(${context}, auth storage) ${message}` }));
 }
 
-/** The TUI shows auth problems at startup; credential notices are marked seen once shown (senpi#3486). */
+/** The TUI shows auth problems at startup; credential notices are marked seen once painted (senpi#3486, #3499). */
 export async function interactiveAuthNotices(
 	authStorage: AuthStorage,
-): Promise<{ messages: string[]; markSeen: () => void }> {
+): Promise<{ messages: string[]; markSeen: () => readonly string[] }> {
 	await authStorage.settleLoad();
 	const pending = authStorage.takePendingNotices({ persistSeen: false });
 	return {
@@ -168,7 +168,11 @@ export async function interactiveAuthNotices(
 			...authStorage.drainErrors().map((error) => error.message),
 			...pending.map((notice) => notice.message),
 		],
-		markSeen: () => authStorage.markNoticesSeen(pending.map((notice) => notice.id)),
+		// A failed seen-file write is recorded as an auth error; it goes back to the TUI to show (senpi#3499).
+		markSeen: () => {
+			authStorage.markNoticesSeen(pending.map((notice) => notice.id));
+			return authStorage.drainErrors().map((error) => error.message);
+		},
 	};
 }
 
