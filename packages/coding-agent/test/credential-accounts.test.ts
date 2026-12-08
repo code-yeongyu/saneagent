@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.ts";
+import { listCredentialAccounts } from "../src/core/credential-account-order.ts";
 import {
 	type CredentialAccountSummary,
 	getCredentialAccounts,
@@ -305,6 +306,32 @@ describe("provider-neutral credential accounts", () => {
 				pinned: false,
 			},
 		]);
+	});
+
+	// senpi#4092: a client must say when an account last worked and when the pool next gets one back.
+	test("an account reports its last success and the listing names the soonest unblock (senpi#4092)", async () => {
+		await seedPool("openai");
+		const lastSuccessAt = 1_700_000_000_000;
+		for (const [name, key, blockReason, blockedUntil] of [
+			["default", "key-default", "auth_error", NOW_FAR_FUTURE + 60_000],
+			["work", "key-work", "rate_limit", NOW_FAR_FUTURE],
+		] as const) {
+			const credentialRevision = await repository.storedCredentialRevision("openai", name, { key });
+			await repository.mutateSlotState("openai", "stored", name, () => ({
+				blockedUntil,
+				blockReason,
+				credentialRevision,
+				...(name === "default" ? { lastSuccessAt } : {}),
+			}));
+		}
+
+		const listing = await listCredentialAccounts(storage, "openai", {}, repository);
+
+		expect(listing.accounts.map((account) => [account.name, account.lastSuccessAt])).toEqual([
+			["default", lastSuccessAt],
+			["work", undefined],
+		]);
+		expect(listing.soonestUnblockAt).toBe(NOW_FAR_FUTURE);
 	});
 
 	test("a generic slot reports only health state even when auth.json has a later block (senpi#4885)", async () => {

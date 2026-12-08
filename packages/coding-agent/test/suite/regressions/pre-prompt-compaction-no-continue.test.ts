@@ -779,6 +779,8 @@ describe("pre-prompt compaction regression", () => {
 			fauxAssistantMessage("continuation answer"),
 		]);
 
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		await harness.session.prompt(scenario.prompt);
 		await harness.session.waitForSettledSessionWork();
 

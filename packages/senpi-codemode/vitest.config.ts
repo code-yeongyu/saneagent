@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig, mergeConfig } from "vitest/config";
+import { vitestMaxWorkers } from "../../scripts/heavy-run-workers.mjs";
 import { quarantineVitestAgentDir } from "../../scripts/vitest-agent-dir-quarantine.mjs";
 import baseConfig from "../../vitest.base.ts";
 
@@ -20,7 +21,9 @@ export default mergeConfig(
 			reporters: process.env.GITHUB_ACTIONS ? ["dot", "github-actions"] : ["dot"],
 			silent: "passed-only",
 			// Interpreter tests spawn child runtimes; use the same CI worker bound as coding-agent.
-			...(process.env.CI || process.env.GITHUB_ACTIONS ? { pool: "forks" as const, maxWorkers: 2 } : {}),
+			...(process.env.CI || process.env.GITHUB_ACTIONS
+				? { pool: "forks" as const, maxWorkers: vitestMaxWorkers(2) }
+				: { maxWorkers: vitestMaxWorkers() }),
 		},
 		resolve: {
 			alias: [

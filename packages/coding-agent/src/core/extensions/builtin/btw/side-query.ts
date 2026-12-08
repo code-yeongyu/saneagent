@@ -13,7 +13,7 @@ import { estimateTokens } from "../../../compaction/index.ts";
 import { convertToLlm } from "../../../messages.ts";
 import { BUILTIN_CONTEXT_REDUCTION_OPTIONS, reduceContextMessages } from "../compaction/context-reduction.ts";
 import { getPromptContextWindow } from "../compaction/index.ts";
-import { pruneOldMessagesToBudget } from "../compaction/overflow-retry.ts";
+import { pruneOldMessagesToBudget } from "../../../compaction/overflow-retry.ts";
 
 export const SIDE_QUERY_INSTRUCTION = [
 	"The user is asking a side question about the conversation so far, outside the main task.",

@@ -1,6 +1,7 @@
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizePath, resolvePath } from "../../utils/paths.ts";
+import { FileLockLostError } from "../file-lock.ts";
 import type { RepositoryIdentity } from "../repository-identity.ts";
 import { getDefaultSessionDir, loadEntriesFromFileAsync } from "../session-manager.ts";
 import { readSessionCwd, rebindSessionFile } from "../session-rebind.ts";
@@ -10,11 +11,12 @@ import { listedFiles, MoveBundleInvalidError, readManifest, verifyBundle } from 
 import { movedStateDir } from "./extension-state.ts";
 import { discardMoveStaging, placeExtensionState, stageSession, withStagingAttempt } from "./import-staging.ts";
 import { type LandedFile, outcomeIn, readLanding } from "./landed-file.ts";
+import { landingFile, MoveTargetOccupiedError } from "./landing-occupied.ts";
 import { type MoveAnswer, MoveFencedError, type MoveLedger } from "./move-ledger.ts";
 import { moveStep } from "./move-steps.ts";
 import { type NameFolding, refuseNamesThatFold } from "./name-folding.ts";
 import { stagedNames, stagedTwice } from "./staged-layout.ts";
-import { headerSessionId, type MoveId, SESSION_MOVED_IN, sessionOwnership } from "./ownership.ts";
+import { type MoveId, SESSION_MOVED_IN } from "./ownership.ts";
 import { checkoutRefusal, checkoutVerdict } from "./repository-check.ts";
 import { moveLockKey } from "./session-lock.ts";
 
@@ -31,17 +33,6 @@ export interface ImportMovedSessionOptions {
 	readonly readIdentity?: (dir: string) => Promise<RepositoryIdentity | undefined>;
 	/** How the session folder's file system folds names (senpi#6472); asked of the folder itself unless a test says. */
 	readonly probeNameFolding?: (folder: string) => Promise<NameFolding>;
-}
-
-class MoveTargetOccupiedError extends Error {
-	readonly code = "move_target_occupied";
-
-	constructor(target: string) {
-		super(
-			`A session that can still be written already sits at ${target}; the moved session was not imported over it. Close or move that session first, then send it again.`,
-		);
-		this.name = "MoveTargetOccupiedError";
-	}
 }
 
 const movedInFor = async (file: string, moveId: MoveId): Promise<boolean> =>
@@ -157,6 +148,8 @@ export async function importMovedSession(
 		sessionDir,
 		options.probeNameFolding,
 	);
+	// A move this device never readied is declined as such before the bundle or the folder is judged (senpi#3680).
+	await options.ledger.refuseUnreadied(manifest.moveId);
 	try {
 		// Two different files staged under one name can be imported nowhere, so unlike names that only fold here this
 		// settles the move: the sender takes the session back.
@@ -213,7 +206,9 @@ export async function importMovedSession(
 		// Another import landed this move: whatever stopped this one before its own rename (its commit fenced, or the
 		// landing import's cleanup taking this attempt's staging), the landed file answers.
 		if ((error instanceof MoveFencedError || !renaming) && (await landed())) return confirmLanded();
-		if (!(error instanceof MoveFencedError))
+		// A lost lock (ELOCKLOST) means this import no longer owns the move: whoever took the lock may still be landing
+		// it, so this import settles nothing, as a process that died before its commit stamp (senpi#6519).
+		if (!(error instanceof MoveFencedError) && !(error instanceof FileLockLostError))
 			await options.ledger.fail(
 				manifest.moveId,
 				error instanceof MoveBundleInvalidError ? "bundle_invalid" : "import_failed",
@@ -234,11 +229,9 @@ async function replacePredecessor(
 	sessionDir: string,
 	assertHeld: () => void,
 ): Promise<void> {
-	if (!(await pathExists(target))) return;
-	const entries = await loadEntriesFromFileAsync(target);
-	if (headerSessionId(entries) !== sessionId || sessionOwnership(entries).writable) {
-		throw new MoveTargetOccupiedError(target);
-	}
+	const found = await landingFile(target, sessionId);
+	if (found === "free") return;
+	if (found === "occupied") throw new MoveTargetOccupiedError(target);
 	const extensions = join(sessionDir, "extensions");
 	if (await pathExists(extensions)) {
 		for (const extension of await readdir(extensions, { withFileTypes: true })) {

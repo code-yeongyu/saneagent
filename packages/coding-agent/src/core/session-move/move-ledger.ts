@@ -149,6 +149,21 @@ export class MoveLedger {
 		});
 	}
 
+	/**
+	 * Declines a bundle for a move this device never readied (`chunk_without_ready`) before anything about the bundle is
+	 * judged, so its answer never depends on whether the bundle verifies or the folder matches. A move with any record
+	 * is left to the import's later checks; only the absent record takes the lock.
+	 */
+	async refuseUnreadied(moveId: MoveId): Promise<void> {
+		if ((await this.#file.raw(moveId)) !== undefined) return;
+		await this.locked(moveId, async () => {
+			if ((await this.current(moveId)) !== undefined) return;
+			const declined = { state: "declined", reason: "chunk_without_ready" } as const;
+			await this.#file.write(moveId, declined);
+			throw new MoveFencedError(moveId, declined);
+		});
+	}
+
 	/** Declines a ready move whose window has passed; any other record is returned unchanged. */
 	expire(moveId: MoveId): Promise<MoveRecord | undefined> {
 		return this.locked(moveId, () => this.current(moveId));
@@ -225,6 +240,8 @@ export class MoveLedger {
 		prepare?: () => void | Promise<void>,
 	): Promise<T> {
 		return this.locked(moveId, async () => {
+			// Like every other writer, read through `current()`: a ready window that passed is recorded declined first.
+			await this.current(moveId);
 			await this.#file.assertLandsAt(moveId, target, this.#sameTarget);
 			await prepare?.();
 			// `prepare` can outlast the lock's stale bound: whoever took the lock may have settled the move since the first

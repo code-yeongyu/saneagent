@@ -12,7 +12,6 @@
 
 import { normalizeContext } from "@earendil-works/pi-ai";
 import type { Api, AssistantMessage, Context, Message, Model } from "@earendil-works/pi-ai/compat";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it } from "vitest";
 // Package-source imports (read-only) into pi-ai internals under test.
 import { stream } from "../../../ai/src/api/anthropic-messages.ts";
@@ -27,6 +26,7 @@ import {
 	makeMockAnthropicClient,
 	openAiToolSearchCallItem,
 } from "./fixtures/native-search-mocks.ts";
+import { catalogModel } from "../../../ai/test/catalog-model.ts";
 
 function userMsg(content: string): Message {
 	return { role: "user", content, timestamp: Date.now() };
@@ -61,7 +61,7 @@ async function drainAnthropicStream(model: Model<"anthropic-messages">, context:
 }
 
 describe("todo29 spike: Anthropic Messages response-side preservation", () => {
-	const model = getModel("anthropic", "claude-sonnet-4-5") as unknown as Model<"anthropic-messages">;
+	const model = catalogModel("anthropic", "anthropic-messages");
 
 	it("(a) parses unknown server-tool blocks without dropping or crashing", async () => {
 		const sse = buildAnthropicSse({
@@ -135,7 +135,7 @@ describe("todo29 spike: Anthropic Messages response-side preservation", () => {
 });
 
 describe("todo29 spike: OpenAI Responses response-side preservation", () => {
-	const model = getModel("openai", "gpt-5.1") as unknown as Model<"openai-responses">;
+	const model = catalogModel("openai", "openai-responses");
 
 	it("(a) parses tool_search_call without dropping or crashing", async () => {
 		const output = emptyAssistant(model as unknown as Model<Api>) as AssistantMessage;

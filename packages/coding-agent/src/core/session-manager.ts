@@ -34,7 +34,7 @@ import { refusedTurnIndexes } from "./policy-refusal-exchange.ts";
 import { projectRetainedMessages } from "./extensions/builtin/compaction/retained-message-projection.ts";
 import { resolveMovedPath } from "./extensions/builtin/moved-path-guard/resolve.ts";
 import type { InputSource } from "./extensions/types.ts";
-import { isLifecycleBookkeeping, LIFECYCLE_ENTRY_TYPES } from "./lifecycle-bookkeeping.ts";
+import { LIFECYCLE_ENTRY_TYPES } from "./lifecycle-bookkeeping.ts";
 import { SessionFileCallKeys } from "./session-file-call-keys.ts";
 import type { RecoveryCarrier } from "./session-recovery-identity.ts";
 import type { ModelChangeOrigin, ModelChangeSource } from "./model-change-origin.ts";
@@ -62,6 +62,7 @@ import {
 	terminateFinalSessionLine,
 } from "./session-entry-file.ts";
 import { SessionBodyReader } from "./session-body-reader.ts";
+import { findSessionBrief, type SessionBrief } from "./session-brief.ts";
 import { EntryIdSet } from "./session-entry-id-set.ts";
 import { isSkeleton, overlaySkeleton, skeletonLine } from "./session-entry-skeleton.ts";
 import { SessionFilePages } from "./session-file-pages.ts";
@@ -79,8 +80,9 @@ import { NOT_SETTLED, type SessionSettled, settledStateOf } from "./session-sett
 import { replaceFileAtomically } from "./session-file-replace.ts";
 import { type HistoryReducer, HistoryReductions, LoadFolds } from "./session-history-reduce.ts";
 import type { SpawnedBy } from "./session-lifecycle-types.ts";
+import { engineBuildIdentity } from "./engine-build-identity.ts";
 import { compactUpdatesEnabled } from "./engine-socket-flag.ts";
-import { planLoadedTail } from "./session-loaded-tail.ts";
+import { planLoadedTail, retainedBeforeWindow } from "./session-loaded-tail.ts";
 import {
 	type FileIdentity,
 	snapshotTranscript,
@@ -235,6 +237,8 @@ export const CURRENT_SESSION_VERSION = 3;
 export interface SessionHeader {
 	type: "session";
 	version?: number; // v1 sessions don't have this
+	/** Build that minted the header; absent in older files. */
+	engineVersion?: string;
 	id: string;
 	timestamp: string;
 	cwd: string;
@@ -360,6 +364,8 @@ export interface CompactionEntry<T = unknown> extends SessionEntryBase {
 	fromHook?: boolean;
 	/** Complete prompt and tool state at this compaction boundary. */
 	systemMessage?: SystemMessage;
+	/** The session's first user message, when it lies before the kept window (oh-my-openagent#9570). */
+	firstUserMessage?: SessionBrief;
 }
 
 export interface BranchSummaryEntry<T = unknown> extends SessionEntryBase {
@@ -864,7 +870,11 @@ export function sessionEntryToContextMessages(entry: SessionEntry): AgentMessage
 			entry.id,
 			createCompactionSummaryMessage(entry.summary, entry.tokensBefore, entry.timestamp, entry.details),
 		);
-		return entry.systemMessage ? [withContextEntryId(entry.id, entry.systemMessage), summary] : [summary];
+		return [
+			...(entry.systemMessage ? [withContextEntryId(entry.id, entry.systemMessage)] : []),
+			...(entry.firstUserMessage ? [withContextEntryId(entry.id, entry.firstUserMessage.message)] : []),
+			summary,
+		];
 	}
 	return [];
 }
@@ -1637,6 +1647,7 @@ export class SessionManager {
 		const header: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			engineVersion: engineBuildIdentity().text,
 			id: this.sessionId,
 			timestamp,
 			cwd: this.cwd,
@@ -2005,6 +2016,19 @@ export class SessionManager {
 
 	isTranscriptFlushed(): boolean {
 		return this.flushed;
+	}
+
+	/**
+	 * Resolves once every entry appended so far is committed to this session's backend, and rejects when it is not.
+	 * An append returns its entry id while the first header write is still running (the entry is buffered behind it)
+	 * and before any conversation entry forced the first flush, so an id alone is not a commit (senpi#5867). A
+	 * session without a file has no backend to wait for: its entries are held only in memory, and this resolves.
+	 */
+	async transcriptCommitted(): Promise<void> {
+		if (!this.persist || !this.sessionFile) return;
+		// The header write appends everything buffered behind it before it counts as flushed; it rejects when it failed.
+		while (this.headerWrite !== undefined) await this.headerWrite;
+		if (!this.flushed) throw new Error("transcript_not_committed: the session file holds none of these entries yet");
 	}
 
 	/**
@@ -2588,6 +2612,7 @@ export class SessionManager {
 		const systemMessage = getCurrentSystemMessage(
 			from.messages.map((message) => (message.role === "system" ? this.residentStore.materialize(message) : message)),
 		);
+		const firstUserMessage = this._briefBeforeKeptWindow(firstKeptEntryId);
 		const id = generateId(this.idsInUse);
 		const entry: CompactionEntry<T> = {
 			type: "compaction",
@@ -2601,6 +2626,7 @@ export class SessionManager {
 			usage,
 			fromHook,
 			...(systemMessage ? { systemMessage: { ...systemMessage, timestamp: new Date(timestamp).getTime() } } : {}),
+			...(firstUserMessage ? { firstUserMessage } : {}),
 		};
 		this._appendEntry(entry, undefined, undefined, () =>
 			compactionFlow(from.entries, this._structuralProjection().entries),
@@ -2644,6 +2670,29 @@ export class SessionManager {
 		} catch {}
 	}
 
+	/**
+	 * The brief a compaction keeping `firstKeptEntryId` onward must pin (oh-my-openagent#9570): the one an earlier
+	 * compaction pinned, or the first user message when the new kept window starts after it. Resolved from the
+	 * entry's line, since a loaded entry is only a skeleton.
+	 */
+	private _briefBeforeKeptWindow(firstKeptEntryId: string | null): SessionBrief | undefined {
+		const path = this._structuralBranch();
+		const located = findSessionBrief(this._structuralProjection().entries);
+		if (!located) return undefined;
+		if (located.holder.type === "message" && firstKeptEntryId !== null) {
+			const keptIndex = path.findIndex((entry) => entry.id === firstKeptEntryId);
+			if (keptIndex >= 0 && path.findIndex((entry) => entry.id === located.holder.id) >= keptIndex) return undefined;
+		}
+		const [holder] = this._hydrate([located.holder]);
+		const brief =
+			holder.type === "compaction"
+				? holder.firstUserMessage
+				: holder.type === "message" && holder.message.role === "user"
+					? { entryId: holder.id, message: holder.message }
+					: undefined;
+		return brief && { entryId: brief.entryId, message: this.residentStore.materialize(brief.message) };
+	}
+
 	private _trimMirrorAfterCompaction(compaction: CompactionEntry): void {
 		if (!this.persist) return;
 		const firstKeptIndex = this.fileEntries.findIndex((entry) => entry.id === compaction.firstKeptEntryId);
@@ -2661,9 +2710,7 @@ export class SessionManager {
 		}
 		this.verbatimFromCount = this.fullEntryCount - (compactionIndex + 1 - firstVerbatimIndex);
 		const retained = [
-			...this.fileEntries
-				.slice(0, firstKeptIndex)
-				.filter((entry) => entry.type !== "message" && !isLifecycleBookkeeping(entry)),
+			...retainedBeforeWindow(this.fileEntries.slice(0, firstKeptIndex), branchIds),
 			...this.fileEntries.slice(firstKeptIndex, compactionIndex + 1).filter((entry) => branchIds.has(entry.id)),
 		];
 		let parentId: string | null = null;
@@ -3507,6 +3554,7 @@ export class SessionManager {
 		const header: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			engineVersion: engineBuildIdentity().text,
 			id: newSessionId,
 			timestamp,
 			cwd: this.cwd,
@@ -3715,15 +3763,17 @@ export class SessionManager {
 		}
 		const sourceEntries = source.entries;
 
+		// Validate the id before creating anything (senpi#5930): the check used to run after the folder was
+		// created, so a trailing-separator id left an empty folder behind.
+		if (options?.id !== undefined) {
+			assertValidSessionId(options.id);
+		}
 		const dir = sessionDir ? normalizePath(sessionDir) : getDefaultSessionDir(resolvedTargetCwd);
 		if (!existsSync(dir)) {
 			mkdirSync(dir, { recursive: true });
 		}
 
 		// Create new session file with new ID but forked content
-		if (options?.id !== undefined) {
-			assertValidSessionId(options.id);
-		}
 		const newSessionId = options?.id ?? createSessionId();
 		const timestamp = new Date().toISOString();
 		const fileTimestamp = timestamp.replace(/[:.]/g, "-");
@@ -3733,6 +3783,7 @@ export class SessionManager {
 		const newHeader: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			engineVersion: engineBuildIdentity().text,
 			id: newSessionId,
 			timestamp,
 			cwd: resolvedTargetCwd,
