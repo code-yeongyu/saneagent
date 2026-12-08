@@ -25,7 +25,7 @@ const QUESTION = {
 const harnesses: Harness[] = [];
 afterEach(() => {
 	for (const harness of harnesses.splice(0)) {
-		for (const entry of getPendingQuestions(harness.sessionManager.getSessionId())) entry.cancel();
+		for (const entry of getPendingQuestions(harness.sessionManager.getSessionId())) entry.cancel("session_closed");
 		harness.cleanup();
 	}
 });
