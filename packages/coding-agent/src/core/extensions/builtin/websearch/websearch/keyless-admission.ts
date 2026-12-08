@@ -3,7 +3,7 @@ import type { SearchBlockReason } from "./types.ts";
 
 /** First cooldown after a keyless engine blocks a search; each consecutive block doubles it up to the cap. */
 export const ENGINE_COOLDOWN_BASE_MS = 60_000;
-export const ENGINE_COOLDOWN_MAX_MS = 15 * 60_000;
+const ENGINE_COOLDOWN_MAX_MS = 15 * 60_000;
 /** Requests one keyless engine may have in flight at once across every caller sharing the admission. */
 export const KEYLESS_MAX_IN_FLIGHT = 2;
 
