@@ -4207,6 +4207,10 @@
 			"class": "per-copy-safe",
 			"reason": "listener or subscriber set; subscribers register with the copy whose module emits"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/goal/lifecycle-helpers.ts#GOAL_IDLE_STOP_NOTICE": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/goal/lifecycle-helpers.ts#STOPPED_UNFINISHED_GOAL_STATUSES": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
