@@ -16,45 +16,52 @@ const probe = vi.hoisted(
 		},
 );
 
-const interceptedFsPromises = vi.hoisted(() => async (importOriginal: () => Promise<typeof import("node:fs/promises")>) => {
-	const actual = await importOriginal();
-	const intercept = (path: unknown): boolean => {
-		if (probe.path === undefined || path !== probe.path) return false;
-		probe.path = undefined;
-		probe.beforeWrite?.();
-		if (probe.fail) throw probe.fail;
-		return true;
-	};
-	const appendFile: typeof actual.appendFile = async (path, data, options) => {
-		if (intercept(path) && probe.torn && typeof data === "string") {
-			// A write that stops part-way: half the bytes land, then the device refuses the rest.
-			await actual.appendFile(path, data.slice(0, Math.floor(data.length / 2)), options);
-			throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-		}
-		return actual.appendFile(path, data, options);
-	};
-	const open = (async (...args: Parameters<typeof actual.open>) => {
-		const handle = await actual.open(...args);
-		const path = args[0];
-		return new Proxy(handle, {
-			get(target, key) {
-				if (key === "write") {
-					return async (buffer: Buffer, offset = 0, length = buffer.length - offset, position?: number | null) => {
-						// A short write: the kernel takes half the bytes and reports the count.
-						if (intercept(path) && probe.torn) {
-							const { bytesWritten } = await target.write(buffer, offset, Math.floor(length / 2), position);
-							return { bytesWritten, buffer };
-						}
-						return target.write(buffer, offset, length, position);
-					};
-				}
-				const value = Reflect.get(target, key, target);
-				return typeof value === "function" ? value.bind(target) : value;
-			},
-		});
-	}) as typeof actual.open;
-	return { ...actual, default: { ...actual, appendFile, open }, appendFile, open };
-});
+const interceptedFsPromises = vi.hoisted(
+	() => async (importOriginal: () => Promise<typeof import("node:fs/promises")>) => {
+		const actual = await importOriginal();
+		const intercept = (path: unknown): boolean => {
+			if (probe.path === undefined || path !== probe.path) return false;
+			probe.path = undefined;
+			probe.beforeWrite?.();
+			if (probe.fail) throw probe.fail;
+			return true;
+		};
+		const appendFile: typeof actual.appendFile = async (path, data, options) => {
+			if (intercept(path) && probe.torn && typeof data === "string") {
+				// A write that stops part-way: half the bytes land, then the device refuses the rest.
+				await actual.appendFile(path, data.slice(0, Math.floor(data.length / 2)), options);
+				throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+			}
+			return actual.appendFile(path, data, options);
+		};
+		const open = (async (...args: Parameters<typeof actual.open>) => {
+			const handle = await actual.open(...args);
+			const path = args[0];
+			return new Proxy(handle, {
+				get(target, key) {
+					if (key === "write") {
+						return async (
+							buffer: Buffer,
+							offset = 0,
+							length = buffer.length - offset,
+							position?: number | null,
+						) => {
+							// A short write: the kernel takes half the bytes and reports the count.
+							if (intercept(path) && probe.torn) {
+								const { bytesWritten } = await target.write(buffer, offset, Math.floor(length / 2), position);
+								return { bytesWritten, buffer };
+							}
+							return target.write(buffer, offset, length, position);
+						};
+					}
+					const value = Reflect.get(target, key, target);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+		}) as typeof actual.open;
+		return { ...actual, default: { ...actual, appendFile, open }, appendFile, open };
+	},
+);
 vi.mock("node:fs/promises", interceptedFsPromises);
 vi.mock("fs/promises", interceptedFsPromises);
 
