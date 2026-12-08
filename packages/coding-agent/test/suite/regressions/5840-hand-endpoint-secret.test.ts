@@ -1,10 +1,12 @@
 // senpi#5840 (win32-sim): on Windows the hand's named pipe is guarded the way the shared RPC host guards its own: an
 // owner-only `<hand.sock>.secret` file, and a connection becomes the carrier only after it sent those bytes first. The
 // gate itself (`authenticateSocket`) is platform-independent, so it is driven here over a real Unix socket.
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { answerHandChallenge } from "../../../src/modes/hand/hand-device-auth.ts";
 import { handEndpointSecret, handSocketPath } from "../../../src/modes/hand/hand-entry.ts";
 import { type CarrierSide, serveSocketCarrier } from "../../../src/modes/hand/socket-carrier.ts";
 import { SOCKET_SECRET_BYTES, sendSocketHandshake, socketSecretPath } from "../../../src/modes/rpc/socket-transport.ts";
@@ -44,7 +46,12 @@ function recordingSide(): Recorded {
 async function gatedServer(secret: Uint8Array, side: CarrierSide): Promise<string> {
 	const path = join(scratchDir(), "hand.sock");
 	const server: Server = createServer();
-	serveSocketCarrier(server, side, secret, () => {});
+	serveSocketCarrier(
+		server,
+		() => side,
+		secret,
+		() => {},
+	);
 	await new Promise<void>((resolve) => server.listen(path, resolve));
 	cleanups.push(() => server.close());
 	return path;
@@ -62,6 +69,25 @@ async function dial(path: string): Promise<Socket> {
 
 const closed = (socket: Socket): Promise<void> =>
 	new Promise((resolve) => (socket.destroyed ? resolve() : socket.once("close", () => resolve())));
+
+/** Answers the hand's device challenge (senpi#5924), the line it writes once the secret was accepted. */
+function proveDevice(socket: Socket): Promise<void> {
+	const key = generateKeyPairSync("ed25519").privateKey;
+	return new Promise((resolve, reject) => {
+		let buffer = "";
+		const onData = (chunk: Buffer): void => {
+			buffer += chunk.toString("utf8");
+			const end = buffer.indexOf("\n");
+			if (end === -1) return;
+			socket.off("data", onData);
+			const proof = answerHandChallenge(buffer.slice(0, end), key);
+			if (proof === undefined) return reject(new Error("the hand wrote no device challenge"));
+			socket.write(proof);
+			resolve();
+		};
+		socket.on("data", onData);
+	});
+}
 
 const ackLine = `${JSON.stringify({ kind: "ack", lane: "scope-1", seq: 1 })}\n`;
 
@@ -112,6 +138,7 @@ describe("secret-gated carrier (win32-sim)", () => {
 			});
 		});
 		sendSocketHandshake(socket, secret);
+		await proveDevice(socket);
 		socket.write(ackLine);
 		await delivered;
 		expect(recorded.attached).toHaveLength(1);
@@ -132,6 +159,7 @@ describe("secret-gated carrier (win32-sim)", () => {
 			});
 		});
 		sendSocketHandshake(carrier, secret);
+		await proveDevice(carrier);
 		await attachedOnce;
 
 		const intruder = await dial(path);

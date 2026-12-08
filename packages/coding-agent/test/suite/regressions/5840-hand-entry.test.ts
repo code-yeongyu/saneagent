@@ -2,6 +2,7 @@
 // socket with the reference transport, runs a model-issued tool call end to end on the hand's loopless runtime, and
 // after its connection drops mid-call and re-attaches, every frame still arrives once: the hand runs the call once and
 // the session sees one result.
+import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
@@ -11,6 +12,9 @@ import { handSocketPath } from "../../../src/modes/hand/hand-entry.ts";
 import { attachSocketCarrier, type CarrierSide } from "../../../src/modes/hand/socket-carrier.ts";
 import { remoteHost, runTurn, toolCall, toolResultTexts } from "../../hand/remote-hand-fixture.ts";
 import { scratch, spawnRpc, stopChild, waitForStderr } from "../../helpers/rpc-socket-host-support.ts";
+
+/** The device this test's carriers prove to the hand (senpi#5924). */
+const DEVICE_KEY = generateKeyPairSync("ed25519").privateKey;
 
 const PROBE_EXTENSION = `import { appendFileSync } from "node:fs";
 import { join } from "node:path";
@@ -101,11 +105,12 @@ it("--hand runs a tool call end to end over its socket and survives a re-attach 
 				first.destroy();
 				void dial(endpoint).then((second) => {
 					sockets.push(second);
-					attachSocketCarrier(second, brain, () => {});
+					attachSocketCarrier(second, brain, () => {}, DEVICE_KEY);
 					reattached.resolve();
 				}, reattached.reject);
 			}),
 			() => {},
+			DEVICE_KEY,
 		);
 
 		const { agent, events } = await runTurn({
