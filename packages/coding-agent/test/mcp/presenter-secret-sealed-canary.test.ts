@@ -12,7 +12,7 @@ import { type AnswerIds, cancelAnswer, requestHash, valueAnswer } from "./fixtur
 // D11 secret phase S5-5 (senpi#4249), design 8.3: a synthetic canary answered through the real presenter control and
 // a fake ES256 issuer. Neither the canary nor its ciphertext, enc (as wire strings and as raw bytes) or step-up token
 // may reach any capture other than the answering holder's own request. Each scan is labelled per store, so a failing
-// case names the store that leaked. Stores per runtime, each with the leaking mutant that proved its scan (senpi#5990):
+// case names the store that leaked. Stores per runtime (senpi#5990); `observer` names the mutant that proved its scan:
 // - in-process RPC host (a writer without a session): `sole` (the stdio lane), `raiser`, `observer` (two edits in
 //   secret-input-presentations.ts: keep the answered frame, add it to `secret_input_notice_settled`), `holder` (the
 //   holder's received records), `stdio` (host stdout/stderr and console);
