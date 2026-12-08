@@ -12,6 +12,13 @@ import { createHarness, type Harness } from "./harness.ts";
 async function seedLiveContext(harness: Harness, tokens: number): Promise<void> {
 	const timestamp = Date.now();
 	const model = harness.getModel();
+	// A small first turn: every compaction keeps the session's first user message (#8305) and the switch charges it
+	// (senpi#8411), so the oversized context must be later history a compaction can summarize, not the brief itself.
+	harness.sessionManager.appendMessage({
+		role: "user",
+		content: [{ type: "text", text: "session brief" }],
+		timestamp: timestamp - 4,
+	});
 	harness.sessionManager.appendMessage({
 		role: "user",
 		content: [{ type: "text", text: "large live context ".repeat(30_000) }],

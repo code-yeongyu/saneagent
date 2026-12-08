@@ -95,6 +95,10 @@ describe("session.log stuck-route instrumentation", () => {
 			],
 		});
 		harnesses.push(harness);
+		// The seed is history to summarize, not the session's brief: compaction pins the first user message verbatim
+		// (oh-my-openagent#9570), so a small brief leads and the seed alone is what the compaction can reduce.
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("seed handled")]);
 		await harness.session.prompt("seed context ".repeat(40));
 
@@ -409,6 +413,9 @@ describe("session.log stuck-route instrumentation", () => {
 			],
 		});
 		harnesses.push(harness);
+		// A small brief leads so each compaction reduces the seeded context rather than pinning it (oh-my-openagent#9570).
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("first"), fauxAssistantMessage("second")]);
 
 		await harness.session.prompt("first context ".repeat(40));

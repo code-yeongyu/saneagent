@@ -5,7 +5,7 @@ import { canonicalJson } from "./canonical-digest.ts";
 import type { DeviceFiles } from "./device-files.ts";
 import { createRemoteDeviceFiles } from "./remote-device-files.ts";
 import type { PlaneHandler } from "./plane.ts";
-import { createHandLink, type HandReply } from "./remote-link.ts";
+import { createHandLink, type HandReply, type OpenScopeResult } from "./remote-link.ts";
 import type { RemoteInvoke, RemoteTerminal, RemoteToolResult } from "./remote-protocol.ts";
 import type { ExecutionScope, ToolHost, ToolHostCall, ToolHostOptions, ToolHostResult } from "./tool-host.ts";
 
@@ -51,11 +51,13 @@ export interface RemoteToolHostOptions {
 	 */
 	readonly filePlanes?: readonly string[];
 	/**
-	 * The session's owner epoch (brain/hand S35). With it, each scope lane first raises the hand's floor to this epoch
-	 * and dispatches only after the hand acked exactly it; every invoke, file operation, abort and ack carries it.
-	 * Without it, nothing about epochs is sent (a session that never moves).
+	 * The session's owner epoch (brain/hand S35), read at each transmission (senpi#6034). With it, each scope lane first
+	 * raises the hand's floor to the current epoch and dispatches only after the hand acked exactly it, raising it again
+	 * once the epoch rose; every invoke, file operation, abort and ack carries the epoch current when it is sent, and a
+	 * call refused at an older epoch is re-issued at the current one (see `createHandLink`). Without it, nothing about
+	 * epochs is sent (a session that never moves).
 	 */
-	readonly epoch?: number;
+	readonly epoch?: () => number;
 	/** The session's prompt surface, read for each batch and sent with every call of it (senpi#6921). */
 	readonly promptSurface?: () => string | undefined;
 	/** Whether the session's client shows a page inline, read for each batch and sent with every call (senpi#6346). */
@@ -90,9 +92,12 @@ function terminalResult(
  * source order. A call whose send is refused (the transport closed) becomes an error result, never a retry. The one
  * re-send is on a durable hand's `hello` (see `createHandLink`). `deviceFiles(scope)` reaches the hand's files (S40).
  */
-export function createRemoteToolHost(
-	options: RemoteToolHostOptions,
-): ToolHost & { deviceFiles(scope: ExecutionScope): DeviceFiles; close(): void } {
+export function createRemoteToolHost(options: RemoteToolHostOptions): ToolHost & {
+	deviceFiles(scope: ExecutionScope): DeviceFiles;
+	/** Opens the scope's epoch floor before its first call (see `HandLink.openScope`); loop hooks run after it. */
+	openScope(scopeId: string, signal?: AbortSignal): Promise<OpenScopeResult>;
+	close(): void;
+} {
 	const mintId = options.mintId ?? (() => crypto.randomUUID());
 	const link = createHandLink(options.transport, options.planes ?? {}, options.filePlanes ?? [], options.epoch);
 
@@ -210,6 +215,7 @@ export function createRemoteToolHost(
 			};
 		},
 		deviceFiles: (scope) => createRemoteDeviceFiles(link, scope, mintId),
+		openScope: (scopeId, signal) => link.openScope(scopeId, signal),
 		close: () => link.close(),
 	};
 }

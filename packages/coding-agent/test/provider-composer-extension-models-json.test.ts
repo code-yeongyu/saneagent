@@ -129,6 +129,32 @@ describe("models.json custom models under extension providers", () => {
 		expect(models.map((model) => model.compat)).toEqual([undefined, undefined]);
 	});
 
+	it.each([
+		{ id: "claude-opus-4-8", api: "openai-completions", inherited: { supportsStrictMode: true } },
+		{
+			id: "~anthropic/claude-opus-latest",
+			api: "openai-completions",
+			inherited: { supportsDeveloperRole: false, supportsStrictMode: true },
+		},
+	])("inherits no route-bound flags from the single catalog serving $id", ({ id, api, inherited }) => {
+		const config = configFor("gateway", [{ id }], { api, baseUrl: "https://example.invalid", apiKey: "test-key" });
+		const compat = composeModelProvider("gateway", undefined, config, undefined).getModels()[0]?.compat;
+		for (const key of [
+			"veniceParameters",
+			"sendSessionAffinityHeaders",
+			"sessionAffinityFormat",
+			"cacheControlFormat",
+			"zaiToolStream",
+			"chatTemplateArgs",
+			"thinkingFormat",
+			"maxTokensField",
+			"supportsStore",
+		]) {
+			expect(compat ?? {}).not.toHaveProperty(key);
+		}
+		expect(compat).toEqual(inherited);
+	});
+
 	it("inherits agreed flags but not route-specific flags for ids served by several catalogs", () => {
 		const config = configFor("gateway", [{ id: "gpt-4.1" }, { id: "gpt-5" }], {
 			api: "openai-responses",

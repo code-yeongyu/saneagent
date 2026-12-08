@@ -10,7 +10,8 @@ import { describe, expect, it } from "vitest";
 import type { ExtensionFactory } from "../../src/core/extensions/types.ts";
 import { MAX_BUNDLE_PATH_SEGMENTS, parseMoveId } from "../../src/core/session-move/bundle.ts";
 import { outgoingStateDir } from "../../src/core/session-move/extension-state.ts";
-import { afterReleased, nextEvent, startReleaseHost } from "./rpc-release-host-support.ts";
+import { nextEvent, startReleaseHost } from "./rpc-release-host-support.ts";
+import { afterReleased } from "./rpc-release-transcript-support.ts";
 
 /** An extension whose staged state has one file at a bundle path, `state/.../state.json`, of `segments` segments. */
 const stagesStateAt =

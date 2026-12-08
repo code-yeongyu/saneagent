@@ -26,7 +26,8 @@ export function handleNoUI(
 	return {
 		requestID: request.id,
 		reply: "reject",
-		message: noAnswerer
+		// A system refusal, not the user's feedback: no user was asked (senpi#4401).
+		refusal: noAnswerer
 			? `${required}, and this run's designated answerer is not connected, so nobody can answer the prompt and the call did not run. ${DENIAL_IS_FINAL} The client that opened the run can attach again with its answer key, or close and reopen the run to answer from there.`
 			: refusedByOpener
 				? `${required}, and nobody answers this session's prompts, so the call did not run. ${DENIAL_IS_FINAL} The session that opened this one chose its permission preset; it can open a session with a preset that allows the call.`

@@ -13,7 +13,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import type { Message, Model, Tool, TranscriptContext } from "../../types.ts";
-import { normalizeToolParametersForBedrock } from "../../utils/tool-schema-compat.ts";
+import { normalizeToolParametersForObjectRoot } from "../../utils/tool-schema-compat.ts";
 import { getCurrentSystemPrompt, getCurrentTools } from "../../utils/transcript.ts";
 import { deterministicUuid } from "../cursor-agent/deterministic-id.ts";
 import {
@@ -119,7 +119,7 @@ function toolDefinition(tool: Tool) {
 		description: tool.description,
 		// Cascade's Anthropic-family backend rejects any root anyOf/oneOf/allOf with `invalid_argument`,
 		// the same class Bedrock Converse refuses (senpi#3119, #1947); nested combinators are accepted.
-		jsonSchemaString: JSON.stringify(normalizeToolParametersForBedrock({ ...tool.parameters })),
+		jsonSchemaString: JSON.stringify(normalizeToolParametersForObjectRoot({ ...tool.parameters })),
 		strict: false,
 	});
 }

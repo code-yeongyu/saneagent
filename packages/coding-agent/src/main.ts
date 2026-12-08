@@ -1719,7 +1719,11 @@ export async function main(args: string[], options?: MainOptions) {
 	if (appMode !== "interactive") {
 		reportDiagnostics(
 			[...(resourceLoader.getAgentsFiles().diagnostics ?? []), ...resourceLoader.getSkills().diagnostics]
-				.filter((diagnostic) => diagnostic.type === "warning" && diagnostic.category === "size-limit")
+				.filter(
+					(diagnostic) =>
+						diagnostic.type === "warning" &&
+						(diagnostic.category === "size-limit" || diagnostic.category === "skill-untrusted"),
+				)
 				.map((diagnostic) => ({
 					type: "warning" as const,
 					message: diagnostic.path ? `${diagnostic.path}: ${diagnostic.message}` : diagnostic.message,

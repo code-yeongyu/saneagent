@@ -134,6 +134,7 @@ import type {
 	SendMessageReceipt,
 	ServiceTier,
 	SessionBeforeCompactResult,
+	SessionCompactRequestedResult,
 	SessionBeforeForkResult,
 	SessionBeforeReloadResult,
 	SessionBeforeSwitchResult,
@@ -399,7 +400,9 @@ type RunnerEmitResult<TEvent extends RunnerEmitEvent> = TEvent extends { type: "
 				? SessionBeforeCompactResult | undefined
 				: TEvent extends { type: "session_before_tree" }
 					? SessionBeforeTreeResult | undefined
-					: undefined;
+					: TEvent extends { type: "session_compact_requested" }
+						? SessionCompactRequestedResult | undefined
+						: undefined;
 
 export type ExtensionErrorListener = (error: ExtensionError) => void;
 
@@ -708,7 +711,8 @@ export class ExtensionRunner {
 	private registerRunBackgroundJobFn: ExtensionContextActions["registerRunBackgroundJob"];
 	private questionInput: ExtensionContextActions["questionInput"];
 	private personAnswerPending = false;
-	private isProjectTrustedFn: () => boolean = () => true;
+	// No bound session means no trust decision, which is untrusted (senpi#8324).
+	private isProjectTrustedFn: () => boolean = () => false;
 	private getSignalFn: () => AbortSignal | undefined = () => undefined;
 	private waitForIdleFn: () => Promise<void> = async () => {};
 	private abortFn: ExtensionContextActions["abort"] = () => {};
@@ -847,6 +851,8 @@ export class ExtensionRunner {
 	 */
 	bindSessionlessFacts(facts: {
 		readonly getAllTools: GetAllToolsHandler;
+		/** The runtime's own project trust decision: a runtime without a session never calls `bindCore` (senpi#8422). */
+		readonly isProjectTrusted: () => boolean;
 		/** Runs when an extension registers a tool after the runtime was built, so its registry takes the tool in. */
 		readonly refreshTools?: RefreshToolsHandler;
 		readonly getLoadedHookSources?: ExtensionContextActions["getLoadedHookSources"];
@@ -873,6 +879,7 @@ export class ExtensionRunner {
 		readonly inlineHtmlOf?: (toolCallId: string) => boolean | undefined;
 	}): void {
 		this.runtime.getAllTools = facts.getAllTools;
+		this.isProjectTrustedFn = facts.isProjectTrusted;
 		if (facts.refreshTools !== undefined) this.runtime.refreshTools = facts.refreshTools;
 		if (facts.isModelIssuedToolCall !== undefined) this.isModelIssuedToolCallFn = facts.isModelIssuedToolCall;
 		if (facts.promptSurfaceOf !== undefined) this.promptSurfaceOfFn = facts.promptSurfaceOf;
@@ -2598,6 +2605,10 @@ export class ExtensionRunner {
 					const handlerResult = await handler(event, this.createContext(ext.path));
 					timer?.mark(basename(ext.path));
 
+					if (event.type === "session_compact_requested" && handlerResult) {
+						const served = handlerResult as SessionCompactRequestedResult;
+						if (served.compaction) return served as RunnerEmitResult<TEvent>;
+					}
 					if (this.isSessionBeforeEvent(event) && handlerResult) {
 						result = handlerResult as SessionBeforeEventResult;
 						if (result.cancel) {
