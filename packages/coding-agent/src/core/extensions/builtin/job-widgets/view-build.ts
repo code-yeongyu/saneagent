@@ -114,17 +114,35 @@ export function buildBlock(block: JobWidgetBlockSpec, ctx: BuildContext): JobWid
 }
 
 /**
+ * A number in a meter's unit with the connector before it (`/`, `of`, `out of`) and the letter after it. A number joined
+ * to the unit by a hyphen (`utf-8`, `256-bit`) is part of the unit token, never a restated whole.
+ */
+const RESTATED_NUMBER = /(?:\/|\b(?:out of|of)\b)?\s*(?<![\w.,-])(\d[\d,]*(?:\.\d+)?)([A-Za-z]?)(?!-)/gi;
+
+/**
  * A meter's unit without a restated whole. Authors copy a job's `step 24/60` into the unit (`/60`,
- * `of 60 steps`), which the count already carries (`24/60`), so a leading whole (`/60`, `/ 60`,
- * `of 60`, `out of 60`, `60`) is dropped and any real unit after it (`steps`) stays.
+ * `of 60 steps`, `steps/60`), which the count already carries (`24/60`), so the first whole anywhere
+ * in the unit (`/60`, `/ 60`, `of 60`, `out of 60`, `60`) is dropped with its connector and any real
+ * unit around it (`steps`) stays.
  */
 function meterUnit(unit: string | undefined, total: number): string | undefined {
 	if (!unit) return undefined;
-	const match = /^\s*(?:\/|out of\b|of\b)?\s*([^\s/]+)\s*(.*)$/i.exec(unit);
-	if (!match) return unit;
-	const wholes = new Set([String(total), formatWidgetNumber(total)]);
-	if (!wholes.has(match[1].replaceAll(",", ""))) return unit;
-	return match[2].trim() || undefined;
+	const wholes = new Set([String(total), formatWidgetNumber(total)].map((whole) => whole.toLowerCase()));
+	let restated = false;
+	// The letter after the number is a compact suffix (`12k`) when number and letter together name the whole.
+	const rest = unit.replace(RESTATED_NUMBER, (match: string, digits: string, letter: string) => {
+		if (restated) return match;
+		const whole = digits.replaceAll(",", "");
+		if (wholes.has(`${whole}${letter}`.toLowerCase())) {
+			restated = true;
+			return " ";
+		}
+		if (!wholes.has(whole)) return match;
+		restated = true;
+		return ` ${letter}`;
+	});
+	if (!restated) return unit;
+	return rest.replace(/\s+/g, " ").trim() || undefined;
 }
 
 function buildSpark(block: JobWidgetSparkSpec, ctx: BuildContext): JobWidgetSparkBlock {

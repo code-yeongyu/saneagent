@@ -15,7 +15,7 @@ import { createLooplessHand } from "../../src/modes/rpc/remote-executor-scope.ts
 import { createHarness } from "../suite/harness.ts";
 import { brainInbox, connect } from "./hand-wake-fixture.ts";
 import { type LifecycleReply, toJson, userMachine, writeLifecycleHook } from "./lifecycle-hook-fixture.ts";
-import { cleanupHands, handConfiguration, handDirs } from "./remote-hand-fixture.ts";
+import { cleanupHands, handConfiguration, handDirs, trustHandProject } from "./remote-hand-fixture.ts";
 
 // A held Stop runs from the drain timer, with no reply to await. The real dispatcher runs; once a dispatch settles and
 // the continuations it started have run (the Stop's result applied), it tells whoever waits.
@@ -146,6 +146,7 @@ describe("a hosted loop's lifecycle hooks run on the user's machine (senpi#5898)
 		async (idle) => {
 			let bus: ExtensionAPI["events"] | undefined;
 			const dirs = await handDirs("h3-held-stop");
+			await trustHandProject(dirs);
 			writeLifecycleHook(dirs.cwd, "Stop", { decision: "block", reason: "keep going" });
 			const brain = await brainInbox();
 			const link = connect(brain, await openHandWakeOutbox(join(dirs.agentDir, "hand-wakes.json")));

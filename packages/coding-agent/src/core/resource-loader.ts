@@ -52,15 +52,22 @@ import type {
 } from "./extensions/types.ts";
 import { EMPTY_SESSION_CONTEXT } from "./extensions/types.ts";
 import { dedupePathsByPackageIdentity, findNearestPackageIdentity } from "./package-identity.ts";
-import { DefaultPackageManager, type PathMetadata, type ResolvedResource } from "./package-manager.ts";
+import {
+	DefaultPackageManager,
+	type PathMetadata,
+	type ResolvedPaths,
+	type ResolvedResource,
+} from "./package-manager.ts";
 import type { PromptTemplate } from "./prompt-templates.ts";
 import { loadPromptTemplates } from "./prompt-templates.ts";
 import { memoizeResolvedPaths, resolvedPathsMemoKey } from "./resolved-paths-memo.ts";
+import { unsupportedExtensionWarning } from "./extensions/extension-source.ts";
 import { SettingsManager } from "./settings-manager.ts";
 import type { SkillProvenance } from "./skill-access.ts";
 import { allowedSkills, narrowSkillAllowList } from "./skill-allow-list.ts";
 import type { Skill } from "./skills.ts";
 import { ignoredSkillDiagnostics, loadSkills } from "./skills.ts";
+import { untrustedProjectSkillDiagnostics } from "./untrusted-project-skills.ts";
 import { warnIfLargeSkillCatalog } from "./skills-prompt.ts";
 import {
 	BUILTIN_PATH_PREFIX,
@@ -629,6 +636,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 			.filter((selection) => selection.kind === "user")
 			.map((selection) => selection.selectedRoot);
 		this.ignoredSkillFiles = this.noSkills ? [] : [...(resolvedPaths.ignoredSkills ?? [])];
+		this.untrustedSkills = this.noSkills ? [] : (resolvedPaths.untrustedSkills ?? []);
 		time("packageResolve", "extensions");
 		// Keep package metadata available for later extendResources() passes.
 		this.resourceMetadataByPath = new Map();
@@ -723,6 +731,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 		);
 
 		const packageWarnings = collectExtensionPackageWarnings(dedupedExtensionPaths, metadataByPath);
+		if (!this.noExtensions)
+			packageWarnings.push(...(resolvedPaths.unsupportedExtensionFiles ?? []).map(unsupportedExtensionWarning));
 		const extensionsResult = await this.loadFinalExtensionSet(dedupedExtensionPaths, preTrustExtensions);
 		mergeExtensionWarnings(extensionsResult, packageWarnings);
 		mergeExtensionWarnings(extensionsResult, this.deniedSeedWarnings);
@@ -910,6 +920,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 			]),
 		);
 		const packageWarnings = collectExtensionPackageWarnings(extensionPaths, metadataByPath);
+		if (!this.noExtensions)
+			packageWarnings.push(...(resolvedPaths.unsupportedExtensionFiles ?? []).map(unsupportedExtensionWarning));
 		const extensionsResult = await loadExtensions(
 			extensionPaths,
 			this.cwd,
@@ -1170,6 +1182,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 	/** The extensions' skill allow-list for this load; undefined lists every skill. */
 	private skillAllowList: readonly string[] | undefined;
 	private ignoredSkillFiles: string[] = [];
+	private untrustedSkills: NonNullable<ResolvedPaths["untrustedSkills"]> = [];
 	private updateSkillsFromPaths(skillPaths: string[], metadataByPath?: Map<string, PathMetadata>): void {
 		let skillsResult: { skills: Skill[]; diagnostics: ResourceDiagnostic[] };
 		if (this.noSkills && skillPaths.length === 0) {
@@ -1205,6 +1218,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		this.skillDiagnostics = [
 			...resolvedSkills.diagnostics,
 			...ignoredSkillDiagnostics(this.ignoredSkillFiles, this.skills),
+			...untrustedProjectSkillDiagnostics(this.untrustedSkills),
 			...warnIfLargeSkillCatalog(this.skills),
 		];
 	}

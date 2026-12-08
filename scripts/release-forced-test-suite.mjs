@@ -3,10 +3,10 @@
  * The in-job suite `--force-tests` runs (senpi#2291, senpi#6139). It runs the same tests as `CI=1 npm test`, every
  * test once: `test:scripts`, then each workspace's own `test` script one at a time in path order, then
  * packages/coding-agent as `FORCED_CODING_AGENT_SHARDS` parallel `vitest --shard=i/N` runs, the split
- * `.github/workflows/ci.yml` uses. Each step runs under `release-forced-test-supervisor.mjs`, which SIGKILLs its
- * step's process group when the suite's one shared budget runs out and fails the release there. That group does not
- * hold the vitest workers: run-workspaces and run-tests start npm and vitest detached, in groups of their own, so a
- * hung worker can outlive the kill (senpi#6141).
+ * `.github/workflows/ci.yml` uses. Each step runs under `release-forced-test-supervisor.mjs`, which kills the step's
+ * whole process tree when the suite's one shared budget runs out and fails the release there. The tree reaches the
+ * vitest workers too: run-workspaces and run-tests start npm and vitest detached, in groups of their own, and the
+ * supervisor follows every descendant into its group (senpi#6141).
  */
 
 import { spawn } from "node:child_process";

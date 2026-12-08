@@ -4,36 +4,29 @@ import { raceTerminalSecretInput } from "../../src/modes/interactive/terminal-se
 import { initTheme } from "../../src/modes/interactive/theme/theme.ts";
 import { closeAccountHosts, issuer } from "./fixtures/presenter-account-host.ts";
 import { terminalPresenter } from "./fixtures/presenter-terminal.ts";
-import { canaryValue, leaked, sealedNeedles } from "./fixtures/secret-canary.ts";
+import { allClean, canaryValue, captureStdio, sealedNeedles, scanStores } from "./fixtures/secret-canary.ts";
 import { secretHostIssuer } from "./fixtures/secret-host-issuer.ts";
 import { holder, records, sealedHost } from "./fixtures/secret-sealed-host.ts";
 import { type AnswerIds, cancelAnswer, requestHash, valueAnswer } from "./fixtures/secret-sealed-presenter.ts";
 
 // D11 secret phase S5-5 (senpi#4249), design 8.3: a synthetic canary answered through the real presenter control and
 // a fake ES256 issuer. Neither the canary nor its ciphertext, enc (as wire strings and as raw bytes) or step-up token
-// may reach any capture other than the answering holder's own request. Stores per runtime:
-// - in-process RPC host (a writer without a session): the sole stdio lane, the raiser lane, an observer lane, the
-//   holder's received records, host stdout/stderr;
-// - terminal session (a real AgentSession): observer feeds, get_state, get_snapshot, session entries, the session
-//   file (as bytes), the holder's received records, host stdout/stderr; every case runs here too;
+// may reach any capture other than the answering holder's own request. Each scan is labelled per store, so a failing
+// case names the store that leaked. Stores per runtime (senpi#5990); `observer` names the mutant that proved its scan:
+// - in-process RPC host (a writer without a session): `sole` (the stdio lane), `raiser`, `observer` (two edits in
+//   secret-input-presentations.ts: keep the answered frame, add it to `secret_input_notice_settled`), `holder` (the
+//   holder's received records), `stdio` (host stdout/stderr and console);
+// - terminal session (a real AgentSession): `observerFeed`, `bystanderFeed`, `getState`, `getSnapshot`, `entries`,
+//   `sessionFile` (as bytes), `holder`, `stdio`; every case runs here too;
 // - worker isolate: in presenter-secret-sealed-worker.test.ts.
 // senpi emits no trace records (no trace-record output exists in packages/coding-agent/src), so there is none to scan.
 
 const open: Array<() => Promise<void>> = [];
-const stdio: string[] = [];
+let stdio: string[] = [];
 beforeAll(() => initTheme("dark"));
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-	stdio.length = 0;
-	for (const stream of [process.stdout, process.stderr])
-		vi.spyOn(stream, "write").mockImplementation((chunk: string | Uint8Array) => {
-			stdio.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
-			return true;
-		});
-	for (const method of ["log", "info", "warn", "error", "debug"] as const)
-		vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
-			stdio.push(args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join(" "));
-		});
+	stdio = captureStdio();
 });
 afterEach(async () => {
 	vi.restoreAllMocks();
@@ -46,9 +39,17 @@ type Wire = Record<string, unknown>;
 const flush = async () => {
 	for (let turn = 0; turn < 8; turn++) await new Promise((resolve) => setImmediate(resolve));
 };
-const CLEAN = (n: number) => Array.from({ length: n }, () => "clean");
-const scan = (captures: readonly (string | Buffer)[], secrets: readonly string[], tokens: readonly string[]) =>
-	captures.map((capture) => leaked(capture, secrets, tokens) ?? "clean");
+const IN_PROCESS = allClean(["sole", "raiser", "observer", "holder", "stdio"]);
+const TERMINAL = allClean([
+	"observerFeed",
+	"bystanderFeed",
+	"getState",
+	"getSnapshot",
+	"entries",
+	"sessionFile",
+	"holder",
+	"stdio",
+]);
 
 function idsFor(h: Awaited<ReturnType<typeof holder>>, request: Wire, req: string, answerId: string): AnswerIds {
 	return {
@@ -96,13 +97,13 @@ async function inProcess(options: { readonly timeout?: number } = {}) {
 		setup.host.writer.withConnection(phone.id, () => setup.host.writer.handleMcpForm(frame));
 		await flush();
 	};
-	const captures = () => [
-		setup.host.sole.join(""),
-		setup.host.lines.join("\n"),
-		observer.lines.join("\n"),
-		phone.lines.filter((line) => !line.includes("mcp_presenter_secret_request")).join("\n"),
-		stdio.join(""),
-	];
+	const captures = () => ({
+		sole: setup.host.sole.join(""),
+		raiser: setup.host.lines.join("\n"),
+		observer: observer.lines.join("\n"),
+		holder: phone.lines.filter((line) => !line.includes("mcp_presenter_secret_request")).join("\n"),
+		stdio: stdio.join(""),
+	});
 	return { ...setup, phone, request, raised, req, state, sealedValue, send, captures };
 }
 
@@ -112,7 +113,7 @@ it("canary, in-process: an answered sealed prompt leaks nothing to any store", a
 	const { frame, secrets, tokens } = p.sealedValue(canary, "answer-1");
 	await p.send(frame);
 	expect(p.state.value).toBe(canary);
-	expect(scan(p.captures(), secrets, tokens)).toEqual(CLEAN(5));
+	expect(scanStores(p.captures(), secrets, tokens)).toEqual(IN_PROCESS);
 });
 
 it("canary, in-process: a replayed winning frame and a losing value answer leak nothing", async () => {
@@ -122,7 +123,9 @@ it("canary, in-process: a replayed winning frame and a losing value answer leak 
 	await p.send(first.frame);
 	const late = p.sealedValue(canaryValue(), "answer-2");
 	await p.send(late.frame);
-	expect(scan(p.captures(), [...first.secrets, ...late.secrets], [...first.tokens, ...late.tokens])).toEqual(CLEAN(5));
+	expect(scanStores(p.captures(), [...first.secrets, ...late.secrets], [...first.tokens, ...late.tokens])).toEqual(
+		IN_PROCESS,
+	);
 });
 
 it("canary, in-process: a value that loses the race to the raiser, or arrives after a cancel, is never seen anywhere", async () => {
@@ -139,7 +142,7 @@ it("canary, in-process: a value that loses the race to the raiser, or arrives af
 	);
 	const loser = lost.sealedValue(canaryValue(), "answer-1");
 	await lost.send(loser.frame);
-	expect(scan(lost.captures(), loser.secrets, loser.tokens)).toEqual(CLEAN(5));
+	expect(scanStores(lost.captures(), loser.secrets, loser.tokens)).toEqual(IN_PROCESS);
 
 	const cancelled = await inProcess();
 	await cancelled.send(
@@ -151,7 +154,7 @@ it("canary, in-process: a value that loses the race to the raiser, or arrives af
 	const after = cancelled.sealedValue(canaryValue(), "answer-2");
 	await cancelled.send(after.frame);
 	expect(cancelled.state.value).toBeUndefined();
-	expect(scan(cancelled.captures(), after.secrets, after.tokens)).toEqual(CLEAN(5));
+	expect(scanStores(cancelled.captures(), after.secrets, after.tokens)).toEqual(IN_PROCESS);
 });
 
 it("canary, in-process: a value that arrives after the prompt timed out is never opened or seen", async () => {
@@ -162,7 +165,7 @@ it("canary, in-process: a value that arrives after the prompt timed out is never
 	expect(p.state.value).toBeUndefined();
 	const late = p.sealedValue(canaryValue(), "answer-1");
 	await p.send(late.frame);
-	expect(scan(p.captures(), late.secrets, late.tokens)).toEqual(CLEAN(5));
+	expect(scanStores(p.captures(), late.secrets, late.tokens)).toEqual(IN_PROCESS);
 });
 
 async function terminalSession() {
@@ -207,19 +210,19 @@ async function terminalSession() {
 		const snapshot = await observer.request({ type: "get_snapshot" });
 		await bystander.request({ type: "get_state" });
 		const file = t.harness.session.sessionFile;
-		return [
-			observer.bytes,
-			bystander.bytes,
-			JSON.stringify(state),
-			JSON.stringify(snapshot),
-			JSON.stringify(await t.harness.session.sessionManager.getEntries()),
-			file !== undefined && existsSync(file) ? readFileSync(file) : Buffer.alloc(0),
-			desktop.records
+		return {
+			observerFeed: observer.bytes,
+			bystanderFeed: bystander.bytes,
+			getState: JSON.stringify(state),
+			getSnapshot: JSON.stringify(snapshot),
+			entries: JSON.stringify(await t.harness.session.sessionManager.getEntries()),
+			sessionFile: file !== undefined && existsSync(file) ? readFileSync(file) : Buffer.alloc(0),
+			holder: desktop.records
 				.filter((record) => record.type !== "mcp_presenter_secret_request")
 				.map((record) => JSON.stringify(record))
 				.join("\n"),
-			stdio.join(""),
-		];
+			stdio: stdio.join(""),
+		};
 	};
 	return { t, local, prompt, requested, send, captures, device };
 }
@@ -233,7 +236,7 @@ it("canary, terminal: an answered and a replayed sealed answer leak nothing to a
 	expect(await s.send(answer.frame)).toMatchObject({ disposition: "applied" });
 	expect(await result).toBe(canary);
 	expect(await s.send({ ...answer.frame, id: "line-replay" })).toMatchObject({ disposition: "replay" });
-	expect(scan(await s.captures(), answer.secrets, answer.tokens)).toEqual(CLEAN(8));
+	expect(scanStores(await s.captures(), answer.secrets, answer.tokens)).toEqual(TERMINAL);
 });
 
 it("canary, terminal: a value that loses to the terminal's own input, or follows a cancel, leaks nothing", async () => {
@@ -244,7 +247,7 @@ it("canary, terminal: a value that loses to the terminal's own input, or follows
 	expect(await won).toBe("typed-locally");
 	const loser = lr.sealedValue(canaryValue(), "answer-1");
 	expect(await lost.send(loser.frame)).toMatchObject({ error: "already_answered" });
-	expect(scan(await lost.captures(), loser.secrets, loser.tokens)).toEqual(CLEAN(8));
+	expect(scanStores(await lost.captures(), loser.secrets, loser.tokens)).toEqual(TERMINAL);
 
 	const cancelled = await terminalSession();
 	const ended = cancelled.prompt({ secret: true });
@@ -253,7 +256,7 @@ it("canary, terminal: a value that loses to the terminal's own input, or follows
 	expect(await ended).toBeUndefined();
 	const after = cr.sealedValue(canaryValue(), "answer-2");
 	await cancelled.send(after.frame);
-	expect(scan(await cancelled.captures(), after.secrets, after.tokens)).toEqual(CLEAN(8));
+	expect(scanStores(await cancelled.captures(), after.secrets, after.tokens)).toEqual(TERMINAL);
 });
 
 it("canary, terminal: a value that arrives after the prompt's deadline leaks nothing", async () => {
@@ -263,5 +266,5 @@ it("canary, terminal: a value that arrives after the prompt's deadline leaks not
 	expect(await expired).toBeUndefined();
 	const late = r.sealedValue(canaryValue(), "answer-1");
 	await s.send(late.frame);
-	expect(scan(await s.captures(), late.secrets, late.tokens)).toEqual(CLEAN(8));
+	expect(scanStores(await s.captures(), late.secrets, late.tokens)).toEqual(TERMINAL);
 });

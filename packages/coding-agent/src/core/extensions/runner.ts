@@ -708,7 +708,8 @@ export class ExtensionRunner {
 	private registerRunBackgroundJobFn: ExtensionContextActions["registerRunBackgroundJob"];
 	private questionInput: ExtensionContextActions["questionInput"];
 	private personAnswerPending = false;
-	private isProjectTrustedFn: () => boolean = () => true;
+	// No bound session means no trust decision, which is untrusted (senpi#8324).
+	private isProjectTrustedFn: () => boolean = () => false;
 	private getSignalFn: () => AbortSignal | undefined = () => undefined;
 	private waitForIdleFn: () => Promise<void> = async () => {};
 	private abortFn: ExtensionContextActions["abort"] = () => {};
@@ -847,6 +848,8 @@ export class ExtensionRunner {
 	 */
 	bindSessionlessFacts(facts: {
 		readonly getAllTools: GetAllToolsHandler;
+		/** The runtime's own project trust decision: a runtime without a session never calls `bindCore` (senpi#8422). */
+		readonly isProjectTrusted: () => boolean;
 		/** Runs when an extension registers a tool after the runtime was built, so its registry takes the tool in. */
 		readonly refreshTools?: RefreshToolsHandler;
 		readonly getLoadedHookSources?: ExtensionContextActions["getLoadedHookSources"];
@@ -876,6 +879,7 @@ export class ExtensionRunner {
 	}): void {
 		this.runtime.getAllTools = facts.getAllTools;
 		if (facts.getAgentDir !== undefined) this.getAgentDirFn = facts.getAgentDir;
+		this.isProjectTrustedFn = facts.isProjectTrusted;
 		if (facts.refreshTools !== undefined) this.runtime.refreshTools = facts.refreshTools;
 		if (facts.isModelIssuedToolCall !== undefined) this.isModelIssuedToolCallFn = facts.isModelIssuedToolCall;
 		if (facts.promptSurfaceOf !== undefined) this.promptSurfaceOfFn = facts.promptSurfaceOf;

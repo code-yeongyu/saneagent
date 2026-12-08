@@ -47,10 +47,12 @@ import { canonicalizePath, isLocalPath, markPathIgnoredByCloudSync, resolvePath 
 import { envValue } from "./brand.ts";
 import { isStdoutTakenOver } from "./output-guard.ts";
 import { readPiManifest } from "./pi-manifest.ts";
+import { isExtensionSource } from "./extensions/extension-source.ts";
 import type { PackageSource, SettingsManager } from "./settings-manager.ts";
 import { insideSkillRoot, type SkillProvenance, skillProjectRoot } from "./skill-access.ts";
 import { collectAutoSkillEntries, collectSkillEntries } from "./skill-discovery.ts";
 import { BUILTIN_PATH_PREFIX, type SourceScope } from "./source-info.ts";
+import { untrustedProjectSkillBlockers } from "./untrusted-project-skills.ts";
 
 const NETWORK_TIMEOUT_MS = 10000;
 const UPDATE_CHECK_CONCURRENCY = 4;
@@ -86,9 +88,12 @@ export interface ResolvedResource {
 }
 
 export interface ResolvedPaths {
+	unsupportedExtensionFiles?: readonly string[];
 	skillRoots?: readonly SkillProvenance[];
 	/** SKILL.md files of auto-discovered skill folders that an ignore file hid (senpi#5060). */
 	ignoredSkills?: readonly string[];
+	/** Project skills an untrusted project may not load, each with why: they can run code or widen tools (senpi#8324). */
+	untrustedSkills?: readonly { readonly path: string; readonly reasons: readonly string[] }[];
 	extensions: ResolvedResource[];
 	skills: ResolvedResource[];
 	prompts: ResolvedResource[];
@@ -180,12 +185,14 @@ interface GitUpdateTarget extends ConfiguredUpdateSource {
 }
 
 interface ResourceAccumulator {
+	unsupportedExtensionFiles: Set<string>;
 	extensions: Map<string, { metadata: PathMetadata; enabled: boolean }>;
 	skills: Map<string, { metadata: PathMetadata; enabled: boolean }>;
 	prompts: Map<string, { metadata: PathMetadata; enabled: boolean }>;
 	themes: Map<string, { metadata: PathMetadata; enabled: boolean }>;
 	hooks: Map<string, { metadata: PathMetadata; enabled: boolean }>;
 	ignoredSkills: Set<string>;
+	untrustedSkills: Map<string, readonly string[]>;
 }
 
 /**
@@ -221,9 +228,7 @@ type ResourceType = "extensions" | "skills" | "prompts" | "themes" | "hooks";
 
 const RESOURCE_TYPES: ResourceType[] = ["extensions", "skills", "prompts", "themes", "hooks"];
 
-const FILE_PATTERNS: Record<ResourceType, RegExp> = {
-	extensions: /\.(ts|js)$/,
-	skills: /\.md$/,
+const FILE_PATTERNS: Record<Exclude<ResourceType, "extensions" | "skills">, RegExp> = {
 	prompts: /\.md$/,
 	themes: /\.json$/,
 	hooks: /\.json$/,
@@ -488,7 +493,7 @@ function resolveExtensionEntries(dir: string): string[] | null {
 	return null;
 }
 
-function collectAutoExtensionEntries(dir: string): string[] {
+function collectAutoExtensionEntries(dir: string, unsupported?: Set<string>): string[] {
 	const entries: string[] = [];
 	if (!existsSync(dir)) return entries;
 
@@ -526,8 +531,10 @@ function collectAutoExtensionEntries(dir: string): string[] {
 			const ignorePath = isDir ? `${relPath}/` : relPath;
 			if (ig.ignores(ignorePath)) continue;
 
-			if (isFile && (entry.name.endsWith(".ts") || entry.name.endsWith(".js"))) {
+			if (isFile && isExtensionSource(entry.name)) {
 				entries.push(fullPath);
+			} else if (isFile) {
+				unsupported?.add(fullPath);
 			} else if (isDir) {
 				const resolvedEntries = resolveExtensionEntries(fullPath);
 				if (resolvedEntries) {
@@ -2389,9 +2396,7 @@ export class DefaultPackageManager implements PackageManager {
 		const projectTrusted = this.settingsManager.isProjectTrusted();
 		// omo#15455: under agentDirOnly the user's ~/.agents/skills stays out; stopAt bounds the ancestor walk.
 		const instructionScope = this.settingsManager.getInstructionScope(this.agentDir);
-		const projectAgentsSkillDirs = projectTrusted
-			? collectAncestorAgentsSkillDirs(this.cwd, instructionScope.stopAt)
-			: [];
+		const projectAgentsSkillDirs = collectAncestorAgentsSkillDirs(this.cwd, instructionScope.stopAt);
 
 		const addResources = (
 			resourceType: ResourceType,
@@ -2406,6 +2411,16 @@ export class DefaultPackageManager implements PackageManager {
 				this.addResource(target, path, metadata, enabled);
 			}
 		};
+		// senpi#8324: an untrusted project still brings its plain instruction-text skills; a skill that can run code or
+		// widen tools waits for trust, and is reported with why.
+		const withoutUntrustedSkills = (entries: string[]): string[] =>
+			projectTrusted
+				? entries
+				: entries.filter((entry) => {
+						const reasons = untrustedProjectSkillBlockers(entry);
+						if (reasons.length > 0) accumulator.untrustedSkills.set(entry, reasons);
+						return reasons.length === 0;
+					});
 		const addSkills = (
 			root: string,
 			mode: "pi" | "agents",
@@ -2414,31 +2429,27 @@ export class DefaultPackageManager implements PackageManager {
 			base: string,
 		) => {
 			const selected = this.selectSkillRoot(root, metadata, "project-auto");
-			addResources(
-				"skills",
-				collectAutoSkillEntries(root, mode, {
-					provenance: selected.skillProvenance,
-					onIgnoredSkill: (skillFile) => accumulator.ignoredSkills.add(skillFile),
-				}),
-				selected,
-				overrides,
-				base,
-			);
+			const entries = collectAutoSkillEntries(root, mode, {
+				provenance: selected.skillProvenance,
+				onIgnoredSkill: (skillFile) => accumulator.ignoredSkills.add(skillFile),
+			});
+			const allowed = metadata.scope === "project" ? withoutUntrustedSkills(entries) : entries;
+			addResources("skills", allowed, selected, overrides, base);
 		};
 
 		if (projectTrusted) {
 			// Project extensions from .pi/
 			addResources(
 				"extensions",
-				collectAutoExtensionEntries(projectDirs.extensions),
+				collectAutoExtensionEntries(projectDirs.extensions, accumulator.unsupportedExtensionFiles),
 				projectMetadata,
 				projectOverrides.extensions,
 				projectBaseDir,
 			);
-
-			// Project skills from .pi/
-			addSkills(projectDirs.skills, "pi", projectMetadata, projectOverrides.skills, projectBaseDir);
 		}
+
+		// Project skills from .pi/
+		addSkills(projectDirs.skills, "pi", projectMetadata, projectOverrides.skills, projectBaseDir);
 
 		// Project skills from .agents/ (each with its own baseDir)
 		for (const agentsSkillsDir of projectAgentsSkillDirs) {
@@ -2474,24 +2485,25 @@ export class DefaultPackageManager implements PackageManager {
 			);
 		}
 
-		if (projectTrusted && resolve(legacyProjectBaseDir) !== resolve(projectBaseDir)) {
-			const legacyProjectMetadata: PathMetadata = {
-				...projectMetadata,
-				baseDir: legacyProjectBaseDir,
-			};
-
-			addResources(
-				"extensions",
-				collectAutoExtensionEntries(legacyProjectDirs.extensions),
-				legacyProjectMetadata,
-				projectOverrides.extensions,
-				legacyProjectBaseDir,
-			);
+		const legacyProjectMetadata: PathMetadata = {
+			...projectMetadata,
+			baseDir: legacyProjectBaseDir,
+		};
+		if (resolve(legacyProjectBaseDir) !== resolve(projectBaseDir)) {
 			addSkills(
 				legacyProjectDirs.skills,
 				"pi",
 				legacyProjectMetadata,
 				projectOverrides.skills,
+				legacyProjectBaseDir,
+			);
+		}
+		if (projectTrusted && resolve(legacyProjectBaseDir) !== resolve(projectBaseDir)) {
+			addResources(
+				"extensions",
+				collectAutoExtensionEntries(legacyProjectDirs.extensions, accumulator.unsupportedExtensionFiles),
+				legacyProjectMetadata,
+				projectOverrides.extensions,
 				legacyProjectBaseDir,
 			);
 			addResources(
@@ -2520,7 +2532,7 @@ export class DefaultPackageManager implements PackageManager {
 		// User extensions from ~/.pi/agent/
 		addResources(
 			"extensions",
-			collectAutoExtensionEntries(userDirs.extensions),
+			collectAutoExtensionEntries(userDirs.extensions, accumulator.unsupportedExtensionFiles),
 			userMetadata,
 			userOverrides.extensions,
 			globalBaseDir,
@@ -2650,6 +2662,8 @@ export class DefaultPackageManager implements PackageManager {
 			themes: new Map(),
 			hooks: new Map(),
 			ignoredSkills: new Set(),
+			untrustedSkills: new Map(),
+			unsupportedExtensionFiles: new Set(),
 		};
 	}
 
@@ -2693,6 +2707,16 @@ export class DefaultPackageManager implements PackageManager {
 			themes: mapToResolved(accumulator.themes),
 			hooks: mapToResolved(accumulator.hooks),
 			ignoredSkills: [...accumulator.ignoredSkills].sort(),
+			...(accumulator.untrustedSkills.size
+				? {
+						untrustedSkills: [...accumulator.untrustedSkills]
+							.sort(([a], [b]) => a.localeCompare(b))
+							.map(([path, reasons]) => ({ path, reasons })),
+					}
+				: {}),
+			...(accumulator.unsupportedExtensionFiles.size
+				? { unsupportedExtensionFiles: [...accumulator.unsupportedExtensionFiles].sort() }
+				: {}),
 		};
 	}
 

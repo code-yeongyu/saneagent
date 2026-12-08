@@ -7,7 +7,8 @@
 import { readFileSync } from "node:fs";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it } from "vitest";
-import { afterReleased, nextEvent } from "./rpc-release-host-support.ts";
+import { nextEvent } from "./rpc-release-host-support.ts";
+import { afterReleased } from "./rpc-release-transcript-support.ts";
 import { relocationHost } from "./rpc-relocate-session-host-support.ts";
 
 describe("relocate_session success on a real host", () => {
