@@ -2526,7 +2526,7 @@ export class AgentSession {
 			override && slash > 0
 				? this._modelRuntime.getModel(override.slice(0, slash), override.slice(slash + 1))
 				: undefined;
-		const usable = (model: Model<any>): boolean => !this._retryFallback.isProviderSpent(model.provider);
+		const usable = (model: Model<any>): boolean => !this._retryFallback.isSpent(model);
 		// Preserve the explicit override and original-model geometry on healthy sessions.
 		// A held downswitch uses its target only when the original account cannot serve.
 		if (usable(sessionModel)) {
@@ -2568,7 +2568,7 @@ export class AgentSession {
 		if (available) return available;
 		throw new AccountUsageLimitError(
 			sessionModel.provider,
-			this._retryFallback.accountError(sessionModel.provider),
+			this._retryFallback.spentError(sessionModel),
 			this._retryFallback.accountResetAt(sessionModel.provider),
 			this._retryFallback.widenedFamiliesOf(sessionModel.provider),
 		);
@@ -9786,7 +9786,7 @@ export class AgentSession {
 		const model = this.model;
 		const held =
 			!this._pendingModelSwitch &&
-			((model !== undefined && this._retryFallback.isProviderSpent(model.provider)) ||
+			((model !== undefined && this._retryFallback.isSpent(model)) ||
 				(model !== undefined && attribution !== "user" && this._retryFallback.heldFamily(model) !== undefined));
 		if (held) return this._guardHeldAccount(attribution);
 		return model?.provider === "anthropic-subscription" &&
@@ -9831,12 +9831,13 @@ export class AgentSession {
 			model &&
 			!this._pendingModelSwitch &&
 			claudeRecheckProvider !== model.provider &&
-			this._retryFallback.isProviderSpent(model.provider) &&
+			this._retryFallback.isSpent(model) &&
 			!(attribution === "user" && this._retryFallback.releaseGuessedAccountHold(model.provider))
 		) {
 			this._retryFallback.resetTurn();
 			this._fallbackTurnFailures = [];
-			const errorMessage = this._retryFallback.accountError(model.provider);
+			// The account hold, or a gateway upstream hold on this model's vendor (senpi#4577).
+			const errorMessage = this._retryFallback.spentError(model);
 			// Routing around a remembered failure did not observe another provider failure.
 			if (!(await this._retryFallback.tryFallback("transient", { errorMessage }, false))) {
 				throw new AccountUsageLimitError(
