@@ -4222,6 +4222,12 @@ registrant opens no socket and writes no registry directory.
     default, holds input on an idle session for its next turn; `start` starts one; `prompt` always starts). A
     steer that names no `expected_turn_id` steers the current turn. The answer's `disposition` is `started`,
     `queued` or `held` (with `holds`: kept as a notice until the person releases a Stop or an interrupted run; or with `engineTurnCap`: recorded behind the engine-turn cap, senpi#7138); `held_draft` (the user's submitted input has not reached the runtime yet), `turn_conflict` and `held_deliveries_full` (the session already holds 64 peer deliveries while paused) are refusals with a reason and an action.
+    Input into a session file this process no longer owns (moved away, or a copy sealed by a revoke) is refused
+    before admission with `session_moved_away`, exactly as a host answers it (see the "Sealed session" refusal):
+    `errorData` carries `state` only, and the action text is in `error`. A retry of input admitted before the seal
+    is still answered from its receipt; reads, `abort` and `interrupt` keep working on the sealed session. Any
+    endpoint command whose handler fails unexpectedly is answered with `internal_error` (`errorData.detail`), as on a
+    host, so a request is never left without an answer.
     Unlike a host's input, the message lands as a remote delivery (a `session_control_delivery` entry the
     terminal renders as "remote message"), not a user message: there are no prompt templates, slash commands or
     skills. Input sent with a `clientMessageId` is answered with an admission receipt,
