@@ -2893,11 +2893,23 @@ export class InteractiveMode {
 				);
 			}
 
+			const untrustedSkillDiagnostics = skillsResult.diagnostics.filter(
+				(diagnostic) => diagnostic.category === "skill-untrusted",
+			);
+			if (untrustedSkillDiagnostics.length > 0) {
+				addDiagnosticNotice(
+					"Project skills not loaded",
+					untrustedSkillDiagnostics,
+					"This project is not trusted, so its skills that can run code or widen tools did not load. Use /trust to load them.",
+				);
+			}
+
 			const skillDiagnostics = skillsResult.diagnostics.filter(
 				(diagnostic) =>
 					diagnostic.category !== "size-limit" &&
 					diagnostic.category !== "skill-link-blocked" &&
-					diagnostic.category !== "skill-ignored",
+					diagnostic.category !== "skill-ignored" &&
+					diagnostic.category !== "skill-untrusted",
 			);
 			const skillConflicts = skillDiagnostics.filter(
 				(diagnostic) => (diagnostic.kind ?? diagnostic.type) === "collision",
@@ -7071,7 +7083,7 @@ export class InteractiveMode {
 				() =>
 					theme.fg(
 						"warning",
-						`This project is not trusted. Project ${CONFIG_DIR_NAME} resources and packages are ignored. Use /trust to save a trust decision, then restart pi.`,
+						`This project is not trusted. Project ${CONFIG_DIR_NAME} resources and packages are ignored, except skills that are only text. Use /trust to save a trust decision, then restart pi.`,
 					),
 				1,
 				0,

@@ -1,3 +1,132 @@
+## 2026-12-08 - `./models` entry budget for the sign-out and refused-refresh leaves (senpi#8390)
+
+### What changed
+
+- `scripts/check-entry-graphs.mjs`: the `packages/ai` `./models` budget rises from 37 to 39 files for `auth/sign-out-gate.ts` and `auth/refused-refresh.ts`. Measured: 39 files.
+
+### Why
+
+- `scripts/check-entry-graphs.mjs`: senpi#5107: both leaves are reached by `models.ts`; `sign-out-gate.ts` has no imports and `refused-refresh.ts` imports only modules already in this graph.
+
+### Why an extension could not handle it
+
+- `scripts/check-entry-graphs.mjs` is the repository's entry-point budget gate.
+
+### Expected merge conflict zones
+
+- LOW: the `./models` budget comment and `maxFiles` in `scripts/check-entry-graphs.mjs`.
+
+## 2026-12-08 - The pi-ai models entry graph gains the account-pool diagnostic leaf (senpi#8286)
+
+### What changed
+
+- `scripts/check-entry-graphs.mjs`: the `./models` budget of `packages/ai` goes from 36 to 37 files for `provider-diagnostic-account-pool.ts`, with a measured note.
+
+### Why
+
+- `provider-diagnostic.ts` validates an all-blocked pool's per-account list and next step with that new dependency-free leaf.
+
+### Why an extension could not handle it
+
+- The entry-graph budget is a repository gate, not runtime behaviour.
+
+### Expected merge conflict zones
+
+- LOW: the `./models` `maxFiles` note list in `check-entry-graphs.mjs`.
+
+## 2026-12-07 - Raw TLS guard catches the other global spellings and assignment aliases (senpi#3116)
+
+### What changed
+
+- `scripts/no-raw-tls-client.test-support.mjs`: `self`, `window` and `global` resolve to the global object like `globalThis`; a plain `=` assignment of a tracked value binds an alias in the same fixed point as declarations; the call-text normalizer strips whitespace after `{` so printed text is symmetric.
+- `scripts/no-raw-tls-client.test.mjs`: samples for each new shape; normalized-text expectations use the symmetric form.
+
+### Why
+
+- Follow-up hardening from the review of senpi#3106: these shapes reached `Bun.connect` without a hit, and the printed allowlist text was lopsided.
+
+### Why an extension could not handle it
+
+- This is a repository CI guard, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: the binding seed and alias fixed point in `findRawTlsClients`, and `normalized`; oh-my-openagent's `script/no-raw-tls-client.ts` port mirrors the same lines.
+
+## 2026-12-07 - The realm census classifies the kill-guard unrestored-directory set (senpi#8238)
+
+### What changed
+
+- `scripts/realm-census.json`: classifies the kill guard's once-per-directory `unrestored` warning set and its per-directory in-flight `restoring` map.
+
+### Why
+
+- The census must classify every module-level binding; both only dedupe per copy (#5364).
+
+### Why an extension could not handle it
+
+- The census is repository tooling.
+
+### Expected merge conflict zones
+
+- LOW: the kill-guard runtime entries in `realm-census.json`.
+
+## 2026-12-05 - Realm census: the imagegen native bypass is a per-session side table (senpi#5674)
+
+### What changed
+
+- `scripts/realm-census.json`: `imagegen/state.ts#nativeBypass` is replaced by `imagegen/state.ts#nativeBypassSessions`, classified `per-copy-safe` as a side table keyed by objects this copy creates and reads.
+
+### Why
+
+- senpi#5674: the bypass moved from a module-level flag to a `WeakSet` keyed by each session's `sessionManager`, and the census must name every module-scope binding.
+
+### Why an extension could not handle it
+
+- The census table is repository CI data, not runtime behaviour.
+
+### Expected merge conflict zones
+
+- LOW: the two imagegen `state.ts` rows in `scripts/realm-census.json`.
+
+## 2026-12-08 - ./models entry graph takes the OAuth refresh continuity leaf (senpi#3407)
+
+### What changed
+
+- `scripts/check-entry-graphs.mjs`: the `packages/ai` `./models` budget takes one more file for `auth/oauth-refresh-continuity.ts` (40 with senpi#5107's two auth leaves), with its justification line beside the earlier ones.
+
+### Why
+
+- `scripts/check-entry-graphs.mjs`: `auth/oauth-refresh.ts` binds a completed refresh to its tokens and compares the accounts of two credentials through that dependency-free leaf, which `./models` reaches through `auth/resolve.ts`.
+
+### Why an extension could not handle it
+
+- `scripts/check-entry-graphs.mjs`: the entry-point budget is a repository build gate, not an extension surface.
+
+### Expected merge conflict zones
+
+- `scripts/check-entry-graphs.mjs` (LOW): the `./models` comment block and `maxFiles`; another PR adding a `./models` file raises the same number.
+
+## 2026-11-13 - The Claude model support check refuses an empty catalog instead of passing vacuously (senpi#6586)
+
+### What changed
+
+- `scripts/check-claude-code-model-support.mjs`: `catalogClaudeIds` now reads the model id from each catalog row's `id` field and keeps only chat rows (rows with `type: "chat"` or a `chat:` key prefix), and the catalog/binary paths are overridable via `SENPI_CHECK_CATALOG_PATH` / `SENPI_CHECK_BINARY_PATH` test hooks.
+- `scripts/check-claude-code-model-support.mjs`: `checkCatalog()` prints a clear error and returns non-zero when `catalogClaudeIds` returns an empty list, so a future catalog key-format change fails loudly instead of printing "knows all 0 catalog Claude ids" and passing (senpi#6310 follow-up).
+- `scripts/check-claude-code-model-support.test.mjs`: new test — an empty `anthropic-messages` catalog plus a binary containing the control id exits 1 and names the empty catalog, in both `--strict` and report mode.
+
+### Why
+
+- The check still passed vacuously when it found no Claude ids at all: with the fixture hooks, an empty `anthropic-messages` catalog plus a binary containing the control id printed "knows all 0 catalog Claude ids" and exited 0. A future change to the key format would fail silently again instead of failing loudly.
+
+### Why an extension could not handle it
+
+- `scripts/check-claude-code-model-support.mjs`: release workflow tooling run by `.github/workflows/releasability.yml`.
+
+### Expected merge conflict zones
+
+- LOW: the `checkCatalog()` guard after `catalogClaudeIds` in `scripts/check-claude-code-model-support.mjs`, and the new test case in `scripts/check-claude-code-model-support.test.mjs`.
+
 ## 2026-12-06 - Avoid hardcoded retired Anthropic model ID in treeshake smoke entry (senpi#8189)
 
 ### What changed

@@ -17,6 +17,7 @@ import { ConnectError } from "./errors.ts";
 import { projectMcpEnvironment } from "./project-env.ts";
 import type { McpSessionContext, McpSessionOptions } from "./service-types.ts";
 import { inheritMcpSharingScope } from "./sharing-policy.ts";
+import { untrustedSkillServerRefusal } from "./skill-server.ts";
 import { parseSkillMcpDeclarations, type SkillServerRegistration } from "./skills.ts";
 
 export interface ProjectMcpMaterialization {
@@ -84,7 +85,17 @@ export async function prepareProjectSkillServer(
 	existing?: ResolvedMcpServer,
 ): Promise<ResolvedMcpServer> {
 	const storePath = resolveGrantsStorePath(owner.options.agentDir);
-	const trusted = owner.options.projectTrusted ?? owner.context.isProjectTrusted();
+	// A project skill starts a server only while its project is trusted (senpi#8433); checked again before each start.
+	// The attach-time snapshot alone would miss trust withdrawn later in the session, so the live context must agree too.
+	const refuseUntrusted = () => {
+		if ((owner.options.projectTrusted ?? true) && owner.context.isProjectTrusted()) return;
+		throw new ConnectError(untrustedSkillServerRefusal(original.skillName, name), {
+			serverName: name,
+			phase: "create",
+			retriable: false,
+		});
+	};
+	refuseUntrusted();
 	let declaration = currentRegistration(name, original);
 	let identity = identityFor(name, declaration, owner.context.cwd);
 	const previous = existing?.config === undefined ? undefined : policies.get(existing.config);
@@ -103,7 +114,7 @@ export async function prepareProjectSkillServer(
 			identity,
 			projectMcpEnvironment(
 				plainMcpDeclaration(name, declaration.raw),
-				trusted,
+				true,
 				effectiveGrantNames(snapshot, identity),
 				owner.options.env,
 			).withheld,
@@ -116,7 +127,7 @@ export async function prepareProjectSkillServer(
 			? owner.ui()?.select
 			: getMcpGrantPresentation(owner.context.sessionManager?.getSessionId?.());
 	const calculate = (raw: SkillServerRegistration["raw"], names: readonly string[]) =>
-		projectMcpEnvironment(plainMcpDeclaration(name, raw), trusted, names, owner.options.env);
+		projectMcpEnvironment(plainMcpDeclaration(name, raw), true, names, owner.options.env);
 	const decide = async (current: SkillServerRegistration, digest: string, signal?: AbortSignal) => {
 		const key = `${storePath}\0${digest}`;
 		let pending = decisions.get(key);
@@ -191,6 +202,7 @@ export async function prepareProjectSkillServer(
 		policyDigest: declarationDigest({ names, generation: snapshot.generation }),
 		resolve: async (signal, allowDecision = true) => {
 			signal.throwIfAborted();
+			refuseUntrusted();
 			const latest = currentRegistration(name, declaration);
 			if (identityFor(name, latest, owner.context.cwd) !== identity) {
 				throw new ConnectError("Project MCP declaration changed; reload its skills", {
