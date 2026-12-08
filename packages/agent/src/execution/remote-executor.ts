@@ -11,7 +11,7 @@ import {
 	type RemoteInvoke,
 	toRemoteToolResult,
 } from "./remote-protocol.ts";
-import { authorize, type HandAuthority } from "./grant-verify.ts";
+import { authorize, fenceSender, type HandAuthority } from "./grant-verify.ts";
 import { answerFloor, HAND_SELF_SENDER, type HandEpochFence } from "./remote-epoch.ts";
 import type { HandLedger } from "./remote-hand-ledger.ts";
 import type { ExecutionScope } from "./tool-host.ts";
@@ -28,6 +28,8 @@ export interface HandCall {
 	readonly promptSurface?: string;
 	/** Whether the issuing session's client shows a page inline, when it sent that (see `RemoteInvoke.inlineHtml`). */
 	readonly inlineHtml?: boolean;
+	/** The nested planes the brain serves to this call (S26b); empty when it serves none. */
+	readonly planes?: readonly string[];
 }
 
 /**
@@ -106,7 +108,7 @@ interface ScopeState {
  */
 export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExecutor {
 	const { transport, openScope, ledger, authority, fence } = options;
-	const sender = authority.kind === "peer" ? authority.peer : HAND_SELF_SENDER;
+	const sender = fenceSender(authority, HAND_SELF_SENDER);
 	const admits = (lane: string, epoch: number | undefined): boolean =>
 		fence === undefined || fence.admits(lane, epoch, sender);
 	const scopes = new Map<string, ScopeState>();
@@ -206,6 +208,7 @@ export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExec
 								nested: planes.requestFor(call.executionId, lane, controller.signal),
 								...(call.promptSurface === undefined ? {} : { promptSurface: call.promptSurface }),
 								...(call.inlineHtml === undefined ? {} : { inlineHtml: call.inlineHtml }),
+								planes: call.planes ?? [],
 							})
 						: scope.file === undefined
 							? fileRefusal("unsupported", "this hand serves no file channel")

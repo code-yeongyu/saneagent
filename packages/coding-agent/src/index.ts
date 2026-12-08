@@ -673,6 +673,8 @@ export {
 	type RpcExtensionUIRequest,
 	type RpcExtensionUIResponse,
 	type RpcResponse,
+	type RpcSessionLifecycle,
+	type RpcSessionLifecycleEvent,
 	type RpcSessionState,
 	RpcTransportGoneError,
 	readAllHostStatus,

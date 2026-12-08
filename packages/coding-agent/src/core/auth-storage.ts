@@ -26,7 +26,7 @@ import {
 	readByProviderId,
 	refreshOAuthCredential,
 } from "@earendil-works/pi-ai";
-import { type CredentialKind, slotKind, unusedSlotKinds } from "@earendil-works/pi-ai/auth/pool/kinds";
+import type { CredentialKind } from "@earendil-works/pi-ai/auth/pool/kinds";
 import { stampLogin } from "@earendil-works/pi-ai/auth/pool/login-id";
 import {
 	appendLoginSlot,
@@ -81,9 +81,12 @@ import {
 import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./extensions/builtin/anthropic-subscription/provider-id.ts";
 import type { AnthropicSubscriptionCredential } from "./extensions/builtin/anthropic-subscription/accounts.ts";
 import {
-	signInRequiredAccounts,
-	signInRequiredMessage,
-} from "./extensions/builtin/anthropic-subscription/sign-in-again.ts";
+	type AuthNotice,
+	type AuthNoticeSource,
+	credentialNoticeSources,
+	KIND_LABEL,
+	SeenCredentialNotices,
+} from "./auth-notices.ts";
 import { lockWithLossHandling } from "./file-lock.ts";
 import { isLinkedSignInStore, LinkedSignInError } from "./linked-sign-in.ts";
 import {
@@ -170,22 +173,8 @@ function repairPoisonedPoolSlots(data: AuthStorageData): { data: AuthStorageData
 	return repaired ? { data: repaired, repaired: true } : { data, repaired: false };
 }
 
-const KIND_LABEL: Readonly<Record<CredentialKind, string>> = { oauth: "OAuth login", api_key: "API key" };
+export type { AuthNotice } from "./auth-notices.ts";
 
-/** A credential problem the user should see once per change: `id` changes when the problem does. */
-export type AuthNotice = {
-	readonly id: string;
-	readonly provider: string;
-	readonly message: string;
-	/** Shown at every start while the problem lasts, instead of once per change. */
-	readonly repeats?: boolean;
-};
-
-/**
- * One notice per provider whose stored credential holds slots its type cannot use (senpi#3448).
- * Nothing is changed: which credential pays stays the user's choice, so the notice names the
- * unused login, where it still is, and the action that switches to it.
- */
 /** The identity of a failed load, so one failure both a sync and an async read hit is recorded once (senpi#5594). */
 function loadFailureKey(error: unknown): string | undefined {
 	if (error instanceof CredentialStoreBusyError) return "busy";
@@ -197,45 +186,6 @@ function loadFailureKey(error: unknown): string | undefined {
 function hasClaudeCliAccounts(data: AuthStorageData): boolean {
 	const subscription = data[ANTHROPIC_SUBSCRIPTION_PROVIDER_ID] as AnthropicSubscriptionCredential | undefined;
 	return subscription?.accounts?.some((slot) => slot.store === "claude-cli") === true;
-}
-
-function unusedLoginNotices(data: AuthStorageData): AuthNotice[] {
-	const notices: AuthNotice[] = [];
-	for (const [provider, credential] of Object.entries(data)) {
-		if (typeof credential !== "object" || credential === null) continue;
-		for (const kind of unusedSlotKinds(credential)) {
-			const slots = listSlots(credential).filter((slot) => slotKind(slot) === kind);
-			const inUse = KIND_LABEL[credential.type];
-			const names = slots.map((slot) => slot.name);
-			notices.push({
-				// Slot names, never key material: a new unused login gets a new id and is shown again.
-				id: `${provider}:${kind}:${names.join(",")}`,
-				provider,
-				message: `${provider}: an ${KIND_LABEL[kind]} saved earlier is stored next to your ${inUse} but is never used; the ${inUse} stays in use. It is still in auth.json (${slots.map((slot) => slot.name).join(", ")}); to switch to it, save it again with /login (the ${inUse} is backed up first).`,
-			});
-		}
-	}
-	return notices;
-}
-
-/**
- * One notice, at every start, while Claude subscription accounts from the retired sign-in still need a sign-in again
- * (senpi#4436); it repeats until they are signed in again or removed, so it is never marked seen.
- */
-function signInRequiredNotices(data: AuthStorageData): AuthNotice[] {
-	const subscription = data[ANTHROPIC_SUBSCRIPTION_PROVIDER_ID] as AnthropicSubscriptionCredential | undefined;
-	const accounts = Array.isArray(subscription?.accounts) ? subscription.accounts : [];
-	const required = signInRequiredAccounts(accounts);
-	const names = required.map((entry) => entry.name);
-	if (names.length === 0) return [];
-	return [
-		{
-			id: `${ANTHROPIC_SUBSCRIPTION_PROVIDER_ID}:sign-in-required:${names.join(",")}`,
-			provider: ANTHROPIC_SUBSCRIPTION_PROVIDER_ID,
-			message: signInRequiredMessage(required),
-			repeats: true,
-		},
-	];
 }
 
 export type CredentialReplacement = { readonly replaced: CredentialKind; readonly backupPath?: string };
@@ -716,8 +666,8 @@ export class AuthStorage implements CredentialStore {
 	private readonly extensionOAuthProviders = new Map<string, OAuthAuth>();
 	private errors: Error[] = [];
 	private readonly reportedMigrationSkips = new Set<string>();
-	private notices: AuthNotice[] = [];
-	private readonly seenInMemory = new Set<string>();
+	private notices: AuthNoticeSource[] = [];
+	private readonly seenNotices: SeenCredentialNotices;
 	private readonly takenNotices = new Set<string>();
 	private readonly replacements = new Map<string, CredentialReplacement>();
 	private storage: AuthStorageBackend;
@@ -732,6 +682,10 @@ export class AuthStorage implements CredentialStore {
 	private constructor(storage: AuthStorageBackend, authPath?: string) {
 		this.storage = storage;
 		this.authPath = authPath;
+		this.seenNotices = new SeenCredentialNotices(
+			authPath ? join(dirname(authPath), "auth-notices-seen.json") : undefined,
+			(error) => this.recordError(error),
+		);
 		const refreshLock = storage.withRefreshLock?.bind(storage);
 		if (refreshLock) {
 			this.withRefreshLock = (providerId, slotName, fn, options) =>
@@ -818,7 +772,7 @@ export class AuthStorage implements CredentialStore {
 				),
 			);
 		}
-		this.notices = [...unusedLoginNotices(moved.data), ...signInRequiredNotices(moved.data)];
+		this.notices = credentialNoticeSources(moved.data);
 		return {
 			data: moved.data,
 			repaired: repaired.repaired,
@@ -848,7 +802,7 @@ export class AuthStorage implements CredentialStore {
 		}
 		if (accounts === subscription.accounts) return data;
 		const next: AuthStorageData = { ...data, [ANTHROPIC_SUBSCRIPTION_PROVIDER_ID]: { ...subscription, accounts } };
-		this.notices = [...unusedLoginNotices(next), ...signInRequiredNotices(next)];
+		this.notices = credentialNoticeSources(next);
 		return next;
 	}
 
@@ -1072,15 +1026,9 @@ export class AuthStorage implements CredentialStore {
 
 	/** Credential notices not yet marked seen; a changed problem gets a new id and shows again. */
 	pendingNotices(): ReadonlyArray<AuthNotice> {
-		const seen = this.seenNoticeIds();
-		return this.notices.filter((notice) => notice.repeats === true || !seen.has(notice.id));
+		return this.seenNotices.pending(this.notices);
 	}
 
-	/**
-	 * Hands out each pending notice once per process, so a run that reports auth problems at several
-	 * points shows it once (senpi#3486). With `persistSeen`, the notices are also recorded as seen, so
-	 * the next launch stays quiet until the problem changes; a run nobody reads (RPC) leaves them pending.
-	 */
 	/**
 	 * Finishes what only an async load can do before the notices are read: the first load is synchronous, and the
 	 * Claude CLI account records it cannot touch are settled by the next async read (senpi#5594), which may re-link an
@@ -1092,6 +1040,11 @@ export class AuthStorage implements CredentialStore {
 		await this.readLatestData();
 	}
 
+	/**
+	 * Hands out each pending notice once per process, so a run that reports auth problems at several
+	 * points shows it once (senpi#3486). With `persistSeen`, the notices are also recorded as seen, so
+	 * the next launch stays quiet until the problem changes; a run nobody reads (RPC) leaves them pending.
+	 */
 	takePendingNotices(options: { persistSeen: boolean }): ReadonlyArray<AuthNotice> {
 		const taken = this.pendingNotices().filter((notice) => !this.takenNotices.has(notice.id));
 		for (const notice of taken) this.takenNotices.add(notice.id);
@@ -1100,44 +1053,12 @@ export class AuthStorage implements CredentialStore {
 	}
 
 	/**
-	 * Records notices as shown, so the next launch stays quiet until the problem changes. Ids of
-	 * problems that no longer exist are dropped. A failed write never aborts startup: it is reported,
-	 * and the notice may be shown once more.
+	 * Records notices as shown, so the next launch stays quiet until the problem changes, and drops ids of problems
+	 * that no longer exist even when nothing new is marked (senpi#3499). A failed write never aborts startup: it is
+	 * reported, and the notice may be shown once more.
 	 */
 	markNoticesSeen(ids: readonly string[]): void {
-		if (ids.length === 0) return;
-		const path = this.seenNoticesPath();
-		if (!path) {
-			for (const id of ids) this.seenInMemory.add(id);
-			return;
-		}
-		const current = new Set(this.notices.map((notice) => notice.id));
-		const seen = [...new Set([...this.seenNoticeIds(), ...ids])].filter((id) => current.has(id));
-		try {
-			writeFileSync(path, JSON.stringify(seen, null, 2), AUTH_FILE_WRITE_OPTIONS);
-		} catch (error) {
-			const reason = error instanceof Error ? error.message : String(error);
-			this.recordError(
-				new Error(
-					`Could not record which credential notices were shown (${path}): ${reason}. They may be shown again on the next start; check that the file is writable.`,
-				),
-			);
-		}
-	}
-
-	private seenNoticesPath(): string | undefined {
-		return this.authPath ? join(dirname(this.authPath), "auth-notices-seen.json") : undefined;
-	}
-
-	private seenNoticeIds(): Set<string> {
-		const path = this.seenNoticesPath();
-		if (!path) return new Set(this.seenInMemory);
-		try {
-			const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
-			return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : []);
-		} catch {
-			return new Set();
-		}
+		this.seenNotices.mark(this.notices, ids);
 	}
 
 	private noteReplacement(

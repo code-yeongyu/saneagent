@@ -465,7 +465,9 @@
          "required": [
           "duration"
          ],
-         "properties": {}
+         "properties": {
+          "duration": "<duration>"
+         }
         }
        }
       },
@@ -1067,7 +1069,9 @@
          "required": [
           "duration"
          ],
-         "properties": {}
+         "properties": {
+          "duration": "<duration>"
+         }
         }
        }
       },
@@ -1676,7 +1680,9 @@
          "required": [
           "duration"
          ],
-         "properties": {}
+         "properties": {
+          "duration": "<duration>"
+         }
         }
        }
       },
@@ -2304,7 +2310,9 @@
          "required": [
           "duration"
          ],
-         "properties": {}
+         "properties": {
+          "duration": "<duration>"
+         }
         }
        }
       },
@@ -2871,7 +2879,9 @@
        "required": [
         "duration"
        ],
-       "properties": {}
+       "properties": {
+        "duration": "<duration>"
+       }
       }
      }
     },
@@ -3412,7 +3422,9 @@
        "required": [
         "duration"
        ],
-       "properties": {}
+       "properties": {
+        "duration": "<duration>"
+       }
       }
      }
     },
@@ -3953,7 +3965,9 @@
        "required": [
         "duration"
        ],
-       "properties": {}
+       "properties": {
+        "duration": "<duration>"
+       }
       }
      }
     },
@@ -4494,7 +4508,9 @@
        "required": [
         "duration"
        ],
-       "properties": {}
+       "properties": {
+        "duration": "<duration>"
+       }
       }
      }
     },
@@ -5015,7 +5031,9 @@
          "type": "toolCall",
          "id": "<id:6>",
          "name": "parse_duration",
-         "arguments": {},
+         "arguments": {
+          "duration": "<duration>"
+         },
          "partialArgs": "{\"duration\":\"2 days\"}",
          "streamIndex": 0
         }
@@ -5112,7 +5130,9 @@
         "type": "toolCall",
         "id": "<id:6>",
         "name": "parse_duration",
-        "arguments": {}
+        "arguments": {
+         "duration": "<duration>"
+        }
        }
       },
       "resolvedToolName": "parse_duration"
@@ -5155,7 +5175,9 @@
          "type": "toolCall",
          "id": "<id:6>",
          "name": "parse_duration",
-         "arguments": {}
+         "arguments": {
+          "duration": "<duration>"
+         }
         }
        ],
        "api": "openai-completions",
@@ -5202,7 +5224,9 @@
           "type": "toolCall",
           "id": "<id:6>",
           "name": "parse_duration",
-          "arguments": {}
+          "arguments": {
+           "duration": "<duration>"
+          }
          }
         ],
         "api": "openai-completions",
@@ -5276,7 +5300,9 @@
       "type": "tool_execution_start",
       "toolCallId": "<id:6>",
       "toolName": "parse_duration",
-      "args": {}
+      "args": {
+       "duration": "<duration>"
+      }
      },
      {
       "type": "tool_hook_status",
@@ -5684,7 +5710,9 @@
          "type": "toolCall",
          "id": "<id:6>",
          "name": "parse_duration",
-         "arguments": {}
+         "arguments": {
+          "duration": "<duration>"
+         }
         }
        ],
        "api": "openai-completions",
@@ -6079,7 +6107,9 @@
           "type": "toolCall",
           "id": "<id:6>",
           "name": "parse_duration",
-          "arguments": {}
+          "arguments": {
+           "duration": "<duration>"
+          }
          }
         ],
         "api": "openai-completions",
@@ -6521,7 +6551,9 @@
         "type": "toolCall",
         "id": "<id:16>",
         "name": "parse_duration",
-        "arguments": {}
+        "arguments": {
+         "duration": "<duration>"
+        }
        }
       },
       "resolvedToolName": "parse_duration"
@@ -6564,7 +6596,9 @@
          "type": "toolCall",
          "id": "<id:16>",
          "name": "parse_duration",
-         "arguments": {}
+         "arguments": {
+          "duration": "<duration>"
+         }
         }
        ],
        "api": "openai-completions",
@@ -6611,7 +6645,9 @@
           "type": "toolCall",
           "id": "<id:16>",
           "name": "parse_duration",
-          "arguments": {}
+          "arguments": {
+           "duration": "<duration>"
+          }
          }
         ],
         "api": "openai-completions",
@@ -6685,7 +6721,9 @@
       "type": "tool_execution_start",
       "toolCallId": "<id:16>",
       "toolName": "parse_duration",
-      "args": {}
+      "args": {
+       "duration": "<duration>"
+      }
      },
      {
       "type": "tool_hook_status",
@@ -7093,7 +7131,9 @@
          "type": "toolCall",
          "id": "<id:16>",
          "name": "parse_duration",
-         "arguments": {}
+         "arguments": {
+          "duration": "<duration>"
+         }
         }
        ],
        "api": "openai-completions",
@@ -7470,7 +7510,9 @@
           "type": "toolCall",
           "id": "<id:16>",
           "name": "parse_duration",
-          "arguments": {}
+          "arguments": {
+           "duration": "<duration>"
+          }
          }
         ],
         "api": "openai-completions",
@@ -7717,6 +7759,7 @@
     {
      "type": "session",
      "version": 3,
+     "engineVersion": "<engine-version>",
      "id": "<uuid:1>",
      "timestamp": "<ts:entries.timestamp:1>",
      "cwd": "<sandbox>/work"
@@ -7835,7 +7878,9 @@
         "type": "toolCall",
         "id": "<id:9>",
         "name": "parse_duration",
-        "arguments": {},
+        "arguments": {
+         "duration": "<duration>"
+        },
         "runtimeItemKey": "blk:<uuid:3>:0"
        }
       ],
@@ -8054,7 +8099,9 @@
         "type": "toolCall",
         "id": "<id:18>",
         "name": "parse_duration",
-        "arguments": {},
+        "arguments": {
+         "duration": "<duration>"
+        },
         "runtimeItemKey": "blk:<uuid:5>:0"
        }
       ],

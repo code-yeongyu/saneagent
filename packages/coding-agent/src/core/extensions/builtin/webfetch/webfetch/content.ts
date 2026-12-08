@@ -65,8 +65,30 @@ const turndownService = new TurndownService({
 });
 turndownService.remove(["script", "style", "noscript", "iframe", "object", "embed", "meta", "link"]);
 
+/**
+ * Converts fetched HTML and says whether it is an app shell, from one parse (senpi#6048). The shell check reads the
+ * untouched document first, because the markdown conversion rewrites URLs in place. Tests pass `parse` to count parses.
+ */
+export function convertHtml(
+	html: string,
+	url: string,
+	format: "markdown" | "text",
+	parse: (html: string, url: string) => Document = parseWebDocument,
+): { readonly text: string; readonly appShell: boolean } {
+	const document = parse(html, url);
+	const appShell = isAppShell(document);
+	return { text: format === "markdown" ? documentToMarkdown(document) : documentToText(document), appShell };
+}
+
 export function htmlToMarkdown(html: string, url: string): string {
-	const untouchedDocument = parseWebDocument(html, url);
+	return documentToMarkdown(parseWebDocument(html, url));
+}
+
+export function htmlToText(html: string, url: string): string {
+	return documentToText(parseWebDocument(html, url));
+}
+
+function documentToMarkdown(untouchedDocument: Document): string {
 	const article = extractReadableArticle(untouchedDocument);
 	const root = article?.root ?? untouchedDocument.body;
 	normalizeWebUrls(root, untouchedDocument);
@@ -76,8 +98,7 @@ export function htmlToMarkdown(html: string, url: string): string {
 	return `# ${article.title}\n\n${markdown}`.trim();
 }
 
-export function htmlToText(html: string, url: string): string {
-	const untouchedDocument = parseWebDocument(html, url);
+function documentToText(untouchedDocument: Document): string {
 	const article = extractReadableArticle(untouchedDocument);
 	if (article) {
 		const body = htmlFragmentToPlainText(article.root);
@@ -109,7 +130,10 @@ export function stripScripts(html: string, url: string): string {
  * Such a shell needs a rendered read.
  */
 export function looksLikeAppShell(html: string, url: string): boolean {
-	const document = parseWebDocument(html, url);
+	return isAppShell(parseWebDocument(html, url));
+}
+
+function isAppShell(document: Document): boolean {
 	const runsScripts = Array.from(document.querySelectorAll("script")).some((script) =>
 		EXECUTABLE_SCRIPT_TYPES.has((script.getAttribute("type") ?? "").trim().toLowerCase()),
 	);

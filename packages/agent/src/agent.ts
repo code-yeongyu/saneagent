@@ -17,7 +17,7 @@ import {
 	runAgentLoop,
 	runAgentLoopContinue,
 } from "./agent-loop.ts";
-import { ProviderRetryWatchdogAbortError } from "./assistant-terminal-state.ts";
+import { ownedAbortSource } from "./assistant-terminal-state.ts";
 import {
 	dispatchInternalAgent,
 	type InternalAgentChannel,
@@ -1060,7 +1060,7 @@ export class Agent {
 			stopReason: aborted ? "aborted" : "error",
 			errorMessage: error instanceof Error ? error.message : String(error),
 			...(providerDiagnostic === undefined ? {} : { providerDiagnostic }),
-			...(error instanceof ProviderRetryWatchdogAbortError ? { abortSource: "provider" as const } : {}),
+			...ownedAbortSource(error),
 			...(!aborted && isLocalFailure(error) ? { failureSource: "local" as const } : {}),
 			timestamp: Date.now(),
 		} satisfies AgentMessage;

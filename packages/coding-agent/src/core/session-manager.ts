@@ -35,7 +35,7 @@ import { refusedTurnIndexes } from "./policy-refusal-exchange.ts";
 import { projectRetainedMessages } from "./extensions/builtin/compaction/retained-message-projection.ts";
 import { resolveMovedPath } from "./extensions/builtin/moved-path-guard/resolve.ts";
 import type { InputSource } from "./extensions/types.ts";
-import { isLifecycleBookkeeping, LIFECYCLE_ENTRY_TYPES } from "./lifecycle-bookkeeping.ts";
+import { LIFECYCLE_ENTRY_TYPES } from "./lifecycle-bookkeeping.ts";
 import { SessionFileCallKeys } from "./session-file-call-keys.ts";
 import type { RecoveryCarrier } from "./session-recovery-identity.ts";
 import type { ModelChangeOrigin, ModelChangeSource } from "./model-change-origin.ts";
@@ -80,8 +80,9 @@ import { NOT_SETTLED, type SessionSettled, settledStateOf } from "./session-sett
 import { replaceFileAtomically } from "./session-file-replace.ts";
 import { type HistoryReducer, HistoryReductions, LoadFolds } from "./session-history-reduce.ts";
 import type { SpawnedBy } from "./session-lifecycle-types.ts";
+import { engineBuildIdentity } from "./engine-build-identity.ts";
 import { compactUpdatesEnabled } from "./engine-socket-flag.ts";
-import { planLoadedTail } from "./session-loaded-tail.ts";
+import { planLoadedTail, retainedBeforeWindow } from "./session-loaded-tail.ts";
 import {
 	type FileIdentity,
 	snapshotTranscript,
@@ -237,6 +238,8 @@ export const CURRENT_SESSION_VERSION = 3;
 export interface SessionHeader {
 	type: "session";
 	version?: number; // v1 sessions don't have this
+	/** Build that minted the header; absent in older files. */
+	engineVersion?: string;
 	id: string;
 	timestamp: string;
 	cwd: string;
@@ -1641,6 +1644,7 @@ export class SessionManager {
 		const header: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			engineVersion: engineBuildIdentity().text,
 			id: this.sessionId,
 			timestamp,
 			cwd: this.cwd,
@@ -2753,9 +2757,7 @@ export class SessionManager {
 		}
 		this.verbatimFromCount = this.fullEntryCount - (compactionIndex + 1 - firstVerbatimIndex);
 		const retained = [
-			...this.fileEntries
-				.slice(0, firstKeptIndex)
-				.filter((entry) => entry.type !== "message" && !isLifecycleBookkeeping(entry)),
+			...retainedBeforeWindow(this.fileEntries.slice(0, firstKeptIndex), branchIds),
 			...this.fileEntries.slice(firstKeptIndex, compactionIndex + 1).filter((entry) => branchIds.has(entry.id)),
 		];
 		let parentId: string | null = null;
@@ -3599,6 +3601,7 @@ export class SessionManager {
 		const header: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			engineVersion: engineBuildIdentity().text,
 			id: newSessionId,
 			timestamp,
 			cwd: this.cwd,
@@ -3827,6 +3830,7 @@ export class SessionManager {
 		const newHeader: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			engineVersion: engineBuildIdentity().text,
 			id: newSessionId,
 			timestamp,
 			cwd: resolvedTargetCwd,

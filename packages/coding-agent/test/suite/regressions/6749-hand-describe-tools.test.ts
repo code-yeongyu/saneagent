@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
@@ -6,6 +7,9 @@ import { expect, it } from "vitest";
 import { handSocketPath } from "../../../src/modes/hand/hand-entry.ts";
 import { attachSocketCarrier } from "../../../src/modes/hand/socket-carrier.ts";
 import { scratch, spawnRpc, stopChild, waitForStderr } from "../../helpers/rpc-socket-host-support.ts";
+
+/** The device this test's carriers prove to the hand (senpi#5924). */
+const DEVICE_KEY = generateKeyPairSync("ed25519").privateKey;
 
 interface DescribeToolsReply {
 	readonly tools: readonly { readonly name: string; readonly parameters: unknown; readonly sessionBound: boolean }[];
@@ -44,7 +48,7 @@ it("a spawned --hand answers describe_tools over its socket with its eval-only r
 			socket?.once("connect", resolve);
 			socket?.once("error", reject);
 		});
-		attachSocketCarrier(socket, brain, () => {});
+		attachSocketCarrier(socket, brain, () => {}, DEVICE_KEY);
 		const host = createLoopHookHost({ transport: brain, lane: "loop-hooks" });
 		const reply = (await host.run("describe_tools", {
 			sessionId: "s6749-session",

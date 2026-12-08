@@ -92,7 +92,8 @@ jobs:
     environment: pi-model-upload
     concurrency:
       group: publish-model-catalog-r2
-      cancel-in-progress: true
+      # A publish is never cancelled (senpi#8348); a newer one waits for it.
+      cancel-in-progress: false
     env:
       SOURCE_REF: ${{ github.event.workflow_run.head_sha || inputs.source_ref || github.sha }}
       AWS_ACCESS_KEY_ID: ${{ secrets.PI_ARTIFACTS_R2_ACCESS_KEY_ID }}

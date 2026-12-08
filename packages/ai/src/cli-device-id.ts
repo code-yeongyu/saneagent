@@ -15,6 +15,9 @@ function readDeviceId(path: string): string | undefined {
  * file and then published: linked into place when no file exists, so concurrent first runs agree on whichever
  * link landed first and no reader ever sees a half-written file; renamed over a file that is not a v4 UUID, so a
  * corrupt id is repaired instead of kept.
+ *
+ * This is deliberately not the coding agent's `settings.deviceId`: the `pi-ai` CLI is its own package and loads no
+ * coding-agent settings, so it signs in as a separate installation (senpi#5107).
  */
 export function getOrCreateDeviceId(directory: string): string {
 	const path = join(directory, "device-id");
