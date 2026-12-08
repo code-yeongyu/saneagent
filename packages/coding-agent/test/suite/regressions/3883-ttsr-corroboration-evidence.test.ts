@@ -82,4 +82,14 @@ describe("senpi#3883 collapse corroboration", () => {
 		const text = `${PREFIX}${ctrl("close")}${"!".repeat(256)} then ${bracket("PAD")} tail`;
 		expectSameOutcomeEverywhere(text, "control-token-leak");
 	});
+
+	it("a direct control-token run after the collapse does not take over the collapse", () => {
+		const text = `${PREFIX}${bracket("MASK")}${"!".repeat(256)} then ${ctrl("close").repeat(4)}`;
+		expectSameOutcomeEverywhere(text, "collapse-repetition");
+	});
+
+	it("a collapse after a direct control-token run is not reported beside it", () => {
+		const text = `${PREFIX}${ctrl("close").repeat(4)} then ${"!".repeat(256)}`;
+		expectSameOutcomeEverywhere(text, "control-token-leak");
+	});
 });

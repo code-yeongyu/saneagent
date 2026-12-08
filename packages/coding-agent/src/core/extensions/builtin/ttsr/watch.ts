@@ -42,14 +42,20 @@ export class StreamWatcher {
 		const detectorCtx: DetectorContext = { source, streamKey, generation };
 		// Tool arguments are watched too; the detector ignores angle-bracket markup there
 		// (`source: "tool"`, omo#10789) and still catches `<|...|>` and `[UPPER]` leaks.
-		const leakMatch = this.#disabledBuiltin.has(CONTROL_LEAK_RULE_NAME)
+		const leakLatch = this.#disabledBuiltin.has(CONTROL_LEAK_RULE_NAME)
 			? null
 			: this.#leakDetector.checkDelta(track.leak, delta, detectorCtx);
-		const collapseMatch = this.#disabledBuiltin.has(COLLAPSE_RULE_NAME)
+		const collapseLatch = this.#disabledBuiltin.has(COLLAPSE_RULE_NAME)
 			? null
 			: collapseDetector.checkDelta(track.collapse, delta, detectorCtx);
-		// Judge the evidence the stream held at the collapse event, not whatever the rest of this delta left (senpi#3883).
+		// Both detectors scan the whole delta, but the stream would have stopped at whichever event came first, so a
+		// later one in the same delta is dropped; same-offset events stay together, as they do fed one char at a time
+		// (senpi#3883).
 		const eventOffset = track.collapse.latchedAt;
+		const bothLatched = leakLatch !== null && collapseLatch !== null;
+		const leakMatch = bothLatched && track.leak.latchedAt > eventOffset ? null : leakLatch;
+		const collapseMatch = bothLatched && eventOffset > track.leak.latchedAt ? null : collapseLatch;
+		// Judge the evidence the stream held at the collapse event, not whatever the rest of this delta left (senpi#3883).
 		const evidence = collapseMatch === null ? undefined : evidenceAt(track.leak, eventOffset);
 		const corroborated =
 			collapseMatch !== null &&

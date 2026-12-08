@@ -53,6 +53,8 @@ export interface ControlLeakState {
 	/** Every evidence pending at some point of the current delta, oldest first, so a collapse can see its own (senpi#3883). */
 	deltaEvidence: PendingControlEvidence[];
 	latched: DetectorMatch | null;
+	/** Stream offset just past the token that completed the latched run, the leak's event (senpi#3883). */
+	latchedAt: number;
 	currentOffset: number;
 	openMarkup: Map<string, number[]>;
 	markupRunTokenId: string | null;
@@ -189,6 +191,7 @@ function processToken(state: ControlLeakState, token: ControlToken): void {
 				context: active.context,
 			},
 		};
+		state.latchedAt = token.endOffset;
 	}
 }
 
@@ -234,6 +237,7 @@ export function createControlLeakDetector(): StreamDetector<ControlLeakState> {
 			pendingEvidence: undefined,
 			deltaEvidence: [],
 			latched: null,
+			latchedAt: 0,
 			currentOffset: 0,
 			openMarkup: new Map(),
 			markupRunTokenId: null,
