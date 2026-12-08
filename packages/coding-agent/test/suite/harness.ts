@@ -169,6 +169,8 @@ export interface HarnessOptions {
 	/** Tool runtime for the session (senpi#3566); absent means `in-process`. */
 	toolRuntime?: ToolRuntimeKind;
 	sessionStartEvent?: SessionStartEvent;
+	/** Caller env the opener gives the session (`ctx.sessionEnv`); absent means none. */
+	sessionEnv?: Readonly<Record<string, string>>;
 }
 
 export interface Harness {
@@ -349,6 +351,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		environmentContext: options.environmentContext ?? false,
 		...(options.toolRuntime !== undefined ? { toolRuntime: options.toolRuntime } : {}),
 		...(options.sessionStartEvent !== undefined ? { sessionStartEvent: options.sessionStartEvent } : {}),
+		...(options.sessionEnv !== undefined ? { sessionEnv: options.sessionEnv } : {}),
 	});
 
 	// The session's fallback logger removes earlier log generations asynchronously on its first start and queues the
