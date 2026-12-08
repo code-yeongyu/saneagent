@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { TerminalBackgroundAgeEvent, WakeSourceStateItem } from "../monitor-state-event.ts";
 import { BackgroundAgeSchedule, backgroundAgeEvent } from "./background-age.ts";
 import { TerminalManager, type TerminalManagerOptions } from "./manager.ts";
@@ -40,10 +41,16 @@ export class TerminalSessionBundle {
 	readonly #ages = new BackgroundAgeSchedule((event) => this.#dispatchAge(event));
 	/** Age events that came due while parked: only the newest per session is worth delivering. */
 	#parkedAges = new Map<string, TerminalBackgroundAgeEvent>();
+	/**
+	 * A `reap_failed` raised while parked (senpi#6252): a one-shot failure notice that must still reach the
+	 * agent on rebind, so it is kept apart from `#parkedAges` and never overwritten by a later `running` notice.
+	 */
+	#parkedReapFailed = new Map<string, TerminalBackgroundAgeEvent>();
 	/** Background sessions an interrupted turn's stop ended, by the turn id: their exit notice does not wake. */
 	readonly #interruptStops = new Map<string, { readonly turnId?: string }>();
 	readonly #runJobReleases = new Map<string, () => void>();
 	#torndown = false;
+	#teardown: Promise<void> | undefined;
 
 	constructor(options: TerminalManagerOptions) {
 		this.manager = new TerminalManager(options);
@@ -70,11 +77,14 @@ export class TerminalSessionBundle {
 		this.#parkedExits.clear();
 		const parkedAges = [...this.#parkedAges.values()];
 		this.#parkedAges.clear();
+		const parkedReapFailed = [...this.#parkedReapFailed.values()];
+		this.#parkedReapFailed.clear();
 		sinks.onMonitorState(this.monitors.snapshot());
 		sinks.onBackgroundState(this.backgroundSnapshot());
 		for (const event of parkedMonitorEvents) sinks.onMonitorEvent(event);
 		for (const event of parkedMonitorEndings) sinks.onMonitorEnded(event);
 		for (const [id, runtime] of parkedExits) sinks.onBackgroundExit(id, runtime);
+		for (const event of parkedReapFailed) sinks.onBackgroundAge(event);
 		for (const event of parkedAges) sinks.onBackgroundAge(event);
 	}
 
@@ -126,6 +136,9 @@ export class TerminalSessionBundle {
 		if (!subject) return;
 		const event = backgroundAgeEvent("reap_failed", { ...subject, autoReapMinutes }, Date.now());
 		this.#dispatchAge({ ...event, reason });
+		// The failure notice keeps the attempted age; later `running` events must not promise a reap
+		// that will not happen, so the subject's reap age is cleared from here on (senpi#6252).
+		this.#ages.clearAutoReap(id);
 	}
 
 	notifyBackgroundExit(id: string, exited: TerminalExitView): void {
@@ -137,6 +150,7 @@ export class TerminalSessionBundle {
 		const runtime = interruptStop === undefined ? exited : stoppedByInterruptView(exited, interruptStop);
 		const subject = this.#ages.remove(id);
 		this.#parkedAges.delete(id);
+		this.#parkedReapFailed.delete(id);
 		if (subject && runtime.autoReapedAfterMinutes !== undefined) {
 			const reaped = { ...subject, autoReapMinutes: runtime.autoReapedAfterMinutes };
 			this.#dispatchAge(backgroundAgeEvent("reaped", reaped, Date.now()));
@@ -150,12 +164,18 @@ export class TerminalSessionBundle {
 		this.#parkedExits.set(id, runtime);
 	}
 
-	async teardown(): Promise<void> {
-		if (this.#torndown) return;
+	/** One teardown per bundle: a second call joins the first, so it never returns while spawns are still being stopped. */
+	teardown(): Promise<void> {
+		this.#teardown ??= this.#runTeardown();
+		return this.#teardown;
+	}
+
+	async #runTeardown(): Promise<void> {
 		this.#parkedMonitorEvents = [];
 		this.#parkedExits.clear();
 		this.#ages.dispose();
 		this.#parkedAges.clear();
+		this.#parkedReapFailed.clear();
 		for (const release of this.#runJobReleases.values()) release();
 		this.#runJobReleases.clear();
 		this.#interruptStops.clear();
@@ -167,12 +187,14 @@ export class TerminalSessionBundle {
 		this.#torndown = true;
 		this.#parkedMonitorEndings = [];
 		this.#sinks = null;
-		await this.manager.teardown();
+		// Closed, not only torn down: a spawn in flight is joined and stopped, and none starts on this bundle again.
+		await this.manager.close();
 	}
 
 	#dispatchAge(event: TerminalBackgroundAgeEvent): void {
 		if (this.#torndown) return;
 		if (this.#sinks) this.#sinks.onBackgroundAge(event);
+		else if (event.kind === "reap_failed") this.#parkedReapFailed.set(event.id, event);
 		else this.#parkedAges.set(event.id, event);
 	}
 
@@ -196,6 +218,62 @@ function stoppedByInterruptView(runtime: TerminalExitView, stop: { readonly turn
 		stoppedByInterrupt: stop,
 		fullOutput: () => runtime.fullOutput(),
 	};
+}
+
+/** The scope id is opaque, so a scope's session ids carry a digest of it (`bash_s<digest>_N`), never the id itself. */
+function scopeIdTag(scopeId: string): string {
+	return `s${createHash("sha256").update(scopeId).digest("hex").slice(0, 12)}`;
+}
+
+/** Called once when a scope's bundle is created: configures it and returns the sinks that route that scope's events. */
+export type OpenTerminalScope = (scopeId: string, bundle: TerminalSessionBundle) => TerminalEventSinks;
+
+/**
+ * Terminal bundles per execution scope (senpi brain/hand S16a): when one runtime serves several scopes, each gets its
+ * own bundle, so its PTY sessions, monitors, background sessions and their events are its own and `maxSessions`
+ * applies per scope. Releasing a scope tears down exactly its bundle; a scope that never asks for one starts nothing.
+ */
+export class ScopedTerminalBundles {
+	readonly #options: Omit<TerminalManagerOptions, "idScope">;
+	readonly #open: OpenTerminalScope;
+	readonly #bundles = new Map<string, TerminalSessionBundle>();
+	#disposed = false;
+
+	constructor(options: Omit<TerminalManagerOptions, "idScope">, open: OpenTerminalScope) {
+		this.#options = options;
+		this.#open = open;
+	}
+
+	forScope(scopeId: string): TerminalSessionBundle {
+		if (this.#disposed) throw new Error("The terminal scopes of this runtime are disposed.");
+		const existing = this.#bundles.get(scopeId);
+		if (existing) return existing;
+		const bundle = new TerminalSessionBundle({ ...this.#options, idScope: scopeIdTag(scopeId) });
+		this.#bundles.set(scopeId, bundle);
+		bundle.bind(this.#open(scopeId, bundle));
+		return bundle;
+	}
+
+	peek(scopeId: string): TerminalSessionBundle | undefined {
+		return this.#bundles.get(scopeId);
+	}
+
+	async releaseScope(scopeId: string): Promise<void> {
+		const bundle = this.#bundles.get(scopeId);
+		this.#bundles.delete(scopeId);
+		await bundle?.teardown();
+	}
+
+	async dispose(): Promise<void> {
+		this.#disposed = true;
+		const bundles = [...this.#bundles.values()];
+		this.#bundles.clear();
+		const failures: unknown[] = [];
+		for (const outcome of await Promise.allSettled(bundles.map((bundle) => bundle.teardown()))) {
+			if (outcome.status === "rejected") failures.push(outcome.reason);
+		}
+		if (failures.length > 0) throw new AggregateError(failures, "Failed to tear down scoped terminal bundles");
+	}
 }
 
 const parkedBundles = new Map<string, TerminalSessionBundle>();

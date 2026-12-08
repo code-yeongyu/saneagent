@@ -1,3 +1,295 @@
+## 2026-12-05 - Enforcing sessions refuse JS kernels that cannot enforce (senpi#8177, refs senpi#6574, senpi#8174)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/js/enforcement-runtime.ts` (new): `assertEnforceableKernel` throws `JavaScriptEnforcementRuntimeError` (`code: "enforcement_runtime_unsupported"`) when a session's rules are active and the JavaScript kernel runs on the Bun runtime (any isolation; checked first, so the message names running senpi on Node) or is process-isolated.
+- `packages/senpi-codemode/src/kernels/js/permission-host.ts`: `admit()` calls it before every kernel start and kernel-tool invocation, so a refused kernel never starts and the cell reports why.
+- `packages/senpi-codemode/src/kernels/js/context-manager.ts`: `#startNext` calls it before every queued start, sandbox host entries included, so a cell queued before the rules turned on is refused even when the host did not revoke the kernel.
+
+### Why
+
+- Process-isolated kernels run no permission core, so an enforcing session with process isolation ran cells unchecked. On Bun, `Bun.fetch`, `Bun.plugin` and `Bun.WebView` (and `globalThis.Bun`) cannot be redefined, so a cell could read denied files through the real Bun object by a computed name (senpi#8174).
+
+### Why an extension could not handle it
+
+- `senpi-codemode` is the extension; this is its own kernel admission.
+
+### Expected merge conflict zones
+
+- LOW: `KernelPermissionHost.admit()`.
+
+## 2026-12-05 - Remember recent 12 succeeded %load paths in kernel loss notices (#8167)
+
+### What changed
+- `packages/senpi-codemode/src/tool/types.ts` and `packages/senpi-codemode/src/tool/run-eval-cell.ts`: pass `loadedPath: magic.target` on non-isolated `%load` cells into `kernel.run()`.
+- `packages/senpi-codemode/src/kernels/shared/kernel-death.ts` and `packages/senpi-codemode/src/extension/kernel-globals-ledger.ts`: add `MAX_LOST_LOADED_PATHS = 12`, `hasLostState`, and `appendLoadedPath` (recency-ordered deduplication, capped at the 12 most recent succeeded `%load` paths per kernel generation), persist `loadedPaths` in `<artifacts>/kernels/<language>-globals.json`, and append `. Loaded: ...` to restart and reload/resume notices when present (leaving notices without `%load` paths byte-identical).
+- `packages/senpi-codemode/src/kernels/js/js-globals-lifecycle.ts`, `packages/senpi-codemode/src/kernels/js/context-manager.ts`, `packages/senpi-codemode/src/extension/kernel-replacement.ts`, and `packages/senpi-codemode/src/extension/idle-parking-kernel.ts`: record `loadedPath` on succeeded cells only (ignoring failed/cancelled `%load`s and preserving paths across ordinary cells), include them in loss notices across forced restarts, crashes, idle-park restarts, and session reloads/resumes even when 0 user globals were defined, and clear them on explicit `reset()`.
+
+### Why
+- Completes codemode ideal-state gate K3 (#8072): when a kernel generation is lost or replaced, the first result now tells the model up to the 12 most recent succeeded `%load` paths from that generation so it knows which scripts to re-load.
+
+### Why an extension could not handle it
+- `%load` target resolution runs in `run-eval-cell.ts`, per-generation persistence lives in `KernelGlobalsLedger`, and loss-notice assembly lives in `kernel-death.ts` and the kernel lifecycle wrappers.
+
+### Expected merge conflict zones
+- LOW: `packages/senpi-codemode/src/kernels/shared/kernel-death.ts`, `packages/senpi-codemode/src/extension/{kernel-globals-ledger,kernel-replacement,idle-parking-kernel}.ts`, `packages/senpi-codemode/src/tool/{run-eval-cell,types}.ts` (zero edits to `extension/session-manager.ts`).
+
+## 2026-12-05 - Idle Python kernel 10-minute retirement with GC/trim (#8132)
+
+### What changed
+- `packages/senpi-codemode/src/kernels/py/prelude.py`, `packages/senpi-codemode/src/kernels/py/transport.ts`, and `packages/senpi-codemode/src/kernels/py/kernel.ts`: handle `retire-offer` in the Python kernel; retire cleanly when there are zero user globals, zero defined kernel tools, zero live user threads, zero pending asyncio tasks/timers/watchers, and zero live child processes, otherwise run `gc.collect()` + `malloc_trim(0)` (`trim_idle()`) and reply `retire-declined` keeping all state intact.
+- `packages/senpi-codemode/src/extension/kernel-replacement.ts`, `packages/senpi-codemode/src/extension/idle-parking-kernel.ts`, `packages/senpi-codemode/src/config/memory-settings.ts`, and `packages/senpi-codemode/src/bridge/protocol.ts`: forward `retireIfIdle` through `ReplaceableKernel` when the underlying kernel supports it and default unset `memory.idleParkMinutes` to **10 minutes** for Python while preserving **30 minutes** for JavaScript (zero edits to `extension/session-manager.ts`).
+
+### Why
+- Completes codemode ideal-state gate K1 (#8072, refs #7770): idle Python kernels with zero user globals and no live background work previously stayed resident indefinitely, while JS keeps its 30-minute default retirement (measured <= 5 MB host anonymous RSS and 0 Workers per worked-then-idle session).
+
+### Why an extension could not handle it
+- Determining whether a Python interpreter holds user globals, threads, asyncio work, or children and trimming glibc arenas runs inside the Python prelude and kernel lifecycle.
+
+### Expected merge conflict zones
+- LOW: `packages/senpi-codemode/src/extension/idle-parking-kernel.ts`, `packages/senpi-codemode/src/extension/kernel-replacement.ts`, `packages/senpi-codemode/src/kernels/py/{kernel,transport}.ts`, `packages/senpi-codemode/src/kernels/py/prelude.py` (zero edits to `extension/session-manager.ts`).
+
+## 2026-12-05 - Lazy (path, mtime)-cached interpreter probing and lazy bridge HTTP server (senpi#8110)
+
+### What changed
+
+- `packages/senpi-codemode/src/interpreters/probe-cache.ts` (new), `packages/senpi-codemode/src/interpreters/detect.ts`, `packages/senpi-codemode/src/extension/runtime-factory.ts`: added a host-process `(resolvedPath, args, mtimeMs)` interpreter probe cache (registered `per-copy-safe` in `scripts/realm-census.json`) and stat-only `peekInterpreterAvailability` so `session_start` spawns zero probe processes and child sessions reuse the host cache.
+- `packages/senpi-codemode/src/extension/lazy-bridge.ts` (new), `packages/senpi-codemode/src/extension/session-manager-contract.ts`, `packages/senpi-codemode/src/extension/session-manager.ts`: deferred bridge HTTP server startup until the first non-JS kernel (or explicit `ensureBridgeEndpoint()`), so JS-only sessions open zero listening sockets.
+
+### Why
+
+- senpi#8072 (Wave 2D: L10, L11): eliminates eager `python3 --version` spawns on every session start and eager loopback TCP socket opens in JS-only sessions.
+
+### Why an extension could not handle it
+
+- `senpi-codemode` is the extension; this records its own runtime startup and kernel session-manager changes.
+
+### Expected merge conflict zones
+
+- LOW: `detect.ts`, `runtime-factory.ts`, `session-manager.ts`, `scripts/realm-census.json`, and `test/gate/allowlist.json`.
+
+## 2026-12-05 - JS globals ledger, 50-name lost-globals cap, and details.kernel (#8106)
+
+### What changed
+- `packages/senpi-codemode/src/kernels/js/worker-global-sizes.js`, `packages/senpi-codemode/src/kernels/js/worker-runtime.js`, and `packages/senpi-codemode/src/kernels/js/worker-core.js`: collect and emit JS user-defined globals (`globalNames` up to 64 and `globalCount`, covering both `globalThis` own properties and shadowed `senpi.kernel.userScope` bindings while excluding runtime baselines, extension prelude exports, and `__senpi*` internals) on every JS cell result.
+- `packages/senpi-codemode/src/kernels/js/js-globals-lifecycle.ts`, `packages/senpi-codemode/src/kernels/js/context-manager.ts`, `packages/senpi-codemode/src/kernels/js/active-cell-control.ts`, `packages/senpi-codemode/src/kernels/js/kernel-memory.ts`, and `packages/senpi-codemode/src/kernels/js/process-memory-host.ts`: wire `KernelGlobalsLedger` directly inside `JavaScriptKernel` (`<artifacts>/kernels/js-globals.json`) and unify JS restart notices and `lostGlobals` across worker crashes, process-mode crashes, forced timeout/interrupt restarts, memory-ceiling recycles, and session reloads/host restarts/resumes, while explicit `reset()` clears the ledger.
+- `packages/senpi-codemode/src/kernels/shared/kernel-death.ts` and `packages/senpi-codemode/src/bridge/protocol.ts`: raise `NAMED_LOST_GLOBALS` from 20 to 50, report both remaining and total counts when more than 50 globals were lost (`and N more (T total)`), add `lostGlobalNames` / `isReplacedKernelNotice`, and add optional host-set `lostGlobals` (up to 50 names) to result frames.
+- `packages/senpi-codemode/src/extension/kernel-replacement.ts`, `packages/senpi-codemode/src/extension/idle-parking-kernel.ts`, and `packages/senpi-codemode/src/tool/cell-runtime.ts`: propagate `lostGlobals` on restarted results for JS and subprocess kernels, deduplicate idle-park restart notices against inherited cross-generation notices so an idle-parked JS kernel with `artifactsDir` announces lost globals once, and populate `EvalToolDetails.kernel` (`{ restarted, lostGlobals }`).
+
+### Why
+- Completes codemode ideal-state gate K2 (#8072): JS kernels previously lost globals silently on forced restarts, worker crashes, idle parks, and session reloads/resumes, lost-global notices truncated at 20 names without stating the total count, and `EvalToolDetails.kernel` remained unpopulated.
+
+### Why an extension could not handle it
+- User global enumeration runs inside the JS worker realm, restart/crash/reload persistence lives in the JS kernel and idle-park lifecycle, and `EvalToolDetails.kernel` is assembled by the eval cell result builder.
+
+### Expected merge conflict zones
+- LOW: `packages/senpi-codemode/src/kernels/js/context-manager.ts`, `packages/senpi-codemode/src/kernels/shared/kernel-death.ts`, `packages/senpi-codemode/src/extension/idle-parking-kernel.ts`, `packages/senpi-codemode/src/tool/cell-runtime.ts` (zero edits to `extension/session-manager.ts`).
+
+## 2026-12-05 - Enforce deadlines on nested host tool calls with abort and typed timeout errors (senpi#8099)
+
+### What changed
+
+- `packages/senpi-codemode/src/tool/nested-tool-deadline.ts` (new): `withNestedToolDeadline` and `NestedToolTimeoutError` (`code: "nested_tool_timeout"`) enforce a call's explicit `timeout` (seconds), `timeoutMs`, or `timeout_ms` deadline plus a bounded grace buffer (`500 ms` default, `6,000 ms` for foreground `bash` so cooperative partial-result and exit-flush paths win; skipping background lifetime flags on `monitor` and `bash(run_in_background: true)`), clamped to 32-bit `MAX_TIMEOUT_MS` (`2_147_483_647 ms`), or a 30-minute default ceiling when omitted.
+- `packages/senpi-codemode/src/tool/nested-tool-call.ts`, `packages/senpi-codemode/src/extension/bridge-tool-call.ts`, and `packages/senpi-codemode/src/tool/cell-handler.ts`: wrap both JS and subprocess nested host tool calls in `withNestedToolDeadline`, guard `onUpdate` in both `nested-tool-call.ts` and `bridge-tool-call.ts` against late zombie callbacks after settlement/abort, and omit misleading schema hints on `nested_tool_timeout` replies.
+
+### Why
+
+- senpi#6189 (senpi#8072 K5): nested host tool calls previously had no generic deadline wrapper, so a tool call that never settled held its kernel cell indefinitely even when the caller passed `timeout: 2`.
+
+### Why an extension could not handle it
+
+- `senpi-codemode` is the extension; this records its own nested tool dispatch and bridge behavior.
+
+### Expected merge conflict zones
+
+- LOW: `runNestedTool` in `nested-tool-call.ts`, `routeBridgeToolCall` in `bridge-tool-call.ts`, and `#deliverToolReply` in `cell-handler.ts`.
+
+## 2026-12-05 - Recover reload-disposed eval runtimes while keeping terminal shutdowns strict (senpi#8095)
+
+### What changed
+
+- `packages/senpi-codemode/src/extension/start-recovery.ts` and `packages/senpi-codemode/src/index.ts`: inspect `event.reason === "reload"` in `session_shutdown`; arm `StartRecovery.sessionReloadShutdown()` on reload shutdown so the next `eval` (including `reset: true`) automatically rebuilds the runtime if `session_start` was missed, while keeping `recovery.sessionEnded()` strict for terminal shutdowns (`quit`, `new`, `resume`, `fork`, or missing reason). Route `withStartRecovery` executions and post-recreation retries through the latest registered `eval` tool `execute` so recovered calls run against the live post-recovery `HandleRegistry`, `EvalDetachedCellManager`, and `onCellSettled` handler rather than the stale pre-reload closure.
+
+### Why
+
+- senpi#7546 (senpi#8072 K6): a disposed session manager must never be a terminal state for a live session after an incomplete reload, while ended sessions must remain disposed.
+
+### Why an extension could not handle it
+
+- `senpi-codemode` is the extension; this records its own lifecycle shutdown and recovery behavior.
+
+### Expected merge conflict zones
+
+- LOW: `session_shutdown` listener in `packages/senpi-codemode/src/index.ts` and `StartRecovery` in `packages/senpi-codemode/src/extension/start-recovery.ts`.
+
+## 2026-12-05 - Guard image payloads/display integrity, cap artifacts at 16 MiB, and cap inline output at 36,864 B (senpi#8092)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/js/image-payload-guard.js` (new), `packages/senpi-codemode/src/kernels/js/display-image.js`, `packages/senpi-codemode/src/kernels/js/value-repr.js`, and `packages/senpi-codemode/src/kernels/js/worker-runtime.js`: redact image `dataBase64` fields, `type: "image"` base64 payloads, and raw image bytes in returned values, logs, and JSON display fallbacks into concise placeholders while preserving direct `display(image)` / `display(toolResult)` image attachments and avoiding false positives on BM-prefixed text buffers or non-image base64.
+- `knip.jsonc`: remove `packages/senpi-codemode/src/kernels/js/display-image.js#sniffImageMimeType` from `preExistingExports` now that `image-payload-guard.js` imports it.
+- `packages/senpi-codemode/src/tool/image-integrity.ts` (new), `packages/senpi-codemode/src/tool/image-resize.ts`, `packages/senpi-codemode/src/tool/image.ts`, and `packages/senpi-codemode/src/tool/cell-runtime.ts`: validate encoded PNG, JPEG, GIF, and WebP integrity before retaining display images; truncated or corrupted images are dropped (never kept in toolResult content) and settle the cell cleanly as an error.
+- `packages/senpi-codemode/src/output/artifact-writer.ts` (new) and `packages/senpi-codemode/src/output/streaming-output.ts`: cap spilled cell artifacts at 16 MiB (3 MiB head + omitted-bytes marker + tail) and define `DEFAULT_EVAL_TAIL_BYTES = 16_384`.
+- `packages/senpi-codemode/src/config/settings.ts`, `packages/senpi-codemode/src/tool/cell-handler.ts`, `packages/senpi-codemode/src/tool/cell-runtime.ts`, and `packages/senpi-codemode/src/tool/image.ts`: add `outputSink.tailBytes` (default 16,384 B) alongside `headBytes: 20,480` and enforce the 36,864 B inline text ceiling including the truncation notice and artifact pointer.
+
+### Why
+
+- senpi#8072 (C7, C8, C6), code-yeongyu/oh-my-openagent#12185, code-yeongyu/oh-my-openagent#14884: returning screenshot tool results previously serialized ~440 KB of base64 into context, truncated PNGs passed magic-header checks and poisoned every subsequent model turn with 400 errors, spilled artifacts grew without bound, and inline cell text allowed up to 71.7 KB into context.
+
+### Why an extension could not handle it
+
+- `senpi-codemode` is the extension; this records its own JS worker serialization, image validation, output sink, and settings behavior.
+
+### Expected merge conflict zones
+
+- LOW: `outputSink` defaults in `settings.ts`, `#mirrorRaw` in `streaming-output.ts`, `#processImages` in `image.ts`, `#finish` in `cell-runtime.ts`, and `#display`/`formatValue` in `worker-runtime.js`.
+
+## 2026-12-05 - Normalize Python exception codes and settle invalid result frames cleanly (senpi#8088)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/py/prelude.py`: `bridge_error()` converts non-`None` `exc.code` values (including integer HTTP status codes from `urllib.error.HTTPError`) to `str` and validates `permissionRule` before emitting the bridge error frame.
+- `packages/senpi-codemode/src/bridge/protocol-validation.ts` (new) and `packages/senpi-codemode/src/bridge/protocol.ts`: `validateBridgeMessage()` narrows schema validation errors to the matching message variant by `type` (and `ok`), naming the exact failing field path (e.g. `/error/code`) instead of reporting unrelated `init` fields.
+- `packages/senpi-codemode/src/kernels/py/transport.ts`: `#handleLine()` settles the active `cellId` immediately with `BridgeProtocolError` (`code: "invalid_bridge_frame"`) when a `result` frame fails schema validation instead of dropping it until timeout, keeping the Python process and its globals alive.
+
+### Why
+
+- senpi#8019 (senpi#8072 K4): raising `HTTPError(url, 403, ...)` in Python previously emitted numeric `code: 403`, failed bridge validation with a misleading `sessionId, connection` error, and dropped the result frame until the cell timed out and restarted the kernel.
+
+### Why an extension could not handle it
+
+- `senpi-codemode` is the extension; this records its own bridge protocol validation and Python kernel transport behavior.
+
+### Expected merge conflict zones
+
+- LOW: `bridge_error` in `prelude.py`, `validateBridgeMessage` in `protocol.ts`, and `#handleLine` in `py/transport.ts`.
+
+## 2026-12-05 - Attribute real JS and subprocess eval calls (#8086)
+
+### What changed
+- `packages/senpi-codemode/src/index.ts`, `packages/senpi-codemode/src/extension/runtime-factory.ts`, `packages/senpi-codemode/src/tool/eval-tool-options.ts` and `packages/senpi-codemode/src/tool/run-eval-cell.ts` select the invocation executor without changing lazy activation or completion bookkeeping. `packages/senpi-codemode/src/extension/bridge-tool-call.ts` and `packages/senpi-codemode/src/tool/nested-tool-output.ts` carry it with the per-cell update binding.
+
+### Why
+- JS and subprocess kernels must expose the same nested timings without attributing detached work to a newer turn.
+
+### Why an extension could not handle it
+- Codemode owns the per-run secret that connects a subprocess request to its cell.
+
+### Expected merge conflict zones
+- LOW: eval runtime construction, invocation options, and subprocess bridge dispatch.
+
+## 2026-12-05 - Optional cell observation fields (#8079)
+
+### What changed
+- `packages/senpi-codemode/src/tool/types.ts` defines optional host, scan, admission, truncation and kernel observations. `packages/senpi-codemode/src/tool/cell-runtime.ts` projects existing truncation metadata into kept bytes, total bytes, and the artifact path when available.
+
+### Why
+- Consumers can inspect recorded output loss without parsing the text notice; other producers have a shared contract without reporting unmeasured zeros.
+
+### Why an extension could not handle it
+- The settled cell result owns the output collector's metadata.
+
+### Expected merge conflict zones
+- LOW: `EvalToolDetails` in `packages/senpi-codemode/src/tool/types.ts` and the metadata projection in `packages/senpi-codemode/src/tool/cell-runtime.ts`.
+
+## 2026-12-05 - Written-files scan budget, cwd cache, SIGKILL escalation, and write-hook parity (senpi#8078)
+
+### What changed
+
+- `packages/senpi-codemode/src/written-files/cell-may-write.ts`, `cell-may-write-js.ts`, `cell-may-write-py.ts`, `cell-may-write-tables.ts` (new): conservative static check so cells with no possible workspace write outside `write()`/`tool.write`/`tool.edit` skip baseline and settlement git scans completely.
+- `packages/senpi-codemode/src/written-files/cwd-verdict-cache.ts` (new): disk-backed per-cwd verdict cache (`over_budget`, `plain`, `repository`) with TTL and `.git` ancestor invalidation, wired in `packages/senpi-codemode/src/extension/runtime-factory.ts`.
+- `packages/senpi-codemode/src/written-files/scan-boundaries.ts`: replaced `execFile` in `createGitRunner` with `spawn` and process-group `SIGTERM` -> `SIGKILL` escalation so a SIGTERM-ignoring git child is killed and settles within 600 ms.
+- `packages/senpi-codemode/src/written-files/workspace-scan.ts`, `git-status-parse.ts` (new): enforce one combined deadline across git commands and `fs.stat` batches so slow stat phases feed the same over-budget strike counter; consume and populate the cwd verdict cache.
+- `packages/senpi-codemode/src/written-files/tracker.ts`, `recorded-writes.ts` (new), `tracker-diff.ts` (new), `model-call-hold.ts` (new), `window.ts`, `written-files.ts`, `packages/senpi-codemode/src/tool/run-eval-cell.ts`, `packages/senpi-codemode/src/kernels/{py/prelude.py,rb/prelude.rb,jl/prelude.jl}`: record prelude `write()` paths and run write hooks once even after the workspace scan is disabled; resolve `write`/`edit` paths via shared `resolveToCwd`.
+- `packages/senpi-codemode/src/written-files/source-file.ts`, `write-hooks.ts`: fatally validate full-file UTF-8 (and reject NUL bytes) via `decodeSourceText` so invalid UTF-8 after 8 KiB is never handed to write hooks.
+- `packages/senpi-codemode/src/written-files/model-writes.ts`: track in-flight `startToolCall` promises synchronously so `tool_execution_end` or `turn_start` arriving before `realpath` resolves never leaks a file hold.
+
+### Why
+
+- senpi#7334 and senpi#8072 (L8, S3): eliminate git-scan overhead on read-only cells and over-budget cwds, bound both git children and stat phases under one deadline with SIGKILL escalation, prevent double-hooking `file://` writes, prevent invalid UTF-8 beyond 8 KiB from reaching hooks, and ensure `write()` files still get hooked once even when the workspace scan is disabled.
+
+### Why an extension could not handle it
+
+- `senpi-codemode` is the extension; this records its own written-files subsystem behavior.
+
+### Expected merge conflict zones
+
+- LOW: `packages/senpi-codemode/src/written-files/`, `packages/senpi-codemode/src/tool/run-eval-cell.ts`, `packages/senpi-codemode/src/extension/runtime-factory.ts`.
+
+## 2026-12-05 - Suppress JS assignment echo, cap auto-display at 8 KiB, and warn on un-awaited Promises (senpi#8077)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/js/assignment-expression.js` (new) and `packages/senpi-codemode/src/kernels/js/last-expression.js`: `captureLastExpression` skips auto-returning when the final statement is any JavaScript assignment form (`=`, compound assignments, object/array destructuring assignments, member assignments, or logical assignments), so assignment cells emit 0 bytes instead of echoing the assigned value.
+- `packages/senpi-codemode/src/kernels/js/worker-indirect-eval.js`, `packages/senpi-codemode/src/kernels/js/value-repr.js` (new), and `packages/senpi-codemode/src/kernels/js/worker-core.js`: `wrapUserCode` reports whether the result came from implicit auto-display vs an explicit `return`; `formatValueRepr` caps auto-displayed values at 8,192 UTF-8 bytes with a `[truncated: <N> bytes total]` marker and replaces nested un-awaited Promises with an explicit guidance placeholder instead of `{}`.
+- `packages/senpi-codemode/src/kernels/js/promise-tracker.js` (new), `packages/senpi-codemode/src/kernels/js/kernel-tools-define.js`, and `packages/senpi-codemode/src/kernels/js/worker-runtime.js`: async JS kernel helpers return a `TrackedHelperPromise`; `console.log`/`console.error`/`print` and `display()` emit one-line `await` guidance when given an un-awaited Promise (no `{}` JSON frame for `display(promise)`), and cell completion emits at most one bounded notice (<= 300 B) for helper Promises neither awaited nor returned.
+
+### Why
+
+- senpi#8072 (C4, C5), senpi#8064, senpi#6215: trailing JS assignments like `globalThis.AGG = agg` previously echoed megabytes into tool output, and un-awaited helper Promises stringified as `Promise { <pending> }` or `{}` without guidance.
+
+### Why an extension could not handle it
+
+- `senpi-codemode` is the extension; this records its own JS worker runtime and cell transform behavior.
+
+### Expected merge conflict zones
+
+- LOW: `captureLastExpression` in `last-expression.js`, `wrapUserCode` in `worker-indirect-eval.js`, `#installGlobals`/`#display`/`run` in `worker-runtime.js`, and `runCell` in `worker-core.js`.
+
+## 2026-12-05 - Measure installed nested calls and hooked roundtrips (#8075)
+
+### What changed
+- `packages/senpi-codemode/scripts/qa-inproc-latency.ts` samples installed eval tools. `packages/senpi-codemode/scripts/bench-hooked-session.ts`, `packages/senpi-codemode/scripts/bench-scenarios-latency.ts`, and `packages/senpi-codemode/scripts/bench-session.ts` add a separately measured read that runs both hook phases on the target checkout.
+
+### Why
+- A synthetic file read can measure the bridge but cannot reveal latency in the session's tool pipeline.
+
+### Why an extension could not handle it
+- The comparison must load the base and head sessions independently, outside the extension being timed.
+
+### Expected merge conflict zones
+- LOW: scenario registration and target module loading in the codemode benchmark scripts.
+
+## 2026-12-05 - Name workspace-scan wait explicitly on detached and live eval cells (senpi#7543)
+
+### What changed
+
+- `packages/senpi-codemode/src/tool/queued-wait.ts` (new): single phrase builder (`queuedWaitPhrase`, `queuedWaitDetachClause`) for queued/detached cell wait wording (`"workspace"` scan vs kernel readiness).
+- `packages/senpi-codemode/src/tool/held-cell-waits.ts` (new): process-local map of active pre-kernel waits keyed by eval tool call id, registered in `scripts/realm-census.json` as `per-copy-safe`.
+- `packages/senpi-codemode/src/tool/run-eval-cell.ts`, `cell-runtime.ts`, `detached-cell-contract.ts`, `detached-cell-snapshot.ts`, `detached-eval-result.ts`, `managed-cell.ts`, `render-live.ts`, `render-result.ts`, `types.ts`: record `waitingFor: "workspace"` while awaiting the pre-run written-files scan without emitting an extra update event, and render the workspace-scan wait wording in detach answers, `eval({ action: "list" })`, peeks, and live partial TUI rows.
+
+### Why
+
+- senpi#7535 / senpi#5564 / senpi#8072 (K8): a cell detached while waiting for the pre-run written-files scan previously reported that it was waiting for the kernel to be ready even though the kernel was ready.
+
+### Why an extension could not handle it
+
+- `senpi-codemode` is the extension; this documents its own cell wait-state and rendering changes.
+
+### Expected merge conflict zones
+
+- LOW: pre-kernel wait wrapper in `packages/senpi-codemode/src/tool/run-eval-cell.ts`, `queued-wait.ts`, `held-cell-waits.ts`, and `render-result.ts`.
+
+## 2026-11-22 - A bash run with no output hands eval callers empty text (senpi#7209)
+
+### What changed
+
+- `packages/senpi-codemode/src/tool/tool-result-marshal.ts`: `marshalToolResult` leaves only the empty-output placeholder out of `.text`. Injected nested `AGENTS.md` context, project rules and other model-only notices stay in `.text` as before.
+- `packages/senpi-codemode/src/tool/call-capture.ts`: `toolCallResultPreview` skips model-only parts, as the result renderer does.
+
+### Why
+
+- `tool.bash({ command: "true" }).text` was the literal `"(no output)"`, so eval code could not tell empty output from that text and `if (out)` guards misfired.
+- The injectors record their context as delivered when it is attached to the result. Through eval the cell's text is how that context reaches the model, so it must not be dropped.
+
+### Why an extension could not handle it
+
+- The marshal and the nested-call preview are this extension's own boundary between a host tool result and what a cell and its row show.
+
+### Expected merge conflict zones
+
+- LOW: the text-part filter at the top of `marshalToolResult` and the part loop in `toolCallResultPreview`.
+
 ## 2026-12-01 - A stopped cell closes its WebViews and ends their Chrome; detached cells are turn jobs (senpi#7984)
 
 ### What changed

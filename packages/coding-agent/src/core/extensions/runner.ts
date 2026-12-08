@@ -59,6 +59,7 @@ import {
 	runBudgetedHandler,
 	runBudgetedSequence,
 } from "./handler-budget.ts";
+import { recordExtensionFailure } from "./error-notice.ts";
 import { activeKernelToolInvoker, activeKernelTools, type ExtensionKernelTools } from "./kernel-tools-context.ts";
 import { drainPendingProviderRegistrations } from "./loader.ts";
 import { emitReportedToolResult, type ReportedToolResult } from "./reported-tool-result.ts";
@@ -151,6 +152,7 @@ import type {
 	UserBashEventResult,
 } from "./types.ts";
 import { type ExtensionRuntimeContext, RUNTIME_EXTENSION_PATH } from "./types.ts";
+import { extensionFailureFields } from "./user-facing-error.ts";
 import {
 	servesForwardedHandler,
 	toolEventHandlers,
@@ -159,6 +161,7 @@ import {
 } from "./two-sided-forwarding.ts";
 import { narrowSkillAllowList } from "../skill-allow-list.ts";
 import { combinedToolCallSignal } from "./tool-call-signal.ts";
+import { ToolCallWork } from "./tool-call-work.ts";
 import { toolResultHandlerTimeoutMs, waitForToolHook } from "./tool-hook-wait.ts";
 
 const RUNTIME_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<keyof ExtensionRuntimeContext>([
@@ -502,6 +505,9 @@ const QUEUED_LIFECYCLE_EVENTS: ReadonlySet<string> = new Set([
 	"tool_execution_end",
 ]);
 
+/** Lifecycle events a tool call emits: their handlers are work started inside that call (senpi#5470). */
+const isToolCallEvent = (type: string): boolean => type.startsWith("tool_execution_");
+
 const UNBOUNDED_HANDLER_BUDGET: ExtensionHandlerBudget = { warnMs: 0, timeoutMs: 0 };
 
 /**
@@ -593,8 +599,7 @@ export async function emitProjectTrustEvent(
 				errors.push({
 					extensionPath: ext.path,
 					event: event.type,
-					error: error instanceof Error ? error.message : String(error),
-					stack: error instanceof Error ? error.stack : undefined,
+					...extensionFailureFields(error),
 				});
 			}
 		}
@@ -673,6 +678,8 @@ export const noOpUIContext: ExtensionUIContext = {
 };
 
 export class ExtensionRunner {
+	/** Tool hook and tool event handlers started by the current run's tool calls (senpi#5470). */
+	private toolCallWork = new ToolCallWork();
 	private extensions: Extension[];
 	private runtime: ExtensionRuntime;
 	private uiContext: ExtensionUIContext;
@@ -773,6 +780,7 @@ export class ExtensionRunner {
 	private getCallableToolsFn: () => readonly AgentTool[] = () => [];
 	private isModelIssuedToolCallFn: (toolCallId: string) => boolean = () => false;
 	private promptSurfaceOfFn: (toolCallId: string) => PromptSurface | undefined = () => undefined;
+	private inlineHtmlOfFn: (toolCallId: string) => boolean | undefined = () => this.rendersHtmlInline();
 	private newSessionHandler: NewSessionHandler = async () => ({ cancelled: false });
 	private forkHandler: ForkHandler = async () => ({ cancelled: false });
 	private navigateTreeHandler: NavigateTreeHandler = async () => ({ cancelled: false });
@@ -786,7 +794,7 @@ export class ExtensionRunner {
 		this.emitError({
 			extensionPath: RUNTIME_EXTENSION_PATH,
 			event: "session_start",
-			error: error instanceof Error ? error.message : String(error),
+			...extensionFailureFields(error),
 		}),
 	);
 	private shortcutDiagnostics: ResourceDiagnostic[] = [];
@@ -822,6 +830,16 @@ export class ExtensionRunner {
 	}
 
 	/**
+	 * Hands over the tool-call work of the run that just ended; work started afterwards belongs to the next run, so a
+	 * handler that outlives one run's settlement wait never holds a later run's (senpi#5470).
+	 */
+	takeRunToolCallWork(): ToolCallWork {
+		const work = this.toolCallWork;
+		this.toolCallWork = new ToolCallWork();
+		return work;
+	}
+
+	/**
 	 * Binds the runtime facts a runner without a session (a loopless runtime, S27a) can still answer: the registered
 	 * tools (`pi.getAllTools()`), the active set (`pi.getActiveTools()` is empty and `pi.setActiveTools()` changes nothing:
 	 * the active set belongs to a loop, as `getActiveTools()` answers) and, when given, where hook configuration is loaded from (its contexts then answer
@@ -851,11 +869,14 @@ export class ExtensionRunner {
 		readonly isModelIssuedToolCall?: (toolCallId: string) => boolean;
 		/** Backs `ExtensionToolContext.promptSurface` on a runtime without a session: the brain's, sent with the call. */
 		readonly promptSurfaceOf?: (toolCallId: string) => PromptSurface | undefined;
+		/** Backs `ExtensionToolContext.inlineHtml` on a runtime without a session: the brain's, sent with the call. */
+		readonly inlineHtmlOf?: (toolCallId: string) => boolean | undefined;
 	}): void {
 		this.runtime.getAllTools = facts.getAllTools;
 		if (facts.refreshTools !== undefined) this.runtime.refreshTools = facts.refreshTools;
 		if (facts.isModelIssuedToolCall !== undefined) this.isModelIssuedToolCallFn = facts.isModelIssuedToolCall;
 		if (facts.promptSurfaceOf !== undefined) this.promptSurfaceOfFn = facts.promptSurfaceOf;
+		if (facts.inlineHtmlOf !== undefined) this.inlineHtmlOfFn = facts.inlineHtmlOf;
 		this.loopHookCallFn = facts.loopHookCall;
 		const send = facts.loopHookSend;
 		const wake = facts.loopWake;
@@ -1045,8 +1066,7 @@ export class ExtensionRunner {
 				this.emitError({
 					extensionPath: registration.extensionPath,
 					event: "register_provider",
-					error: err instanceof Error ? err.message : String(err),
-					stack: err instanceof Error ? err.stack : undefined,
+					...extensionFailureFields(err),
 				});
 			}
 		}
@@ -1061,8 +1081,7 @@ export class ExtensionRunner {
 				this.emitError({
 					extensionPath,
 					event: "register_virtual_model",
-					error: err instanceof Error ? err.message : String(err),
-					stack: err instanceof Error ? err.stack : undefined,
+					...extensionFailureFields(err),
 				});
 			}
 		}
@@ -1144,6 +1163,11 @@ export class ExtensionRunner {
 		this.uiBroker = broker;
 	}
 
+	/** Whether the UI this runner talks to shows a `show_html_page` result inline (`inline_html`, senpi#6346). */
+	rendersHtmlInline(): boolean {
+		return this.currentUIContext().capabilities?.inlineHtml === true;
+	}
+
 	private currentUIContext(): ExtensionUIContext {
 		if (this.uiBroker === undefined) return this.uiContext;
 		const presenter = this.uiBroker.presenter;
@@ -1179,7 +1203,8 @@ export class ExtensionRunner {
 		const questionFn = ui.question;
 		return inheritMcpMrtrPresentation(ui, {
 			...ui,
-			// Read through, not copied: an RPC UI's capabilities change while the session runs (senpi#7572 `answerer`).
+			// Read through, not copied: an RPC UI's capabilities change while the session runs (set_client_info `inline_html`,
+			// senpi#7572 `answerer`).
 			get capabilities() {
 				return ui.capabilities;
 			},
@@ -1187,7 +1212,7 @@ export class ExtensionRunner {
 			confirm: (title, message, opts) => this.withUIPrompt("confirm", title, () => ui.confirm(title, message, opts)),
 			input: (title, placeholder, opts) =>
 				this.withUIPrompt("input", opts?.secret ? undefined : title, () => ui.input(title, placeholder, opts)),
-			editor: (title, prefill) => this.withUIPrompt("editor", title, () => ui.editor(title, prefill)),
+			editor: (title, prefill, opts) => this.withUIPrompt("editor", title, () => ui.editor(title, prefill, opts)),
 			custom: (factory, options) => this.withUIPrompt("custom", undefined, () => ui.custom(factory, options)),
 			...(questionFn
 				? {
@@ -1484,8 +1509,7 @@ export class ExtensionRunner {
 				this.emitError({
 					extensionPath,
 					event: "session_shutdown",
-					error: error instanceof Error ? error.message : String(error),
-					stack: error instanceof Error ? error.stack : undefined,
+					...extensionFailureFields(error),
 				}),
 		).then(() => reclaimRunnerHandles(this));
 	}
@@ -1507,7 +1531,7 @@ export class ExtensionRunner {
 			this.emitError({
 				extensionPath: RUNTIME_EXTENSION_PATH,
 				event: "session_start",
-				error: error instanceof Error ? error.message : String(error),
+				...extensionFailureFields(error),
 			});
 		};
 		try {
@@ -1595,8 +1619,7 @@ export class ExtensionRunner {
 		this.emitError({
 			extensionPath,
 			event,
-			error: err instanceof Error ? err.message : String(err),
-			stack: err instanceof Error ? err.stack : undefined,
+			...extensionFailureFields(err),
 		});
 	}
 
@@ -1618,7 +1641,8 @@ export class ExtensionRunner {
 			extensionPath: (index) => entryAt(entries, index).path,
 			start: (index) => {
 				const { path, handler } = entryAt(entries, index);
-				return handler(event, this.createContext(path));
+				const work = handler(event, this.createContext(path));
+				return isToolCallEvent(event.type) ? this.toolCallWork.track(work) : work;
 			},
 			settle: (index, outcome) => {
 				if (!outcome.ok) this.reportHandlerFailure(entryAt(entries, index).path, event.type, outcome.error);
@@ -1630,6 +1654,7 @@ export class ExtensionRunner {
 	}
 
 	emitError(error: ExtensionError): void {
+		recordExtensionFailure(error);
 		for (const listener of this.errorListeners) {
 			listener(error);
 		}
@@ -1643,6 +1668,11 @@ export class ExtensionRunner {
 			}
 		}
 		return false;
+	}
+
+	/** Paths of the extensions that registered at least one handler for `eventType`, in load order. */
+	getHandlerExtensionPaths(eventType: string): string[] {
+		return this.extensions.filter((ext) => (ext.handlers.get(eventType)?.length ?? 0) > 0).map((ext) => ext.path);
 	}
 
 	private getToolHookStatusMessage(extensionPath: string, hookName: ExtensionToolHookName): string {
@@ -2072,7 +2102,7 @@ export class ExtensionRunner {
 						runner.emitError({
 							extensionPath: excludeBeforeProviderRequestExtensionPath ?? RUNTIME_EXTENSION_PATH,
 							event: "user_activity",
-							error: error instanceof Error ? error.message : String(error),
+							...extensionFailureFields(error),
 						});
 					}
 				});
@@ -2217,6 +2247,11 @@ export class ExtensionRunner {
 					return runner.promptSurfaceOfFn(toolCallId);
 				},
 			},
+			inlineHtml: {
+				get() {
+					return runner.inlineHtmlOfFn(toolCallId);
+				},
+			},
 			tools: {
 				get() {
 					runner.assertActive();
@@ -2358,8 +2393,8 @@ export class ExtensionRunner {
 					this.emitError({
 						extensionPath: path,
 						event: baseEvent.type,
+						...extensionFailureFields(err),
 						error: `Invalid boundary entries: ${err instanceof Error ? err.message : String(err)}`,
-						stack: err instanceof Error ? err.stack : undefined,
 					});
 				}
 			},
@@ -2570,13 +2605,10 @@ export class ExtensionRunner {
 						}
 					}
 				} catch (err) {
-					const message = err instanceof Error ? err.message : String(err);
-					const stack = err instanceof Error ? err.stack : undefined;
 					this.emitError({
 						extensionPath: ext.path,
 						event: event.type,
-						error: message,
-						stack,
+						...extensionFailureFields(err),
 					});
 				}
 			}
@@ -2621,13 +2653,10 @@ export class ExtensionRunner {
 						}
 					}
 				} catch (err) {
-					const message = err instanceof Error ? err.message : String(err);
-					const stack = err instanceof Error ? err.stack : undefined;
 					this.emitError({
 						extensionPath: ext.path,
 						event: "model_select",
-						error: message,
-						stack,
+						...extensionFailureFields(err),
 					});
 				}
 			}
@@ -2701,7 +2730,7 @@ export class ExtensionRunner {
 				const toolResultSignal = hookRun.context.signal;
 				try {
 					const waited = await waitForToolHook({
-						run: () => handler(currentEvent, hookRun.context),
+						run: () => this.toolCallWork.track(handler(currentEvent, hookRun.context)),
 						// A turn that was already aborted still runs its tool_result handlers (they record the aborted
 						// result); only an abort that arrives during the wait ends it.
 						signal: toolResultSignal?.aborted ? undefined : toolResultSignal,
@@ -2747,17 +2776,15 @@ export class ExtensionRunner {
 						modified = true;
 					}
 				} catch (err) {
-					const message = err instanceof Error ? err.message : String(err);
-					const stack = err instanceof Error ? err.stack : undefined;
+					const failure = extensionFailureFields(err);
 					endStatus = "failed";
-					errorMessage = message;
+					errorMessage = failure.error;
 					this.emitError({
 						extensionPath: ext.path,
 						event: "tool_result",
-						error: message,
-						stack,
+						...failure,
 					});
-					options.onHandlerFailure?.({ extensionPath: ext.path, error: message });
+					options.onHandlerFailure?.({ extensionPath: ext.path, error: failure.error });
 				} finally {
 					hookRun.end(endStatus, errorMessage);
 				}
@@ -2815,7 +2842,7 @@ export class ExtensionRunner {
 					// No deadline: a tool_call handler may hold an approval prompt open. The turn's abort still ends the wait,
 					// and the tool then does not run.
 					const waited = await waitForToolHook({
-						run: () => handler(event, hookRun.context),
+						run: () => this.toolCallWork.track(handler(event, hookRun.context)),
 						signal: hookRun.context.signal,
 						timeoutMs: 0,
 					});
@@ -2857,13 +2884,15 @@ export class ExtensionRunner {
 		if (!this.hasHandlers("tool_call_ready")) return undefined;
 		const waited = await waitForToolHook({
 			run: () =>
-				this.emit({
-					type: "tool_call_ready",
-					toolCallId: event.toolCallId,
-					toolName: event.toolName,
-					...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
-					input: structuredClone(event.input),
-				}),
+				this.toolCallWork.track(
+					this.emit({
+						type: "tool_call_ready",
+						toolCallId: event.toolCallId,
+						toolName: event.toolName,
+						...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
+						input: structuredClone(event.input),
+					}),
+				),
 			signal: combinedToolCallSignal(signal, this.createContext().signal),
 			timeoutMs: 0,
 		});
@@ -2885,13 +2914,10 @@ export class ExtensionRunner {
 					}
 					return handlerResult;
 				} catch (err) {
-					const message = err instanceof Error ? err.message : String(err);
-					const stack = err instanceof Error ? err.stack : undefined;
 					this.emitError({
 						extensionPath: ext.path,
 						event: "user_bash",
-						error: message,
-						stack,
+						...extensionFailureFields(err),
 					});
 					throw err;
 				}
@@ -2971,13 +2997,10 @@ export class ExtensionRunner {
 						currentPayload = handlerResult;
 					}
 				} catch (err) {
-					const message = err instanceof Error ? err.message : String(err);
-					const stack = err instanceof Error ? err.stack : undefined;
 					this.emitError({
 						extensionPath: ext.path,
 						event: "before_provider_request",
-						error: message,
-						stack,
+						...extensionFailureFields(err),
 					});
 				}
 			}
@@ -3000,13 +3023,10 @@ export class ExtensionRunner {
 					};
 					await handler(event, this.createContext(ext.path));
 				} catch (err) {
-					const message = err instanceof Error ? err.message : String(err);
-					const stack = err instanceof Error ? err.stack : undefined;
 					this.emitError({
 						extensionPath: ext.path,
 						event: "before_provider_headers",
-						error: message,
-						stack,
+						...extensionFailureFields(err),
 					});
 				}
 			}
@@ -3127,13 +3147,10 @@ export class ExtensionRunner {
 						});
 					}
 				} catch (err) {
-					const message = err instanceof Error ? err.message : String(err);
-					const stack = err instanceof Error ? err.stack : undefined;
 					this.emitError({
 						extensionPath: ext.path,
 						event: "before_agent_start",
-						error: message,
-						stack,
+						...extensionFailureFields(err),
 					});
 				}
 			}
@@ -3197,13 +3214,10 @@ export class ExtensionRunner {
 						skillAllowList = narrowSkillAllowList(skillAllowList, result.skillAllowList);
 					}
 				} catch (err) {
-					const message = err instanceof Error ? err.message : String(err);
-					const stack = err instanceof Error ? err.stack : undefined;
 					this.emitError({
 						extensionPath: ext.path,
 						event: "resources_discover",
-						error: message,
-						stack,
+						...extensionFailureFields(err),
 					});
 				}
 			}
@@ -3272,8 +3286,7 @@ export class ExtensionRunner {
 					this.emitError({
 						extensionPath: ext.path,
 						event: "input",
-						error: err instanceof Error ? err.message : String(err),
-						stack: err instanceof Error ? err.stack : undefined,
+						...extensionFailureFields(err),
 					});
 				}
 			}

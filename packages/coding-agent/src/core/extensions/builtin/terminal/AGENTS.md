@@ -23,6 +23,7 @@ terminal/
 ├── monitor-notify.ts    # Event → notification delivery: coalescing, per-monitor wake pacing (token bucket), overflow spill
 ├── monitor-wake-streak.ts # Session-wide pace of line-only wakes: base rate for `wakeBudget` wakes, then doubling gaps
 ├── monitor-overflow-file.ts # Per-monitor overflow file (<terminal dir>/overflow/<mon_id>.log, rotates once at 4 MiB)
+├── monitor-wake-state.ts # `terminal-monitors` wake source + `restorableCount` (persistent watches, only while a manifest writer is bound and healthy)
 ├── monitor-status*.ts   # Footer status text + 1s unref'd ticker
 ├── notify.ts            # TerminalNotifier
 ├── output-format.ts     # Output shaping/sanitization

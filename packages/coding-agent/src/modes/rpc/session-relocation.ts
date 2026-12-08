@@ -80,6 +80,8 @@ export class RpcSessionRelocation implements SessionRelocationHost {
 	private requesting = false;
 	private disposed = false;
 	private settling: Settling | undefined;
+	/** The run settled with a move scheduled that agent_idle has not announced yet (senpi#5870). */
+	private settledAwaitingIdle = false;
 
 	constructor(deps: RpcSessionRelocationDeps) {
 		this.deps = deps;
@@ -98,9 +100,22 @@ export class RpcSessionRelocation implements SessionRelocationHost {
 				deps.session.currentAbortSource === "user"
 			)
 				this.scheduled = { ...this.scheduled, dropReason: "aborted" };
+			// A user abort that joins the settle window after agent_settled (senpi#5870) emits session_abort before
+			// agent_idle: the move is dropped before it is announced, at once when the run has settled, else at settlement.
+			if (
+				event.type === "session_abort" &&
+				this.scheduled !== undefined &&
+				this.scheduled.dropReason === undefined
+			) {
+				if (this.settledAwaitingIdle) this.dropScheduled("aborted");
+				else this.scheduled = { ...this.scheduled, dropReason: "aborted" };
+			}
+			if (event.type === "agent_settled") this.settledAwaitingIdle = false;
+			if (event.type === "agent_idle") this.settledAwaitingIdle = false;
 			// agent_end still streams: wait until settlement so the correction is appended, not parked.
 			if (event.type === "agent_settled" && this.scheduled?.dropReason !== undefined)
 				this.dropScheduled(this.scheduled.dropReason);
+			else if (event.type === "agent_settled" && this.scheduled !== undefined) this.settledAwaitingIdle = true;
 			// The move itself waits for agent_idle: settle-time extension handlers may still be writing (omo#11419).
 			else if (
 				event.type === "agent_idle" &&
