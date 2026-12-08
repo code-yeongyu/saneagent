@@ -187,6 +187,23 @@ describe("a stale ChatGPT pool block yields to a newer usage reading (#3803)", (
 		expect(await blocked(accounts.b)).toBe(true);
 	});
 
+	// senpi#8341: a legacy block has no timestamp against which capacity can be compared.
+	// Removing only usageLiftsPoolBlock's blockedAt guard must fail this case.
+	test("capacity never lifts a legacy block without blockedAt", async () => {
+		const credentialRevision = await repository.storedCredentialRevision(PROVIDER, accounts.b, { key: "key-b" });
+		await repository.mutateSlotState(PROVIDER, "stored", accounts.b, () => ({
+			blockedUntil: THREE_DAYS,
+			blockReason: "rate_limit",
+			failureCount: 1,
+			credentialRevision,
+		}));
+		reportUsage(accounts.b, 0, BLOCKED_AT + 5 * 60_000);
+
+		expect(await blocked(accounts.b)).toBe(true);
+		const listed = await listRotationSlots(sources());
+		expect(listed.find((slot) => slot.name === accounts.b)?.blockedUntil).toBe(THREE_DAYS);
+	});
+
 	test("a rate-limit block records when it began, so a later reading can be compared with it", async () => {
 		const stream = streamWithCredentialRotation({
 			sources: { ...sources(), credential: pooled(accounts.a) },
@@ -255,6 +272,23 @@ describe("/gpt-account try re-checks a blocked account (#3803)", () => {
 		expect(notices.at(-1)?.type).toBe("warning");
 		expect(notices.at(-1)?.message).toContain("hit a new rate limit after its usage was read");
 	});
+
+	// senpi#8341: a failed forced read must not clear a block using an older cached capacity reading.
+	test.each(["timed_out", "host_disconnected"] as const)(
+		"a %s refresh keeps the stored block and warns instead of claiming capacity",
+		async (failure) => {
+			await blockSlot(accounts.b, "key-b");
+			reportUsage(accounts.b, 0, BLOCKED_AT + 5 * 60_000);
+			stopServing = serveSubscriptionUsageRefresh(async () => failure);
+			const { ctx, notices } = createAccountCommandContext(storage, dir);
+
+			await registerCommand("gpt-account", gptAccountExtension).handler(`try ${accounts.b}`, ctx);
+
+			expect((await repository.listSlots(PROVIDER, "stored"))[accounts.b]?.blockedUntil).toBe(THREE_DAYS);
+			expect(notices.at(-1)?.type).toBe("warning");
+			expect(notices.at(-1)?.message).toContain(failure === "timed_out" ? "timed out" : "host disconnected");
+		},
+	);
 
 	test("where nothing can re-read usage, the block stays and the notice says why", async () => {
 		await blockSlot(accounts.b, "key-b");

@@ -446,6 +446,7 @@ async function handle(message: HostToSessionWorker): Promise<void> {
 			return;
 		case "close":
 			closing = true;
+			usageRefresh.close();
 			unsubscribe?.();
 			unsubscribeWake?.();
 			await binding?.dispose();
@@ -467,7 +468,7 @@ async function handle(message: HostToSessionWorker): Promise<void> {
 subscriptionLimits.subscribeMirror((limits) => send({ type: "subscription_limits", limits }));
 // The poller runs on the host, so a forced re-read here (`/gpt-account try`, a person's turn on a held provider) is
 // the host's to run; its reading reaches this store through the mirror before the answer (senpi#3803).
-const usageRefresh = new WorkerUsageRefresh(send);
+const usageRefresh = new WorkerUsageRefresh(port);
 serveSubscriptionUsageRefresh(usageRefresh.request);
 
 port.on("message", (message: HostToSessionWorker) => {

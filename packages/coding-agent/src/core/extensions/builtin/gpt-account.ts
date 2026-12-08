@@ -221,6 +221,20 @@ async function tryAccount(ctx: ExtensionCommandContext, name: string | undefined
 		return;
 	}
 	const refresh = await refreshSubscriptionUsage(CHATGPT_SUBSCRIPTION_PROVIDER_ID);
+	switch (refresh) {
+		case "timed_out":
+		case "host_disconnected":
+			ctx.ui.notify(
+				`${label}: usage could not be re-read (${refresh === "timed_out" ? "host refresh timed out" : "host disconnected"}); no usage block was cleared. Retry when the host is available.`,
+				"warning",
+			);
+			return;
+		case "refreshed":
+		case "unavailable":
+			break;
+		default:
+			refresh satisfies never;
+	}
 	const outcome = await unblockPooledAccount(
 		storage,
 		CHATGPT_SUBSCRIPTION_PROVIDER_ID,
