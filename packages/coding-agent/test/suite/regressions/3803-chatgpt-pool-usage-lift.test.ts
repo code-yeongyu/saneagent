@@ -11,6 +11,10 @@ import { listRotationSlots, streamWithCredentialRotation } from "../../../src/co
 import { CredentialSlotRepository } from "../../../src/core/credential-pool/state-store.ts";
 import gptAccountExtension from "../../../src/core/extensions/builtin/gpt-account.ts";
 import { subscriptionLimits } from "../../../src/core/subscription-limits/limit-store.ts";
+import {
+	type UsageRefresher,
+	serveSubscriptionUsageRefresh,
+} from "../../../src/core/subscription-limits/usage-poller.ts";
 import { createAccountCommandContext, registerCommand } from "../account-command-harness.ts";
 
 // senpi#3803: a ChatGPT-subscription account blocked until a reset days away stays blocked after the user redeems a
@@ -28,6 +32,7 @@ let storage: AuthStorage;
 let repository: CredentialSlotRepository;
 let accounts: { a: string; b: string };
 let run = 0;
+let stopServing: (() => void) | undefined;
 
 beforeEach(async () => {
 	dir = mkdtempSync(join(tmpdir(), "issue-3803-"));
@@ -40,8 +45,22 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	stopServing?.();
+	stopServing = undefined;
 	await rm(dir, { recursive: true, force: true });
 });
+
+/** Stands in for the poller: `read` runs where the forced re-read would fetch usage. */
+function serveRefresh(read: () => Promise<void> = async () => {}): string[] {
+	const calls: string[] = [];
+	const refresher: UsageRefresher = async (provider) => {
+		calls.push(provider);
+		await read();
+		return "refreshed";
+	};
+	stopServing = serveSubscriptionUsageRefresh(refresher);
+	return calls;
+}
 
 function pooled(pinned?: string): PooledCredential {
 	return {
@@ -186,17 +205,58 @@ describe("a stale ChatGPT pool block yields to a newer usage reading (#3803)", (
 describe("/gpt-account try re-checks a blocked account (#3803)", () => {
 	test("clears the stored block when the account's usage shows it can serve", async () => {
 		await blockSlot(accounts.b, "key-b");
-		reportUsage(accounts.b, 0, BLOCKED_AT + 5 * 60_000);
+		const refreshed = serveRefresh(async () => reportUsage(accounts.b, 0, BLOCKED_AT + 5 * 60_000));
 		const { ctx, notices } = createAccountCommandContext(storage, dir);
 
 		await registerCommand("gpt-account", gptAccountExtension).handler(`try ${accounts.b}`, ctx);
 
+		expect(refreshed).toEqual([PROVIDER]);
 		expect((await repository.listSlots(PROVIDER, "stored"))[accounts.b]?.blockedUntil).toBeUndefined();
 		expect(notices.at(-1)?.type).toBe("info");
 		expect(notices.at(-1)?.message).toContain("can serve again");
 	});
 
 	test("keeps the block when the account is still at its limit", async () => {
+		await blockSlot(accounts.b, "key-b");
+		serveRefresh(async () => reportUsage(accounts.b, 100, BLOCKED_AT + 5 * 60_000));
+		const { ctx, notices } = createAccountCommandContext(storage, dir);
+
+		await registerCommand("gpt-account", gptAccountExtension).handler(`try ${accounts.b}`, ctx);
+
+		expect((await repository.listSlots(PROVIDER, "stored"))[accounts.b]?.blockedUntil).toBe(THREE_DAYS);
+		expect(notices.at(-1)?.type).toBe("warning");
+		expect(notices.at(-1)?.message).toContain("still at its limit");
+	});
+
+	// Review of #8276, finding 1: another request records a new rate-limit block after the usage reading and before
+	// the lift's write. The reading predates that block, so it is no evidence against it: the block must survive and
+	// the command must not report success.
+	test("a block recorded after the usage reading survives the lift and the notice says so", async () => {
+		await blockSlot(accounts.b, "key-b");
+		const newerAt = BLOCKED_AT + 10 * 60_000;
+		const newerUntil = THREE_DAYS + HOUR;
+		const credentialRevision = await repository.storedCredentialRevision(PROVIDER, accounts.b, { key: "key-b" });
+		serveRefresh(async () => {
+			reportUsage(accounts.b, 0, BLOCKED_AT + 5 * 60_000);
+			await repository.mutateSlotState(PROVIDER, "stored", accounts.b, () => ({
+				blockedUntil: newerUntil,
+				blockReason: "rate_limit",
+				blockedAt: newerAt,
+				failureCount: 1,
+				credentialRevision,
+			}));
+		});
+		const { ctx, notices } = createAccountCommandContext(storage, dir);
+
+		await registerCommand("gpt-account", gptAccountExtension).handler(`try ${accounts.b}`, ctx);
+
+		const after = (await repository.listSlots(PROVIDER, "stored"))[accounts.b];
+		expect(after).toMatchObject({ blockReason: "rate_limit", blockedAt: newerAt, blockedUntil: newerUntil });
+		expect(notices.at(-1)?.type).toBe("warning");
+		expect(notices.at(-1)?.message).toContain("hit a new rate limit after its usage was read");
+	});
+
+	test("where nothing can re-read usage, the block stays and the notice says why", async () => {
 		await blockSlot(accounts.b, "key-b");
 		reportUsage(accounts.b, 100, BLOCKED_AT + 5 * 60_000);
 		const { ctx, notices } = createAccountCommandContext(storage, dir);
@@ -205,6 +265,6 @@ describe("/gpt-account try re-checks a blocked account (#3803)", () => {
 
 		expect((await repository.listSlots(PROVIDER, "stored"))[accounts.b]?.blockedUntil).toBe(THREE_DAYS);
 		expect(notices.at(-1)?.type).toBe("warning");
-		expect(notices.at(-1)?.message).toContain("still at its limit");
+		expect(notices.at(-1)?.message).toContain("usage cannot be re-read in this mode");
 	});
 });

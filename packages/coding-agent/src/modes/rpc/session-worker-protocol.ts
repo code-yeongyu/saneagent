@@ -8,6 +8,8 @@ import type { ThreadSettledBy } from "../../core/session-settled.ts";
 import type { TranscriptTransition } from "../../core/session-transcript-journal.ts";
 import type { PromptSurface } from "../../core/dynamic-prompt/types.ts";
 import type { MirroredLimits } from "../../core/subscription-limits/limit-store.ts";
+import type { UsageProvider } from "../../core/subscription-limits/usage-endpoints.ts";
+import type { UsageRefreshOutcome } from "../../core/subscription-limits/usage-poller.ts";
 import type { CliRuntimeConfiguration } from "../../main.ts";
 import type { CanonicalRecord } from "./compact-lane-transitions.ts";
 import type { ExtensionOwnerIdentity, ExtensionOwnerWire } from "./extension-owner.ts";
@@ -150,6 +152,8 @@ export type HostToSessionWorker =
 	| { type: "secret_sealed_answer"; request: number; answer: SealedAnswer }
 	/** A change to the host's subscription limit records after `prepare`, mirrored into the isolate (senpi#3695). */
 	| { type: "subscription_limits"; accounts: readonly MirroredLimits[] }
+	/** The host's answer to `usage_refresh`, sent after the pass's mirror frames (senpi#3803). */
+	| { type: "usage_refreshed"; id: number; outcome: UsageRefreshOutcome }
 	| { type: "close" };
 
 export type SessionWorkerToHost =
@@ -262,6 +266,8 @@ export type SessionWorkerToHost =
 	| { type: "request_close" }
 	/** A record a turn in the isolate reported, mirrored into the host's store (senpi#3695). */
 	| { type: "subscription_limits"; limits: MirroredLimits }
+	/** A forced usage re-read asked for in the isolate; the host's poller runs it (senpi#3803). */
+	| { type: "usage_refresh"; id: number; provider: UsageProvider }
 	| { type: "failure"; error: string };
 
 /**
