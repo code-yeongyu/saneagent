@@ -455,6 +455,7 @@ import {
 	type RunBackgroundJob,
 	RunBackgroundJobs,
 	type RunBackgroundStopOutcome,
+	type StoppedRunBackgroundJob,
 } from "./run-background-jobs.ts";
 import { type InheritResult, type ReleaseInheritedResult, RunHolds, type RunRef } from "./run-holds.ts";
 import { HOST_DRAIN_HOLD_KEY, restartHoldData, restartRelease } from "./host-restart-continuation.ts";
@@ -5598,9 +5599,9 @@ export class AgentSession {
 		return this._runBackgroundJobs.stop(turnId);
 	}
 
-	/** Stop every recorded background job, whichever turn (or none) started it (senpi#7862). */
-	stopAllRunBackgroundJobs(): Promise<RunBackgroundStopOutcome> {
-		return this._runBackgroundJobs.stopAll();
+	/** Stop every recorded background job, whichever turn (or none) started it, except those in `tried` (senpi#7862). */
+	stopAllRunBackgroundJobs(tried?: readonly StoppedRunBackgroundJob[]): Promise<RunBackgroundStopOutcome> {
+		return this._runBackgroundJobs.stopAll(tried);
 	}
 
 	/** The live background set: detached eval cells and background bash sessions (senpi#7862). */
