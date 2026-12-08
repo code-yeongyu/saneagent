@@ -48,7 +48,7 @@ export class OpenAIReauthorizationError extends Error {
 	}
 }
 
-export class OpenAIConsentDeclinedError extends Error {
+class OpenAIConsentDeclinedError extends Error {
 	readonly code = "consent_declined";
 
 	constructor() {
