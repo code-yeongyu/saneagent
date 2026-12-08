@@ -2828,6 +2828,7 @@ export function createRpcConnectionHandler(
 				ledger: sessionUiAnswerLedger(session),
 				// An answer is a person's input by its entry point, whatever the connection role.
 				beforeAnswer: () => session.admitHumanAnswer(),
+				answeredBy: connectionRoles.originOf(sender),
 			});
 			if (reply) output(reply);
 			return;
