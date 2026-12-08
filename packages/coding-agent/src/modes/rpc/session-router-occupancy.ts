@@ -83,6 +83,8 @@ async function drainOnce(host: RouterContext): Promise<void> {
 	for (const sessionId of verdicts.gone) parkForHandoff(host, sessionId, "session_dir_removed");
 	for (const sessionId of verdicts.park) parkForHandoff(host, sessionId, "handoff_parked");
 	if (host.registry.size > 0 || host.parks.size > 0 || host.handoffParks > 0 || host.finalizations.size > 0) return;
+	// A drain ends no work: work outside the registry (machine terminals, senpi#6752) holds the host as a turn does.
+	if (!(host.canExitWhenEmpty?.() ?? true)) return;
 	if (host.drainTimer !== undefined) {
 		clearInterval(host.drainTimer);
 		host.drainTimer = undefined;

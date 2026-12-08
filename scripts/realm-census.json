@@ -3134,10 +3134,6 @@
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
-		"packages/coding-agent/src/core/compaction/compaction.ts#CJK_RUN_RE": {
-			"class": "per-copy-safe",
-			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
-		},
 		"packages/coding-agent/src/core/compaction/compaction.ts#SOURCE_CONTEXT_UPDATE_SUMMARIZATION_PROMPT": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
@@ -4027,11 +4023,15 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/compaction/overflow-retry.ts#CJK_RUN_RE": {
+		"packages/coding-agent/src/core/compaction/overflow-retry.ts#CJK_RUN_RE": {
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/compaction/overflow-retry.ts#wireEstimateCache": {
+		"packages/coding-agent/src/core/compaction/overflow-retry.ts#cutOrigins": {
+			"class": "per-copy-safe",
+			"reason": "provenance of this copy's own bound output, read only by the same copy's summary serializer"
+		},
+		"packages/coding-agent/src/core/compaction/overflow-retry.ts#wireEstimateCache": {
 			"class": "per-copy-safe",
 			"reason": "derived-value cache; a split only recomputes or misses"
 		},
@@ -7391,6 +7391,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/skill-access.ts#LOAD_ERROR_CODES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/core/skill-access.ts#EMPTY_SKILL_ALLOWED_SET": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
@@ -7468,6 +7472,10 @@
 			"reason": "lookup data literal; never written after load"
 		},
 		"packages/coding-agent/src/core/subscription-limits/usage-poller.ts#running": {
+			"class": "per-copy-safe",
+			"reason": "install-once guard or handle for a hook this copy installs; holds no A1-A3 asset"
+		},
+		"packages/coding-agent/src/core/subscription-limits/usage-poller.ts#served": {
 			"class": "per-copy-safe",
 			"reason": "install-once guard or handle for a hook this copy installs; holds no A1-A3 asset"
 		},
@@ -9753,6 +9761,10 @@
 			"reason": "session-worker isolate state; the isolate evaluates one copy of this module"
 		},
 		"packages/coding-agent/src/modes/rpc/session-worker.ts#prepared": {
+			"class": "per-copy-safe",
+			"reason": "session-worker isolate state; the isolate evaluates one copy of this module"
+		},
+		"packages/coding-agent/src/modes/rpc/session-worker.ts#usageRefresh": {
 			"class": "per-copy-safe",
 			"reason": "session-worker isolate state; the isolate evaluates one copy of this module"
 		},
@@ -12313,6 +12325,59 @@
 		"packages/coding-agent/src/modes/hand/socket-carrier.ts#sideLinks": {
 			"class": "per-copy-safe",
 			"reason": "WeakMap of the link id each carrier side this copy's attachSocketCarrier carries; a brain dials its hand through one copy, so a split only keeps separate tables for sides that never cross copies"
+		},
+		"packages/agent/src/execution/testing/dialog-cases.ts#PLACEMENTS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/agent/src/execution/testing/dialog-cases.ts#DIALOG_DECLARATIONS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/agent/src/execution/testing/dialog-cases.ts#DIALOG_CASES": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/agent/src/execution/testing/dialog-registry.ts#DIALOG_REGISTRY": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/ui-remote-dialog.ts#DIALOGS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+
+		},
+		"packages/coding-agent/src/core/extensions/error-notice.ts#CONTROL_CHARACTERS": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/error-notice.ts#ANSI_SEQUENCES": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/error-notice.ts#EXTENSION_MODULE_URL": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/error-notice.ts#FILESYSTEM_PATH": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/error-notice.ts#QUOTED_PATH": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/error-notice.ts#HOME_FILE_PATH": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/user-facing-error.ts#TERMINAL_SEQUENCES": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/user-facing-error.ts#CONTROL_CHARACTERS": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		}
 	}
 }

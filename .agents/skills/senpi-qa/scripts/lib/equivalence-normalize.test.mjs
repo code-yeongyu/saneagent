@@ -238,6 +238,16 @@ test("a tool result's runtime version and the prompt cache key do not tie a gold
 	assert.notDeepEqual(a[3], b[3]);
 });
 
+test("a session header's engine build is a token: two builds compare equal, a dropped field does not", () => {
+	const header = (engineVersion) => ({ entries: [{ type: "session", version: 3, engineVersion, id: U1 }] });
+	const a = createNormalizer()(header("2026.12.08-1"));
+	const b = createNormalizer()(header("2026.12.09-3"));
+	assert.equal(a.entries[0].engineVersion, "<engine-version>");
+	assert.deepEqual(diffNormalized(a, b), []);
+	const { engineVersion: _dropped, ...withoutBuild } = header("2026.12.08-1").entries[0];
+	assert.notDeepEqual(diffNormalized(a, createNormalizer()({ entries: [withoutBuild] })), []);
+});
+
 test("a directory root reached through a symlink tokenizes in its allocated and its resolved form", (t) => {
 	const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "eq-roots-")));
 	t.after(() => rmSync(scratch, { recursive: true, force: true }));

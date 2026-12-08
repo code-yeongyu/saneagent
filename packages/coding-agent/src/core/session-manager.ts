@@ -79,6 +79,7 @@ import { NOT_SETTLED, type SessionSettled, settledStateOf } from "./session-sett
 import { replaceFileAtomically } from "./session-file-replace.ts";
 import { type HistoryReducer, HistoryReductions, LoadFolds } from "./session-history-reduce.ts";
 import type { SpawnedBy } from "./session-lifecycle-types.ts";
+import { engineBuildIdentity } from "./engine-build-identity.ts";
 import { compactUpdatesEnabled } from "./engine-socket-flag.ts";
 import { planLoadedTail } from "./session-loaded-tail.ts";
 import {
@@ -235,6 +236,8 @@ export const CURRENT_SESSION_VERSION = 3;
 export interface SessionHeader {
 	type: "session";
 	version?: number; // v1 sessions don't have this
+	/** Build that minted the header; absent in older files. */
+	engineVersion?: string;
 	id: string;
 	timestamp: string;
 	cwd: string;
@@ -1637,6 +1640,7 @@ export class SessionManager {
 		const header: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			engineVersion: engineBuildIdentity().text,
 			id: this.sessionId,
 			timestamp,
 			cwd: this.cwd,
@@ -2005,6 +2009,19 @@ export class SessionManager {
 
 	isTranscriptFlushed(): boolean {
 		return this.flushed;
+	}
+
+	/**
+	 * Resolves once every entry appended so far is committed to this session's backend, and rejects when it is not.
+	 * An append returns its entry id while the first header write is still running (the entry is buffered behind it)
+	 * and before any conversation entry forced the first flush, so an id alone is not a commit (senpi#5867). A
+	 * session without a file has no backend to wait for: its entries are held only in memory, and this resolves.
+	 */
+	async transcriptCommitted(): Promise<void> {
+		if (!this.persist || !this.sessionFile) return;
+		// The header write appends everything buffered behind it before it counts as flushed; it rejects when it failed.
+		while (this.headerWrite !== undefined) await this.headerWrite;
+		if (!this.flushed) throw new Error("transcript_not_committed: the session file holds none of these entries yet");
 	}
 
 	/**
@@ -3507,6 +3524,7 @@ export class SessionManager {
 		const header: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			engineVersion: engineBuildIdentity().text,
 			id: newSessionId,
 			timestamp,
 			cwd: this.cwd,
@@ -3735,6 +3753,7 @@ export class SessionManager {
 		const newHeader: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			engineVersion: engineBuildIdentity().text,
 			id: newSessionId,
 			timestamp,
 			cwd: resolvedTargetCwd,

@@ -140,6 +140,8 @@ describe("mcp builtin extension load", () => {
 		const service = getMcpService();
 		await awaitMcpConnected(service, "fixture");
 		const pid = requiredPid(service, "fixture");
+		// Counted once connected: a first connect that met its deadline on a starved runner reconnects with a new child.
+		const spawnsWhenConnected = await readCounter(counterFile);
 		await emitSessionShutdown(extension, "reload", ctx);
 
 		expect(getMcpService()).toBe(service);
@@ -148,7 +150,7 @@ describe("mcp builtin extension load", () => {
 		await awaitMcpConnected(service, "fixture");
 
 		expect(requiredPid(service, "fixture")).toBe(pid);
-		expect(await readCounter(counterFile)).toBe(1);
+		expect(await readCounter(counterFile)).toBe(spawnsWhenConnected);
 		expect(service.getConnection("fixture")?.state).toBe("connected");
 	});
 
@@ -242,6 +244,8 @@ describe("mcp builtin extension load", () => {
 		const service = getMcpService();
 		await awaitMcpConnected(service, "fixture");
 		const pid = requiredPid(service, "fixture");
+		// Counted once connected: a first connect that met its deadline on a starved runner reconnects with a new child.
+		const spawnsWhenConnected = await readCounter(counterFile);
 
 		for (let reload = 0; reload < 3; reload++) {
 			await emitSessionShutdown(extension, "reload", ctx);
@@ -249,7 +253,7 @@ describe("mcp builtin extension load", () => {
 			await awaitMcpConnected(service, "fixture");
 			expect(service.getSnapshot().connectionCount).toBe(1);
 			expect(requiredPid(service, "fixture")).toBe(pid);
-			expect(await readCounter(counterFile)).toBe(1);
+			expect(await readCounter(counterFile)).toBe(spawnsWhenConnected);
 		}
 	});
 
