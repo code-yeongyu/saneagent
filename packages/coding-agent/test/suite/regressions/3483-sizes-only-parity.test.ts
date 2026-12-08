@@ -212,9 +212,9 @@ describe("sizes-only startup keeps the first turn of a normal startup (#3483)", 
 		expect({
 			calls: harness.faux.getCallLog().length,
 			activeObligations: harness.session.workObligations.activeCount,
-			custodyEntries: harness.session.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "custom" && entry.customType === "work-custody").length,
+			custodyEntries: (await harness.session.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "custom" && entry.customType === "work-custody",
+			).length,
 			sessionFileWritten: sessionFile !== undefined && existsSync(sessionFile),
 		}).toEqual({ calls: 0, activeObligations: 0, custodyEntries: 0, sessionFileWritten: false });
 	});

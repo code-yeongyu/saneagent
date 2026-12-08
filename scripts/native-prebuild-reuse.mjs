@@ -41,7 +41,7 @@ function keys() {
 }
 
 // A restored cache directory is reused only when its record verifies; anything else is built. FULL=false (a pull
-// request without the run-full-ci label, senpi#6834) leaves the macOS and Windows targets out altogether.
+// request, senpi#6834) leaves the macOS and Windows targets out altogether.
 function select(cacheRoot) {
 	const map = JSON.parse(requireEnv("KEYS"));
 	const matched = JSON.parse(requireEnv("MATCHED_KEYS"));

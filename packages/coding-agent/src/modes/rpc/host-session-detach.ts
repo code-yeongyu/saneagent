@@ -1,6 +1,6 @@
 import { type RpcClient, RpcTransportGoneError } from "./rpc-client.ts";
 
-export const DETACH_ACK_TIMEOUT_MS = 5_000;
+const DETACH_ACK_TIMEOUT_MS = 5_000;
 
 /**
  * Before a short-lived `senpi host session` client closes, ask the host to drop its attachments and wait for

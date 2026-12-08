@@ -47,7 +47,13 @@ const ENV_NAME_PATTERN = "^[A-Z_][A-Z0-9_]*$";
 export const Str = Type.String({ maxLength: RPC_INBOUND_LIMITS.textCharacters });
 export const Id = Type.String({ maxLength: RPC_INBOUND_LIMITS.identifierCharacters });
 export const PathStr = Type.String({ maxLength: RPC_INBOUND_LIMITS.pathCharacters });
-export const Secret = Type.String({ maxLength: RPC_INBOUND_LIMITS.secretCharacters });
+/**
+ * A secret value: `secret: true` marks it in the schema itself, so whatever later logs or records an inbound record can
+ * withhold every field the schema marks (senpi#5328).
+ */
+export const Secret = Type.String({ maxLength: RPC_INBOUND_LIMITS.secretCharacters, secret: true });
+/** A free-text answer the caller flagged secret (a `secret: true` UI answer), marked like {@link Secret}. */
+export const SecretText = Type.String({ maxLength: RPC_INBOUND_LIMITS.textCharacters, secret: true });
 /** Counts, revisions, sequences, indexes, sizes and durations: non-negative integers. */
 export const Num = Type.Integer({ minimum: 0, maximum: RPC_INBOUND_LIMITS.count });
 export const Bool = Type.Boolean();
@@ -90,10 +96,22 @@ const ModelEntry = Type.Object({
 	serviceTier: Opt(Type.Unknown()),
 });
 export const ModelEntries = Type.Array(ModelEntry, { maxItems: RPC_INBOUND_LIMITS.listItems });
+export const TelemetryConsent = literals("granted", "declined", "unanswered");
+export const TelemetryDeclaration = Type.Object({ consent: TelemetryConsent }, { additionalProperties: false });
 export const RetryFallback = Type.Object({
 	modelFallback: Bool,
 	fallbackChains: Type.Record(Id, Type.Immutable(Strings), { maxProperties: RPC_INBOUND_LIMITS.recordKeys }),
 });
+/** `open_session.persona`; `sessionPersonaError` (`core/session-persona.ts`) holds the prompt and list caps. */
+export const SessionPersona = Type.Object(
+	{
+		appendSystemPrompt: OptStr,
+		tools: Opt(Type.Immutable(Strings)),
+		excludeTools: Opt(Type.Immutable(Strings)),
+		grants: Opt(Type.Immutable(Strings)),
+	},
+	{ additionalProperties: false },
+);
 export const QuestionAnswers = Type.Record(
 	Id,
 	Type.Object({

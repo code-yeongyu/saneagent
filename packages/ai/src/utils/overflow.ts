@@ -74,6 +74,17 @@ const OVERFLOW_PATTERNS = [
 ];
 
 const CEREBRAS_BODYLESS_OVERFLOW_PATTERN = /^4(?:00|13)\s*(?:status code)?\s*\(no body\)/i;
+const FIXED_OVERHEAD_OVERFLOW_PATTERN = /Fixed request overhead\b.*compaction cannot reduce it/i;
+
+export function isNonRecoverableFixedOverheadOverflow(
+	message: Pick<AssistantMessage, "stopReason" | "errorMessage">,
+): boolean {
+	return (
+		message.stopReason === "error" &&
+		typeof message.errorMessage === "string" &&
+		FIXED_OVERHEAD_OVERFLOW_PATTERN.test(message.errorMessage)
+	);
+}
 
 /**
  * Patterns that indicate non-overflow errors (e.g. rate limiting, server errors).

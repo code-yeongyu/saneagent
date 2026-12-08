@@ -1,6 +1,6 @@
 import { GOAL_STATUS_VALUES, type GoalStatus } from "./types.ts";
 
-export const MAX_OBJECTIVE_LENGTH = 4_000;
+const MAX_OBJECTIVE_LENGTH = 4_000;
 const WHITESPACE_LOOKBACK = 200;
 
 export type ValidatedObjective = {
@@ -21,7 +21,7 @@ export function validateObjective(value: string, fullTextFileName: string): Vali
 	return { objective: `${payload}${marker}`, truncated: true, fullTextFileName };
 }
 
-export function truncationMarker(fullTextFileName: string): string {
+function truncationMarker(fullTextFileName: string): string {
 	return `… [truncated; full objective: ${fullTextFileName}]`;
 }
 

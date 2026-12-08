@@ -110,20 +110,3 @@ export function readLaneQueues(
 		}),
 	);
 }
-
-export function readPendingMessages(
-	reader: SessionReader,
-	ids: readonly string[],
-	description: string,
-	context: Context,
-): Promise<Array<{ entryId: string; message: AgentMessage }>> {
-	return Promise.all(
-		ids.map(async (entryId) => {
-			const value = await reader.getValue(pendingEntry(entryId), context);
-			if (value?.value.type !== "message") {
-				throw new SessionInvariantError(`${description} ${entryId} is missing its message payload`);
-			}
-			return { entryId, message: value.value.payload };
-		}),
-	);
-}

@@ -10,9 +10,9 @@ import {
 	getSystemMessageText,
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { Type } from "typebox";
 import { describe, expect, test } from "vitest";
+import { catalogModel } from "../../ai/test/catalog-model.ts";
 import { createAgentSession } from "../src/core/sdk.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
@@ -39,9 +39,9 @@ describe("system prompt updates", () => {
 			await harness.session.prompt("two");
 			// C-AG-4: the fork keeps the prompt and tools in agent state and never persists a system entry;
 			// every request leads with the same declaration built from that state.
-			const systemEntries = harness.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "message" && entry.message.role === "system");
+			const systemEntries = (await harness.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "message" && entry.message.role === "system",
+			);
 			expect(systemEntries).toHaveLength(0);
 			expect(harness.session.messages.map((message) => message.role)).toEqual([
 				"user",
@@ -68,7 +68,7 @@ describe("system prompt updates", () => {
 			const created = await createAgentSession({
 				cwd: tempDir,
 				agentDir: join(tempDir, "agent"),
-				model: getModel("anthropic", "claude-sonnet-4-5")!,
+				model: catalogModel("anthropic", "anthropic-messages"),
 				settingsManager: SettingsManager.inMemory(),
 				sessionManager,
 				noTools: "all",
@@ -76,7 +76,9 @@ describe("system prompt updates", () => {
 			try {
 				// Nothing is synthesized or persisted until a request needs it.
 				expect(created.session.messages.map((message) => message.role)).toEqual(["user"]);
-				expect(sessionManager.buildSessionContext().messages.map((message) => message.role)).toEqual(["user"]);
+				expect((await sessionManager.buildSessionContext()).messages.map((message) => message.role)).toEqual([
+					"user",
+				]);
 				expect(getCurrentSystemMessage(created.session.messages)).toBeUndefined();
 			} finally {
 				created.session.dispose();

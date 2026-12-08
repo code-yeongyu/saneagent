@@ -74,6 +74,8 @@ export class WebViewService {
 			createView: (options, onConsole, adopt, wanted) => this.#createView(options, onConsole, adopt, wanted),
 			// A failed retirement was already reported by the chain; this path has no caller to hand it to.
 			onClientClosed: (closed) => void this.#drop(closed).catch(() => {}),
+			// An explicit close keeps Chrome warm for the next view; a stopped cell's close ends it once it is idle.
+			retireChromeIfIdle: () => void this.#retireIfIdle().catch(() => {}),
 		});
 		this.#clients.set(clientId, client);
 		return { clientId, port: channel.port2 };

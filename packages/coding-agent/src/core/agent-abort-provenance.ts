@@ -15,6 +15,8 @@ export class AgentAbortProvenance {
 	#agentEndBoundaryOpen = false;
 	#lateUserJoin = false;
 	#lateUserJoinDelivered = false;
+	/** `#source` came from a user abort that joined the agent_end boundary: it belongs to that run alone (senpi#5870). */
+	#sourceJoinedBoundary = false;
 
 	get hasOpenAgentEndBoundary(): boolean {
 		return this.#agentEndBoundaryOpen || this.#agentEndEvent !== undefined;
@@ -26,6 +28,7 @@ export class AgentAbortProvenance {
 
 	begin(source: AgentAbortSource): boolean {
 		this.#source = source;
+		this.#sourceJoinedBoundary = false;
 		this.#settlingAgentEndEvent = undefined;
 		this.#agentEndBoundaryOpen = false;
 		this.#lateUserJoin = false;
@@ -36,6 +39,7 @@ export class AgentAbortProvenance {
 	join(source: AgentAbortSource, isStreaming: boolean): JoinedAbort {
 		if (source === "user" && (this.#agentEndEvent !== undefined || this.#agentEndBoundaryOpen)) {
 			this.#source = "user";
+			this.#sourceJoinedBoundary = true;
 			if (!this.#lateUserJoinDelivered) this.#lateUserJoin = true;
 			const event = this.#agentEndEvent ?? this.#settlingAgentEndEvent;
 			if (event !== undefined) {
@@ -93,9 +97,12 @@ export class AgentAbortProvenance {
 		return lateUserJoin;
 	}
 
+	/** Ends the boundary; a late user abort that joined it ends with it, so the next run starts without a source. */
 	closeAgentEndBoundary(): void {
 		this.#agentEndBoundaryOpen = false;
 		this.#settlingAgentEndEvent = undefined;
+		if (this.#sourceJoinedBoundary) this.#source = undefined;
+		this.#sourceJoinedBoundary = false;
 	}
 
 	joinOpenBoundary(source: AgentAbortSource): JoinedAbort | undefined {

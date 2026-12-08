@@ -75,7 +75,7 @@ describe("regression #8724: in-memory fork during an active tool turn", () => {
 			fauxAssistantMessage("unused after abort"),
 		]);
 		await runtime.session.prompt("first prompt");
-		const firstUserEntryId = runtime.session.getUserMessagesForForking()[0]?.entryId;
+		const firstUserEntryId = (await runtime.session.getUserMessagesForForking())[0]?.entryId;
 		expect(firstUserEntryId).toBeDefined();
 
 		const outgoingPrompt = runtime.session.prompt("start blocking tool");
@@ -86,7 +86,9 @@ describe("regression #8724: in-memory fork during an active tool turn", () => {
 
 		expect(forkResult).toEqual({ cancelled: false, selectedText: "first prompt" });
 		expect(runtime.session.messages).toEqual([]);
-		expect(runtime.session.sessionManager.getEntries().filter((entry) => entry.type === "message")).toEqual([]);
+		expect((await runtime.session.sessionManager.getEntries()).filter((entry) => entry.type === "message")).toEqual(
+			[],
+		);
 
 		let capturedRoles: string[] = [];
 		harness.setResponses([
