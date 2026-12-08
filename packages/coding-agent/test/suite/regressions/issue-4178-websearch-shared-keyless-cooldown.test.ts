@@ -60,7 +60,13 @@ const context = () =>
 	({ cwd: "/test-project", model: undefined, modelRegistry: undefined }) as unknown as ExtensionContext;
 
 function search(tool: ReturnType<typeof newTool>, call: string) {
-	return tool.execute(call, { query: "shared anonymous capacity" }, undefined, undefined, context() as ExtensionToolContext);
+	return tool.execute(
+		call,
+		{ query: "shared anonymous capacity" },
+		undefined,
+		undefined,
+		context() as ExtensionToolContext,
+	);
 }
 
 const detailsOf = (result: Awaited<ReturnType<typeof search>>) => result.details as SearchRenderDetails & SearchDetails;

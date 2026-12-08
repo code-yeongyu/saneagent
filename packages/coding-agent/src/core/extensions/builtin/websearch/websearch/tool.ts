@@ -197,14 +197,8 @@ function withFreeChainGuidance(text: string, details: SearchDetails, ctx: Extens
 		(attempt) => KEYLESS_PROVIDERS.has(attempt.provider) && (attempt.blocked || attempt.skipped),
 	);
 	if (blocked.length === 0 || !details.error) return text;
-	const paths = websearchConfigPaths(ctx.cwd ?? process.cwd(), homedir());
-	return [
-		text,
-		"",
-		`Free search routes are blocked or rate-limited right now (${blocked
-			.map((attempt) => attemptRouteLabel(attempt))
-			.join(", ")}). Configure a keyed provider (exa, brave, kagi, ...) or a self-hosted SearXNG in websearch.json: ${paths.join(
-			", ",
-		)}.`,
-	].join("\n");
+	const routes = blocked.map((attempt) => attemptRouteLabel(attempt)).join(", ");
+	const locations = websearchConfigPaths(ctx.cwd ?? process.cwd(), homedir()).join(", ");
+	const guidance = `Free search routes are blocked or rate-limited right now (${routes}). Configure a keyed provider (exa, brave, kagi, ...) or a self-hosted SearXNG in websearch.json: ${locations}.`;
+	return [text, "", guidance].join("\n");
 }
