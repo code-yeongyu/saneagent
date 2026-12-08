@@ -20,6 +20,7 @@ import {
 const mocks = vi.hoisted(() => ({
 	fsWatch: vi.fn(),
 	rename: vi.fn(),
+	ownerWrites: [] as string[],
 	delay: vi.fn(),
 	realWatch: undefined as unknown as typeof fs.watch,
 	realRename: undefined as unknown as typeof import("node:fs/promises").rename,
@@ -28,7 +29,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs/promises")>();
 	mocks.realRename = actual.rename;
 	mocks.rename.mockImplementation(actual.rename);
-	return { ...actual, rename: mocks.rename };
+	const writeFile: typeof actual.writeFile = (file, data, options) => {
+		if (String(file).endsWith(".lock.owner")) mocks.ownerWrites.push(String(file));
+		return actual.writeFile(file, data, options);
+	};
+	return { ...actual, rename: mocks.rename, writeFile };
 });
 vi.mock("node:timers/promises", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:timers/promises")>();
@@ -52,6 +57,7 @@ const platform: PropertyDescriptor = platformDescriptor;
 beforeEach(() => {
 	mocks.rename.mockReset().mockImplementation(mocks.realRename);
 	mocks.delay.mockReset().mockResolvedValue(undefined);
+	mocks.ownerWrites.length = 0;
 	root = fs.mkdtempSync(join(tmpdir(), "senpi-3796-store-"));
 });
 afterEach(() => {
@@ -227,6 +233,38 @@ it("watches creation and atomic replacements from before the store exists", asyn
 	await addGrant(path, identity, label, ["ODD_DSN"]);
 	await revoke(path, identity);
 	expect((await latest).snapshot.grants[identity]).toBeUndefined();
+});
+
+// senpi#6431: the lock library removes a lock by path on release. A writer that stalled past the stale bound and was
+// taken over must leave the next writer's lock in place, or a third writer could take it mid-write (the #6428 race).
+// The lock library resolves the path it locks; the owner token must sit beside that same lock directory, or a
+// relative caller path pairs the token with a different directory than the one the owner-checked removal reads.
+it("writes the owner token beside the resolved lock directory for a relative store path", async () => {
+	const cwd = process.cwd();
+	process.chdir(root);
+	try {
+		await addGrant("grants.json", identity, label, ["TOKEN"]);
+	} finally {
+		process.chdir(cwd);
+	}
+	expect(mocks.ownerWrites).toEqual([`${join(fs.realpathSync(root), "grants.json")}.lock.owner`]);
+	expect(fs.existsSync(join(root, "grants.json.lock.owner"))).toBe(false);
+});
+
+it("leaves the next writer's lock in place when it was taken over before its release", async () => {
+	const path = resolveGrantsStorePath(root);
+	const lockDir = `${path}.lock`;
+	// The commit rename stands in for the stall: by the time it runs, the next writer has taken the stale lock over.
+	mocks.rename.mockImplementationOnce(async (from: string, to: string) => {
+		fs.rmSync(`${lockDir}.owner`, { force: true });
+		fs.rmdirSync(lockDir);
+		fs.mkdirSync(lockDir);
+		fs.writeFileSync(`${lockDir}.owner`, "next-writer");
+		return mocks.realRename(from, to);
+	});
+	await addGrant(path, identity, label, ["ODD_DSN"]);
+	expect(fs.statSync(lockDir).isDirectory()).toBe(true);
+	expect(fs.readFileSync(`${lockDir}.owner`, "utf8")).toBe("next-writer");
 });
 
 it("polls latest state and conservatively invalidates skipped revoke/regrant and recreation", async () => {
