@@ -80,6 +80,8 @@ describe("multi-session RPC protocol info", () => {
 					"unload_session",
 					"unload_refuse_deliveries", // senpi#7004: an unload can refuse to drop a busy session's unwritten deliveries.
 					"unload_graceful", // oh-my-openagent#14313: unload_session { graceful, waitMs } drains the turn.
+					"unload_session_dry_run",
+					"client_identity",
 					"move_session",
 					"move_session_revoke",
 					"move_session_copy",

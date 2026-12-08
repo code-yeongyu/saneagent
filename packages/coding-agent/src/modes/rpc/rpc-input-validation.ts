@@ -152,12 +152,19 @@ export function rpcCommandPayloadError(command: unknown): string | undefined {
 	) {
 		return "path must be a non-empty string of at most 4096 characters.";
 	}
+	if (
+		value.type === "set_client_info" &&
+		value.client_id !== undefined &&
+		!(typeof value.client_id === "string" && value.client_id.length >= 1 && value.client_id.length <= 256)
+	) {
+		return "client_id must be a string of 1 to 256 characters.";
+	}
 	if (value.type === "unload_session") {
 		if (value.children !== undefined && value.children !== "refuse" && value.children !== "detach")
 			return 'children must be "refuse" or "detach".';
 		if (value.deliveries !== undefined && value.deliveries !== "refuse")
 			return 'deliveries must be "refuse"; omit it to hand unwritten deliveries back on an interrupt.';
-		for (const flag of ["interrupt", "clearQueue", "force", "graceful"] as const)
+		for (const flag of ["interrupt", "clearQueue", "force", "graceful", "dryRun"] as const)
 			if (value[flag] !== undefined && typeof value[flag] !== "boolean") return `${flag} must be a boolean.`;
 		if (value.waitMs !== undefined && !(Number.isSafeInteger(value.waitMs) && Number(value.waitMs) > 0))
 			return "waitMs must be a positive integer of milliseconds.";
