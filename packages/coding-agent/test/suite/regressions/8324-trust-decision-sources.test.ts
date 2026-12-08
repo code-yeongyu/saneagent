@@ -3,7 +3,7 @@
  * folder); a manager or context built without one is untrusted, so an untrusted repository's `permissionPreset` is
  * clamped whichever way the settings manager was built.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -84,5 +84,15 @@ describe("project trust comes only from a real decision (#8324)", () => {
 		);
 		await runner.emit({ type: "session_start", reason: "startup" });
 		expect(trusted).toBe(false);
+	});
+
+	it("reading the saved decision for a folder creates no agent directory", () => {
+		const cwd = mkdtempSync(join(tmpdir(), "senpi-8324-src-"));
+		dirs.push(cwd);
+		const agentDir = join(cwd, "absent-agent");
+		const manager = SettingsManager.create(cwd, agentDir);
+		expect(manager.isProjectTrusted()).toBe(false);
+		expect(new ProjectTrustStore(agentDir).get(cwd)).toBeNull();
+		expect(existsSync(agentDir)).toBe(false);
 	});
 });
