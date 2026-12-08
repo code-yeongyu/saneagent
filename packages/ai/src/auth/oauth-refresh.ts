@@ -19,7 +19,7 @@
 
 import { raceWithAbortSignal } from "../utils/abort.ts";
 import { oauthRefreshFailureCause } from "../utils/oauth-refresh-error.ts";
-import { refreshContinuity } from "./oauth-refresh-continuity.ts";
+import { compareOAuthAccounts, refreshContinuity } from "./oauth-refresh-continuity.ts";
 import { DEFAULT_SLOT_NAME, findFlatOAuthSlot, mergeRefreshed, mergeRefreshedSlot, projectSlot } from "./pool/slots.ts";
 import type { Credential, CredentialStore, OAuthAuth, OAuthCredential } from "./types.ts";
 
@@ -79,12 +79,9 @@ async function assertAccountContinuity(
 	accountIdentity: OAuthAuth["accountIdentity"],
 ): Promise<void> {
 	if (!current) return;
-	const originalIdentity = accountIdentity?.(original);
-	const currentIdentity = accountIdentity?.(current);
-	if (originalIdentity !== undefined && currentIdentity !== undefined) {
-		if (originalIdentity !== currentIdentity) throw new OAuthRefreshAccountChangedError(providerId);
-		return;
-	}
+	const account = compareOAuthAccounts(original, current, accountIdentity);
+	if (account === "changed") throw new OAuthRefreshAccountChangedError(providerId);
+	if (account === "same") return;
 	if (original.access !== current.access && original.refresh !== current.refresh) {
 		if (
 			current.refreshContinuity !== undefined &&
@@ -195,14 +192,12 @@ function refreshSlotName(
 async function serializeExchange(request: OAuthRefreshRequest, signal: AbortSignal): Promise<Credential | undefined> {
 	const { credentials, providerId, slotName, oauth } = request;
 	const originalSlot = slotName === undefined ? findFlatOAuthSlot(request.stale, oauth.accountIdentity) : undefined;
-	const originalAccount = slotName === undefined ? oauth.accountIdentity?.(request.stale) : undefined;
 	const assertOriginalAccount = (credential: Credential | undefined) => {
 		if (slotName !== undefined || credential?.type !== "oauth") return;
 		const currentSlot = findFlatOAuthSlot(credential, oauth.accountIdentity);
-		const currentAccount = oauth.accountIdentity?.(credential);
 		if (
 			(originalSlot && currentSlot && originalSlot.name !== currentSlot.name) ||
-			(originalAccount !== undefined && currentAccount !== undefined && originalAccount !== currentAccount)
+			compareOAuthAccounts(request.stale, credential, oauth.accountIdentity) === "changed"
 		) {
 			throw new OAuthRefreshAccountChangedError(providerId);
 		}

@@ -392,6 +392,33 @@ describe("OAuth refresh reconciles only identified accounts (senpi#3407)", () =>
 		expect((await resolveProviderAuth(auth, store, authContext))?.auth.apiKey).toBe(replacement.access);
 	});
 
+	const registration = { route: "siwc" as const, issuer: "issuer", subject: "member", clientId: "client-a" };
+	test.each([
+		{ change: "a SIWC sign-in replacing a legacy Codex login", before: {}, after: registration },
+		{
+			change: "a SIWC registration with another client ID",
+			before: registration,
+			after: { ...registration, clientId: "client-b" },
+		},
+	])("does not adopt $change for the same provider identity during refresh", async ({ before, after }) => {
+		const store = new InMemoryCredentialStore();
+		const flat = { ...accountA("flat"), ...before };
+		await store.modify("pooloauth", async () => ({ ...flat, accounts: [{ ...flat, name: "default" }] }));
+		const replacement = { ...accountA("other-grant"), expires: 4_102_444_800_000, ...after };
+		const auth = provider(async () => {
+			await store.modify("pooloauth", async () => ({
+				...replacement,
+				accounts: [{ ...replacement, name: "default" }],
+			}));
+			return { ...accountA("fresh"), ...before };
+		}, identity);
+
+		await expect(resolveProviderAuth(auth, store, authContext)).rejects.toMatchObject({ code: "auth" });
+		const stored = await store.read("pooloauth");
+		expect(stored?.type === "oauth" && stored.refresh).toBe(replacement.refresh);
+		expect(listSlots(stored)).toEqual([{ ...replacement, name: "default" }]);
+	});
+
 	test("does not treat copied refresh metadata as proof for replacement tokens", async () => {
 		const store = new InMemoryCredentialStore();
 		const flat = accountA("flat");

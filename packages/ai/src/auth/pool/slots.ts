@@ -23,6 +23,7 @@ type SlotOAuthFields = Pick<
 	| "scopes"
 	| "planUsageEnabled"
 	| "loginId"
+	| "refreshContinuity"
 >;
 
 export type CredentialSlot = Partial<SlotOAuthFields> & {
