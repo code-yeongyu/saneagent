@@ -749,10 +749,11 @@ describe("InteractiveMode compaction events", () => {
 				.find((entry) => entry.type === "compaction");
 			expect(Buffer.from(onDiskEntry?.summary ?? "")).toEqual(Buffer.from(hostileSummary));
 
-			expect((await sessionManager.buildSessionContext()).messages[0]).toMatchObject({
-				role: "compactionSummary",
-				summary: hostileSummary,
-			});
+			// The session's first user message is pinned verbatim ahead of the summary (oh-my-openagent#9570).
+			expect((await sessionManager.buildSessionContext()).messages.slice(0, 2)).toMatchObject([
+				{ role: "user", content: [{ type: "text", text: "context that was compacted" }] },
+				{ role: "compactionSummary", summary: hostileSummary },
+			]);
 			const rebuiltOutput = await renderExpandedPersistedCompactionSummary(sessionManager);
 			expect(rebuiltOutput).not.toMatch(/[\u0000-\u0009\u000B-\u001F\u007f-\u009f]/);
 			expect(rebuiltOutput).not.toContain("attacker.invalid");
