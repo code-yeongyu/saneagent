@@ -3,6 +3,20 @@
 Injects the default `timeout` into every `bash` call and appends the "Bash Tool Timeout Policy"
 section to the system prompt.
 
+## 2026-12-05 - Declare the target for bash preflight timeout defaults (#8087)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/bash-timeout/index.ts` declares the existing tool-name restriction when registering the hook.
+
+### Why
+- Other tools need neither a context nor hook lifecycle events for this handler.
+
+### Why an extension could not handle it
+- The builtin owns this registration; external code cannot safely narrow it.
+
+### Expected merge conflict zones
+- LOW: the registration of the bash preflight timeout defaults hook.
+
 ## 2026-11-03 - Bash timeout policy for the Opus and Fable presets (senpi#5665)
 
 ### What changed

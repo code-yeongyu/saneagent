@@ -169,7 +169,12 @@ describe("ttsr persistence", () => {
 			{ reason: "extension", expectedRevision: harness.session.getMessageRevision() },
 		);
 		expect(result).toEqual({ applied: true, reason: "ok" });
-		expect(harness.session.messages[0]?.role).toBe("compactionSummary");
+		// The compaction pins the session's first user message verbatim ahead of its summary (oh-my-openagent#9570).
+		expect(harness.session.messages.slice(0, 2).map((message) => message.role)).toEqual([
+			"user",
+			"compactionSummary",
+		]);
+		expect(getMessageText(harness.session.messages[0])).toBe("do work");
 
 		const survivingNudges = nudgeTexts(harness);
 		expect(survivingNudges.some((text) => text.includes(COLLAPSE_RULE_NAME))).toBe(true);
