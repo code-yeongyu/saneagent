@@ -4,12 +4,13 @@ import { EntryIdSet } from "./session-entry-id-set.ts";
 import type { HistoryReducer } from "./session-history-reduce.ts";
 import type { ChildLifecycleReport } from "./session-lifecycle-types.ts";
 import type { SessionEntry } from "./session-manager.ts";
-import { custodyIsOpen, isRecord, readWorkCustody } from "./work-custody-record.ts";
+import { custodyIsHeldExternal, custodyIsOpen, isRecord, readWorkCustody } from "./work-custody-record.ts";
 
 /**
  * What lifecycle restoration reads, not the journal it is read from (senpi#7596, senpi#7784), bounded by what is live:
  * - per session, the `session-lifecycle` record with the highest `seq` (the first of equal ones);
- * - per session and record id, the last `work-custody` record while that custody is open. A record that closes leaves
+ * - per session and record id, the last `work-custody` record while that custody is open or holds an external delivery
+ *   until a Resume (senpi#7513). A record that closes leaves
  *   the fold and, when it holds a ticket, its ticket joins the session's closed tickets, all admission reads of a closed
  *   record. A ticket a later record opens again leaves them. Open records keep the order their custody opened in, the
  *   order the custody registry lists them in;
@@ -72,7 +73,7 @@ export class LifecycleFold {
 		if (record === undefined) return;
 		const key = `${sessionId}:${record.id}`;
 		const tickets = this.closedSet(sessionId);
-		if (custodyIsOpen(record)) {
+		if (custodyIsOpen(record) || custodyIsHeldExternal(record)) {
 			this.custody.set(key, entry);
 			if (record.ticketId !== undefined) tickets.delete(record.ticketId);
 			return;

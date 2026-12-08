@@ -59,6 +59,7 @@ describe("eval return values reach the model (senpi#2402)", () => {
 		// Then
 		expect(modelText(toolResult)).toBe(value);
 		expect(toolResult.details.truncated).toBe(false);
+		expect(toolResult.details).not.toHaveProperty("truncation");
 	});
 
 	it("tells the model when a return value exceeds the byte budget, with both sizes and the full-output path", async () => {
@@ -75,6 +76,11 @@ describe("eval return values reach the model (senpi#2402)", () => {
 		expect(meta?.totalBytes).toBeGreaterThan(value.length);
 		expect(text).toContain(`[Output truncated: kept ${meta?.outputBytes} of ${meta?.totalBytes} bytes.`);
 		expect(text).toContain(`[Full output: ${artifactPath}]`);
+		expect(toolResult.details.truncation).toEqual({
+			keptBytes: meta?.outputBytes,
+			totalBytes: Buffer.byteLength(await readFile(artifactPath, "utf8")),
+			artifactPath,
+		});
 		expect(text.length).toBeLessThan(value.length);
 		expect(await readFile(artifactPath, "utf8")).toContain(value);
 	});

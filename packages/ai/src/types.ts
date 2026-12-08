@@ -214,6 +214,12 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
 	 */
 	affinitySessionId?: string;
 	/**
+	 * The originating session's policy (`open_session.persona.grants`); absent is unrestricted. A subprocess-backed
+	 * provider that loads instruction files, skills or prompt text of its own loads none the grants omit
+	 * (`context.files`, `skills`, `extensions.prompt`). Other providers ignore it.
+	 */
+	sessionGrants?: readonly string[];
+	/**
 	 * Identifies whether the stream belongs to the main agent loop or an auxiliary request.
 	 * An absent value must be treated as auxiliary as a fail-safe.
 	 */
@@ -609,6 +615,13 @@ export interface Usage {
 	 * providers that expose a reasoning breakdown; left undefined by providers that don't.
 	 */
 	reasoning?: number;
+	/**
+	 * The billed `output` includes reasoning the provider delivered only as a summary (senpi#3399):
+	 * the summary streamed, but the reasoning itself ran before the first summary chunk. Stamped only
+	 * by adapters that know the request's reasoning-display mode; consumers must not infer it from
+	 * stream content.
+	 */
+	reasoningSummarized?: true;
 	totalTokens: number;
 	cost: {
 		input: number;
@@ -805,8 +818,11 @@ export interface AssistantMessage {
 		| { type: "sign_in_required"; accountNames: readonly string[] };
 	/** Structured provider failure family, minted only by a provider adapter from structured error metadata. */
 	providerDiagnostic?: ProviderDiagnostic;
-	/** Explicit owner for an abort initiated by the provider retry watchdog. */
-	abortSource?: "provider";
+	/**
+	 * Explicit owner of an abort: the provider retry watchdog, or the session's compaction, which stopped the turn to
+	 * rebuild its context and continues the work afterwards (senpi#4172).
+	 */
+	abortSource?: "provider" | "compaction";
 	/**
 	 * Set when the run failed in local code (session bookkeeping, a local file) rather than in a provider request.
 	 * No model produced the failure, so retry and model fallback must not act on it.
@@ -847,6 +863,11 @@ export interface NestedToolCallRecord {
 	/** `unfinished`: the call was still running when the calling tool finished. */
 	status: "ok" | "error" | "unfinished";
 	durationMs?: number;
+	/** Stage times on instrumented sessions. A call blocked before execution spends all its time in preflight. */
+	preflightMs?: number;
+	executeMs?: number;
+	afterMs?: number;
+	slowestHandlers?: { hookName: "PreToolUse" | "PostToolUse"; extensionPath: string; durationMs: number }[];
 	/** Error text, truncated. */
 	error?: string;
 }

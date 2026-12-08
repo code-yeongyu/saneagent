@@ -3,7 +3,11 @@ import { getKeybindings } from "@earendil-works/pi-tui";
 import { enginePauseHistory } from "../../../engine-paused.ts";
 import { createSessionLogger } from "../../../session-log.ts";
 import type { AgentEndEvent, ExtensionAPI, ExtensionContext, MessageUpdateEvent } from "../../types.ts";
-import { appendRuleActivation, registerRuleActivationRenderer } from "../rule-activation/index.ts";
+import {
+	appendRuleActivation,
+	registerRuleActivationRenderer,
+	type TtsrActivationDetails,
+} from "../rule-activation/index.ts";
 import { BUILTIN_TTSR_RULES } from "./builtin-rules.ts";
 import { registerTtsrCommands, type TtsrPublicState } from "./commands.ts";
 import { claimAbort, createGenerationState, markUserCancelled } from "./coordinator.ts";
@@ -20,7 +24,12 @@ import { TtsrManager } from "./manager.ts";
 import { getTtsrStreamDelta } from "./message-update.ts";
 import { REPETITIVE_TURNS_RULE_CONTENT } from "./prompts.ts";
 import { buildNudgeMessage, type TtsrNudgeMessage } from "./remediation.ts";
-import { collectAssistantText, persistedAssistantTexts, RepetitiveTurnsLane } from "./repetitive-turns-lane.ts";
+import {
+	collectAssistantText,
+	hasToolCall,
+	persistedAssistantTexts,
+	RepetitiveTurnsLane,
+} from "./repetitive-turns-lane.ts";
 import { compileRuleCondition } from "./rule-condition.ts";
 import { buildStreamRemediation } from "./stream-remediation.ts";
 import {
@@ -90,7 +99,6 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 			pendingRemediation = null;
 			pendingRuleNudge = null;
 			pendingNudge = null;
-			repetitiveTurns.disarm();
 		}
 	}
 
@@ -99,17 +107,33 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		genState = createGenerationState();
 		pendingRemediation = null;
 		pendingRuleNudge = null;
-		repetitiveTurns.resetTurn();
 		watcher?.reset();
 	}
 
-	function recordInjection(owner: string, observed: readonly string[], retryMode: "nudge" | "provider-error"): void {
+	function recordInjection(
+		owner: string,
+		observed: readonly string[],
+		retryMode: "nudge" | "provider-error",
+		hit?: Pick<TtsrActivationDetails, "stream" | "reason" | "detail">,
+	): void {
 		appendRuleActivation(pi, {
 			kind: "ttsr",
 			owner,
 			rules: observed,
 			remediation: retryMode,
+			...hit,
 		});
+	}
+
+	/**
+	 * Queues a rule's corrective nudge for the settle point. The activation notice says a nudge was queued, so it is
+	 * written only when the nudge will be sent; a rule already corrected in this episode is stopped at settle instead
+	 * (senpi#4537).
+	 */
+	async function queueRuleNudge(ctx: ExtensionContext, rule: string, content: string): Promise<void> {
+		manager?.markInjectedByNames([rule]);
+		if (!(await ctx.sessionManager.reduceHistory(correctedRules)).has(rule)) recordInjection(rule, [rule], "nudge");
+		pendingNudge = buildNudgeMessage(rule, content);
 	}
 
 	let initialization: Promise<void> | null = null;
@@ -136,9 +160,13 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		for (const rule of BUILTIN_TTSR_RULES) {
 			manager.addRule(rule);
 		}
-		const discovered = discoverTtsrRulesSync(ctx.cwd, ctx.instructionScope?.homeDir, ctx.instructionScope);
-		for (const rule of discovered.rules) {
-			manager.addRule(rule);
+		// A session whose grants omit "context.files" keeps the built-in rules and reads no rule file (senpi#7944).
+		const grants = ctx.session?.grants;
+		if (grants === undefined || grants.has("context.files")) {
+			const discovered = discoverTtsrRulesSync(ctx.cwd, ctx.instructionScope?.homeDir, ctx.instructionScope);
+			for (const rule of discovered.rules) {
+				manager.addRule(rule);
+			}
 		}
 		watcher = new StreamWatcher(manager, disabledRules);
 		repetitiveTurns.restoreFromHistory(assistantTexts);
@@ -205,16 +233,9 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 			ctx.abort("system");
 			return;
 		}
-		if (source === "text") {
-			const canArm = pendingRuleNudge === null && !genState.abortClaimed;
-			if (repetitiveTurns.observeTextDelta(delta, canArm) && !genState.abortClaimed) {
-				genState.abortClaimed = true;
-				genState.abortOwner = "collapse-repetition";
-				genState.selfAbortAt = Date.now();
-				ctx.abort("system");
-				return;
-			}
-		}
+		// Explicit interrupting stream rules (e.g. fabricated-unavailable-tool-call) interrupt the stream; the
+		// cross-turn repetitive-turns lane never does, it judges the completed reply at message_end (senpi#8255,
+		// senpi#4537).
 		const interrupting = outcome.ruleMatches.filter((rule) => rule.interruptMode === "always");
 		const rule = interrupting[0];
 		if (rule !== undefined && pendingRuleNudge === null && !genState.abortClaimed) {
@@ -226,7 +247,7 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		}
 	});
 
-	pi.on("message_end", (event) => {
+	pi.on("message_end", async (event, ctx) => {
 		// A completed message ends its stream: nothing it buffered can match a
 		// later message's deltas, so drop the tail windows now instead of holding
 		// them until the next turn_start reset.
@@ -234,28 +255,23 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		if (genState.userCancelled) return undefined;
 		if (event.message.role !== "assistant") return undefined;
 		const turnText = collectAssistantText(event.message);
-		if (repetitiveTurns.armed) {
-			repetitiveTurns.commitArmedTurn(turnText);
-			manager?.markInjectedByNames([REPETITIVE_TURNS_RULE_NAME]);
-			recordInjection(REPETITIVE_TURNS_RULE_NAME, [REPETITIVE_TURNS_RULE_NAME], "nudge");
-			pendingNudge = buildNudgeMessage(REPETITIVE_TURNS_RULE_NAME, REPETITIVE_TURNS_RULE_CONTENT);
-			return undefined;
-		}
 		if (pendingRuleNudge !== null) {
 			const pending = pendingRuleNudge;
 			pendingRuleNudge = null;
-			manager?.markInjectedByNames([pending.rule.name]);
-			recordInjection(pending.rule.name, [pending.rule.name], "nudge");
-			pendingNudge = buildNudgeMessage(pending.rule.name, pending.rule.content);
+			await queueRuleNudge(ctx, pending.rule.name, pending.rule.content);
 			return undefined;
 		}
 		if (pendingRemediation !== null) {
-			if (turnText !== null) repetitiveTurns.recordCompletedTurn(turnText);
+			if (turnText !== null) repetitiveTurns.completeTurn(turnText);
 			const pending = pendingRemediation;
 			pendingRemediation = null;
 			try {
 				const outcome = buildStreamRemediation(pending, event.message);
-				recordInjection(outcome.owner, outcome.observedRules, outcome.retryMode);
+				recordInjection(outcome.owner, outcome.observedRules, outcome.retryMode, {
+					stream: pending.streamKind,
+					reason: pending.resolution.match.reason,
+					detail: pending.resolution.match.detail,
+				});
 				if (outcome.nudge !== null) {
 					pendingNudge = outcome.nudge;
 				}
@@ -269,7 +285,14 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 				return undefined;
 			}
 		}
-		if (turnText !== null) repetitiveTurns.recordCompletedTurn(turnText);
+		if (event.message.stopReason === "aborted" || event.message.stopReason === "error") return undefined;
+		if (hasToolCall(event.message)) {
+			repetitiveTurns.noteToolWork();
+			return undefined;
+		}
+		if (turnText !== null && repetitiveTurns.completeTurn(turnText)) {
+			await queueRuleNudge(ctx, REPETITIVE_TURNS_RULE_NAME, REPETITIVE_TURNS_RULE_CONTENT);
+		}
 		return undefined;
 	});
 

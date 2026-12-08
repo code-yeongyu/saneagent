@@ -5,6 +5,14 @@ import { isAbsolute, join, resolve as nodeResolvePath, relative, sep } from "nod
 import { fileURLToPath } from "node:url";
 import { spawnProcessSync } from "./child-process.ts";
 
+/**
+ * Shared key for the test preload's path canonicalization hook (senpi#6246). Keep it on this existing
+ * config dependency: a separate key module adds a load to the budgeted supervisor graph. This module
+ * does not import config.ts, so installing the hook cannot evaluate config before env quarantine.
+ * The synchronous canonicalization itself stays in test/support/agent-dir-guard-path-forms.ts.
+ */
+export const AGENT_DIR_GUARD_PATH_FORMS_KEY = Symbol.for("senpi.test.agentDirGuard.pathForms");
+
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
 export interface PathInputOptions {
@@ -169,6 +177,33 @@ export function markPathIgnoredByCloudSync(path: string): void {
 			spawnProcessSync("xattr", ["-w", attr, "1", path], { encoding: "utf-8", stdio: "ignore" });
 		} else {
 			spawnProcessSync("setfattr", ["-n", attr, "-v", "1", path], { encoding: "utf-8", stdio: "ignore" });
+		}
+	}
+}
+
+// Windows refuses to replace a file another process (antivirus, the indexer, a lock-free reader) has open for a
+// moment; those codes clear on their own. One bounded retry policy for every writer that renames over a live file.
+const TRANSIENT_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+const RENAME_RETRY_DELAYS_MS = [10, 20, 40, 80, 160] as const;
+
+export function isTransientRenameError(error: unknown): boolean {
+	return (
+		error instanceof Error &&
+		"code" in error &&
+		typeof error.code === "string" &&
+		TRANSIENT_RENAME_CODES.has(error.code)
+	);
+}
+
+/** Runs `rename`, retrying a transiently refused replace; any other error, or the last refusal, is thrown as is. */
+export async function renameRetryingTransient(rename: () => unknown): Promise<void> {
+	for (const delayMs of [...RENAME_RETRY_DELAYS_MS, undefined]) {
+		try {
+			await rename();
+			return;
+		} catch (error) {
+			if (delayMs === undefined || !isTransientRenameError(error)) throw error;
+			await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
 		}
 	}
 }

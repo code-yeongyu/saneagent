@@ -67,6 +67,7 @@ describe("#1511 oversized resume admission", () => {
 		});
 		harnesses.push(harness);
 		const model = harness.getModel();
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: 0 });
 		harness.sessionManager.appendMessage({
 			role: "user",
 			// Genuinely over the resume budget (about 89K tokens in a 100K window): a requirement that the

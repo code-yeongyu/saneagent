@@ -1,3 +1,79 @@
+## 2026-12-05 - Bundled Claude Agent SDK 0.3.337 and the next-line copy-code URL (senpi#3789, PR #8141)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `@anthropic-ai/claude-agent-sdk` 0.3.321 -> 0.3.337. `bun.lock`, `package-lock.json` and `install-lock/` move the SDK and its 8 platform packages in place.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-auth.ts`: `MANUAL_URL_LINE` accepts a line break between `visit:` and the copy-code URL.
+
+### Why
+
+- The CLI bundled by SDK 0.3.337 prints the copy-code URL on the line after `If the browser didn't open, visit:`. The same-line pattern never matched, so the copy-code sign-in URL was never shown (senpi#7173), which held the pin at 0.3.321 and kept the SDK currency check red (senpi#3789).
+
+### Why an extension could not handle it
+
+- The SDK pin is a package dependency, and the parser lives in the builtin anthropic-subscription extension that owns the `claude auth login` flow.
+
+### Expected merge conflict zones
+
+- LOW: the `@anthropic-ai/claude-agent-sdk` line in `packages/coding-agent/package.json` if upstream bumps the same package.
+
+## 2026-11-22 - The bash empty-output placeholder is a named model-only part (senpi#7209)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash.ts` and `packages/coding-agent/src/core/tools/shell-output.ts`: a run with no output returns `emptyOutputPlaceholder()`, a model-only `(no output)` part, instead of visible text.
+- `packages/coding-agent/src/core/tools/model-only-text.ts`: `emptyOutputPlaceholder` and the predicate `isEmptyOutputPlaceholder`.
+
+### Why
+
+- The placeholder exists because providers need a non-empty block; it is not output, and programmatic callers (eval's `tool.bash`) must see empty text without dropping other model-only parts.
+
+### Why an extension could not handle it
+
+- Both bash tools build their own result content; the placeholder is identified where it is created.
+
+### Expected merge conflict zones
+
+- LOW: the success return of the PTY bash foreground run and `formatOutput` in shell-output.
+
+## 2026-12-03 - The published package ships the native grep prebuilds (senpi#3513)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `files` adds `native/prebuilds/*/senpi_grep.*.node`, so the tarball (and the runtime snapshot, which copies by `files`) carries the grep addons the publish-only job stages under `native/prebuilds/<target>/`.
+
+### Why
+
+- `packages/coding-agent/package.json`: the grep loader probes `<package>/native/prebuilds/<host>/senpi_grep.<host>.node`, but `files` never listed it, so no installed runtime had the addon and every grep ran the rg fallback.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/package.json`: the published file list is package metadata, not runtime extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the `files` array of `packages/coding-agent/package.json`.
+
+## 2026-11-16 - Document and prove conditional drain admission (senpi#6819)
+
+### What changed
+
+- RPC documentation specifies conditional drain JSON, exit codes, atomic admission, instance ownership, Windows authentication, positive exit evidence, and the fail-closed worker limitation.
+- The inbound sample generator and its generated method fixture include the new connection-local command; the delegation corpus checks its host-admin refusal.
+- Regression tests exercise real authenticated sockets, real session activity and bash, pending questions, in-flight requests and opens, attach and automatic-turn ordering, and the source CLI with its supervisor. CLI, generation, and shared test-quarantine sandboxes create their key directories with owner-only permissions on systems with a permissive umask.
+
+### Why
+
+- A successful conditional drain is irreversible. Refused work must remain admitted, and tests must distinguish feature failures from an unsafe fixture directory.
+
+### Why an extension could not handle it
+
+- These are host lifecycle and CLI process contracts, tested at their production boundaries.
+
+### Expected merge conflict zones
+
+- LOW: additive regression files, the CLI sandbox directory mode, and the named-drain documentation section.
+
 ## 2026-11-30 - the path identity worker is an exported entry (senpi#7817)
 
 ### What changed

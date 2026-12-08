@@ -126,6 +126,11 @@ import type {
 	UserBashEventResult,
 	WorkingIndicatorOptions,
 } from "../../core/extensions/index.ts";
+import {
+	describeExtensionError,
+	displayDebugLogPath,
+	type ExtensionFailure,
+} from "../../core/extensions/error-notice.ts";
 import { buildNoticeBox, type NoticeLine, type NoticeSpec } from "../../core/extensions/notice/index.ts";
 import type { QuestionRequest, QuestionResponse, SystemPromptChangeEvent } from "../../core/extensions/types.ts";
 import { emitUserActivity } from "../../core/extensions/user-activity.ts";
@@ -205,13 +210,14 @@ import { getPiUserAgent } from "../../utils/pi-user-agent.ts";
 import { killTrackedDetachedChildren } from "../../utils/shell.ts";
 import { ensureTool, type ToolStatus } from "../../utils/tools-manager.ts";
 import { checkForNewPiVersion, getReleaseChangelogUrl } from "../../utils/version-check.ts";
-import { abortedMessageForRendering, unrunToolCallText } from "./aborted-error-label.ts";
+import { abortedMessageForRendering, isCompactionPause, unrunToolCallText } from "./aborted-error-label.ts";
 import { createChatViewport } from "./chat-viewport.ts";
 import {
 	type CompactionQueuedMessage,
 	transferCompactionQueue,
 	waitForPromptDisposition,
 } from "./compaction-queue-transfer.ts";
+import { afterFirstRender } from "./components/after-first-render.ts";
 import { ArminComponent } from "./components/armin.ts";
 import { getAskUserAnswerHeaders, parseAskUserAnswerFrame } from "./components/ask-user-answer-chip.ts";
 import { matchesAskUserAnswerKey } from "./components/ask-user-answer-key.ts";
@@ -287,7 +293,7 @@ import { UserMessageComponent } from "./components/user-message.ts";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.ts";
 import { insertProgrammaticComposerInput, observeComposerActivity } from "./composer-user-activity.ts";
 import { expandEditorSubmission, expandSubmittedText, transferEditorContent } from "./editor-paste-transfer.ts";
-import { formatExtensionErrorHeadline, sanitizeTuiErrorMessage } from "./extension-error-format.ts";
+import { extensionErrorNoticeSpec, sanitizeTuiErrorMessage } from "./extension-error-format.ts";
 import { editFileInExternalEditor, editInExternalEditor } from "./external-editor.ts";
 import { GrokChrome, type InteractiveChrome, type InteractiveFooter } from "./grok/chrome.ts";
 import {
@@ -309,7 +315,9 @@ import {
 	type ResourceScopeGroups,
 	type ScopedResource,
 } from "./loaded-resource-scopes.ts";
-import { describeLoginFailure, type LoginFailureNotice } from "./login-outcome.ts";
+import { getConfigValueEnvVarNames, isCommandConfigValue } from "../../core/resolve-config-value.ts";
+import { verifyApiKey } from "../../core/verify-api-key.ts";
+import { describeApiKeyVerification, describeLoginFailure, type LoginFailureNotice } from "./login-outcome.ts";
 import { refreshModelCatalogs } from "./model-catalog-refresh.ts";
 import {
 	liveModelChangeNotice,
@@ -327,6 +335,7 @@ import {
 	ProviderErrorPresentation,
 } from "./provider-error-presentation.ts";
 import { providerErrorReason } from "./provider-error-reason.ts";
+import { ProviderWaitStatus } from "./provider-wait-status.ts";
 import { replayAssistantTools } from "./replay-assistant-tools.ts";
 import { interactiveErrorText } from "./required-compaction-wording.ts";
 import { allScopeSessions, chooseResumePath, currentScopeSessions } from "./resume-rebind.ts";
@@ -997,8 +1006,11 @@ export interface InteractiveModeOptions {
 	legacyPiEditNotice?: string;
 	/** Runtime diagnostics collected during session creation. */
 	startupDiagnostics?: Array<{ type: "info" | "warning" | "error"; message: string }>;
-	/** Credential notices to show once at startup; `markSeen` runs after they are shown (senpi#3486). */
-	authNotices?: { readonly messages: readonly string[]; readonly markSeen: () => void };
+	/**
+	 * Credential notices to show once at startup; `markSeen` runs after the first frame that shows them and returns
+	 * any failure to record them, which is shown too (senpi#3486, senpi#3499).
+	 */
+	authNotices?: { readonly messages: readonly string[]; readonly markSeen: () => readonly string[] };
 	/** Warning message if session model couldn't be restored */
 	modelFallbackMessage?: string;
 	/** Cwd to trust after reload if it gained a .pi directory during this implicitly trusted session. */
@@ -1235,6 +1247,10 @@ export class InteractiveMode {
 	private providerErrors: ProviderErrorPresentation | undefined;
 	private fallbackAppliedBeforeRetryStart = false;
 	private pendingZeroDelayRetryIndicator: PendingZeroDelayRetryIndicator | undefined = undefined;
+	private readonly providerWait = new ProviderWaitStatus((text) => {
+		if (text === undefined) this.updateWorkingIndicatorMessage();
+		else if (this.activeStatusIndicator?.kind === "working") this.activeStatusIndicator.setMessage(text);
+	});
 
 	// Messages queued while compaction is running
 	private compactionQueuedMessages: CompactionQueuedMessage[] = [];
@@ -1270,6 +1286,7 @@ export class InteractiveMode {
 		handler: (data: string) => { consume?: boolean; data?: string } | undefined;
 		unsubscribe: () => void;
 	}>();
+	private extensionIdleEscapeHandlers = new Set<() => boolean>();
 
 	// Extension widgets (components rendered above/below the editor)
 	private extensionWidgetsAbove = new Map<string, Component & { dispose?(): void }>();
@@ -2077,7 +2094,12 @@ export class InteractiveMode {
 		}
 		if (authNotices && authNotices.messages.length > 0) {
 			for (const message of authNotices.messages) this.showWarning(message);
-			authNotices.markSeen();
+			// Seen only once a frame holding the notices was written; a failed record is shown as well (senpi#3499).
+			this.chatContainer.addChild(
+				afterFirstRender(() => {
+					for (const failure of authNotices.markSeen()) this.showWarning(failure);
+				}),
+			);
 		}
 
 		const modelsJsonError = this.session.modelRuntime.getError();
@@ -2932,8 +2954,12 @@ export class InteractiveMode {
 		await this.session.bindExtensions({
 			uiContext,
 			mode: "tui",
+			// An extension abort stops the running turn, not the person's queued input (senpi#5239): the session keeps
+			// that input queued and starts it as the next turn once idle, unless a Stop or run hold pauses it.
 			abortHandler: () => {
-				this.restoreQueuedMessagesToEditor({ abort: true });
+				void this.session.abort({ keepQueued: true }).catch((error: unknown) => {
+					this.showError(`Extension abort failed: ${error instanceof Error ? error.message : String(error)}`);
+				});
 			},
 			commandContextActions: {
 				waitForIdle: () => this.session.waitForIdle(),
@@ -3142,9 +3168,13 @@ export class InteractiveMode {
 		this.assistantTextSegments.clear();
 		this.clearPendingTools();
 		this.clearToolHookStatuses();
-		// Queued, so the events the new subscription delivers render after the transcript they follow.
+		// Queued, so the events the new subscription delivers render after the transcript they follow. Input the session
+		// still holds queued stays visible as queued after the repaint, not lost from view (senpi#6425).
 		const session = this.session;
-		void applyInOrder(this, () => this.renderInitialMessages()).catch((error: unknown) => {
+		void applyInOrder(this, async () => {
+			await this.renderInitialMessages();
+			this.updatePendingMessagesDisplay();
+		}).catch((error: unknown) => {
 			if (this.session === session) this.showError(error instanceof Error ? error.message : String(error));
 		});
 	}
@@ -3874,6 +3904,7 @@ export class InteractiveMode {
 	private clearExtensionTerminalInputListeners(): void {
 		for (const subscription of this.extensionTerminalInputSubscriptions) subscription.unsubscribe();
 		this.extensionTerminalInputSubscriptions.clear();
+		this.extensionIdleEscapeHandlers.clear();
 	}
 
 	/**
@@ -3934,6 +3965,12 @@ export class InteractiveMode {
 				request.waitForAnswer ? this.showQuestionOverlay(request, opts) : this.showAsyncQuestion(request, opts),
 			notify: (message, type) => this.showExtensionNotify(message, type),
 			onTerminalInput: (handler) => this.addExtensionTerminalInputListener(handler),
+			onIdleEscape: (handler) => {
+				this.extensionIdleEscapeHandlers.add(handler);
+				return () => {
+					this.extensionIdleEscapeHandlers.delete(handler);
+				};
+			},
 			// The host owns the lifecycle status; an extension cannot overwrite or clear it.
 			setStatus: (key, text) => {
 				if (key !== LIFECYCLE_STATUS_KEY) this.setExtensionStatus(key, text);
@@ -4826,26 +4863,11 @@ export class InteractiveMode {
 	}
 
 	/**
-	 * Show an extension error in the UI.
+	 * Show an extension failure as a calm notice: what happened and what to do, or "Something went
+	 * wrong" plus where the details are. The stack is in the debug log (senpi#4990), never on screen.
 	 */
-	private showExtensionError(error: {
-		readonly extensionPath: string;
-		readonly event?: string;
-		readonly error: string;
-		readonly stack?: string;
-	}): void {
-		const errorMsg = formatExtensionErrorHeadline(error);
-		const errorText = new ThemedText(() => theme.fg("error", errorMsg), 1, 0);
-		this.chatContainer.addChild(errorText);
-		if (error.stack) {
-			// Show stack trace in dim color, indented
-			const stackLines = error.stack.split("\n").slice(1); // Skip first line (duplicates error message)
-			if (stackLines.length > 0) {
-				const renderStack = () => stackLines.map((line) => theme.fg("dim", `  ${line.trim()}`)).join("\n");
-				this.chatContainer.addChild(new ThemedText(renderStack, 1, 0));
-			}
-		}
-		this.ui.requestRender();
+	private showExtensionError(error: ExtensionFailure): void {
+		this.showNoticeBox(extensionErrorNoticeSpec(describeExtensionError(error, { logPath: displayDebugLogPath() })));
 	}
 
 	// =========================================================================
@@ -4867,6 +4889,8 @@ export class InteractiveMode {
 				this.editor.setText("");
 				this.isBashMode = false;
 				this.updateEditorBorderColor();
+			} else if ([...this.extensionIdleEscapeHandlers].some((handler) => handler())) {
+				this.lastEscapeTime = 0;
 			} else if (!this.editor.getText().trim()) {
 				// Double-escape with empty editor triggers /tree, /fork, or nothing based on setting
 				const action = this.settingsManager.getDoubleEscapeAction();
@@ -5734,7 +5758,7 @@ export class InteractiveMode {
 						for (const [, component] of this.pendingTools.entries()) {
 							component.updateResult({
 								content: [{ type: "text", text }],
-								isError: true,
+								isError: !isCompactionPause(renderedMessage),
 							});
 						}
 						this.clearPendingTools();
@@ -6132,7 +6156,7 @@ export class InteractiveMode {
 				this.showNoticeBox({
 					title: `⇄ Model fallback · ${event.from} → ${event.to}`,
 					tone: "warning",
-					why: `${usageLimitCause(event.from, event.limit) ?? `Retry switched models (${event.reason})`}; the turn continues on ${event.to}.`,
+					why: `${usageLimitCause(event.from, event.limit) ?? `Retry switched models (${event.reason})`}; the turn continues on ${event.to}${event.scope === "turn" ? `, and the next turn starts on ${event.from} again` : ""}.`,
 				});
 				this.setExtensionStatus(FALLBACK_STATUS_KEY, `fallback: ${event.to}`);
 				// Provider/model failover ends any external-owner delegation episode:
@@ -6195,9 +6219,7 @@ export class InteractiveMode {
 				this.showNoticeBox({
 					title: `⚠ Server fallback aborted · ${event.from} → ${event.to}`,
 					tone: "warning",
-					why: event.chainConfigured
-						? "Retrying on your configured fallback chain."
-						: "No fallback chain configured: set one with /fallback.",
+					why: "The model declined this request under its provider's policy, so the turn ends here; the declined exchange is left out of later requests.",
 				});
 				break;
 
@@ -6227,6 +6249,10 @@ export class InteractiveMode {
 				}
 				break;
 			}
+
+			case "provider_wait":
+				this.providerWait.update(event.silentSince);
+				break;
 
 			case "auto_retry_end": {
 				this.pendingZeroDelayRetryIndicator = undefined;
@@ -7835,16 +7861,11 @@ export class InteractiveMode {
 		}
 	}
 
-	private restoreQueuedMessagesToEditor(options?: { abort?: boolean; currentText?: string }): number {
-		const { steering, followUp, ordered } = this.clearAllQueues({
-			abortWillFollow: options?.abort === true,
-		});
+	private restoreQueuedMessagesToEditor(options?: { currentText?: string }): number {
+		const { steering, followUp, ordered } = this.clearAllQueues();
 		const allQueued = ordered?.map((message) => message.text) ?? [...steering, ...followUp];
 		if (allQueued.length === 0) {
 			this.updatePendingMessagesDisplay();
-			if (options?.abort) {
-				void this.session.abort();
-			}
 			return 0;
 		}
 		const queuedText = allQueued.join("\n\n");
@@ -7852,9 +7873,6 @@ export class InteractiveMode {
 		const combinedText = [queuedText, currentText].filter((t) => t.trim()).join("\n\n");
 		this.editor.setText(combinedText);
 		this.updatePendingMessagesDisplay();
-		if (options?.abort) {
-			void this.session.abort();
-		}
 		return allQueued.length;
 	}
 
@@ -9840,6 +9858,7 @@ export class InteractiveMode {
 			await this.loginProvider(dialog, providerId, "api_key");
 			restoreEditor();
 			await this.completeProviderAuthentication(providerId, providerName, "api_key", previousModel);
+			void this.reportApiKeyVerification(providerId, providerName);
 		} catch (error: unknown) {
 			restoreEditor();
 			this.showLoginFailure(describeLoginFailure(error, providerName, "api_key"));
@@ -9929,6 +9948,24 @@ export class InteractiveMode {
 		} else {
 			dialog.showProgress(event.message);
 		}
+	}
+
+	/**
+	 * Asks the provider whether the key `/login` just saved is accepted (senpi#2725) and says so. Only a literal key is
+	 * checked: a `!command` or `$ENV` reference names where the secret lives, and is resolved per request instead.
+	 */
+	private async reportApiKeyVerification(providerId: string, providerName: string): Promise<void> {
+		const credential = this.session.modelRegistry.authStorage.get(providerId);
+		if (credential?.type !== "api_key" || credential.key === undefined) return;
+		const key = credential.key;
+		if (isCommandConfigValue(key) || getConfigValueEnvVarNames(key).length > 0) return;
+		const verification = await verifyApiKey({
+			models: this.session.modelRegistry.getAll(),
+			provider: providerId,
+			key,
+			signal: AbortSignal.timeout(15_000),
+		});
+		this.showLoginFailure(describeApiKeyVerification(verification, providerName));
 	}
 
 	private async loginProvider(
@@ -10398,7 +10435,7 @@ export class InteractiveMode {
 			info += `${theme.fg("dim", "Output:")} ${stats.tokens.output.toLocaleString()}\n`;
 			info += `${theme.fg("dim", "Total:")} ${stats.tokens.total.toLocaleString()}\n`;
 
-			if (stats.cost > 0 || cacheWaste.missedTokens > 0) {
+			if (stats.cost > 0 || stats.costUnknown || cacheWaste.missedTokens > 0) {
 				info += `\n${theme.bold("Cost")}\n`;
 				info += `${theme.fg("dim", "Total:")} $${stats.cost.toFixed(3)}${stats.costUnknown ? theme.fg("dim", " + unpriced turns") : ""}`;
 				// A single entry repeats the total, unless it names a model other than the selected one.
@@ -10765,6 +10802,7 @@ export class InteractiveMode {
 		const fullscreenExitOutput = typeof options === "string" ? options : undefined;
 		const restoreStderr = typeof options === "string" || options?.restoreStderr !== false;
 		InteractiveMode.restoreCompactionEscapeOverride(this);
+		this.providerWait.dispose();
 		this.streamingReveal.stop();
 		this.toolResultReveal.stop();
 		this.disposeActiveSelector();

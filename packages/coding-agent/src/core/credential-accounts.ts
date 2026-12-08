@@ -13,9 +13,11 @@ import {
 	renameSlotDisplayName,
 } from "@earendil-works/pi-ai/auth/pool/slots";
 import type { AuthStorage } from "./auth-storage.ts";
+import { CredentialAccountRemoveError } from "./credential-account-remove-error.ts";
 import { getAgentDir } from "../config.ts";
 import { discoverEnvSlots } from "./credential-pool/env-slots.ts";
 import { isAvailable } from "./credential-pool/failover.ts";
+import { withoutUsageLiftedBlock } from "./credential-pool/usage-lift.ts";
 import { type ModelBlocks, modelBlockApplies, pruneModelBlocks } from "./credential-pool/model-scope.ts";
 import {
 	applicableStoredState,
@@ -62,6 +64,7 @@ export function accountsNeedingUser(summaries: readonly CredentialAccountSummary
 			(account) =>
 				account.unused === true ||
 				account.signedOut === true ||
+				account.planUsageEnabled === false ||
 				(account.blocked && account.blockedReason !== "rate_limit" && account.paused !== true),
 		)
 		.map((account) => account.name);
@@ -73,7 +76,7 @@ export function accountsNeedingUser(summaries: readonly CredentialAccountSummary
  * model id only, matched by the pool's own rule (senpi#5590).
  */
 export function accountCanServe(account: CredentialAccountSummary, modelId: string, now: number): boolean {
-	if (account.blocked || account.signedOut === true) return false;
+	if (account.blocked || account.signedOut === true || account.planUsageEnabled === false) return false;
 	return !(account.blockedModels ?? []).some((block) => block.until > now && modelBlockApplies(block.model, modelId));
 }
 
@@ -88,6 +91,8 @@ export type CredentialAccountSummary = {
 	/** Epoch ms when the block lifts (the re-probe time for `auth_error`); absent for `disabled`. */
 	readonly blockedUntil?: number;
 	readonly pinned: boolean;
+	/** Epoch ms of the account's last request the pool saw succeed; absent when none is recorded (senpi#4092). */
+	readonly lastSuccessAt?: number;
 	/** Usage limits binding one model (family) while the account serves the rest (senpi#2555). */
 	readonly blockedModels?: readonly { readonly model: string; readonly until: number }[];
 	/** A slot of the other kind than the stored credential: kept, never used, cannot be pinned (senpi#3486). */
@@ -298,6 +303,10 @@ function slotBlocked(provider: string, slot: object, sidecar: CredentialSlotStat
 	return rejected ? { ...later, blockedReason: "auth_error" } : later;
 }
 
+function lastSuccess(state: CredentialSlotState | undefined): Pick<CredentialAccountSummary, "lastSuccessAt"> {
+	return state?.lastSuccessAt === undefined ? {} : { lastSuccessAt: state.lastSuccessAt };
+}
+
 function storedModelBlocks(slot: object): ModelBlocks | undefined {
 	const found = Object.entries(slot).find(([candidate]) => candidate === "modelBlocks")?.[1];
 	if (found === null || typeof found !== "object") return undefined;
@@ -392,8 +401,14 @@ async function summarizeInStoredOrder(
 				access: slot.access,
 				refresh: slot.refresh,
 			});
-			// The same rule the pool selects by: an account's block survives a token refresh (senpi#4093).
-			const applicable = applicableStoredState(persisted, revisions);
+			// The same rules the pool selects by: an account's block survives a token refresh (senpi#4093), and a
+			// rate-limit block its newer usage contradicts is lifted (senpi#3803).
+			const applicable = withoutUsageLiftedBlock(
+				normalizeProviderId(provider),
+				slot.name,
+				applicableStoredState(persisted, revisions),
+				now,
+			);
 			summaries.push({
 				name: slot.name,
 				...(normalizeProviderId(provider) === "chatgpt-subscription" && credential.type === "oauth"
@@ -409,6 +424,7 @@ async function summarizeInStoredOrder(
 				source: slot.source ?? "login",
 				...slotBlocked(provider, slot, applicable, now),
 				pinned: pinned === slot.name,
+				...lastSuccess(applicable),
 				...blockedModels(now, applicable?.modelBlocks, storedModelBlocks(slot)),
 				...(usable.has(slot.name) ? {} : { unused: true as const }),
 				...(isClaudeSubscription ? claudeCliSlotFields(slot) : {}),
@@ -428,6 +444,7 @@ async function summarizeInStoredOrder(
 			source: "env",
 			...sidecarBlock(applicable, now),
 			pinned: pinned === slot.name,
+			...lastSuccess(applicable),
 			...blockedModels(now, applicable?.modelBlocks),
 		});
 	}
@@ -519,9 +536,9 @@ export async function removeCredentialAccount(
 	const repo = repository ?? credentialPoolRepository(storage);
 	const accounts = await getCredentialAccounts(storage, provider, env, repo);
 	const account = accounts.find((candidate) => candidate.name === name);
-	if (!account) throw new Error(`Provider account not found: ${name}`);
+	if (!account) throw new CredentialAccountRemoveError("account_not_found", `Provider account not found: ${name}`);
 	if (account.source === "env") {
-		throw new Error(`Environment provider account cannot be removed: ${name}`);
+		throw new CredentialAccountRemoveError("env_account", `Environment provider account cannot be removed: ${name}`);
 	}
 	const notice = await signOutAndDropSlot(storage, provider, name, env, repo);
 	emitProviderAccountsChanged(provider);

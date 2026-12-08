@@ -44,6 +44,9 @@ generic recovery bullets otherwise. Accepted direct input disarms a pending cont
 clean accepted user turn arms a visible 10-second grace countdown before the Goal resumes.
 Mechanically blocked Goals reactivate on accepted input, including admitted steering. A
 `length` stop gets exactly one truncation recovery, then blocks.
+A turn whose tool calls all fail (every grep finds nothing, every test run errors) counts toward the
+no-progress guard on purpose: failing is never progress (senpi#3580). The result-noise mask and the tool-kind
+argument rule are documented next to `VOLATILE_RESULT_TOKEN` and `MUTATING_TOOL_NAMES` in `continuation.ts`.
 
 A terminal (`willRetry` false, not system-owned) provider error keeps the Goal active and
 queues one guarded `providerRecovery` continuation after `agent_settled`, except a terminal

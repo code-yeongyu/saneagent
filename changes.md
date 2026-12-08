@@ -1,5 +1,61 @@
 # changes — senpi-monorepo root
 
+## 2026-11-22 - The root type check refuses an older Bun instead of recursing (senpi#4783)
+
+### What changed
+
+- `package.json`: the `check` script type-checks through `node scripts/bun-check.mjs` instead of bare `bun check --no-script`.
+- `scripts/bun-builtin.mjs`: one Bun >= 1.4.4 probe and runner for the `bun fmt` and `bun check` builtins; `scripts/bun-fmt.mjs` and the new `scripts/bun-check.mjs` wrap it.
+
+### Why
+
+- A Bun older than 1.4.4 resolves `bun check` to the package's own `check` script, which re-enters itself forever.
+
+### Why an extension could not handle it
+
+- Root package scripts and repository tooling are outside the extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the root `check` script in `package.json`.
+
+## 2026-12-01 - CI blocks a direct PostHog sink (senpi#7932)
+
+### What changed
+
+- `package.json`: `check:posthog` runs `scripts/check-posthog-sinks.mjs` and its test, and `npm run check` runs it. The check fails on a PostHog SDK import, ingest host or endpoint, or project key in tracked source; its allowlist is empty.
+
+### Why
+
+- Product events reach PostHog only through the omo collector (code-yeongyu/oh-my-openagent#15976). Senpi has no PostHog sink today; the check keeps it that way.
+
+### Why an extension could not handle it
+
+- It is a repository CI check, not runtime behaviour.
+
+### Expected merge conflict zones
+
+- LOW: `package.json` `scripts.check`.
+
+## 2026-11-30 - The native PTY adapter hands an unset env name to the addon as `null` (senpi#7901)
+
+### What changed
+
+- `packages/pty/src/session-native.ts`: `getNativeSessionFactory` passes the addon an env whose `undefined` entries are `null`, since napi skips an `undefined` property and the name would never reach `env_remove`.
+- The checked-in `packages/pty/native/prebuilds/darwin-arm64/senpi_pty.darwin-arm64.node` is NOT changed here: only CI-built prebuilds may land, so until that binary is refreshed from this crate source a darwin-arm64 checkout (and the standalone darwin-arm64 archive, which `scripts/build-binaries.sh` builds from it) still ignores the `null`; npm releases stage CI-built prebuilds and carry the fix.
+
+### Why
+
+- Without both, the native PTY backend cannot withhold a name the engine process inherited, so engine-only names reached native PTY bash sessions.
+
+### Why an extension could not handle it
+
+- The PTY facade and its native addon are packages, not extension surfaces.
+
+### Expected merge conflict zones
+
+- LOW: `packages/pty/src/session-native.ts` (the two factory returns in `getNativeSessionFactory`).
+
 ## 2026-11-29 - The root workspace declares zod for its script tests (senpi#7792)
 
 ### What changed

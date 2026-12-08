@@ -10,7 +10,8 @@ import type { HarnessEvent } from "../../agent-harness.ts";
 import type { BranchPreparation, BranchSummaryResult } from "../../compaction/branch-summarization.ts";
 import { generateBranchSummaryWithRequest } from "../../compaction/branch-summarization.ts";
 import type { CompactionPreparation, CompactResult, SummaryRequest } from "../../compaction/compaction.ts";
-import { compactWithRequest, prepareCompaction, shouldCompact } from "../../compaction/compaction.ts";
+import { compactWithRequest, estimateTokens, prepareCompaction, shouldCompact } from "../../compaction/compaction.ts";
+import { findSessionBrief, sameMessage } from "../../compaction/session-brief.ts";
 import { type Context, getTelemetryContext, withAbortSignal, withSessionCwd } from "../../context.ts";
 import { AbortRequested } from "../../execution/effect-gate.ts";
 import { applyStreamOptionsPatch } from "../../hooks.ts";
@@ -80,6 +81,7 @@ export function durableCompactionPreparation(
 		messagesToSummarize: preparation.messagesToSummarize,
 		turnPrefixMessages: preparation.turnPrefixMessages,
 		retainedTail: preparation.retainedTail,
+		...(preparation.firstUserMessage === undefined ? {} : { firstUserMessage: preparation.firstUserMessage }),
 		isSplitTurn: preparation.isSplitTurn,
 		tokensBefore: preparation.tokensBefore,
 		...(preparation.previousSummary === undefined ? {} : { previousSummary: preparation.previousSummary }),
@@ -114,6 +116,7 @@ function compactionPreparation(
 		messagesToSummarize: preparation.messagesToSummarize,
 		turnPrefixMessages: preparation.turnPrefixMessages,
 		retainedTail: preparation.retainedTail,
+		...(preparation.firstUserMessage === undefined ? {} : { firstUserMessage: preparation.firstUserMessage }),
 		isSplitTurn: preparation.isSplitTurn,
 		tokensBefore: preparation.tokensBefore,
 		...(preparation.previousSummary === undefined ? {} : { previousSummary: preparation.previousSummary }),
@@ -258,12 +261,23 @@ async function publishStructuralOutcome<TContext extends object | undefined>(
 			}
 
 			if (outcome.kind === "compaction") {
+				// The engine pins the brief whatever produced the summary, a hook included (senpi#8307).
+				const stored = await reader.getValue(
+					operationPreparation(drive.operationId, current.task.taskId),
+					drive.context,
+				);
+				const brief = stored?.value.kind === "compaction" ? stored.value.firstUserMessage : undefined;
+				const firstUserMessage =
+					brief !== undefined && !outcome.result.retainedTail.some((message) => sameMessage(message, brief))
+						? brief
+						: undefined;
 				const entry: NewEntry<CompactionEntry> = {
 					id: outcome.resultEntryId,
 					parentId: state.tipId,
 					type: "compaction",
 					summary: outcome.result.summary,
 					retainedTail: outcome.result.retainedTail,
+					...(firstUserMessage === undefined ? {} : { firstUserMessage }),
 					tokensBefore: outcome.result.tokensBefore,
 					...(outcome.result.details === undefined ? {} : { details: outcome.result.details }),
 					...(outcome.result.usage === undefined ? {} : { usage: outcome.result.usage }),
@@ -1170,6 +1184,9 @@ export async function prepareOverflowCompaction<TContext extends object | undefi
 	if (generation.generationContext.overflowRecoveryUsed || !generation.settings.compaction.enabled) return undefined;
 	const path = await readBoundedEntries(lane, drive, generation);
 	if (path.kind === "cancel_requested") return undefined;
+	// A brief that alone fills the window cannot be retried without dropping it, so the overflow stands (senpi#8307).
+	const brief = findSessionBrief(path.value);
+	if (brief !== undefined && estimateTokens(brief) >= generation.contextWindow) return undefined;
 	const prepared = prepareCompaction(path.value, generation.settings.compaction);
 	if (!prepared.ok) throw prepared.error;
 	if (prepared.value === undefined || !summarizesHistory(prepared.value)) return undefined;

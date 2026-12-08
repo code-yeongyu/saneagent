@@ -1,3 +1,22 @@
+## 2026-12-04 - OAuth error redirects reject typed after the state check (senpi#8059)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/callback-server.ts`: a state-matching RFC 6749 section 4.1.2.1 error redirect rejects the wait with `OAuthAuthorizationError` (`error`, `errorDescription`, `errorUri`); the page shows the code and description, escaped.
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: an error other than `access_denied` rejects with `OAuthAuthorizationError` and keeps `error_description`.
+
+### Why
+
+- The provider's error code or description was dropped and the rejection was an untyped `Error`, so a refused sign-in (for example a blocked account or workspace) could not be told apart from a broken callback.
+
+### Why an extension could not handle it
+
+- The loopback callback handlers are internal to the bundled OAuth flows.
+
+### Expected merge conflict zones
+
+- LOW: the `error` branch of the request handler in `callback-server.ts`; the error line of `authorizationResultFromCallback` in `openai-chatgpt.ts`.
+
 ## 2026-10-30 - Reauthorize the selected SIWC registration (senpi#5046)
 
 ### What changed

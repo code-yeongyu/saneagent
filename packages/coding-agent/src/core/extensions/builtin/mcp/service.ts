@@ -4,12 +4,15 @@ import { getAgentDir } from "../../../../config.ts";
 import { redactResolvedReferenceData } from "../../../config-reference-redaction.ts";
 import { getMcpMrtrPresentation } from "../../../mcp-mrtr-presentations.ts";
 import type { ExtensionAPI, ExtensionUIContext, SessionShutdownEvent, SessionStartEvent } from "../../types.ts";
+import { activationMarkers } from "../tool-search/activation-history.ts";
+import { type ParsedActivationMarker, parseActivationMarkers } from "../tool-search/engine/marker.ts";
 import {
 	getToolSearchService,
 	getToolSearchServiceForExtension,
 	resetToolSearchServiceForTests,
 	ToolSearchService,
 } from "../tool-search/service.ts";
+import { closePendingAuth } from "./auth/auth-start-listener.ts";
 import { mcpCredentialIdentity } from "./auth/catalog-identity.ts";
 import { resolveAuthMode } from "./auth/context.ts";
 import { cachedCatalogNeedsRefresh, type McpCatalogCacheFile, readMcpCatalogCache } from "./catalog-cache.ts";
@@ -18,12 +21,15 @@ import { loadMcpConfig, mergeExtensionMcpServers, visitSpawnableMcpServers } fro
 import { mcpConnectionIdentity, resolveWantedMcpGenerations } from "./config-generation.ts";
 import type { McpServerDeclaredConfig, ResolvedMcpConfig, ResolvedMcpServer } from "./config-schema.ts";
 import type { ServerConnection } from "./connection.ts";
+import type { ServerConnectionStateChangedEvent } from "./connection-types.ts";
+import { type McpLegacyToolName, mapMcpLegacyToolNames } from "./expose/register.ts";
 import type { McpSessionRegistration } from "./expose/session.ts";
 import type { McpServerExposureStatus } from "./expose/status.ts";
 import { cleanupMcpOutputArtifacts, McpOutputArtifacts } from "./guard/output-guard.ts";
 import { HostMcpRegistry } from "./host-registry.ts";
 import { refreshMcpInstructionsForSession } from "./instructions.ts";
 import { createMcpLogger } from "./log.ts";
+import { formatMcpToolRenamedHint, noteMcpListAccess, registerMcpListRefreshSource } from "./notifications.ts";
 import { prepareProjectSkillServer } from "./project-skill-policy.ts";
 import type { McpRequestOrigin } from "./request-origin.ts";
 import { reconnectMcpNow } from "./reconnect.ts";
@@ -32,6 +38,7 @@ import { createMcpSessionConnection, disposeEntryConnection } from "./service-co
 import { getMcpServiceExposureStatus } from "./service-exposure.ts";
 import { registerMcpServiceDirectTools } from "./service-register.ts";
 import * as scopes from "./service-scopes.ts";
+import { SharedMcpLease } from "./shared-lease.ts";
 import { buildMcpServerSnapshot } from "./service-snapshot.ts";
 import { refreshMcpToolsOnListChanged, subscribeMcpToolsChanged } from "./service-tools-changed.ts";
 import type {
@@ -69,7 +76,12 @@ type ListedResourceTemplate = Awaited<ReturnType<Client["listResourceTemplates"]
 type McpElicitationUi = Pick<ExtensionUIContext, "input" | "select" | "confirm"> &
 	Partial<Pick<ExtensionUIContext, "notify">>;
 type McpToolRegistrar = Pick<ExtensionAPI, "getActiveTools" | "setActiveTools" | "registerTool"> &
-	Partial<Pick<ExtensionAPI, "events">>;
+	Partial<Pick<ExtensionAPI, "events" | "registerRemovedToolHint">>;
+
+interface McpLegacyToolNameReplay {
+	readonly aliases: ReadonlyMap<string, McpLegacyToolName>;
+	readonly activate: (names: readonly string[]) => void;
+}
 
 /**
  * One live session's binding to the service (#2514): the session's own extension API and
@@ -107,8 +119,8 @@ export class McpService {
 	#mcpInstructions = "";
 	readonly #pendingAuth = new Map<string, import("./auth/oauth-provider.ts").McpOAuthProvider>();
 	readonly #interactiveAuthServers = new Set<string>();
-	readonly #promptCommandNames = new Set<string>();
 	readonly #registrationListeners = new Set<() => void>();
+	readonly #serverStateListeners = new Set<(event: ServerConnectionStateChangedEvent) => void>();
 	readonly #wireStatusListeners = new Set<McpWireStatusListener>();
 	#wireStatusRefreshQueue: Promise<void> = Promise.resolve();
 	readonly #startupWindows = new McpStartupWindows();
@@ -607,6 +619,15 @@ export class McpService {
 	}
 
 	/** Connected servers that list resources (todo 39), for mention expansion. */
+	/** A turn starts with the tool catalogs this session is offered: a list past its `ttlMs` schedules one refresh (D-45). */
+	noteMcpTurnStart(pi?: object): void {
+		const binding = this.#bindingFor(pi);
+		if (binding === undefined) return;
+		for (const entry of this.#connections.values()) {
+			if (offersConnection(binding, entry)) noteMcpListAccess(entry.connection, ["tools"]);
+		}
+	}
+
 	getMcpResourceServers(pi?: object): readonly McpResourceServer[] {
 		return this.#bindingFor(pi)?.registration?.resourceServers ?? [];
 	}
@@ -633,6 +654,16 @@ export class McpService {
 		const startedAt = Date.now();
 		if ((await waitForMcpStartupRace(this.#attachQueue, timeoutMs)) === "timeout") return "timeout";
 		return this.#deferredAttach.wait(Math.max(0, timeoutMs - (Date.now() - startedAt)));
+	}
+
+	/**
+	 * Subscribe to every server connection's state transitions. A connection's first transition is reported: the
+	 * listener is wired when the connection is registered, before its first connect starts. Read `getConnection(name)`
+	 * in the same tick as subscribing to observe a connection with no transition still to come.
+	 */
+	onServerStateChanged(listener: (event: ServerConnectionStateChangedEvent) => void): () => void {
+		this.#serverStateListeners.add(listener);
+		return () => this.#serverStateListeners.delete(listener);
 	}
 
 	/** Subscribe to live MCP inventory transitions for session-scoped hosts. */
@@ -672,7 +703,32 @@ export class McpService {
 
 	async #rehydrateFromSessionHistory(binding: McpSessionBinding): Promise<void> {
 		const manager = binding.context.sessionManager;
-		if (manager) await this.#toolSearchFor(binding)?.maybeRehydrateFromSessionHistory(manager);
+		if (!manager) return;
+		await this.#toolSearchFor(binding)?.maybeRehydrateFromSessionHistory(manager);
+		const legacy = this.#legacyToolNamesToResolve(binding);
+		if (legacy === undefined) return;
+		const promotions = manager.reduceHistory
+			? await manager.reduceHistory(activationMarkers)
+			: (await manager.getEntries()).reduce(activationMarkers.add, activationMarkers.initial());
+		activateLegacyMcpToolNames(legacy, promotions.values());
+	}
+
+	/** Registrations whose pre-D-42 tool names were already resolved: once per registration generation. */
+	readonly #legacyNameScans = new WeakSet<object>();
+
+	/**
+	 * D-42 renamed tools whose old name held `...`. On a registration's first replay, a call under an old name is
+	 * answered with the new one and the replay gets the old names to activate their current tools.
+	 */
+	#legacyToolNamesToResolve(binding: McpSessionBinding): McpLegacyToolNameReplay | undefined {
+		const registration = binding.registration;
+		if (registration === undefined || this.#legacyNameScans.has(registration)) return undefined;
+		this.#legacyNameScans.add(registration);
+		const aliases = mapMcpLegacyToolNames(registration.searchable);
+		if (aliases.size === 0) return undefined;
+		for (const [legacy, { current }] of aliases)
+			binding.pi.registerRemovedToolHint?.(legacy, formatMcpToolRenamedHint(current));
+		return { aliases, activate: (names) => registration.activate(names) };
 	}
 
 	async handleSessionShutdown(event: SessionShutdownEvent): Promise<void> {
@@ -690,19 +746,21 @@ export class McpService {
 		this.#config = null;
 		this.#elicitationUiProvider = undefined;
 		this.#mcpInstructions = "";
-		this.#pendingAuth.clear();
+		await closePendingAuth(this.#pendingAuth);
 		this.#interactiveAuthServers.clear();
-		this.#promptCommandNames.clear();
 		this.#registrationListeners.clear();
 		this.#wireStatusListeners.clear();
 		this.#startupWindows.clear();
 		this.#wireStatusBySession.clear();
 		this.#latestWireStatus = { servers: [] };
-		this.#deferredAttach.clear();
 		const entries = [...this.#connections.values()];
 		this.#connections.clear();
 		this.#connectionKeysByName.clear();
-		await Promise.all(entries.map((entry) => disposeEntryConnection(entry, this.#registry, this)));
+		// Quitting is senpi's own exit: servers get the short shutdown stages, not the full stdin-close grace.
+		const mode = reason === "quit" ? "exit" : "graceful";
+		await Promise.all(entries.map((entry) => disposeEntryConnection(entry, this.#registry, this, mode)));
+		// Cancel transports first, then let their background continuations release any catalog locks.
+		await this.whenAttachSettled(resolveMcpDeferredDisposeTimeoutMs());
 		await cleanupMcpOutputArtifacts(this.#outputArtifacts);
 	}
 
@@ -1037,7 +1095,19 @@ export class McpService {
 			(connectOnly) => this.#handleServerToolsChanged(entry, connectOnly),
 			sink,
 		);
-		const unsubscribeState = entry.connection.onStateChange(() => {
+		registerMcpListRefreshSource(entry.connection, {
+			catalog: () => (entry.credentialsCurrent?.() === false ? undefined : entry.cachedCatalog),
+			refresh: (reason) => {
+				// Only a live connection can re-list; a shared catalog is re-listed once for every session sharing it.
+				if (entry.connection.state !== "connected") return;
+				entry.logger.debug("MCP list refresh requested", { reason });
+				const connection =
+					entry.connection instanceof SharedMcpLease ? entry.connection.shared.connection : entry.connection;
+				connection.markToolsChanged();
+			},
+		});
+		const unsubscribeState = entry.connection.onStateChange((event) => {
+			for (const listener of this.#serverStateListeners) listener(event);
 			const ctx = this.#sessionContext;
 			if (ctx?.mode !== "rpc") return;
 			void this.refreshWireStatusSnapshot(ctx.sessionManager?.getSessionId?.()).catch((error: unknown) => {
@@ -1108,9 +1178,13 @@ export class McpService {
 	/** Shared service memoization keeps this scan once-per-catalog-generation. */
 	maybeRehydrateFromHistory(messages: readonly unknown[], pi?: object): string[] {
 		const binding = this.#bindingFor(pi);
-		return (
-			(binding === undefined ? undefined : this.#toolSearchFor(binding)?.maybeRehydrateFromHistory(messages)) ?? []
-		);
+		if (binding === undefined) return [];
+		const restored = this.#toolSearchFor(binding)?.maybeRehydrateFromHistory(messages) ?? [];
+		const legacy = this.#legacyToolNamesToResolve(binding);
+		if (legacy === undefined) return restored;
+		return [
+			...new Set([...restored, ...activateLegacyMcpToolNames(legacy, parseActivationMarkers(messages))]),
+		].sort();
 	}
 
 	#serverSnapshot(
@@ -1312,14 +1386,6 @@ export class McpService {
 				return binding === undefined || binding.capture()?.ready() === true;
 			},
 		});
-	}
-
-	isMcpPromptCommandRegistered(name: string): boolean {
-		return this.#promptCommandNames.has(name);
-	}
-
-	markMcpPromptCommandRegistered(name: string): void {
-		this.#promptCommandNames.add(name);
 	}
 
 	beginInteractiveAuth(serverName: string): boolean {
@@ -1531,6 +1597,30 @@ export function resetMcpServiceForTests(): void {
 
 export const MCP_DEFERRED_DISPOSE_TIMEOUT_ENV = "SENPI_MCP_DEFERRED_DISPOSE_TIMEOUT_MS";
 const MCP_DEFERRED_DISPOSE_TIMEOUT_MS = 15_000;
+
+/** Activate the current tool of every pre-D-42 name the history promoted; a v2 marker must name the same tool. */
+function activateLegacyMcpToolNames(
+	replay: McpLegacyToolNameReplay,
+	markers: Iterable<ParsedActivationMarker>,
+): string[] {
+	const restored = new Set<string>();
+	for (const marker of markers) {
+		if (marker.version === 1) {
+			for (const name of marker.names) {
+				const alias = replay.aliases.get(name);
+				if (alias !== undefined) restored.add(alias.current);
+			}
+			continue;
+		}
+		for (const activation of marker.activations) {
+			const alias = replay.aliases.get(activation.name);
+			if (alias !== undefined && alias.registrationId === activation.registrationId) restored.add(alias.current);
+		}
+	}
+	const names = [...restored].sort();
+	if (names.length > 0) replay.activate(names);
+	return names;
+}
 
 /** How many credential re-keys a manual reconnect follows before it reconnects the connection it holds. */
 const MAX_REKEY_HOPS = 3;

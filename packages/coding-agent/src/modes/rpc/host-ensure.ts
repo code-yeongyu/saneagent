@@ -1,5 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { writeFile } from "node:fs/promises";
 import { getAgentDir } from "../../config.ts";
 import { processIsLive, readProcessStartTime } from "../../utils/process-identity.ts";
 import {
@@ -19,8 +18,8 @@ import {
 import { claimHostOwner } from "./host-daemon-state.ts";
 import { HostEnsureRefusedError } from "./host-decision.ts";
 import { decideEnsureAction as decide } from "./host-ensure-client.ts";
-import { unregisteredEndpointHeld } from "./host-ensure-liveness.ts";
-import { hostEnsureLockOptions, hostEnsureLockTarget } from "./host-ensure-lock.ts";
+import { describeUnregisteredHolder, unregisteredEndpointHeld } from "./host-ensure-liveness.ts";
+import { hostEnsureLockOptions, hostEnsureLockTarget, prepareHostLockDirectory } from "./host-ensure-lock.ts";
 import {
 	EXISTING_HOST_PROBE_TIMEOUT_MS,
 	replaceUnresponsiveGeneration,
@@ -66,7 +65,7 @@ async function ensureHostInKeyRoot(options: EnsureHostOptions): Promise<EnsuredH
 	// The public socket is the shared resource; agent directories are not a
 	// sufficient lock scope when two installations target the same endpoint.
 	const lockTarget = hostEnsureLockTarget(socket);
-	await mkdir(dirname(lockTarget), { recursive: true });
+	await prepareHostLockDirectory();
 	await writeFile(lockTarget, "", { flag: "a", mode: 0o600 });
 	// Opportunistic GC of other installs' leftovers stays OUTSIDE the endpoint lock.
 	// Its cost scales with the whole tmpdir and, on win32, adds a ~1s process probe per
@@ -216,12 +215,7 @@ async function ensureHostLocked(
 	// holder is not ours to remove (I1): refuse with the reason instead. A stale entry nobody listens
 	// behind reads as free here, so the start below still replaces it.
 	if (await unregisteredEndpointHeld(socket))
-		throw new HostEnsureRefusedError(
-			socket,
-			"endpoint_occupied",
-			protocol,
-			"no host registration names this socket and its listener did not answer get_protocol_info",
-		);
+		throw new HostEnsureRefusedError(socket, "endpoint_occupied", protocol, await describeUnregisteredHolder(socket));
 	if (registeredHere) await clearHostRegistration(paths);
 	return startHost(paths, socket, options);
 }

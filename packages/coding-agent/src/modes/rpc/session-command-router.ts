@@ -5,8 +5,10 @@ import { releaseConnection } from "./session-router-attachments.ts";
 import { dispose, tearDownReleased } from "./session-router-close.ts";
 import { RouterContext } from "./session-router-context.ts";
 import { beginDrain, sweepIdleSessions } from "./session-router-occupancy.ts";
-import { reopenParked } from "./session-router-open.ts";
+import { wakeForCommand } from "./session-router-dormant.ts";
+import { reopenParked } from "./session-router-reopen.ts";
 import { handle } from "./session-router-routing.ts";
+import { closeIdleDrainAdmission, type ConditionalDrainDecision } from "./host-conditional-drain.ts";
 import { authRecord } from "./rpc-auth-proof.ts";
 import { classifyRpcMethod } from "./method-classes.ts";
 import { ATTACH_GATE_EXEMPT } from "./session-attachment-gate.ts";
@@ -26,8 +28,11 @@ export class SessionCommandRouter {
 	get sessionCount(): number {
 		return this.context.registry.size;
 	}
+	/** A command that brings work to a dormant session loads it first (senpi#7609). */
 	handle(command: RpcCommand): Promise<RpcResponse | undefined> {
-		return handle(this.context, command);
+		const waking = wakeForCommand(this.context, command);
+		if (waking === undefined) return handle(this.context, command);
+		return waking.then((refused) => refused ?? handle(this.context, command));
 	}
 	configureRoutes(connection: string, record: Readonly<Record<string, unknown>>): Promise<void> {
 		return this.context.routes.configure(connection, record);
@@ -78,6 +83,9 @@ export class SessionCommandRouter {
 	beginDrain(): Promise<void> {
 		return beginDrain(this.context);
 	}
+	closeIdleDrainAdmission(instanceId: string): ConditionalDrainDecision {
+		return closeIdleDrainAdmission(this.context, instanceId);
+	}
 	setMemoryPressure(pressure: boolean): void {
 		this.context.memoryPressure = pressure;
 	}
@@ -102,8 +110,12 @@ export class SessionCommandRouter {
 			(this.context.opensByConnection.get(connectionId)?.size ?? 0) > 0
 		);
 	}
-	releaseConnection(connectionId: string): Promise<string[]> {
-		return releaseConnection(this.context, connectionId);
+	/**
+	 * `incarnation`: the transport owner that left, read before its registration went (senpi#4788). Without one, the
+	 * leave reaches every incarnation but the transport now registered under the id.
+	 */
+	releaseConnection(connectionId: string, incarnation?: string): Promise<string[]> {
+		return releaseConnection(this.context, connectionId, incarnation);
 	}
 	setHostMemoryView(view: {
 		readonly mainHeapBytes: () => number;
