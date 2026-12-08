@@ -57,7 +57,10 @@ const userBashAsk = { permissionPreset: "workspace", permission: { bash: "ask" }
 /** The tool_call path: whether a plain request (no tool-owned auto-approval) prompted; a prompt is rejected. */
 async function prompted(loaded: Loaded, permission: string): Promise<boolean> {
 	const emitter = createLocalEventEmitter();
-	const service = new PermissionService(loaded.staticRuleset, [], emitter, loaded.preset);
+	const service = new PermissionService(loaded.staticRuleset, [], emitter, {
+		name: loaded.preset,
+		layer: loaded.presetLayer,
+	});
 	let asked = false;
 	emitter.onAsked((pending) => {
 		asked = true;
@@ -72,7 +75,10 @@ async function prompted(loaded: Loaded, permission: string): Promise<boolean> {
 
 /** The nested dispatch (eval) path's decision for one call of a tool that asks for `permission`. */
 function nested(loaded: Loaded, permission: string): string {
-	const service = new PermissionService(loaded.staticRuleset, [], createLocalEventEmitter(), loaded.preset);
+	const service = new PermissionService(loaded.staticRuleset, [], createLocalEventEmitter(), {
+		name: loaded.preset,
+		layer: loaded.presetLayer,
+	});
 	const tool = {
 		name: "probe_tool",
 		permissionParser: () => [{ permission, patterns: ["target-1"], always: [] }],
