@@ -39,8 +39,10 @@ import type {
 	ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
 import {
+	CompactionAbortError,
 	ProviderRetryWatchdogAbortError,
 	prepareAgentToolCall,
+	providerTools,
 	resolveToolNameAlias,
 	runToolCall,
 } from "@earendil-works/pi-agent-core";
@@ -48,6 +50,7 @@ import { localDeviceFiles } from "@earendil-works/pi-agent-core/node";
 import {
 	type AssistantMessageEvent,
 	contentText,
+	isToolCallRecoveryStreamFailure,
 	type JsonObject,
 	providerNotConfiguredMessage,
 	SERVER_FALLBACK_ABORTED_DIAGNOSTIC,
@@ -143,6 +146,7 @@ import {
 	estimateTokens,
 	generateBranchSummary,
 	prepareCompaction,
+	type RequestPrefix,
 	resolveThresholdContextTokens,
 	shouldCompact,
 } from "./compaction/index.ts";
@@ -222,6 +226,7 @@ import {
 import { createToolHtmlRenderer } from "./export-html/tool-renderer.ts";
 import { reportExtensionHandlerStall } from "./extension-handler-stall-report.ts";
 import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./extensions/builtin/anthropic-subscription/account-management.ts";
+import { TOOL_CALL_WORK_SETTLE_MS, type ToolCallWork } from "./extensions/tool-call-work.ts";
 import { isSignInAgainError } from "./extensions/builtin/anthropic-subscription/sign-in-again.ts";
 import { askUserAnswerDisplayText } from "./extensions/builtin/ask-user/format.ts";
 import { hasBlockingQuestion } from "./extensions/builtin/ask-user/registry.ts";
@@ -313,6 +318,7 @@ import type {
 } from "./extensions/types.ts";
 import { normalizeToolExposure, RUNTIME_EXTENSION_PATH, SESSION_CONTROL_DELIVERY_TYPE } from "./extensions/types.ts";
 import { createUserActivitySource, emitUserActivity, type UserActivityKind } from "./extensions/user-activity.ts";
+import { extensionFailureFields } from "./extensions/user-facing-error.ts";
 import { deliveryIdOf, isNoticeDelivery, writtenDeliveryIds } from "./delivery-ids.ts";
 import { ExternalAdmission, type InputHold, type SessionControlDeliveryMessage } from "./external-admission.ts";
 import { holdsKeepingPeerDelivery } from "./peer-delivery-hold.ts";
@@ -849,6 +855,11 @@ export type AgentSessionEvent =
 			finalError?: string;
 	  }
 	| {
+			/** The active provider request received no bytes since `silentSince` (epoch ms), or resumed (`undefined`) (senpi#4608). */
+			type: "provider_wait";
+			silentSince: number | undefined;
+	  }
+	| {
 			type: "retry_fallback_applied";
 			from: string;
 			to: string;
@@ -1376,6 +1387,8 @@ export interface QueuedInputOptions extends ClientMessageIdentity {
 	onQueuedInput?: (input: PreparedClientInput) => void;
 	/** A steer meant only for this turn (`currentTurnId`): checked where it enters the queue, else `TurnConflictError`. */
 	expectedTurnId?: string;
+	/** Queue ahead of the input already waiting, as an answer the agent asked for is (senpi#3785). */
+	ahead?: boolean;
 }
 
 /** Internal: the id of the `input` event a queued input passed, so its delivery can report `started`. */
@@ -1402,6 +1415,8 @@ export interface PromptOptions extends ClientMessageIdentity {
 	streamingBehavior?: "steer" | "followUp";
 	/** With `streamingBehavior: "steer"`: the turn (`currentTurnId`) this steer is for; any other outcome is `TurnConflictError`. */
 	expectedTurnId?: string;
+	/** If the message ends up queued, it goes ahead of the input already waiting (senpi#3785). */
+	ahead?: boolean;
 	/** Session-only thinking level applied before starting this prompt. */
 	thinkingLevel?: ThinkingLevel;
 	/** Source of input for extension input event handlers. Defaults to "interactive". */
@@ -1592,6 +1607,7 @@ export class AgentSession {
 
 	// Event subscription state
 	private _unsubscribeAgent?: () => void;
+	private _unsubscribeTransportSilence?: () => void;
 	/** The last repair of the session file, replayed to surfaces that attach before the next prompt (senpi#4295). */
 	private _standingRecovery: Extract<AgentSessionEvent, { type: "session_recovered" }> | undefined;
 	private _unsubscribeRecovery: (() => void) | undefined;
@@ -1837,6 +1853,8 @@ export class AgentSession {
 	private readonly _backgroundSetListeners = new Set<(set: BackgroundSet) => void>();
 	private _backgroundSetSignature = JSON.stringify(projectBackgroundSet(() => undefined));
 	private _overflowRecoveryRungs = 0;
+	/** Why the newest compaction attempt was rejected; read by overflow recovery to climb a rung (senpi#8308). */
+	private _lastCompactionRejectionCause: CompactionRejectionCause | undefined;
 	private _autoCompactionSessionOverride: boolean | undefined;
 	private _compactionSkippedTooSmall = false;
 	private _requiredCompactionAdmissionError: RequiredCompactionError | undefined;
@@ -2115,6 +2133,11 @@ export class AgentSession {
 			sessionManager: this.sessionManager,
 			nextQueuedId: () => this._mintQueuedId(),
 			onChange: (update) => this._emit({ type: "pending_input_update", ...update }),
+			// Input a move put back is in the journal only; the session queues it like any restored follow-up (senpi#6481).
+			restoreRequeued: (inputs) => {
+				for (const { clientMessageId, text, mode, queuedId } of inputs)
+					this._enqueuePreparedInput({ clientMessageId, text, mode, queuedId });
+			},
 		});
 		const queuedInputPort = this._pendingInputs.queuedInputPort();
 		this.agent.queuedInputPort = {
@@ -2338,10 +2361,23 @@ export class AgentSession {
 		}
 
 		this._unsubscribeAgent = this.agent.subscribe(this._handleAgentEvent);
+		this._unsubscribeTransportSilence = this.agent.onTransportSilence(({ silentSince }) =>
+			this._emit({ type: "provider_wait", silentSince }),
+		);
 		this._installAgentToolHooks();
 		this._installAgentNextTurnRefresh();
 		this._installAgentRequestProjection();
 		this._installAgentBoundaryHooks();
+		// A tool result is recorded once its queued message_end persistence ran and wrote an entry (senpi#5867).
+		this.agent.messageRecorded = async (message) => {
+			const persisted = this._messageEndPersistence.get(message);
+			if (persisted === undefined) throw new Error("transcript_write_pending: the message was never queued");
+			await persisted;
+			if (!this._entryIdsByMessage.has(message)) throw new Error("transcript_write_failed");
+			// An entry id is assigned while the first header write still holds the file (the entry is buffered behind it):
+			// the result is recorded only once that write committed it, and never when it failed.
+			await this.sessionManager.transcriptCommitted();
+		};
 
 		try {
 			this._buildRuntime({
@@ -2494,7 +2530,7 @@ export class AgentSession {
 			override && slash > 0
 				? this._modelRuntime.getModel(override.slice(0, slash), override.slice(slash + 1))
 				: undefined;
-		const usable = (model: Model<any>): boolean => !this._retryFallback.isProviderSpent(model.provider);
+		const usable = (model: Model<any>): boolean => !this._retryFallback.isSpent(model);
 		// Preserve the explicit override and original-model geometry on healthy sessions.
 		// A held downswitch uses its target only when the original account cannot serve.
 		if (usable(sessionModel)) {
@@ -2536,7 +2572,7 @@ export class AgentSession {
 		if (available) return available;
 		throw new AccountUsageLimitError(
 			sessionModel.provider,
-			this._retryFallback.accountError(sessionModel.provider),
+			this._retryFallback.spentError(sessionModel),
 			this._retryFallback.accountResetAt(sessionModel.provider),
 			this._retryFallback.widenedFamiliesOf(sessionModel.provider),
 		);
@@ -3741,6 +3777,7 @@ export class AgentSession {
 			return;
 		}
 		this._isAgentRunActive = false;
+		const toolCallWork = this._extensionRunner.takeRunToolCallWork();
 		// The run is over, so the turn a barrier was armed for is too. agent_end keeps it across an
 		// expected retry; a retry that is cancelled or declined settles here without another agent_end.
 		this._toolBarrier.clear();
@@ -3787,7 +3824,7 @@ export class AgentSession {
 		}
 		for (const action of deferredActions) action();
 		queueMicrotask(() => {
-			void this._emitAgentIdleAfterDeferredTurns(settlementEpoch, deferredTurnClaims);
+			void this._emitAgentIdleAfterDeferredTurns(settlementEpoch, deferredTurnClaims, toolCallWork);
 		});
 	}
 
@@ -3834,6 +3871,7 @@ export class AgentSession {
 	private async _emitAgentIdleAfterDeferredTurns(
 		settlementEpoch: number,
 		deferredTurnClaims: DeferredTurnClaim[],
+		toolCallWork: ToolCallWork,
 	): Promise<void> {
 		// Run settlement is a settle point even when a deferred turn or newer settlement takes over below.
 		const settlingFirst = this._settleInputRelease();
@@ -3845,6 +3883,15 @@ export class AgentSession {
 		}
 		if (settlementEpoch !== this._settlementEpoch) return;
 		if (this._isAgentRunActive || this._sessionWorkBarrier.hasActiveWork) return;
+		// What extension work started inside this run's tool calls writes lands before its terminal record (senpi#5470).
+		// Only this run's: work still running past an earlier run's wait was handed over with that run and is not waited on.
+		if (toolCallWork.pending > 0) {
+			await toolCallWork.settled(TOOL_CALL_WORK_SETTLE_MS, (pending) =>
+				this._sessionLogger.warn("tool_call_work_settle_timed_out", { pending, timeoutMs: TOOL_CALL_WORK_SETTLE_MS }),
+			);
+			if (settlementEpoch !== this._settlementEpoch) return;
+			if (this._isAgentRunActive || this._sessionWorkBarrier.hasActiveWork) return;
+		}
 		// Roles, custom types and a correction's rule names are structural: no read, so a dispose cannot strand it (senpi#3968).
 		if (settledRepetitiveTurnPause(this.sessionManager.getBranchStructure())) {
 			try {
@@ -5319,6 +5366,8 @@ export class AgentSession {
 			this._unsubscribeAgent();
 			this._unsubscribeAgent = undefined;
 		}
+		this._unsubscribeTransportSilence?.();
+		this._unsubscribeTransportSilence = undefined;
 	}
 
 	/**
@@ -7339,7 +7388,7 @@ export class AgentSession {
 			this._extensionRunner.emitError({
 				extensionPath: `command:${commandName}`,
 				event: "command",
-				error: err instanceof Error ? err.message : String(err),
+				...extensionFailureFields(err),
 			});
 			return true;
 		}
@@ -7433,7 +7482,7 @@ export class AgentSession {
 				this._extensionRunner.emitError({
 					extensionPath: skill.filePath,
 					event: "skill_expansion",
-					error: err instanceof Error ? err.message : String(err),
+					...extensionFailureFields(err),
 				});
 				return text; // Return the original prompt when any skill file cannot be read.
 			}
@@ -7736,7 +7785,8 @@ export class AgentSession {
 			Pick<PromptOptions, "textBlocks"> &
 			QueuedInputEventId & { readonly queuedId?: string },
 	): void {
-		const enqueueOrder = input.enqueueOrder ?? this.reserveQueuedInputOrder();
+		const ahead = input.ahead === true;
+		const enqueueOrder = input.enqueueOrder ?? (ahead ? this._orderAheadOfQueued() : this.reserveQueuedInputOrder());
 		const prepared = {
 			...clientMessageIdentity(input),
 			text: input.text,
@@ -7747,7 +7797,8 @@ export class AgentSession {
 		};
 		input.onQueuedInput?.(prepared);
 		const queue = input.mode === "steer" ? this._steeringMessages : this._followUpMessages;
-		queue.push(input.text);
+		if (ahead) queue.unshift(input.text);
+		else queue.push(input.text);
 		const queuedId = this._recordQueuedInput(input.text, input.mode, prepared, undefined, input.queuedId);
 		if (originOf(input) === "person") this._personQueuedIds.add(queuedId);
 		this._sessionLogger.debug("queue_enqueue", {
@@ -7779,11 +7830,12 @@ export class AgentSession {
 				input.mode === "steer"
 					? this._postCompactionDeferredSteeringMessages
 					: this._postCompactionDeferredFollowUpMessages;
-			deferred.push(message);
+			if (ahead) deferred.unshift(message);
+			else deferred.push(message);
 		} else if (input.mode === "steer") {
-			this.agent.steer(message);
+			this.agent.steer(message, { ahead });
 		} else {
-			this.agent.followUp(message);
+			this.agent.followUp(message, { ahead });
 		}
 		// Announce the input only once it is queued everywhere, so a listener can already change it by queuedId.
 		this._emitQueueUpdate();
@@ -9359,12 +9411,14 @@ export class AgentSession {
 	 * @param content User message content (string or content array)
 	 * @param options.deliverAs Delivery mode when streaming: "steer" or "followUp"
 	 * @param options.expandPromptTemplates Whether to dispatch extension commands and expand skill commands and prompt templates. Default: false.
+	 * @param options.ahead If the message is queued, it goes ahead of the input already waiting (senpi#3785).
 	 */
 	async sendUserMessage(
 		content: string | (TextContent | ImageContent)[],
 		options?: {
 			deliverAs?: "steer" | "followUp";
 			expandPromptTemplates?: boolean;
+			ahead?: boolean;
 		},
 		deferredTurnClaim?: DeferredTurnClaim,
 		inputOrigin: InputOrigin = "extension",
@@ -9435,6 +9489,7 @@ export class AgentSession {
 			await this.prompt(text, {
 				expandPromptTemplates: options?.expandPromptTemplates ?? false,
 				streamingBehavior: options?.deliverAs,
+				...(options?.ahead ? { ahead: true } : {}),
 				images,
 				textBlocks,
 				source: "extension",
@@ -9456,15 +9511,16 @@ export class AgentSession {
 			// Extension bindings invoke this method fire-and-forget, so a rejection
 			// before prompt() accepted the message must not silently drop it.
 			if (disposition === undefined) {
+				const retained = { textBlocks, ...(options?.ahead ? { ahead: true } : {}) };
 				if (options?.deliverAs === "steer") {
 					await this._queueSteer(text, images, {
-						textBlocks,
+						...retained,
 						source: "extension",
 						inputOrigin,
 					});
 				} else {
 					await this._queueFollowUp(text, images, {
-						textBlocks,
+						...retained,
 						source: "extension",
 						inputOrigin,
 					});
@@ -9478,6 +9534,12 @@ export class AgentSession {
 			resolveBindingPromptReadiness?.();
 			finishSessionWork?.();
 		}
+	}
+
+	/** An order that sorts before every input still queued, for input that goes ahead of it. */
+	private _orderAheadOfQueued(): number {
+		if (this._queuedInputOrder.length === 0) return this.reserveQueuedInputOrder();
+		return Math.min(...this._queuedInputOrder.map((input) => input.enqueueOrder)) - 1;
 	}
 
 	/** Reserve a global order for input temporarily owned outside the native queues. */
@@ -9739,7 +9801,7 @@ export class AgentSession {
 		const model = this.model;
 		const held =
 			!this._pendingModelSwitch &&
-			((model !== undefined && this._retryFallback.isProviderSpent(model.provider)) ||
+			((model !== undefined && this._retryFallback.isSpent(model)) ||
 				(model !== undefined && attribution !== "user" && this._retryFallback.heldFamily(model) !== undefined));
 		if (held) return this._guardHeldAccount(attribution);
 		return model?.provider === "anthropic-subscription" &&
@@ -9784,12 +9846,13 @@ export class AgentSession {
 			model &&
 			!this._pendingModelSwitch &&
 			claudeRecheckProvider !== model.provider &&
-			this._retryFallback.isProviderSpent(model.provider) &&
+			this._retryFallback.isSpent(model) &&
 			!(attribution === "user" && this._retryFallback.releaseGuessedAccountHold(model.provider))
 		) {
 			this._retryFallback.resetTurn();
 			this._fallbackTurnFailures = [];
-			const errorMessage = this._retryFallback.accountError(model.provider);
+			// The account hold, or a gateway upstream hold on this model's vendor (senpi#4577).
+			const errorMessage = this._retryFallback.spentError(model);
 			// Routing around a remembered failure did not observe another provider failure.
 			if (!(await this._retryFallback.tryFallback("transient", { errorMessage }, false))) {
 				throw new AccountUsageLimitError(
@@ -11377,7 +11440,8 @@ export class AgentSession {
 		this._userAbortGeneration += 1;
 	}
 
-	private async _abortActiveAgentAndRetry(source: "user" | "system"): Promise<void> {
+	/** `reason` reaches the aborted run: a compaction passes `CompactionAbortError` so the turn reads as paused (senpi#4172). */
+	private async _abortActiveAgentAndRetry(source: "user" | "system", reason?: Error): Promise<void> {
 		this.abortRetry();
 		this.abortBranchSummary();
 		if (this._userAbortPromise === undefined) {
@@ -11385,21 +11449,21 @@ export class AgentSession {
 			if (boundaryJoin !== undefined) {
 				if (boundaryJoin.userOwned) this._recordUserAbort();
 				// Signal the raw subscriber holding core finalization, without awaiting this boundary from itself.
-				if (!this.agent.signal?.aborted) this.agent.abort();
+				if (!this.agent.signal?.aborted) this.agent.abort(reason);
 				return;
 			}
 		}
 		if (this._userAbortPromise) {
 			const joined = this._abortProvenance.join(source, this.isStreaming);
 			if (joined.userOwned) this._recordUserAbort();
-			if (joined.abortCurrentAgent) this.agent.abort();
+			if (joined.abortCurrentAgent) this.agent.abort(reason);
 			await this._userAbortPromise;
 			return;
 		}
 		if (this.isStreaming && this._abortProvenance.begin(source)) this._recordUserAbort();
 
 		const abortPromise = (async () => {
-			this.agent.abort();
+			this.agent.abort(reason);
 			await this._waitForIdleAfterAbort();
 		})();
 		this._userAbortPromise = abortPromise;
@@ -11570,7 +11634,7 @@ export class AgentSession {
 			// The session stays subscribed to its agent for the whole compaction. The abort's agent_end clears the
 			// active-run and retry state waitForIdle() depends on, and a run this abort does not stop (a continuation
 			// the ending run schedules, a run the session does not own) still has every message written (omo#14428).
-			await this._abortActiveAgentAndRetry("system");
+			await this._abortActiveAgentAndRetry("system", new CompactionAbortError());
 			this._emit({ type: "compaction_start", reason: "manual", requestId });
 			const execution = await this._executeCompaction({
 				controller,
@@ -12132,6 +12196,7 @@ export class AgentSession {
 		aborted: boolean,
 		extensionReason?: string,
 	): Promise<CompactionExecutionResult> {
+		this._lastCompactionRejectionCause = rejectionCause;
 		// Per plan Section 1: rejection must never be silent. The compaction_end event
 		// carries a non-empty human-readable errorMessage (unless the user aborted, where
 		// the aborted branch already renders "Compaction cancelled"). session_compact is
@@ -12340,8 +12405,9 @@ export class AgentSession {
 		const estimate = estimateContextTokens(messages);
 		const usageMessage = estimate.lastUsageIndex === null ? undefined : messages[estimate.lastUsageIndex];
 		const usageEntryId = usageMessage ? getSessionContextEntryId(usageMessage) : undefined;
-		let needsProjection = false;
-		for (let i = branch.length - 1; i >= 0; i--) {
+		// No trusted usage measures the request prefix: project it (senpi#3159).
+		let needsProjection = estimate.lastUsageIndex === null;
+		for (let i = branch.length - 1; i >= 0 && !needsProjection; i--) {
 			const entry = branch[i];
 			if (usageEntryId !== undefined && entry.id === usageEntryId) break;
 			if (entry.type === "compaction" || entry.type === "context_edit") {
@@ -12352,7 +12418,14 @@ export class AgentSession {
 		if (!needsProjection) return estimate.tokens;
 
 		const projection = buildSessionProjection(branch, this.sessionManager.getLeafId());
-		return estimateProjectedContextTokens({ ...projection, messages }, branch).tokens;
+		return estimateProjectedContextTokens({ ...projection, messages }, branch, this._requestPrefix()).tokens;
+	}
+
+	/** The system prompt and tool schemas the next provider request carries ahead of the transcript. */
+	private _requestPrefix(): RequestPrefix {
+		// An allowed-tools route also sends declared-but-inactive schemas (senpi#2095); count what is sent.
+		const { tools } = providerTools(this.agent.state, this.model);
+		return { systemPrompt: this.agent.state.systemPrompt, tools: tools ?? [] };
 	}
 
 	/**
@@ -12569,18 +12642,24 @@ export class AgentSession {
 				removedOverflowAssistant = true;
 				this._incrementMessageRevision();
 			}
-			const compacted = inlineReason
-				? await this._runPrePromptCompaction(
-						assistantMessage,
-						skipAbortedCheck,
-						"overflow",
-						willRetry,
-						false,
-						keepRecentTokensOverride,
-					)
-				: keepRecentTokensOverride === undefined
-					? await this._runAutoCompaction("overflow", willRetry)
-					: await this._runAutoCompaction("overflow", willRetry, { keepRecentTokensOverride });
+			const runRung = (override: number | undefined): Promise<boolean> =>
+				inlineReason
+					? this._runPrePromptCompaction(assistantMessage, skipAbortedCheck, "overflow", willRetry, false, override)
+					: override === undefined
+						? this._runAutoCompaction("overflow", willRetry)
+						: this._runAutoCompaction("overflow", willRetry, { keepRecentTokensOverride: override });
+			this._lastCompactionRejectionCause = undefined;
+			let compacted = await runRung(keepRecentTokensOverride);
+			// A first rung whose kept tail would itself still overflow is the case the second rung exists for:
+			// climb to it now instead of failing the turn, within the same rung bound (senpi#8308).
+			if (
+				!compacted &&
+				keepRecentTokensOverride === undefined &&
+				this._lastCompactionRejectionCause === "would-overflow"
+			) {
+				this._overflowRecoveryRungs = OVERFLOW_RECOVERY_RUNGS;
+				compacted = await runRung(0);
+			}
 			if (!compacted && removedOverflowAssistant) {
 				await this._restoreAgentMessagesFromSession();
 				this._incrementMessageRevision();
@@ -12625,7 +12704,7 @@ export class AgentSession {
 		} else {
 			const directContextTokens = assistantMessage.usage ? calculateContextTokens(assistantMessage.usage) : 0;
 			if (!usageScope.usageMatchesProjection) {
-				contextTokens = estimateProjectedContextTokens(buildProjection(), branch).tokens;
+				contextTokens = estimateProjectedContextTokens(buildProjection(), branch, this._requestPrefix()).tokens;
 			} else if (assistantMessage.stopReason !== "error" && directContextTokens !== 0) {
 				contextTokens = this._resolveThresholdContextTokens(directContextTokens);
 			} else {
@@ -13474,7 +13553,7 @@ export class AgentSession {
 						runner.emitError({
 							extensionPath: RUNTIME_EXTENSION_PATH,
 							event: "send_message",
-							error: err instanceof Error ? err.message : String(err),
+							...extensionFailureFields(err),
 						});
 					};
 					if (options?.triggerTurn === true) {
@@ -13500,7 +13579,7 @@ export class AgentSession {
 						runner.emitError({
 							extensionPath: RUNTIME_EXTENSION_PATH,
 							event: "send_user_message",
-							error: err instanceof Error ? err.message : String(err),
+							...extensionFailureFields(err),
 						});
 					};
 					// sendUserMessage always triggers a turn; register a settlement-deferred
@@ -13701,7 +13780,7 @@ export class AgentSession {
 						// throwing callback skips the admission release and the queue recovery (senpi#7482 review).
 						try {
 							try {
-							await this._abortActiveAgentAndRetry("system");
+							await this._abortActiveAgentAndRetry("system", new CompactionAbortError());
 							this._emit({
 								type: "compaction_start",
 								reason: "extension",
@@ -14191,7 +14270,7 @@ export class AgentSession {
 					this._extensionRunner.emitError({
 						extensionPath: "<session-control>",
 						event: "reload",
-						error: error instanceof Error ? error.message : String(error),
+						...extensionFailureFields(error),
 					});
 				});
 				oldExtensionRunner.invalidate("stale extension generation after reload");
@@ -14333,6 +14412,7 @@ export class AgentSession {
 			!this._isCursorPayloadOverflow(message) &&
 			!isCursorZeroTokenResourceExhausted(message) &&
 			!isClassifierRefusal(message) &&
+			!isToolCallRecoveryStreamFailure(message) &&
 			!message.content.some((content) => content.type === "toolCall") &&
 			this._retryFallback.canTryFallback(refusesProvider(message) ? message.provider : undefined)
 		);

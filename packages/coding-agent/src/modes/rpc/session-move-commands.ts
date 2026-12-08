@@ -5,7 +5,12 @@
  */
 import { join } from "node:path";
 import { readRepositoryIdentity } from "../../core/repository-identity.ts";
-import { getDefaultSessionDir, loadEntriesFromFileAsync } from "../../core/session-manager.ts";
+import { SessionHeldError } from "../../core/session-hold-errors.ts";
+import {
+	getDefaultSessionDir,
+	getDefaultSessionDirPath,
+	loadEntriesFromFileAsync,
+} from "../../core/session-manager.ts";
 import { copySessionAs } from "../../core/session-move/copy.ts";
 import { exportSessionForMoveAndRead } from "../../core/session-move/export.ts";
 import { sealedOutgoingStateDir } from "../../core/session-move/extension-state.ts";
@@ -38,6 +43,30 @@ export interface MoveSessionPort extends MoveImportPort {
 	hostedPaths(): readonly string[];
 }
 
+/** The core steps `moveSession` drives; a test hands in a wrapper to act between the handler's checks (senpi#6615). */
+export interface MoveSessionSteps {
+	readonly exportSessionForMoveAndRead: typeof exportSessionForMoveAndRead;
+}
+
+const CORE_STEPS: MoveSessionSteps = { exportSessionForMoveAndRead };
+
+/**
+ * Where a `prepare` that names its session would land (senpi#6471): the session folder is picked exactly as the
+ * import of that move picks it, so both steps look at the same file. It is only named here, never created: a `prepare`
+ * reads, and the import makes the folder when the session lands.
+ */
+function prepareLanding(parsed: Extract<MoveRequest, { op: "prepare" }>, agentDir: string) {
+	if (parsed.session === undefined || parsed.cwd === undefined) return undefined;
+	return {
+		sessionId: parsed.session.id,
+		sessionFileName: parsed.session.fileName,
+		sessionDir:
+			parsed.sessionDir === undefined
+				? getDefaultSessionDirPath(resolvePath(parsed.cwd), agentDir)
+				: normalizePath(parsed.sessionDir),
+	};
+}
+
 /** Refusal codes the move core throws (`error.code`), passed through to the wire as they are. */
 const CORE_CODES: ReadonlySet<string> = new Set([
 	"move_fenced",
@@ -54,12 +83,32 @@ const CORE_CODES: ReadonlySet<string> = new Set([
 /** Core error codes whose wire name differs. */
 const RENAMED_CODES: Readonly<Record<string, string>> = { ESESSIONHELD: "session_held" };
 
+/** The `session_held` detail for an export when every holder is this host's own process: its runtime has not finished stopping. */
+export const HELD_HERE_STILL_STOPPING =
+	"This session has not finished stopping on this host, so the export was not made. Send the same request again in a moment.";
+
+/** The same refusal for the other ops that take the move lock (`finish`, `revoke`): no export was asked for, and the lock refusal changed nothing. */
+export const HELD_HERE_STILL_STOPPING_NOTHING_CHANGED =
+	"This session has not finished stopping on this host, so nothing was changed. Send the same request again in a moment.";
+
+/** A `SessionHeldError` whose holders are all this process tells the truth instead of naming "another process" (senpi#6593). */
+function refusalDetail(cause: unknown, op: MoveRequest["op"]): string {
+	if (
+		cause instanceof SessionHeldError &&
+		cause.holders.length > 0 &&
+		cause.holders.every(({ pid }) => pid === process.pid)
+	)
+		return op === "export" ? HELD_HERE_STILL_STOPPING : HELD_HERE_STILL_STOPPING_NOTHING_CHANGED;
+	return cause instanceof Error ? cause.message : String(cause);
+}
+
 const wireRecord = (record: MoveRecord): RpcMoveRecord =>
 	record.state === "ready" ? { state: "ready", expires_at: record.expiresAt } : record;
 
 export async function moveSession(
 	port: MoveSessionPort,
 	command: RpcMoveSessionCommand,
+	steps: MoveSessionSteps = CORE_STEPS,
 ): Promise<RpcResponse | undefined> {
 	const raw: Record<string, unknown> = { ...command };
 	const parsed = parseMoveRequest(raw);
@@ -67,9 +116,11 @@ export async function moveSession(
 	const root = join(port.agentDir, "session-moves");
 	const ledger = new MoveLedger(join(root, "ledger"));
 	try {
-		if (parsed.op !== "import") return answer(command.id, await run(parsed, port, ledger, root));
-		const notAFolder = await sessionDirRefusal(parsed.sessionDir);
-		if (notAFolder !== undefined) return refusal(command.id, RPC_ERROR_INVALID_MOVE_REQUEST, notAFolder);
+		if (parsed.op === "import" || parsed.op === "prepare") {
+			const notAFolder = await sessionDirRefusal(parsed.sessionDir);
+			if (notAFolder !== undefined) return refusal(command.id, RPC_ERROR_INVALID_MOVE_REQUEST, notAFolder);
+		}
+		if (parsed.op !== "import") return answer(command.id, await run(parsed, port, ledger, root, steps));
 		const landed = await importMoved(parsed, port, ledger, root);
 		const open = command.op === "import" ? command.open : undefined;
 		if (open === undefined) return answer(command.id, landed);
@@ -78,7 +129,7 @@ export async function moveSession(
 	} catch (cause) {
 		if (cause instanceof MoveRefusal) return refusal(command.id, cause.code, cause.message);
 		const code = typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
-		const detail = cause instanceof Error ? cause.message : String(cause);
+		const detail = refusalDetail(cause, parsed.op);
 		return refusal(
 			command.id,
 			typeof code === "string"
@@ -95,6 +146,7 @@ async function run(
 	port: MoveSessionPort,
 	ledger: MoveLedger,
 	root: string,
+	steps: MoveSessionSteps,
 ): Promise<RpcMoveSessionData | { readonly refuse: string; readonly detail: string }> {
 	const outgoing = (moveId: MoveId) => join(root, "outgoing", moveId);
 	switch (parsed.op) {
@@ -105,6 +157,7 @@ async function run(
 					moveId: parsed.moveId,
 					cwd: parsed.cwd,
 					repository: parsed.repository,
+					landing: prepareLanding(parsed, port.agentDir),
 				}),
 			);
 		case "identity": {
@@ -126,7 +179,7 @@ async function run(
 			const sessionFile = await orderedRealPath(parsed.sessionPath);
 			const bundleDir = outgoing(parsed.moveId);
 			const { inlineMaxBytes } = parsed;
-			const { manifest, read: inline } = await exportSessionForMoveAndRead(
+			const { manifest, read: inline } = await steps.exportSessionForMoveAndRead(
 				{
 					sessionFile,
 					moveId: parsed.moveId,

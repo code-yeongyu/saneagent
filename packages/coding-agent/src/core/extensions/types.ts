@@ -14,6 +14,7 @@ import type { InputOrigin } from "../input-origin.ts";
 import type { LifecycleApi } from "../session-lifecycle-types.ts";
 import type { UploadRedaction, UploadRedactionOptions } from "../share/upload-redaction.ts";
 import type { ContextEvent } from "./context-event.ts";
+import type { UserFacingErrorInfo } from "./user-facing-error.ts";
 import type { ExtensionRpcHandleOptions, ExtensionRpcObserveScope, ExtensionRpcRequestHandler } from "./rpc-context.ts";
 
 export type { ContextEvent } from "./context-event.ts";
@@ -196,11 +197,38 @@ export interface ExtensionUIDialogOptions {
 	toolCallId?: string;
 	/** Set with `toolCallId` when another tool (for example a codemode script) issued that call. */
 	parentToolCallId?: string;
+	/** A permission prompt's request as fields, sent to RPC clients as is so they never parse the title. */
+	permissionRequest?: PermissionPromptRequest;
 	/**
 	 * `session`: address the dialog to every client attached to the session instead of the connection whose command
 	 * is running, so a prompt raised after that command returned still reaches someone who can answer. RPC field.
 	 */
 	audience?: "session";
+}
+
+/** What a permission prompt asks, as fields (senpi#2710). The prompt's title says the same in prose. */
+export interface PermissionPromptRequest {
+	/** The permission asked for: `read`, `edit`, `bash`, `eval`, `external_directory`, or a tool's own name. */
+	permission: string;
+	/** The patterns this call needs; "Allow once" approves exactly these. */
+	patterns: string[];
+	/** The patterns "Allow always" approves. */
+	always: string[];
+	/** A wider "always" option the prompt offers: its option label and the patterns it approves. */
+	widerAlways?: { label: string; patterns: string[] };
+	/** What the call acts on; `values` is empty when the call did not say. */
+	target: {
+		kind: "file" | "path" | "pattern" | "command" | "query" | "directory" | "tool";
+		values: string[];
+	};
+	/** `bash`: the description the call gave its command. */
+	description?: string;
+	/** `external_directory`: the paths as the call spelled them, before resolving. */
+	requestedPaths?: string[];
+	/** The command or code the call runs (`bash`, `eval`). */
+	preview?: { language: string; text: string };
+	/** The session's other requests pending when this prompt was raised; a "Deny" refuses them too. */
+	pendingRejectCount: number;
 }
 
 /** A guarded private single-line input; callers on older hosts must check capabilities first. */
@@ -1054,7 +1082,7 @@ export interface ReplacedSessionContext extends ExtensionCommandContext {
 
 	sendUserMessage(
 		content: string | (TextContent | ImageContent)[],
-		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
+		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean; ahead?: boolean },
 	): Promise<void>;
 }
 
@@ -1960,9 +1988,10 @@ export type ExtensionSide = "brain" | "hand";
 export interface HandlerRegistrationOptions {
 	/**
 	 * The side this handler runs on when a session's agent loop (`"brain"`) and its tool execution (`"hand"`)
-	 * run as separate processes: the extension generation loaded for the other side does not register it.
-	 * Omitted, the handler registers wherever the extension loads, as before `runs` existed. A fused session,
-	 * where one process is both sides, registers every handler whatever this says.
+	 * run as separate processes: a split-local hand (`pi.placement === "hand"`) does not register a `"brain"`
+	 * handler, because its loop runs that one. Omitted, the handler registers wherever the extension loads, as before
+	 * `runs` existed. A fused session, where one process is both sides, and a hosted hand, the home of the loop's
+	 * extension hooks, register every handler whatever this says.
 	 */
 	runs?: ExtensionSide;
 }
@@ -2849,6 +2878,14 @@ export type SessionContext = Readonly<Record<string, string>>;
 /** What a session opened without `context` sees - shared so no caller invents its own. */
 export const EMPTY_SESSION_CONTEXT: SessionContext = Object.freeze({});
 
+/**
+ * Where an extension generation runs, set by the host that builds its runtime: `"fused"` (one process is both the agent
+ * loop and tool execution), `"hand"` (the tool side of a split-local session, whose loop runs elsewhere on the same
+ * machine and runs the loop-side handlers), or `"hosted-hand"` (the tool side of a hosted session: the loop runs
+ * remotely and this machine is the extensions' home, so their loop-side handlers run here too).
+ */
+export type ExtensionPlacement = "fused" | "hand" | "hosted-hand";
+
 /** What `ExtensionContext.session` reports about the session a handler runs for. */
 export interface ExtensionSessionFacts {
 	/** The session's grants verbatim; `undefined` is unrestricted. A fresh copy per read. */
@@ -2859,14 +2896,15 @@ export interface ExtensionSessionFacts {
 export interface ExtensionSessionProfile {
 	readonly sessionKind: SessionKind;
 	readonly sessionContext: SessionContext;
-	/** The side of a split session this extension generation is loaded for; absent on a fused session. Not exposed on `pi`. */
-	readonly side?: ExtensionSide;
+	/** Where this extension generation runs; decides which `runs` declarations it registers. */
+	readonly placement: ExtensionPlacement;
 }
 
 /** The profile a classic launch (and any caller that names none) loads extensions with. */
 export const DEFAULT_EXTENSION_SESSION_PROFILE: ExtensionSessionProfile = Object.freeze({
 	sessionKind: "interactive",
 	sessionContext: EMPTY_SESSION_CONTEXT,
+	placement: "fused",
 });
 
 // ============================================================================
@@ -2901,6 +2939,12 @@ export interface ExtensionAPI {
 	 * of a shared host and still gate itself per session.
 	 */
 	readonly sessionContext: SessionContext;
+	/**
+	 * Where this extension instance runs (`"fused"`, `"hand"` or `"hosted-hand"`), fixed for its life, so a factory can
+	 * compose by placement before it registers anything. A `"hand"` generation does not register handlers declared
+	 * `runs: "brain"`; `"fused"` and `"hosted-hand"` register every handler.
+	 */
+	readonly placement: ExtensionPlacement;
 	/**
 	 * The engine this extension is running in: the namespace the loader serves for `@code-yeongyu/senpi`. An extension
 	 * that needs the running engine's exports reads them here instead of importing that specifier, because on some
@@ -3380,10 +3424,11 @@ export interface ExtensionAPI {
 	 * When the agent is streaming, use deliverAs to specify how to queue the message.
 	 * Set expandPromptTemplates to dispatch extension commands and expand skill commands and prompt templates.
 	 * From a command handler, send before the handler returns: text sent after it returned is not held behind the user's input.
+	 * Set ahead to queue the message before the input already waiting (an answer the agent asked for, senpi#3785).
 	 */
 	sendUserMessage(
 		content: string | (TextContent | ImageContent)[],
-		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
+		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean; ahead?: boolean },
 	): void;
 
 	/**
@@ -3902,7 +3947,7 @@ export type SendItemizedMessageHandler = <T = unknown>(
 
 export type SendUserMessageHandler = (
 	content: string | (TextContent | ImageContent)[],
-	options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
+	options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean; ahead?: boolean },
 ) => void;
 
 export interface AppendEntryOptions {
@@ -4352,7 +4397,10 @@ export interface ExtensionError {
 	extensionPath: string;
 	event: string;
 	error: string;
+	/** Kept for programmatic listeners and the debug log; hosts never render it. */
 	stack?: string;
+	/** Present when the thrown value carried the user-facing contract (see `UserFacingError`). */
+	userFacing?: UserFacingErrorInfo;
 }
 
 /** A second registerDeviceMachine in one session. */

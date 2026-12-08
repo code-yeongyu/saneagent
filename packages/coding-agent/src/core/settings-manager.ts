@@ -74,6 +74,7 @@ import {
 import { executableSettingPathsIn, savedProjectTrusted, withoutSettingPaths } from "./project-executable-settings.ts";
 import { parseSettingsJson } from "./settings-json.ts";
 import { withoutOverride } from "./settings-overrides.ts";
+import { misplacedSettingsKeyWarnings } from "./settings-misplaced-keys.ts";
 import { removeRetiredSettingsKeys, writeRawScopedSettings } from "./settings-retired-keys.ts";
 import {
 	ASK_USER_DEFAULT_TIMEOUT_MINUTES,
@@ -122,6 +123,12 @@ export const DEFAULT_PROVIDER_STREAM_RETRY_TIMEOUT_MS = 30_000;
  * non-streaming request, well short of the 60-minute turn inactivity lease.
  */
 const DEFAULT_STREAM_KEEP_ALIVE_TIMEOUT_MS = 900_000;
+/**
+ * How long a provider request may receive no bytes at all on a route that sends keep-alives while the model thinks
+ * (senpi#4608). About the 70 s WebSockets get from their ping liveness (senpi#1652).
+ */
+const DEFAULT_TRANSPORT_SILENCE_TIMEOUT_MS = 60_000;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** Warn threshold for a single `session_shutdown` extension handler. */
 export const DEFAULT_SESSION_SHUTDOWN_HANDLER_WARN_MS = 2_000;
@@ -941,6 +948,10 @@ export class SettingsManager {
 		if (projectLoad.error) {
 			initialErrors.push(toSettingsError("project", projectLoad.error, settingsPaths.project));
 		}
+		for (const warning of globalLoad.warnings)
+			initialErrors.push(toSettingsError("global", warning, settingsPaths.global));
+		for (const warning of projectLoad.warnings)
+			initialErrors.push(toSettingsError("project", warning, settingsPaths.project));
 
 		const manager = new SettingsManager(
 			storage,
@@ -1015,14 +1026,12 @@ export class SettingsManager {
 		storage: SettingsStorage,
 		scope: SettingsScope,
 		projectTrusted = true,
-	): { settings: Settings; error: Error | null } {
+	): { settings: Settings; error: Error | null; warnings: Error[] } {
 		try {
-			return {
-				settings: SettingsManager.loadFromStorage(storage, scope, projectTrusted),
-				error: null,
-			};
+			const settings = SettingsManager.loadFromStorage(storage, scope, projectTrusted);
+			return { settings, error: null, warnings: misplacedSettingsKeyWarnings(settings) };
 		} catch (error) {
-			return { settings: {}, error: error as Error };
+			return { settings: {}, error: error as Error, warnings: [] };
 		}
 	}
 
@@ -1408,6 +1417,7 @@ export class SettingsManager {
 		if (projectLoad.error) {
 			this.recordError("project", projectLoad.error);
 		}
+		for (const warning of projectLoad.warnings) this.recordError("project", warning);
 		this.dropUntrustedProjectKeys();
 		this.updateSettings(this.mergedSettings());
 	}
@@ -1419,6 +1429,7 @@ export class SettingsManager {
 		if (!globalLoad.error) {
 			this.globalSettings = globalLoad.settings;
 			this.globalSettingsLoadError = null;
+			for (const warning of globalLoad.warnings) this.recordError("global", warning);
 		} else {
 			this.globalSettingsLoadError = globalLoad.error;
 			this.recordError("global", globalLoad.error);
@@ -1434,6 +1445,7 @@ export class SettingsManager {
 		if (!projectLoad.error) {
 			this.projectSettings = projectLoad.settings;
 			this.projectSettingsLoadError = null;
+			for (const warning of projectLoad.warnings) this.recordError("project", warning);
 			this.dropUntrustedProjectKeys();
 		} else {
 			this.projectSettingsLoadError = projectLoad.error;
@@ -2295,6 +2307,18 @@ export class SettingsManager {
 		return DEFAULT_STREAM_KEEP_ALIVE_TIMEOUT_MS;
 	}
 
+	/**
+	 * Bound on a provider request that receives no bytes at all, enforced on routes known to send keep-alives.
+	 * `retry.provider.transportSilenceTimeoutMs` overrides the 60-second default; 0 disables it.
+	 */
+	getAgentTransportSilenceTimeoutMs(): number | undefined {
+		const explicit = this.settings.retry?.provider?.transportSilenceTimeoutMs;
+		if (explicit !== undefined) {
+			return explicit > 0 ? explicit : undefined;
+		}
+		return DEFAULT_TRANSPORT_SILENCE_TIMEOUT_MS;
+	}
+
 	getWebSocketConnectTimeoutMs(): number | undefined {
 		return parseTimeoutSetting(this.settings.websocketConnectTimeoutMs, "websocketConnectTimeoutMs");
 	}
@@ -2487,16 +2511,19 @@ export class SettingsManager {
 
 	/**
 	 * Stable ID of this installation, e.g. sent to OpenAI as its agent host ID.
-	 * Created on first use. Project settings are ignored so a committed project
-	 * settings file cannot give every clone the same ID.
+	 * Created on first use, and replaced when the stored value is not a v4 UUID (Sign in with ChatGPT refuses any
+	 * other shape). Project settings are ignored so a committed project settings file cannot give every clone the
+	 * same ID. The standalone `pi-ai` CLI keeps its own ID under `~/.senpi/ai/device-id` on purpose: it is a
+	 * separate package that loads no coding-agent settings, so it registers as a separate installation (senpi#5107).
 	 */
 	getOrCreateDeviceId(): string {
-		if (!this.globalSettings.deviceId) {
-			this.globalSettings.deviceId = randomUUID();
-			this.markModified("deviceId");
-			this.save();
-		}
-		return this.globalSettings.deviceId;
+		const stored = this.globalSettings.deviceId;
+		if (typeof stored === "string" && UUID_V4.test(stored)) return stored;
+		const deviceId = randomUUID();
+		this.globalSettings.deviceId = deviceId;
+		this.markModified("deviceId");
+		this.save();
+		return deviceId;
 	}
 
 	getPackages(): PackageSource[] {

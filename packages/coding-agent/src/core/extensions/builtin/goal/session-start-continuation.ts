@@ -26,6 +26,8 @@ export type SessionStartContinuationOptions = {
 	readonly markContinuationPending: () => void;
 	/** The session opened in the middle of a limit wait, so this wake re-checks that limit (senpi#4085). */
 	readonly limitWait?: boolean;
+	/** The monitor's live idle-reply count (#5160), so every admission path reads the same value. */
+	readonly idleReplyStreak: number;
 };
 
 /**
@@ -91,10 +93,12 @@ export function readTrailingProviderFailure(entries: readonly SessionEntry[]): T
 }
 
 function wasRefusedForLimit(turn: readonly AssistantAgentMessage[]): boolean {
+	// The branch is scanned backwards: the first error here ended the fallback ladder.
+	const lastAnswer = turn[0];
 	return (
-		turn.length > 0 &&
+		lastAnswer !== undefined &&
 		turn.every((message) => message.stopReason === "error") &&
-		turn.some((message) => isLimitRefusal([message]))
+		isLimitRefusal([lastAnswer])
 	);
 }
 
@@ -124,6 +128,7 @@ export async function queueGoalContinuation(
 			consecutiveLengthRecoveries: 0,
 			recentNormalizedOutputHashes: [],
 			toollessContinuationStreak: 0,
+			idleReplyStreak: options.idleReplyStreak,
 			continuationPending: options.continuationPending,
 			lastTurnStuckOnContextOverflow: isLastTurnStuckOnContextOverflow(ctx, lastAssistant),
 			...(options.limitWait === true ? { limitWait: true } : {}),

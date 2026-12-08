@@ -41,6 +41,7 @@ import {
 import type {
 	Extension,
 	ExtensionFactory,
+	ExtensionPlacement,
 	ExtensionRuntime,
 	ExtensionSessionProfile,
 	InlineExtension,
@@ -55,6 +56,7 @@ import { DefaultPackageManager, type PathMetadata, type ResolvedResource } from 
 import type { PromptTemplate } from "./prompt-templates.ts";
 import { loadPromptTemplates } from "./prompt-templates.ts";
 import { memoizeResolvedPaths, resolvedPathsMemoKey } from "./resolved-paths-memo.ts";
+import { unsupportedExtensionWarning } from "./extensions/extension-source.ts";
 import { SettingsManager } from "./settings-manager.ts";
 import type { SkillProvenance } from "./skill-access.ts";
 import { allowedSkills, narrowSkillAllowList } from "./skill-allow-list.ts";
@@ -304,6 +306,8 @@ export interface DefaultResourceLoaderOptions {
 	sessionKind?: SessionKind;
 	/** Opaque labels the session was opened with; defaults to `{}`. */
 	sessionContext?: SessionContext;
+	/** Where the extensions run (`pi.placement`); defaults to `fused`. */
+	placement?: ExtensionPlacement;
 	eventBus?: EventBus;
 	additionalExtensionPaths?: string[];
 	additionalSkillPaths?: string[];
@@ -414,6 +418,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		this.extensionSession = {
 			sessionKind: options.sessionKind ?? "interactive",
 			sessionContext: options.sessionContext ?? EMPTY_SESSION_CONTEXT,
+			placement: options.placement ?? "fused",
 		};
 		this.eventBus = options.eventBus ?? createEventBus();
 		const factories = options.extensionFactories ?? [];
@@ -719,6 +724,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 		);
 
 		const packageWarnings = collectExtensionPackageWarnings(dedupedExtensionPaths, metadataByPath);
+		if (!this.noExtensions)
+			packageWarnings.push(...(resolvedPaths.unsupportedExtensionFiles ?? []).map(unsupportedExtensionWarning));
 		const extensionsResult = await this.loadFinalExtensionSet(dedupedExtensionPaths, preTrustExtensions);
 		mergeExtensionWarnings(extensionsResult, packageWarnings);
 		mergeExtensionWarnings(extensionsResult, this.deniedSeedWarnings);
@@ -746,7 +753,12 @@ export class DefaultResourceLoader implements ResourceLoader {
 			if (isLocalPath(p)) {
 				const resolved = this.resolveResourcePath(p);
 				if (!existsSync(resolved) && !this.skillDiagnostics.some((d) => d.path === resolved)) {
-					this.skillDiagnostics.push({ type: "error", message: "Skill path does not exist", path: resolved });
+					this.skillDiagnostics.push({
+						type: "error",
+						kind: "read-error",
+						message: "Skill path does not exist",
+						path: resolved,
+					});
 				}
 			}
 		}
@@ -901,6 +913,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 			]),
 		);
 		const packageWarnings = collectExtensionPackageWarnings(extensionPaths, metadataByPath);
+		if (!this.noExtensions)
+			packageWarnings.push(...(resolvedPaths.unsupportedExtensionFiles ?? []).map(unsupportedExtensionWarning));
 		const extensionsResult = await loadExtensions(
 			extensionPaths,
 			this.cwd,

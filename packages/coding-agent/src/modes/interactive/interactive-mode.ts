@@ -126,6 +126,11 @@ import type {
 	UserBashEventResult,
 	WorkingIndicatorOptions,
 } from "../../core/extensions/index.ts";
+import {
+	describeExtensionError,
+	displayDebugLogPath,
+	type ExtensionFailure,
+} from "../../core/extensions/error-notice.ts";
 import { buildNoticeBox, type NoticeLine, type NoticeSpec } from "../../core/extensions/notice/index.ts";
 import type { QuestionRequest, QuestionResponse, SystemPromptChangeEvent } from "../../core/extensions/types.ts";
 import { emitUserActivity } from "../../core/extensions/user-activity.ts";
@@ -205,13 +210,14 @@ import { getPiUserAgent } from "../../utils/pi-user-agent.ts";
 import { killTrackedDetachedChildren } from "../../utils/shell.ts";
 import { ensureTool, type ToolStatus } from "../../utils/tools-manager.ts";
 import { checkForNewPiVersion, getReleaseChangelogUrl } from "../../utils/version-check.ts";
-import { abortedMessageForRendering, unrunToolCallText } from "./aborted-error-label.ts";
+import { abortedMessageForRendering, isCompactionPause, unrunToolCallText } from "./aborted-error-label.ts";
 import { createChatViewport } from "./chat-viewport.ts";
 import {
 	type CompactionQueuedMessage,
 	transferCompactionQueue,
 	waitForPromptDisposition,
 } from "./compaction-queue-transfer.ts";
+import { afterFirstRender } from "./components/after-first-render.ts";
 import { ArminComponent } from "./components/armin.ts";
 import { getAskUserAnswerHeaders, parseAskUserAnswerFrame } from "./components/ask-user-answer-chip.ts";
 import { matchesAskUserAnswerKey } from "./components/ask-user-answer-key.ts";
@@ -287,7 +293,7 @@ import { UserMessageComponent } from "./components/user-message.ts";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.ts";
 import { insertProgrammaticComposerInput, observeComposerActivity } from "./composer-user-activity.ts";
 import { expandEditorSubmission, expandSubmittedText, transferEditorContent } from "./editor-paste-transfer.ts";
-import { formatExtensionErrorHeadline, sanitizeTuiErrorMessage } from "./extension-error-format.ts";
+import { extensionErrorNoticeSpec, sanitizeTuiErrorMessage } from "./extension-error-format.ts";
 import { editFileInExternalEditor, editInExternalEditor } from "./external-editor.ts";
 import { GrokChrome, type InteractiveChrome, type InteractiveFooter } from "./grok/chrome.ts";
 import {
@@ -312,7 +318,11 @@ import {
 import { getConfigValueEnvVarNames, isCommandConfigValue } from "../../core/resolve-config-value.ts";
 import { verifyApiKey } from "../../core/verify-api-key.ts";
 import { describeApiKeyVerification, describeLoginFailure, type LoginFailureNotice } from "./login-outcome.ts";
-import { refreshModelCatalogs } from "./model-catalog-refresh.ts";
+import {
+	describeModelRefreshErrors,
+	refreshModelCatalogs,
+	refreshModelCatalogsOnRequest,
+} from "./model-catalog-refresh.ts";
 import {
 	liveModelChangeNotice,
 	type ModelChangeNotice,
@@ -329,6 +339,7 @@ import {
 	ProviderErrorPresentation,
 } from "./provider-error-presentation.ts";
 import { providerErrorReason } from "./provider-error-reason.ts";
+import { ProviderWaitStatus } from "./provider-wait-status.ts";
 import { replayAssistantTools } from "./replay-assistant-tools.ts";
 import { interactiveErrorText } from "./required-compaction-wording.ts";
 import { allScopeSessions, chooseResumePath, currentScopeSessions } from "./resume-rebind.ts";
@@ -999,8 +1010,11 @@ export interface InteractiveModeOptions {
 	legacyPiEditNotice?: string;
 	/** Runtime diagnostics collected during session creation. */
 	startupDiagnostics?: Array<{ type: "info" | "warning" | "error"; message: string }>;
-	/** Credential notices to show once at startup; `markSeen` runs after they are shown (senpi#3486). */
-	authNotices?: { readonly messages: readonly string[]; readonly markSeen: () => void };
+	/**
+	 * Credential notices to show once at startup; `markSeen` runs after the first frame that shows them and returns
+	 * any failure to record them, which is shown too (senpi#3486, senpi#3499).
+	 */
+	authNotices?: { readonly messages: readonly string[]; readonly markSeen: () => readonly string[] };
 	/** Warning message if session model couldn't be restored */
 	modelFallbackMessage?: string;
 	/** Cwd to trust after reload if it gained a .pi directory during this implicitly trusted session. */
@@ -1237,6 +1251,10 @@ export class InteractiveMode {
 	private providerErrors: ProviderErrorPresentation | undefined;
 	private fallbackAppliedBeforeRetryStart = false;
 	private pendingZeroDelayRetryIndicator: PendingZeroDelayRetryIndicator | undefined = undefined;
+	private readonly providerWait = new ProviderWaitStatus((text) => {
+		if (text === undefined) this.updateWorkingIndicatorMessage();
+		else if (this.activeStatusIndicator?.kind === "working") this.activeStatusIndicator.setMessage(text);
+	});
 
 	// Messages queued while compaction is running
 	private compactionQueuedMessages: CompactionQueuedMessage[] = [];
@@ -2080,7 +2098,12 @@ export class InteractiveMode {
 		}
 		if (authNotices && authNotices.messages.length > 0) {
 			for (const message of authNotices.messages) this.showWarning(message);
-			authNotices.markSeen();
+			// Seen only once a frame holding the notices was written; a failed record is shown as well (senpi#3499).
+			this.chatContainer.addChild(
+				afterFirstRender(() => {
+					for (const failure of authNotices.markSeen()) this.showWarning(failure);
+				}),
+			);
 		}
 
 		const modelsJsonError = this.session.modelRuntime.getError();
@@ -2648,6 +2671,9 @@ export class InteractiveMode {
 			} else {
 				lines.push({ text: `  ${d.message}`, tone });
 			}
+			if (d.hint) {
+				lines.push({ text: `    ${d.hint}`, tone });
+			}
 		}
 
 		return lines;
@@ -2873,8 +2899,25 @@ export class InteractiveMode {
 					diagnostic.category !== "skill-link-blocked" &&
 					diagnostic.category !== "skill-ignored",
 			);
-			if (skillDiagnostics.length > 0) {
-				addDiagnosticNotice("Skill conflicts", skillDiagnostics);
+			const skillConflicts = skillDiagnostics.filter(
+				(diagnostic) => (diagnostic.kind ?? diagnostic.type) === "collision",
+			);
+			const invalidSkills = skillDiagnostics.filter(
+				(diagnostic) => (diagnostic.kind ?? diagnostic.type) !== "collision",
+			);
+			if (skillConflicts.length > 0) {
+				addDiagnosticNotice(
+					"Skill conflicts",
+					skillConflicts,
+					"Multiple skills claim the same name; only the first is loaded.",
+				);
+			}
+			if (invalidSkills.length > 0) {
+				addDiagnosticNotice(
+					"Invalid skill files",
+					invalidSkills,
+					"Skill files could not be loaded or have invalid metadata.",
+				);
 			}
 
 			const promptDiagnostics = promptsResult.diagnostics;
@@ -3149,9 +3192,13 @@ export class InteractiveMode {
 		this.assistantTextSegments.clear();
 		this.clearPendingTools();
 		this.clearToolHookStatuses();
-		// Queued, so the events the new subscription delivers render after the transcript they follow.
+		// Queued, so the events the new subscription delivers render after the transcript they follow. Input the session
+		// still holds queued stays visible as queued after the repaint, not lost from view (senpi#6425).
 		const session = this.session;
-		void applyInOrder(this, () => this.renderInitialMessages()).catch((error: unknown) => {
+		void applyInOrder(this, async () => {
+			await this.renderInitialMessages();
+			this.updatePendingMessagesDisplay();
+		}).catch((error: unknown) => {
 			if (this.session === session) this.showError(error instanceof Error ? error.message : String(error));
 		});
 	}
@@ -4840,26 +4887,11 @@ export class InteractiveMode {
 	}
 
 	/**
-	 * Show an extension error in the UI.
+	 * Show an extension failure as a calm notice: what happened and what to do, or "Something went
+	 * wrong" plus where the details are. The stack is in the debug log (senpi#4990), never on screen.
 	 */
-	private showExtensionError(error: {
-		readonly extensionPath: string;
-		readonly event?: string;
-		readonly error: string;
-		readonly stack?: string;
-	}): void {
-		const errorMsg = formatExtensionErrorHeadline(error);
-		const errorText = new ThemedText(() => theme.fg("error", errorMsg), 1, 0);
-		this.chatContainer.addChild(errorText);
-		if (error.stack) {
-			// Show stack trace in dim color, indented
-			const stackLines = error.stack.split("\n").slice(1); // Skip first line (duplicates error message)
-			if (stackLines.length > 0) {
-				const renderStack = () => stackLines.map((line) => theme.fg("dim", `  ${line.trim()}`)).join("\n");
-				this.chatContainer.addChild(new ThemedText(renderStack, 1, 0));
-			}
-		}
-		this.ui.requestRender();
+	private showExtensionError(error: ExtensionFailure): void {
+		this.showNoticeBox(extensionErrorNoticeSpec(describeExtensionError(error, { logPath: displayDebugLogPath() })));
 	}
 
 	// =========================================================================
@@ -5750,7 +5782,7 @@ export class InteractiveMode {
 						for (const [, component] of this.pendingTools.entries()) {
 							component.updateResult({
 								content: [{ type: "text", text }],
-								isError: true,
+								isError: !isCompactionPause(renderedMessage),
 							});
 						}
 						this.clearPendingTools();
@@ -6241,6 +6273,10 @@ export class InteractiveMode {
 				}
 				break;
 			}
+
+			case "provider_wait":
+				this.providerWait.update(event.silentSince);
+				break;
 
 			case "auto_retry_end": {
 				this.pendingZeroDelayRetryIndicator = undefined;
@@ -8552,11 +8588,12 @@ export class InteractiveMode {
 			controller.abort();
 		}, 15_000);
 		try {
-			const result = await refreshModelCatalogs(this.session.modelRuntime, controller.signal);
+			const result = await refreshModelCatalogsOnRequest(this.session.modelRuntime, controller.signal);
+			const refreshErrors = describeModelRefreshErrors(result.errors);
 			if (result.aborted && timedOut) {
 				this.showWarning("Model refresh timed out; searching cached models.");
-			} else if (result.errors.size > 0) {
-				this.showWarning(`Could not refresh ${[...result.errors.keys()].join(", ")}; searching cached models.`);
+			} else if (refreshErrors) {
+				this.showWarning(refreshErrors);
 			}
 		} catch (error) {
 			this.showWarning(
@@ -8942,7 +8979,7 @@ export class InteractiveMode {
 					},
 				},
 			);
-			void refreshModelCatalogs(this.session.modelRuntime, controller.signal)
+			void refreshModelCatalogsOnRequest(this.session.modelRuntime, controller.signal)
 				.then((result) => {
 					if (disposed) return;
 					availableModels = [...this.session.modelRuntime.getAvailableSnapshot()];
@@ -8954,13 +8991,11 @@ export class InteractiveMode {
 						selector.updateModels(availableModels);
 					}
 					if (currentEnabledIds !== null) updateSessionModels(currentEnabledIds);
+					const refreshErrors = describeModelRefreshErrors(result.errors, "/scoped-models");
 					if (result.aborted && timedOut) {
 						selector.setRefreshStatus("Model refresh timed out; showing cached models.", "warning");
-					} else if (result.errors.size > 0) {
-						selector.setRefreshStatus(
-							`Could not refresh ${[...result.errors.keys()].join(", ")}; showing cached models.`,
-							"warning",
-						);
+					} else if (refreshErrors) {
+						selector.setRefreshStatus(refreshErrors, "warning");
 					} else {
 						selector.setRefreshStatus("Model catalogs refreshed.", "success");
 					}
@@ -10790,6 +10825,7 @@ export class InteractiveMode {
 		const fullscreenExitOutput = typeof options === "string" ? options : undefined;
 		const restoreStderr = typeof options === "string" || options?.restoreStderr !== false;
 		InteractiveMode.restoreCompactionEscapeOverride(this);
+		this.providerWait.dispose();
 		this.streamingReveal.stop();
 		this.toolResultReveal.stop();
 		this.disposeActiveSelector();

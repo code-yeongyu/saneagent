@@ -683,11 +683,15 @@ describe("account_reset unblocks one account over RPC", () => {
 	});
 
 	afterEach(async () => {
-		await handler.dispose();
-		harness.cleanup();
-		for (const key of ["OPENAI_API_KEY", "OPENAI_API_KEY_2"]) {
-			if (envBefore[key] === undefined) delete process.env[key];
-			else process.env[key] = envBefore[key];
+		// senpi#5100: the synthetic keys are restored even when dispose or cleanup throws.
+		try {
+			await handler.dispose();
+			harness.cleanup();
+		} finally {
+			for (const key of ["OPENAI_API_KEY", "OPENAI_API_KEY_2"]) {
+				if (envBefore[key] === undefined) delete process.env[key];
+				else process.env[key] = envBefore[key];
+			}
 		}
 		rmSync(dir, { recursive: true, force: true });
 	});

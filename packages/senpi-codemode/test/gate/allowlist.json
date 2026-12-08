@@ -8392,6 +8392,91 @@
 			],
 			"reason": "senpi#7472 (senpi#3600 diagnostics): the new live test drives the test-only stall watch (test/py-kernel/stall-diagnostics.ts) with a held interpreter past a 300 ms threshold and asserts exactly one bundle with the event history, the stdio record, the thread state and the py-spy attempt. It runs in the Windows kernel job, where the bundle is uploaded as the py-kernel-stall-diagnostics artifact. No product module and no prompt cell change.",
 			"changes": []
+		},
+		"senpi#7093": {
+			"additions": [
+				"legacyContracts/test/eval-schema-required-fields.test.ts/eval action schemas sends the OpenAI Responses path an object root without root combinators"
+			],
+			"reason": "senpi#7093 (fixes #7092): a new eval-schema-required-fields case pins that the OpenAI Responses path receives the eval tool schema as a plain object root with no root oneOf/anyOf/allOf/enum/const/not (OpenAI refuses such roots as invalid_function_parameters), keeps the per-action REQUIRED description, and that Google still receives the union unchanged. It adds one measured contract; no existing row is renamed or removed, and no prompt, schema or import changes in senpi-codemode.",
+			"changes": []
+		},
+		"senpi#8374": {
+			"additions": [
+				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for CI with budget undefined",
+				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for GITHUB_ACTIONS with budget undefined",
+				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for undefined with budget undefined",
+				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for CI with budget 8",
+				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for CI with budget 1",
+				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for undefined with budget 3"
+			],
+			"reason": "senpi#8374 (fixes #8011): the ci-worker-policy it.each title now names the heavy-run budget (\"uses the worker bound for $flag with budget $budget\"), so its three CI-provenance rows are renamed, and three rows pin that HEAVY_RUN_WORKERS only lowers the vitest maxWorkers bound. The old row names are no longer measured; the same assertions run under the new names. No prompt, schema or import changes.",
+			"changes": [
+				{
+					"key": "legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for CI",
+					"reason": "senpi#8374 (fixes #8011): the ci-worker-policy it.each title now names the heavy-run budget (\"uses the worker bound for $flag with budget $budget\"), so its three CI-provenance rows are renamed, and three rows pin that HEAVY_RUN_WORKERS only lowers the vitest maxWorkers bound. The old row names are no longer measured; the same assertions run under the new names. No prompt, schema or import changes."
+				},
+				{
+					"key": "legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for GITHUB_ACTIONS",
+					"reason": "senpi#8374 (fixes #8011): the ci-worker-policy it.each title now names the heavy-run budget (\"uses the worker bound for $flag with budget $budget\"), so its three CI-provenance rows are renamed, and three rows pin that HEAVY_RUN_WORKERS only lowers the vitest maxWorkers bound. The old row names are no longer measured; the same assertions run under the new names. No prompt, schema or import changes."
+				},
+				{
+					"key": "legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for undefined",
+					"reason": "senpi#8374 (fixes #8011): the ci-worker-policy it.each title now names the heavy-run budget (\"uses the worker bound for $flag with budget $budget\"), so its three CI-provenance rows are renamed, and three rows pin that HEAVY_RUN_WORKERS only lowers the vitest maxWorkers bound. The old row names are no longer measured; the same assertions run under the new names. No prompt, schema or import changes."
+				}
+			]
+		},
+		"senpi#8317": {
+			"additions": [
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a rebound subprocess.Popen._execute_child never runs unchecked inside the authorized region",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a rebound subprocess.Popen._get_handles never runs unchecked inside the authorized region",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a rebound subprocess.Popen._close_pipe_fds never runs unchecked inside the authorized region",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a rebound os.waitpid never runs unchecked inside the authorized region",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a rebound os.waitstatus_to_exitcode never runs unchecked inside the authorized region",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a rebound os.fsencode never runs unchecked inside the authorized region",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a helper rebound to a guarded primitive is refused, not run as already approved",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a spawn started from an env dict subclass's items() inside an authorized spawn is checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a spawn started from a stdin object's fileno() inside an authorized spawn is checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a spawn started from a pass_fds element's __index__() inside an authorized spawn is checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a spawn started from a close_fds flag's __bool__() inside an authorized spawn is checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a spawn started from a posix_spawn env mapping's keys() inside an authorized spawn is checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a spawn's environment, handles and descriptors are read before the authorized implementation starts",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: posix_spawnp with os.environ PATH judges the program the lookup finds",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: Popen with an env PATH judges the program the lookup finds",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: os.spawnvpe with an env PATH judges the program the lookup finds",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a Popen shell named by PATH judges the program the lookup finds",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a program found on the kernel's own PATH is still checked by the name the cell wrote",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: open runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: io.open runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: io.FileIO runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: os.open runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: os.truncate runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: os.remove runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: os.rename source runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: os.replace destination runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: shutil.copyfile destination runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: sqlite3.connect runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: Popen argv element runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: Popen shell string runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: Popen cwd runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: os.spawnv argv element runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: posix_spawn file action runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 2: posix_spawn lying file action runs the argument value that was checked",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 3: open judges the mode the primitive will use",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 3: io.open judges the mode the primitive will use",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 3: io.FileIO judges the mode the primitive will use",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 3: os.open judges the mode the primitive will use",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 4: argv rewritten by another thread while the host decides is not what runs",
+				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 4: a working directory changed by another thread while the host decides does not move a relative path"
+			],
+			"reason": "senpi#8317 (Fixes #6592): the Python permission core's check-then-run classes are closed; adds the synthetic contract file test/py-kernel-permission-check-run.test.ts (a rebinding sweep over the helpers an authorized spawn reaches, a lying-argument row per wrapped entry and argument position, mode subclasses, and two cell-thread races). No prompt, schema or import changes.",
+			"changes": []
+		},
+		"senpi#7238": {
+			"additions": [
+				"legacyContracts/test/py-kernel.test.ts/PythonKernel live reports a run preparation error without resetting earlier globals"
+			],
+			"reason": "senpi#7238 (senpi#6583): the run's env-root activation moved inside run_cell's error boundary, so a failing preparation answers that run with an error instead of escaping _handle_message; the new live test proves earlier globals survive. No prompt cell change.",
+			"changes": []
 		}
 	}
 }

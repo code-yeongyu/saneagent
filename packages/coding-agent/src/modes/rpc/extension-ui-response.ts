@@ -1,4 +1,5 @@
 import type { QuestionRequest, QuestionResponse } from "../../core/extensions/types.ts";
+import type { RpcRemoteOrigin } from "./remote-origin.ts";
 import type { RpcExtensionUIResponse } from "./rpc-types.ts";
 import type { UiAnswerLedger } from "./ui-answer-ledger.ts";
 
@@ -66,9 +67,12 @@ type QuestionAnswers = {
 	respond(
 		response: RpcExtensionUIResponse,
 		beforeAnswer?: () => void,
+		answeredBy?: RpcRemoteOrigin,
 	): boolean | "question_incomplete" | "question_already_resolved";
 };
-type DialogAnswers = { resolve(response: RpcExtensionUIResponse, beforeAnswer?: () => void): boolean };
+type DialogAnswers = {
+	resolve(response: RpcExtensionUIResponse, beforeAnswer?: () => void, answeredBy?: RpcRemoteOrigin): boolean;
+};
 
 /**
  * Settles one response on a host connection and returns its reply, keyed by the frame `id`.
@@ -84,6 +88,8 @@ export function settleExtensionUiResponse(
 		readonly routed: boolean;
 		readonly ledger?: UiAnswerLedger;
 		readonly beforeAnswer?: () => void;
+		/** The answering connection's declared origin; carried on the settle it causes (senpi#5638). */
+		readonly answeredBy?: RpcRemoteOrigin;
 	},
 ): ExtensionUiResponseReply | undefined {
 	if (
@@ -97,7 +103,7 @@ export function settleExtensionUiResponse(
 	if (receipt === "already_answered")
 		return { ...reply(response.id), success: false, error: "already_answered", disposition: receipt };
 	const answer = requestId === response.id ? response : { ...response, id: requestId };
-	const question = targets.questions.respond(answer, targets.beforeAnswer);
+	const question = targets.questions.respond(answer, targets.beforeAnswer, targets.answeredBy);
 	if (typeof question === "string")
 		return refusedExtensionUiResponse(
 			response.id,
@@ -105,7 +111,7 @@ export function settleExtensionUiResponse(
 				? "unknown_extension_ui_request"
 				: question,
 		);
-	if (question || targets.dialogs.resolve(answer, targets.beforeAnswer)) {
+	if (question || targets.dialogs.resolve(answer, targets.beforeAnswer, targets.answeredBy)) {
 		targets.ledger?.record(requestId, response.answerId);
 		return { ...reply(response.id), success: true, disposition: "applied" };
 	}

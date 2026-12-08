@@ -251,6 +251,23 @@ describe("SettingsManager", () => {
 			expect(SettingsManager.create(projectDir, agentDir).getOrCreateDeviceId()).toBe(deviceId);
 			expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual({ theme: "dark", deviceId });
 		});
+
+		// senpi#5107: Sign in with ChatGPT needs a v4 UUID; a hand-edited or corrupt id is replaced, not kept.
+		it.each(["not-a-uuid", "00000000-0000-1000-8000-000000000000", ""])(
+			"replaces a stored device ID %j that is not a v4 UUID",
+			async (stored) => {
+				const settingsPath = join(agentDir, "settings.json");
+				writeFileSync(settingsPath, JSON.stringify({ deviceId: stored }));
+				const manager = SettingsManager.create(projectDir, agentDir);
+
+				const deviceId = manager.getOrCreateDeviceId();
+				await manager.flush();
+
+				expect(deviceId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+				expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual({ deviceId });
+				expect(SettingsManager.create(projectDir, agentDir).getOrCreateDeviceId()).toBe(deviceId);
+			},
+		);
 	});
 
 	describe("packages migration", () => {
@@ -523,6 +540,21 @@ describe("SettingsManager", () => {
 			const whenManager = SettingsManager.create(projectDir, agentDir);
 
 			expect(whenManager.getAgentStreamKeepAliveTimeoutMs()).toBe(expected);
+		});
+
+		it.each([
+			[undefined, 60_000],
+			[30_000, 30_000],
+			[0, undefined],
+		])("should read retry.provider.transportSilenceTimeoutMs %s as a bound of %s", (configured, expected) => {
+			writeFileSync(
+				join(agentDir, "settings.json"),
+				JSON.stringify({ retry: { provider: { transportSilenceTimeoutMs: configured } } }),
+			);
+
+			const whenManager = SettingsManager.create(projectDir, agentDir);
+
+			expect(whenManager.getAgentTransportSilenceTimeoutMs()).toBe(expected);
 		});
 
 		it("should prefer retry.provider.streamStartTimeoutMs for the agent stream start timeout", () => {

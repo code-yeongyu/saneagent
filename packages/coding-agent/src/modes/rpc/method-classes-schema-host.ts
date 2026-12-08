@@ -94,7 +94,14 @@ export const HOST_RECORD_SCHEMAS = {
 	park_session: command("park_session", { cwd: PathStr, kind: Opt(SessionKind), context: Opt(SessionContext) }),
 	close_session: command("close_session", { sessionId: Id, retire: OptBool }),
 	move_session: Type.Union([
-		move({ op: Type.Literal("prepare"), moveId: Id, cwd: OptPath, repository: Opt(RepositoryIdentity) }),
+		move({
+			op: Type.Literal("prepare"),
+			moveId: Id,
+			cwd: OptPath,
+			repository: Opt(RepositoryIdentity),
+			session: Opt(Type.Object({ id: Id, fileName: Id })),
+			sessionDir: OptPath,
+		}),
 		move({ op: Type.Literal("cancel"), moveId: Id }),
 		move({ op: Type.Literal("identity"), sessionPath: PathStr }),
 		move({ op: Type.Literal("identity"), cwd: PathStr }),
@@ -144,6 +151,7 @@ export const HOST_RECORD_SCHEMAS = {
 		deliveries: Opt(Type.Literal("refuse")),
 		graceful: OptBool,
 		waitMs: Opt(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+		dryRun: OptBool,
 	}),
 	detach_connection: command("detach_connection", {}),
 	find_session: command("find_session", { durableSessionId: Id }),
