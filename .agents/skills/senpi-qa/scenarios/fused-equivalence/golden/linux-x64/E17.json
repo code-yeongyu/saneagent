@@ -4932,8 +4932,24 @@
        "Deny with feedback"
       ],
       "toolCallId": "<id:7>",
-      "sessionId": "<id:1>",
-      "raisedBy": "socket-1"
+      "permissionRequest": {
+       "permission": "eq_write",
+       "patterns": [
+        "out/client.txt"
+       ],
+       "always": [
+        "out/client.txt"
+       ],
+       "target": {
+        "kind": "tool",
+        "values": [
+         "eq_write"
+        ]
+       },
+       "pendingRejectCount": 0
+      },
+      "raisedBy": "socket-1",
+      "sessionId": "<id:1>"
      },
      {
       "type": "entry_appended",
@@ -6123,8 +6139,24 @@
        "Deny with feedback"
       ],
       "toolCallId": "<id:15>",
-      "sessionId": "<id:1>",
-      "raisedBy": "socket-1"
+      "permissionRequest": {
+       "permission": "eq_write",
+       "patterns": [
+        "out/other.txt"
+       ],
+       "always": [
+        "out/other.txt"
+       ],
+       "target": {
+        "kind": "tool",
+        "values": [
+         "eq_write"
+        ]
+       },
+       "pendingRejectCount": 0
+      },
+      "raisedBy": "socket-1",
+      "sessionId": "<id:1>"
      },
      {
       "type": "entry_appended",
