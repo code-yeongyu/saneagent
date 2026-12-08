@@ -20,6 +20,7 @@ import {
 	rpcEffectRecordSchema,
 } from "./effect-record.ts";
 import { projectAdmission, projectEffect } from "./effect-status.ts";
+import { type EffectReceiptHistory, effectReceiptHistory } from "./receipt-history.ts";
 import { knownLatestEffect, noteSessionEffect, primeLatestEffect } from "./session-effect-status.ts";
 
 const ledgers = new WeakMap<AgentSession, EffectLedger>();
@@ -139,28 +140,19 @@ export class EffectLedger {
 	}
 
 	private async load(): Promise<void> {
-		const switchedBy = new Set<string>();
-		const thinkingBy = new Set<string>();
-		const loaded = new Map<string, RpcEffectRecord>();
+		let history: EffectReceiptHistory;
 		try {
-			for await (const entry of this.session.sessionManager.entries()) {
-				if (entry.type === "model_change" && entry.effectId !== undefined) switchedBy.add(entry.effectId);
-				if (entry.type === "thinking_level_change" && entry.effectId !== undefined) thinkingBy.add(entry.effectId);
-				if (entry.type !== "custom" || entry.customType !== RPC_EFFECT_ENTRY) continue;
-				const parsed = rpcEffectRecordSchema.safeParse(entry.data);
-				if (parsed.success && parsed.data.durableSessionId === this.durableSessionId)
-					loaded.set(parsed.data.effectId, parsed.data);
-			}
+			history = await this.session.sessionManager.reduceHistory(effectReceiptHistory);
 		} catch (cause) {
 			// A session closed during the read has no receipt left to seal: the load ends quietly (senpi#3968).
 			if (cause instanceof SessionDisposedError) return;
 			throw cause;
 		}
 		// A receipt written while the transcript was read is newer than the one read for its id.
-		for (const [effectId, record] of loaded) {
+		for (const [effectId, record] of history.effects.get(this.durableSessionId) ?? []) {
 			if (!this.records.has(effectId)) this.records.set(effectId, record);
 		}
-		this.sealOnReopen(switchedBy, thinkingBy);
+		this.sealOnReopen(history.switchedBy, history.thinkingBy);
 	}
 
 	/**
@@ -217,12 +209,8 @@ export class EffectLedger {
 	async begin(command: EffectCommandKind, effectId: string, payload: object, by: EffectActor): Promise<EffectBegin> {
 		await this.ready;
 		await this.session.sessionManager.persistHeaderNow();
-		const fingerprint = effectFingerprint(command, payload);
-		const existing = this.records.get(effectId);
-		if (existing) {
-			if (existing.fingerprint !== fingerprint) throw new EffectIdConflict(effectId);
-			return { replay: projectEffect(existing) };
-		}
+		const recorded = this.recorded(command, effectId, payload);
+		if (recorded !== undefined) return { replay: recorded };
 		const now = new Date().toISOString();
 		const record: RpcEffectRecord = {
 			effectId,
@@ -232,10 +220,21 @@ export class EffectLedger {
 			acceptedAt: now,
 			updatedAt: now,
 			durableSessionId: this.durableSessionId,
-			fingerprint,
+			fingerprint: effectFingerprint(command, payload),
 		};
 		this.append(record);
 		return { record };
+	}
+
+	/**
+	 * What `begin` answers for an id this ledger already holds, without recording anything: the stored status for the
+	 * same semantic payload, `EffectIdConflict` for a different one, nothing for an id it has not seen.
+	 */
+	recorded(command: EffectCommandKind, effectId: string, payload: object): EffectStatus | undefined {
+		const existing = this.records.get(effectId);
+		if (existing === undefined) return undefined;
+		if (existing.fingerprint !== effectFingerprint(command, payload)) throw new EffectIdConflict(effectId);
+		return projectEffect(existing);
 	}
 
 	transition(
@@ -247,6 +246,7 @@ export class EffectLedger {
 			readonly answer?: QueuedChangeAnswer;
 			readonly dropped?: RpcEffectRecord["dropped"];
 			readonly pending?: RpcEffectRecord["pending"];
+			readonly detached?: RpcEffectRecord["detached"];
 		} = {},
 	): EffectStatus {
 		const current = this.records.get(effectId);

@@ -16,7 +16,9 @@ export type OAuthFailureKind =
 	// A 403 insufficient_scope challenge: a sign-in with the larger scope set is needed (step-up).
 	| "insufficient_scope"
 	// The same operation was refused for scope again inside the step-up window: permanent for that operation.
-	| "step_up_exhausted";
+	| "step_up_exhausted"
+	// The protected resource metadata names a resource other than this MCP server (RFC 9728 section 3.3).
+	| "resource_mismatch";
 
 export interface OAuthFlowErrorOptions extends McpErrorOptions {
 	/** RFC 6749 section 5.2 / 4.1.2.1 `error` the authorization server answered with. */
@@ -52,6 +54,7 @@ const TERMINAL_KINDS = new Set<OAuthFailureKind>([
 	"missing_env",
 	"authorization_denied",
 	"insufficient_scope",
+	"resource_mismatch",
 ]);
 
 const TERMINAL_OAUTH_CODES = new Set(["invalid_grant", "invalid_token", "invalid_client", "unauthorized_client"]);

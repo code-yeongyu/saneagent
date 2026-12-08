@@ -1,4 +1,5 @@
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { AuthError } from "../errors.ts";
 import { fingerprintSecret } from "../log.ts";
 import { loadMcpSdkAuth } from "../sdk.lazy.ts";
 import { OAuthFlowError } from "./oauth-errors.ts";
@@ -100,6 +101,8 @@ export interface RespondToAuthChallengeOptions {
 	readonly operation: string;
 	/** The access token the refused request carried; the refresh is skipped when another holder already replaced it. */
 	readonly rejectedAccessToken?: string;
+	/** A client_credentials server: re-run the grant with the step-up scope instead of asking for a sign-in. */
+	readonly regrant?: () => Promise<void>;
 }
 
 /** The one place that decides what a 401 or 403 answer means for an OAuth server. */
@@ -109,7 +112,7 @@ export async function respondToAuthChallenge(options: RespondToAuthChallengeOpti
 	if (response.status === 403) {
 		if (challenge?.error !== "insufficient_scope") return "not-auth";
 		provider.challenges.record(challenge);
-		return stepUp(provider, challenge, options.operation);
+		return stepUp(provider, challenge, options);
 	}
 	if (response.status !== 401) return "not-auth";
 	if (challenge !== undefined) provider.challenges.record(challenge);
@@ -126,18 +129,22 @@ export async function respondToAuthChallenge(options: RespondToAuthChallengeOpti
 async function stepUp(
 	provider: McpAuthChallengeContext,
 	challenge: McpAuthChallenge,
-	operation: string,
-): Promise<never> {
+	options: RespondToAuthChallengeOptions,
+): Promise<McpAuthChallengeOutcome> {
 	const serverName = provider.serverName;
 	const scope = challenge.scope ?? "";
-	if (!provider.challenges.offerStepUp(operation)) {
+	if (!provider.challenges.offerStepUp(options.operation)) {
 		throw new OAuthFlowError(
 			"step_up_exhausted",
-			`MCP server ${serverName} refused ${operation} for scope (${scope || "unnamed"}) again after a step-up was offered.`,
+			`MCP server ${serverName} refused ${options.operation} for scope (${scope || "unnamed"}) again after a step-up was offered.`,
 			{ serverName },
 		);
 	}
 	if (scope.length > 0) await provider.challenges.addStepUpScope(scope);
+	if (options.regrant !== undefined) {
+		await options.regrant();
+		return options.replayable ? "retry" : "refreshed";
+	}
 	throw new OAuthFlowError(
 		"insufficient_scope",
 		`MCP server ${serverName} needs additional scope (${scope || "unnamed"}); run /mcp auth ${serverName} to grant it.`,
@@ -156,8 +163,14 @@ function needsSignIn(serverName: string): OAuthFlowError {
 }
 
 // A 401 or 403 answer goes to respondToAuthChallenge (the locked, coalesced refresh); on "retry" the request is
-// resent once with the refreshed token, and a second 401 ends as needs-auth there.
-export function challengeAwareFetch(base: FetchLike, provider: McpOAuthProvider): FetchLike {
+// resent once with the refreshed token, and a second 401 ends as needs-auth there. A 403 insufficient_scope never
+// refreshes: it records the step-up (or re-runs a client_credentials grant through `regrant`). Either refusal fails
+// the request as an AuthError (not retriable) whose cause carries the OAuth kind (D-06).
+export function challengeAwareFetch(
+	base: FetchLike,
+	provider: McpOAuthProvider,
+	regrant?: () => Promise<void>,
+): FetchLike {
 	const refresh = refreshManagerFor(provider);
 	return async (url, init) => {
 		let request = init;
@@ -173,6 +186,16 @@ export function challengeAwareFetch(base: FetchLike, provider: McpOAuthProvider)
 				retried,
 				operation: operationOf(request),
 				rejectedAccessToken: sent,
+				regrant,
+			}).catch(async (error: unknown) => {
+				if (!(error instanceof OAuthFlowError)) throw error;
+				await response.body?.cancel();
+				throw new AuthError(error.message, {
+					cause: error,
+					phase: "auth",
+					retriable: false,
+					serverName: provider.serverName,
+				});
 			});
 			if (outcome !== "retry") return response;
 			await response.body?.cancel();

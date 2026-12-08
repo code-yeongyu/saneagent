@@ -40,6 +40,8 @@ export class MrtrScript {
 	tools?: unknown[];
 	/** Extra result fields for tools/list (e.g. caching hints `ttlMs`, `cacheScope`). */
 	toolsListExtra?: Record<string, unknown>;
+	/** Capabilities declared by server/discover (default: tools, resources, prompts). */
+	capabilities: Record<string, unknown> = { tools: {}, resources: {}, prompts: {} };
 	onRequest?: (request: FixtureRequest) => Promise<void>;
 	disconnectAfterRound?: number;
 	continuationStatus?: 401 | 403;
@@ -83,7 +85,7 @@ export class MrtrScript {
 			return result({
 				resultType: "complete",
 				supportedVersions: ["2026-07-28"],
-				capabilities: { tools: {}, resources: {}, prompts: {} },
+				capabilities: this.capabilities,
 				...(this.anonymous
 					? {}
 					: { _meta: { "io.modelcontextprotocol/serverInfo": { name: "synthetic", version: "1" } } }),

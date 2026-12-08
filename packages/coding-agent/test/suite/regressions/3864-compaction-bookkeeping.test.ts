@@ -49,10 +49,12 @@ it("advances past the first message cut when lifecycle bookkeeping precedes it",
 		true,
 	);
 
-	// Then the original prompt is summarized instead of choosing that same prompt again.
+	// Then the original prompt is summarized instead of choosing that same prompt again. It is the session's
+	// first user message, so the compaction also pins it verbatim (oh-my-openagent#9570).
 	expect(preparation).toMatchObject({
 		firstKeptEntryId: failureId,
-		isSplitTurn: true,
-		turnPrefixMessages: [expect.objectContaining({ role: "user" })],
+		isSplitTurn: false,
+		messagesToSummarize: [expect.objectContaining({ role: "user" })],
+		turnPrefixMessages: [],
 	});
 });

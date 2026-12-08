@@ -6,10 +6,10 @@ import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
 	EventStream,
-	getModel,
 	type Model,
 } from "@earendil-works/pi-ai/compat";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { catalogModel } from "../../ai/test/catalog-model.ts";
 import { AgentSession } from "../src/core/agent-session.ts";
 import { AccountUsageLimitError } from "../src/core/retry-fallback/usage-limit.ts";
 import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.ts";
@@ -127,10 +127,7 @@ async function createRuntimeHost(options: {
 	const tempDir = join(tmpdir(), `pi-rpc-prompt-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 	mkdirSync(tempDir, { recursive: true });
 
-	const model = options.model ?? getModel("anthropic", "claude-sonnet-4-5");
-	if (!model) {
-		throw new Error("Test model not found");
-	}
+	const model = options.model ?? catalogModel("anthropic", "anthropic-messages");
 	const streamStarted = Promise.withResolvers<void>();
 	let releaseResponse = () => {};
 
@@ -291,7 +288,7 @@ describe("RPC prompt response semantics", () => {
 			withAuth: true,
 			arrange: (session: AgentSession) => {
 				vi.spyOn(session, "prompt").mockRejectedValue(
-					new AccountUsageLimitError("anthropic-subscription", "You've hit your session limit"),
+					new AccountUsageLimitError("anthropic-subscription", "You've hit your session limit", 1_800_000_000_000),
 				);
 			},
 		});
@@ -303,6 +300,8 @@ describe("RPC prompt response semantics", () => {
 			expect(getPromptResponses(rpcIo.outputLines, "ul")[0]).toMatchObject({
 				success: false,
 				errorCode: "account_usage_limit",
+				// The reset the provider stated, so a client can say when (a guessed hold carries none).
+				errorData: { resetsAt: 1_800_000_000_000 },
 			});
 		} finally {
 			await cleanup();

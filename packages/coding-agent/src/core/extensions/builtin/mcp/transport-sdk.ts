@@ -13,11 +13,13 @@ import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdi
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { challengeAwareFetch } from "./auth/challenge.ts";
 import { withoutRefreshToken } from "./auth/context.ts";
+import { clientCredentialsGrant } from "./auth/oauth.ts";
 import type { McpOAuthProvider } from "./auth/oauth-provider.ts";
 import type { McpElicitationUiProvider } from "./elicitation.ts";
+import { retryingMcpFetch } from "./http-retry.ts";
 import type { McpLogger } from "./log.ts";
 import { modernCredentialSnapshot } from "./modern/http-fetch.ts";
-import { createMcpRequestClient } from "./modern/client.ts";
+import { createMcpRequestClient, mcpClientInfo } from "./modern/client.ts";
 import type { ModernProtocolState } from "./modern/request.ts";
 import { ProjectStdioTransport } from "./project-stdio-transport.ts";
 import { loadMcpSdkStdioTransport, loadMcpSdkStreamableHttpTransport } from "./sdk.lazy.ts";
@@ -58,6 +60,8 @@ export interface MaterializeMcpTransportOptions {
 	readonly sink: McpAsyncErrorSink;
 	readonly elicitationUiProvider: McpElicitationUiProvider | undefined;
 	readonly elicitationEnabled?: boolean;
+	/** Configured server log level, requested per request on modern connections that declare `logging`. */
+	readonly logLevel?: string;
 	readonly serverName: string;
 	/** Invoked once the stdio child has started, so the caller can capture its pid. */
 	readonly onStart: () => void;
@@ -66,14 +70,16 @@ export interface MaterializeMcpTransportOptions {
 export async function materializeMcpTransport(
 	options: MaterializeMcpTransportOptions,
 	protocol: ModernProtocolState = {},
+	clientInfo = mcpClientInfo(),
 ): Promise<McpMaterializedTransport> {
-	const client = await createMcpRequestClient(
+	const client = await createMcpRequestClient({
 		protocol,
-		options.elicitationUiProvider,
-		() => modernCredentialSnapshot(options.spec.authProvider?.tokens()),
-		options.elicitationEnabled,
-		options.serverName,
-	);
+		clientInfo,
+		uiProvider: options.elicitationUiProvider,
+		readCredential: () => modernCredentialSnapshot(options.spec.authProvider?.tokens()),
+		elicitationEnabled: options.elicitationEnabled,
+		serverLabel: options.serverName,
+	});
 	if (options.spec.kind === "stdio") return materializeStdio(options.spec, options, client, protocol);
 	return materializeHttp(options.spec, client);
 }
@@ -117,8 +123,18 @@ async function materializeHttp(spec: McpHttpTransportSpec, client: Client): Prom
 	const provider = spec.authProvider;
 	const transport = new StreamableHTTPClientTransport(spec.url, {
 		authProvider: provider === undefined ? undefined : withoutRefreshToken(provider),
-		fetch: provider === undefined ? undefined : challengeAwareFetch((url, init) => fetch(url, init), provider),
+		// Retries wrap the challenge handling, so every resent attempt goes through it and is authorized afresh.
+		fetch: retryingMcpFetch(
+			provider === undefined
+				? (url, init) => fetch(url, init)
+				: challengeAwareFetch(
+						(url, init) => fetch(url, init),
+						provider,
+						provider.clientCredentials ? () => clientCredentialsGrant(provider) : undefined,
+					),
+		),
 		requestInit: spec.requestInit,
+		reconnectionOptions: MCP_STREAM_RECONNECTION,
 	});
 	dropNullNextCursor(transport);
 	return {
@@ -128,6 +144,14 @@ async function materializeHttp(spec: McpHttpTransportSpec, client: Client): Prom
 		transport,
 	};
 }
+
+// The server-to-client stream survives a few seconds of outage before the connection is handed to reconnect.
+const MCP_STREAM_RECONNECTION = {
+	maxRetries: 5,
+	initialReconnectionDelay: 1_000,
+	maxReconnectionDelay: 30_000,
+	reconnectionDelayGrowFactor: 1.5,
+};
 
 // OMP pattern: hand stdio OAuth servers the current access token via env.
 function oauthAccessTokenEnv(authProvider: McpOAuthProvider | undefined): Record<string, string> {

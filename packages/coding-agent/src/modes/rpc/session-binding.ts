@@ -1,6 +1,10 @@
 import { bindToProviderScope, runWithProviderScope } from "@earendil-works/pi-ai/node/provider-scope";
-import { randomUUID } from "node:crypto";
-import { carriesExtensionOwner, type ExtensionOwner } from "./extension-owner.ts";
+import {
+	BindingGeneration,
+	carriesExtensionOwner,
+	type ExtensionOwner,
+	leftWithIncarnation,
+} from "./extension-owner.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import {
 	type RecoveryCarrier,
@@ -27,15 +31,24 @@ import { structuredLaneEnabled } from "./structured-session-records.ts";
 export interface RpcSessionBinding {
 	handle(command: object): Promise<void>;
 	setClientCapabilities?(capabilities: readonly string[]): void;
+	/** senpi#7572: whether one of the run's designated answerers is attached; only a run that asked hears it. */
+	setAnswererPresence?(present: boolean): void;
 	/** The session acquired its durable file without a rebind; see `RpcConnectionHandler.sessionPersisted`. */
 	sessionPersisted?(): void;
 	cancelPendingExtensionUiRequests?(): void;
-	/** A connection of the shared host left this session (`close_session`, a dropped or detached connection). */
-	connectionDetached?(connectionId: string): void;
+	/**
+	 * A connection of the shared host left this session (`close_session`, a dropped or detached connection), as the
+	 * transport incarnation `incarnation` (its owner id; senpi#4788), or undefined when none was registered.
+	 */
+	connectionDetached?(connectionId: string, incarnation: string | undefined): void;
 	/** Sends the session's current extension state to one receiver (a connection that just attached). */
 	replayExtensionEvents?(receiver: (record: object) => void): void;
+	/** Sends the session's current background set to one receiver (senpi#7862). */
+	replayBackgroundSet?(receiver: (record: object) => void): void;
 	/** `prompt` calls this binding started that have not settled, preflight included. */
 	pendingPrompts?(): readonly Promise<unknown>[];
+	/** Cancels every input preflight not yet answered and fails it to its client (senpi#8061, `PromptPreflights`). */
+	abandonPreflights?(): void;
 	dispose(): Promise<void>;
 }
 
@@ -52,7 +65,7 @@ export async function createRpcSessionBinding(
 ): Promise<RpcSessionBinding> {
 	if (entry.worker) return entry.worker.bind(sessionId, writer, requestClose, options);
 	if (!entry.runtime) throw new Error("Session runtime was not created");
-	let rpcBindingGeneration = randomUUID();
+	let rpcBindingGeneration = new BindingGeneration();
 	const rpcOwnersByConnection = new Map<string, ExtensionOwner>();
 	// An in-process session executes its tools ON the host loop, so the tool this
 	// session is inside is what the loop-lag watchdog blames for a stall. The record
@@ -173,7 +186,8 @@ export async function createRpcSessionBinding(
 				return owner;
 			},
 			retireRpcBinding: () => {
-				rpcBindingGeneration = randomUUID();
+				rpcBindingGeneration.retire();
+				rpcBindingGeneration = new BindingGeneration();
 				rpcOwnersByConnection.clear();
 			},
 			publishLoadedSurfacesChanged: (previous, digest) => {
@@ -203,6 +217,7 @@ export async function createRpcSessionBinding(
 	return {
 		setClientCapabilities: (capabilities) =>
 			runWithProviderScope(entry.scope, () => handler.setClientCapabilities(capabilities)),
+		setAnswererPresence: (present) => handler.setAnswererPresence(present),
 		sessionPersisted: () => handler.sessionPersisted(),
 		handle: (command) => {
 			if (writer.handleMcpForm(command)) return Promise.resolve();
@@ -214,14 +229,23 @@ export async function createRpcSessionBinding(
 		cancelPendingExtensionUiRequests: () =>
 			runWithProviderScope(entry.scope, () => handler.cancelPendingExtensionUiRequests()),
 		pendingPrompts: () => handler.pendingPrompts(),
-		connectionDetached: (connectionId) => {
-			rpcOwnersByConnection.get(connectionId)?.retire();
-			rpcOwnersByConnection.delete(connectionId);
+		abandonPreflights: () => handler.abandonPreflights(),
+		connectionDetached: (connectionId, incarnation) => {
+			const owner = rpcOwnersByConnection.get(connectionId);
+			const registered = writer.connectionContext.transportOf(connectionId);
+			if (owner && (owner.retired || leftWithIncarnation(owner, incarnation, registered))) {
+				owner.retire();
+				rpcOwnersByConnection.delete(connectionId);
+			}
 			runWithProviderScope(entry.scope, () => handler.connectionDetached(connectionId));
 		},
 		replayExtensionEvents: (receiver) => {
 			if (entry.scope.state !== "closed")
 				runWithProviderScope(entry.scope, () => handler.replayExtensionEvents(receiver));
+		},
+		replayBackgroundSet: (receiver) => {
+			if (entry.scope.state !== "closed")
+				runWithProviderScope(entry.scope, () => handler.replayBackgroundSet(receiver));
 		},
 		dispose: () => {
 			toolSpans.closeAll();

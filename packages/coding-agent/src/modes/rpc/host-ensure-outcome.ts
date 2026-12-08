@@ -1,7 +1,8 @@
 /**
  * `senpi host ensure`, performed: the request's answer and exit code, split out of `host-runner.ts`. The answer
  * carries where the ensure's time went (`startup`, senpi#7818): its own steps and, for a generation it started,
- * the start attempt's phases; a step or phase over `SLOW_STARTUP_STEP_MS` is also named on stderr.
+ * the start attempt's phases. Each phase, and each step over `SLOW_STARTUP_STEP_MS`, is also named on stderr as it
+ * completes, so an ensure its caller ends mid-start still said how far it got (senpi#7818).
  */
 import type { Duplex } from "node:stream";
 import { daemonEnvKeys, daemonEnvOverrides, writeDaemonEnvKeys } from "./host-daemon-env.ts";
@@ -24,7 +25,7 @@ import {
 	refusal,
 } from "./host-outcome.ts";
 import { probeProtocolInfo } from "./host-probe.ts";
-import { slowStartupLines, StepTimer, startupPhaseSpans } from "./host-startup-timeline.ts";
+import { StepTimer, startupMarkLine, startupPhaseSpans } from "./host-startup-timeline.ts";
 import { hostUnitPayload } from "./host-unit-placement.ts";
 
 interface EnsureTarget {
@@ -39,7 +40,8 @@ export async function ensureOutcome(
 	presenterBootstrap?: Duplex,
 	mcpPresenterEnforcement?: boolean,
 ): Promise<HostOutcome> {
-	const timer = new StepTimer();
+	const write = (line: string): void => void process.stderr.write(`${line}\n`);
+	const timer = new StepTimer(undefined, write);
 	const before = await timer.step("probe_before", () => probeProtocolInfo(target.socket, HOST_PROBE_TIMEOUT_MS));
 	if (policy === "fallback") {
 		// `fallback` is the caller saying it can live without a host. The decision is made HERE
@@ -61,6 +63,7 @@ export async function ensureOutcome(
 				env: daemonEnvOverrides(process.env, spec.env),
 				policy: spec.policy,
 				upgrade: policy === "upgrade" ? "if-engine-differs" : "never",
+				onStartupMark: (mark) => write(startupMarkLine(mark)),
 			}),
 		);
 	} catch (error: unknown) {
@@ -81,7 +84,6 @@ export async function ensureOutcome(
 	const unit = await timer.step("unit", () => hostUnitPayload(ensured.pid, host?.instanceId));
 	const clientBuildId = await timer.step("client_runtime_build_id", () => clientRuntimeBuildId(spec));
 	const phases = startupPhaseSpans(ensured.startup ?? []);
-	for (const line of slowStartupLines(timer.stepsMs, phases)) process.stderr.write(`${line}\n`);
 	return {
 		exitCode: HOST_EXIT_OK,
 		payload: {
@@ -90,6 +92,7 @@ export async function ensureOutcome(
 			...unit,
 			clientRuntimeBuildId: clientBuildId,
 			reused: ensured.reused,
+			...(ensured.presenterEnrollment !== undefined && { presenterEnrollment: ensured.presenterEnrollment }),
 			startup: { steps_ms: timer.stepsMs, phases },
 		},
 	};

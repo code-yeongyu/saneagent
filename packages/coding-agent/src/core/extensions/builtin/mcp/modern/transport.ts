@@ -20,6 +20,8 @@ export type ModernHttpTransportOptions = {
 	readonly protocolVersion?: string;
 	readonly headers?: RequestInit["headers"];
 	readonly logger?: Pick<McpLogger, "warn">;
+	/** Requested server log level carried in every request's `_meta`; undefined when the server has no `logging`. */
+	readonly logLevel?: string;
 };
 
 export class ModernTransportError extends Error {
@@ -105,6 +107,7 @@ export class ModernHttpTransport implements Transport {
 					this.#options.clientCapabilities,
 					version,
 					message.params,
+					"id" in message ? this.#options.logLevel : undefined,
 				);
 				for (const [name, value] of Object.entries(deriveModernHeaders(request))) headers.set(name, value);
 				if (request.method === "tools/call") {

@@ -141,19 +141,26 @@ describe("modern MRTR adapter", () => {
 		expect((await client.callTool({ name: "fixture" })).content).toEqual([{ type: "text", text: "final tool" }]);
 		expect(logger.getRingBuffer().join("\n")).not.toContain("PRIVATE_STDERR_CANARY");
 	});
-	it("modern diagnostic messages are suppressed before consent reaches the logger", async () => {
+	// D-49 / D-26: a log sent while an operation carries a private answer never reaches the logger; an open
+	// operation's log does.
+	it("modern server logs reach the logger only for open operations", async () => {
 		const { client, script, logger } = await connect([inputResult()], true);
-		script.notifications.push({
-			jsonrpc: "2.0",
-			method: "notifications/message",
-			params: {
-				level: "warning",
-				data: "PRIVATE_SERVER_LOG_CANARY",
-				logger: "PRIVATE_LOGGER_CANARY",
-			},
-		});
+		script.onRequest = async (request) => {
+			const answered = request.params?.inputResponses !== undefined;
+			script.notifications.splice(0, script.notifications.length, {
+				jsonrpc: "2.0",
+				method: "notifications/message",
+				params: {
+					level: "warning",
+					data: answered ? "PRIVATE_SERVER_LOG_CANARY" : "OPEN_SERVER_LOG_MARKER",
+					logger: answered ? "PRIVATE_LOGGER_CANARY" : "fixture",
+				},
+			});
+		};
 		await client.callTool({ name: "fixture" });
-		expect(logger.getRingBuffer().join("\n")).not.toContain("CANARY");
+		const log = logger.getRingBuffer().join("\n");
+		expect(log).toContain("OPEN_SERVER_LOG_MARKER");
+		expect(log).not.toContain("CANARY");
 	});
 	it.each(["resources/list", "resources/templates/list", "prompts/list", "tools/list", "completion/complete"])(
 		"input_required is rejected on noncapable %s",

@@ -6,7 +6,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { ErrorCode, type ElicitRequestFormParams } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runElicitationForm } from "../../src/core/extensions/builtin/mcp/elicitation.ts";
-import { createMcpRequestClient } from "../../src/core/extensions/builtin/mcp/modern/client.ts";
+import { createMcpRequestClient, mcpClientInfo } from "../../src/core/extensions/builtin/mcp/modern/client.ts";
 
 type Prompt = { title: string; choices?: string[] };
 type Answer = (prompt: Prompt) => string | undefined;
@@ -36,7 +36,12 @@ afterEach(async () => {
 });
 
 async function legacyServer(serverLabel: string, ui: ReturnType<typeof scriptedUi>["ui"]) {
-	const client = await createMcpRequestClient({ legacy: true }, () => ui, undefined, undefined, serverLabel);
+	const client = await createMcpRequestClient({
+		protocol: { legacy: true },
+		clientInfo: mcpClientInfo(),
+		uiProvider: () => ui,
+		serverLabel,
+	});
 	const server = new Server({ name: "fixture", version: "1" }, { capabilities: {} });
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 	await server.connect(serverTransport);

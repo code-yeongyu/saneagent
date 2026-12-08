@@ -4,6 +4,7 @@ import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { loadMcpSdkAuth } from "../sdk.lazy.ts";
 import { safeDelay } from "../wrap.ts";
 import { fingerprintSecret } from "../log.ts";
+import { discoverMcpAuthorization, type McpAuthorizationDiscovery, toDiscoveryState } from "./discovery.ts";
 import { boundedOAuthText, classifyTokenEndpointFailure, OAuthFlowError, oauthErrorCode } from "./oauth-errors.ts";
 import { oauthFetch } from "./oauth-fetch.ts";
 import {
@@ -20,6 +21,7 @@ import {
 	withoutGrantTokens,
 } from "./oauth-grant.ts";
 import type { McpOAuthProvider } from "./oauth-provider.ts";
+import { selectMcpResource, serverResource } from "./resource.ts";
 import type { McpStoredAuth } from "./token-store.ts";
 
 // A token is refreshed shortly before it expires: a tenth of its lifetime, at most a minute, so a freshly issued
@@ -57,6 +59,24 @@ function alreadyReplaced(current: McpStoredAuth | undefined, request: RefreshReq
 	if (current?.accessToken === undefined) return false;
 	if (request.rejectedTokenFingerprint === undefined) return !isTokenStale(current, now);
 	return fingerprintSecret(current.accessToken) !== request.rejectedTokenFingerprint;
+}
+
+type RefreshDiscovery = McpAuthorizationDiscovery | { kind: "cached"; info: McpAuthorizationDiscovery["info"] };
+
+// Only a lookup where every metadata URL answered 404 leaves the authorization server unknown.
+function lacksMetadata(discovery: RefreshDiscovery): boolean {
+	switch (discovery.kind) {
+		case "absent":
+			return true;
+		case "found":
+		case "configured":
+		case "cached":
+			return false;
+		default: {
+			const unhandled: never = discovery;
+			return unhandled;
+		}
+	}
 }
 
 export function assertS256Supported(metadata: AuthorizationServerMetadata | undefined, serverName: string): void {
@@ -105,6 +125,15 @@ export class McpRefreshManager {
 	#refreshLocked(request: RefreshRequest): Promise<OAuthTokens> {
 		return this.#provider.store.withLock(async () => {
 			const current = this.#provider.store.readUnlocked();
+			// D-13: a grant made under another configured metadata document is dropped, never refreshed or reused.
+			if (current !== undefined && !this.#provider.grantMatchesSetting(current)) {
+				this.#provider.store.writeUnlocked(withoutGrantTokens(current));
+				throw new OAuthFlowError(
+					"needs_auth",
+					`MCP server ${this.#provider.serverName} changed oauth.authServerMetadataUrl; run /mcp auth ${this.#provider.serverName}.`,
+					{ serverName: this.#provider.serverName },
+				);
+			}
 			if (alreadyReplaced(current, request, this.#now())) {
 				const tokens = storedAuthToTokens(current);
 				if (tokens !== undefined) return tokens;
@@ -120,7 +149,19 @@ export class McpRefreshManager {
 	}
 
 	async #doRefresh(current: McpStoredAuth, refreshToken: string): Promise<OAuthTokens> {
-		const info = await this.#discover();
+		// An unreachable metadata URL throws a retriable error here, before anything is written (D-02).
+		const discovery = await this.#discover();
+		const info = discovery.info;
+		const serverName = this.#provider.serverName;
+		const grantIssuer = storedGrantIssuer(current);
+		if (lacksMetadata(discovery) && grantIssuer !== undefined && !this.#issuedByServerOrigin(grantIssuer)) {
+			// No metadata is no evidence that the grant is foreign: keep it, but its authorization server is unknown now.
+			throw new OAuthFlowError(
+				"needs_auth",
+				`MCP server ${serverName} no longer publishes where to authorize (no protected resource metadata); run /mcp auth ${serverName}.`,
+				{ serverName },
+			);
+		}
 		// senpi#2940: a refresh token is presented only to the authorization server that issued it. A grant bound
 		// elsewhere, or one that cannot be attributed at all, is a continuity break: drop it and require a fresh
 		// sign-in rather than refreshing silently against whatever server discovery now names.
@@ -142,7 +183,11 @@ export class McpRefreshManager {
 				serverName: this.#provider.serverName,
 			});
 		}
-		const resource = new URL(current.resource ?? this.#provider.serverUrl);
+		// RFC 8707: the metadata's resource string, verbatim (D-04); a slash-spelled stored value is rewritten below.
+		const resource =
+			info.resourceMetadata === undefined
+				? (current.resource ?? serverResource(this.#provider.serverUrl))
+				: await selectMcpResource(this.#provider.serverUrl, info.resourceMetadata, serverName);
 		const proof = validGrantProof(current, this.#provider.grantContext);
 		const { refreshAuthorization } = await loadMcpSdkAuth();
 		const maxRetries = this.#options.maxRetries ?? 2;
@@ -155,18 +200,17 @@ export class McpRefreshManager {
 					resource,
 					fetchFn: oauthFetch(this.#options.fetchFn),
 				});
-				if (
-					tokens.issuer !== undefined &&
-					canonicalAuthorizationServerIssuer(tokens.issuer) !==
-						canonicalAuthorizationServerIssuer(authorizationServer)
-				) {
-					this.#provider.store.writeUnlocked(undefined);
-					throw new OAuthFlowError("needs_auth", "MCP refresh response names a different issuer.", {
-						serverName: this.#provider.serverName,
-					});
-				}
+				// A token response never names its issuer: @modelcontextprotocol/sdk parses it with `issuer` omitted
+				// (client/auth.js:174, `TokenResponseSchema`). The grant is bound to the authorization server discovered
+				// now, the one this refresh was sent to, so both sides of the merge are stamped with it (senpi#8175).
 				const next = mergeTokensIntoStoredAuth(
-					{ ...current, issuer: authorizationServer, resource: resource.href, refreshScope: proof?.refreshScope },
+					{
+						...current,
+						issuer: authorizationServer,
+						resource,
+						refreshScope: proof?.refreshScope,
+						discoveryState: { ...toDiscoveryState(info), authorizationServerUrl: authorizationServer },
+					},
 					{
 						...tokens,
 						issuer: authorizationServer,
@@ -246,10 +290,22 @@ export class McpRefreshManager {
 		);
 	}
 
-	async #discover(): Promise<OAuthServerInfo> {
-		if (this.#options.discover !== undefined) return this.#options.discover(this.#provider.serverUrl);
-		const { discoverOAuthServerInfo } = await loadMcpSdkAuth();
-		return discoverOAuthServerInfo(this.#provider.serverUrl, { fetchFn: oauthFetch(this.#options.fetchFn) });
+	#issuedByServerOrigin(issuer: string): boolean {
+		return canonicalAuthorizationServerIssuer(issuer) === new URL(this.#provider.serverUrl).origin;
+	}
+
+	// The sign-in's validated discovery record first; only without one does a refresh look the server up (D-02).
+	async #discover(): Promise<RefreshDiscovery> {
+		const cached = this.#provider.discoveryState();
+		if (cached !== undefined) return { kind: "cached", info: cached };
+		if (this.#options.discover !== undefined) {
+			return { kind: "found", info: await this.#options.discover(this.#provider.serverUrl) };
+		}
+		return discoverMcpAuthorization(this.#provider.serverUrl, {
+			resourceMetadataUrl: this.#provider.store.readUnlocked()?.discoveryState?.resourceMetadataUrl,
+			authServerMetadataUrl: this.#provider.authServerMetadataUrl,
+			fetchFn: oauthFetch(this.#options.fetchFn),
+		});
 	}
 }
 

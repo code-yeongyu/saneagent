@@ -18,8 +18,11 @@ export async function openFixture(
 		tools?: unknown[];
 		toolResult?: Record<string, unknown>;
 		capabilities?: Record<string, unknown>;
+		/** Answer the first request of this method with this status (`Retry-After: 0`). */
+		failOnce?: { method: string; status: number };
 	} = {},
 ) {
+	let failedOnce = false;
 	const requests: Array<{ message: WireRequest; headers: IncomingHttpHeaders }> = [];
 	const streams: Array<{ message: WireRequest; response: ServerResponse }> = [];
 	const listeners = new Map<string, Array<(message: WireRequest) => void>>();
@@ -37,6 +40,12 @@ export async function openFixture(
 		requests.push({ message, headers: request.headers });
 		for (const resolve of listeners.get(message.method) ?? []) resolve(message);
 		listeners.delete(message.method);
+		if (options.failOnce?.method === message.method && !failedOnce) {
+			failedOnce = true;
+			response.writeHead(options.failOnce.status, { "Content-Type": "text/plain", "Retry-After": "0" });
+			response.end("synthetic transient failure");
+			return;
+		}
 		if (message.method === "subscriptions/listen") {
 			streams.push({ message, response });
 			const meta = { "io.modelcontextprotocol/subscriptionId": message.id };

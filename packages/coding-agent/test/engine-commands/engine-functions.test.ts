@@ -107,9 +107,47 @@ describe("a model listing keeps its models.json load error (review L2)", () => {
 			getModels: () => [model("zeta", "b"), model("alpha", "a")],
 		} as unknown as ModelRuntime;
 
-		const listing = listModelsOf(runtime, {}).value;
+		const listing = listModelsOf({ modelRuntime: runtime, getAvailable: () => [] }, {}).value;
 		expect(listing.loadError).toBe("bad json");
 		expect(listing.models.map((m) => `${m.provider}/${m.id}`)).toEqual(["alpha/a", "zeta/b"]);
+	});
+
+	// FAP `models` (omo#15875) lists the ids `set_model` accepts: the registry's available set, never every model.
+	it("flags each model with whether its provider has auth, and lists only those when asked", () => {
+		const model = (provider: string, id: string) => ({ provider, id }) as never;
+		const runtime = {
+			getError: () => undefined,
+			getModels: () => [model("zeta", "b"), model("alpha", "a"), model("alpha", "c")],
+		} as unknown as ModelRuntime;
+		const registry = { modelRuntime: runtime, getAvailable: () => [model("alpha", "c"), model("zeta", "b")] };
+		const shown = (listing: ReturnType<typeof listModelsOf>["value"]) =>
+			listing.models.map((m) => `${m.provider}/${m.id}:${m.available}`);
+
+		const every = listModelsOf(registry, {}).value;
+		const credentialed = listModelsOf(registry, { available: true }).value;
+
+		expect(shown(every)).toEqual(["alpha/a:false", "alpha/c:true", "zeta/b:true"]);
+		expect(shown(credentialed)).toEqual(["alpha/c:true", "zeta/b:true"]);
+		expect(credentialed.available).toBe(3);
+	});
+
+	it("lists only the models whose provider has auth from the exported member, and refuses a non-boolean available", async () => {
+		const modelsPath = join(getAgentDir(), "models.json");
+		const provider = { baseUrl: "http://127.0.0.1:9", api: "openai-completions", models: [{ id: "k1" }] };
+		writeFileSync(modelsPath, JSON.stringify({ providers: { "keyed-test": { ...provider, apiKey: "test-key" } } }));
+		try {
+			const every = await engine.models.list();
+			const credentialed = await engine.models.list({ available: true });
+			const refused = await engine.models.list({ available: "yes" } as never);
+
+			const models = credentialed.kind === "ok" ? credentialed.value.models : [];
+			expect(models.map((m) => `${m.provider}/${m.id}`)).toContain("keyed-test/k1");
+			expect(models.every((m) => m.available)).toBe(true);
+			expect(every.kind === "ok" && every.value.models.some((m) => !m.available)).toBe(true);
+			expect(refused).toMatchObject({ kind: "error", error: { code: "invalid_input" } });
+		} finally {
+			rmSync(modelsPath, { force: true });
+		}
 	});
 
 	it("answers an unreadable models.json as the listing's load error from the exported member", async () => {

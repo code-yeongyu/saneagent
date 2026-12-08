@@ -1,3 +1,87 @@
+## 2026-11-06 - Session listing skips files that vanish mid-list; listDir fails when its directory is removed (senpi#5621)
+
+### What changed
+
+- `packages/agent/src/harness/session/jsonl/repo.ts`: `readSessionMetadata` skips a session file whose header read fails with `not_found` (deleted or renamed after `listDir` returned it); any other read error still fails the listing.
+- `packages/agent/src/harness/env/nodejs.ts`: `listDir` re-checks the listed directory when an entry was skipped as missing, so a directory removed mid-call fails with `not_found` instead of silently returning a partial list. The re-check follows a symlink as `readdir` did, so a listed link left dangling by the removal fails the same way.
+- `packages/agent/src/harness/types.ts`: documents the `listDir` race contract on `FileSystem.listDir`.
+
+### Why
+
+A session file can disappear between listing and reading (the same race as #5272, one step later), and a directory can disappear mid-list so every remaining `lstat` reports ENOENT; the first failure aborted the whole listing and the second silently returned a partial list.
+
+### Why an extension could not handle it
+
+Session listing and the Node filesystem adapter are harness internals; no extension point wraps `JsonlSessionRepo` listing or `NodeExecutionEnv.listDir`.
+
+### Expected merge conflict zones
+
+- LOW: `packages/agent/src/harness/session/jsonl/repo.ts` `readSessionMetadata`; `packages/agent/src/harness/env/nodejs.ts` `listDir`.
+
+## 2026-12-05 - Nested execution boundaries (#8073)
+
+### What changed
+- `packages/agent/src/agent-loop.ts` signals the boundaries before and after execution to callers of `runToolCall`.
+
+### Why
+- A validation or preflight failure must not be counted as tool execution.
+
+### Why an extension could not handle it
+- Only the pipeline knows if the prepared tool body actually ran.
+
+### Expected merge conflict zones
+- LOW: `RunToolCallOptions` and `runToolCall` in `packages/agent/src/agent-loop.ts`.
+
+## 2026-11-22 - Queue-scoped removal of a queued message (senpi#7316)
+
+### What changed
+
+- `packages/agent/src/agent.ts`: `removeQueuedMessage(message, queue?)` removes only from the named steering or follow-up queue when one is given; without it, behavior is unchanged.
+
+### Why
+
+- Post-compaction requeue must never move a message between queues (senpi#4068).
+
+### Why an extension could not handle it
+
+- The steering and follow-up queues are private to `Agent`.
+
+### Expected merge conflict zones
+
+- LOW: `removeQueuedMessage` in `agent.ts`.
+
+## 2026-11-29 - The read tool uses the package's one base64 encoder (senpi#7703)
+
+### What changed
+
+- `packages/agent/src/harness/tools/image.ts`: the hand-rolled `encodeBase64` is removed; the read tool uses the exported `encodeBase64` of `execution/device-files.ts` (btoa over 32 KiB chunks). Both emit standard padded base64. (Landed in 4d521a6714 without its tracker entry; recorded here so the whole-tree audit passes.)
+
+### Why
+
+- Two encoders for the same output is duplicate code with two places to fix.
+
+### Why an extension could not handle it
+
+- The read tool's image encoding is part of the agent harness, not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `image.ts` lost one function; an upstream change to that encoder would conflict there.
+
+## 2026-11-22 - Expose transport activity to Agent callers (#5018)
+
+### What changed
+- `packages/agent/src/agent.ts` adds `Agent.onTransportActivity(listener)` and forwards the loop's `onTransportActivity` (SSE pings, keep-alive comments of the active request) to its subscribers.
+
+### Why
+- `packages/agent/src/agent.ts` kept transport bytes inside the loop, so the session retry watchdog could not tell a provider that was alive but not yet streaming from a wedged one.
+
+### Why an extension could not handle it
+- Transport bytes are reported only through the loop config `packages/agent/src/agent.ts` builds; no event or extension hook carries them.
+
+### Expected merge conflict zones
+- `packages/agent/src/agent.ts`: the public fields block, the method next to `subscribe`, and the loop config object (`streamKeepAliveTimeoutMs` neighbourhood).
+
 ## 2026-11-29 - The read tool uses the package's one base64 encoder (senpi#7729, part of senpi#7703)
 
 ### What changed

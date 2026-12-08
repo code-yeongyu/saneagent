@@ -100,7 +100,8 @@ export class LoopbackCallbackServer {
 		const server = createServer((req, res) => this.#handle(req, res, path));
 		server.unref();
 		this.#server = server;
-		await this.#listen(server, host, this.#options.port ?? 0);
+		// `host` is spelled as in a URL; an IPv6 literal binds without its brackets.
+		await this.#listen(server, host.replace(/^\[(.*)\]$/, "$1"), this.#options.port ?? 0);
 		const address = server.address() as AddressInfo;
 		this.#redirectUrl = `http://${host}:${address.port}${path}`;
 		this.#result = new Promise<CallbackResult>((resolve, reject) => {

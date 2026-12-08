@@ -119,9 +119,15 @@ export async function attachToOpenSession(
 			"the session runs under another persona",
 			personaMismatch,
 		);
+	// An open entry always carries its durable id (set before `state = "open"`). Refused before any
+	// attachment is counted, and never bare, so the caller always knows to retry (senpi#3491).
+	if (!entry.durableSessionId)
+		throw new RpcSessionRegistryError("session_path_in_use", "the session is still opening", {
+			reason: "open_in_progress",
+			retry_after_ms: OPEN_IN_PROGRESS_WAIT_RETRY_MS,
+		});
 	if (options?.unattached === true) {
 		// A restore that finds the session already open has nothing to add: no client, no attachment.
-		if (!entry.durableSessionId) throw new RpcSessionRegistryError("session_path_in_use");
 		return {
 			sessionId: handle,
 			durableSessionId: entry.durableSessionId,
@@ -139,7 +145,6 @@ export async function attachToOpenSession(
 	// Retention is a property of the live session: any attach may ask for it, and
 	// no attach may revoke it for the clients that already rely on it.
 	if (options?.retainOnDisconnect) entry.retainOnDisconnect = true;
-	if (!entry.durableSessionId) throw new RpcSessionRegistryError("session_path_in_use");
 	applyAttachedProfile(entry, profile);
 	entry.lastCommandAt = now;
 	if (wasParked) {

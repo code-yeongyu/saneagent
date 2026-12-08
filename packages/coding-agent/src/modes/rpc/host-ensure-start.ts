@@ -31,7 +31,7 @@ import { initialHostEnvironment } from "./host-spawn-environment.ts";
 import { placeHostLaunch } from "./host-unit-placement.ts";
 import { hostLaunchProfile } from "./protocol-identity.ts";
 import { ensureSocketSecret, socketSecretPath } from "./socket-transport.ts";
-import { relayPresenterBootstrap } from "./mcp-presenter-bootstrap.ts";
+import { type PresenterRelayResult, relayPresenterBootstrap } from "./mcp-presenter-bootstrap.ts";
 
 export { DEFAULT_STOP_TIMEOUT_MS };
 
@@ -82,7 +82,7 @@ export async function startHost(
 	let child: ReturnType<typeof spawn> | undefined;
 	let exitedEarly: ChildExit | undefined;
 	let childExit: Promise<ChildExit> | undefined;
-	let presenterEnrollment: Promise<unknown> | undefined;
+	let presenterEnrollment: Promise<PresenterRelayResult> | undefined;
 	let attempt: StartupAttempt | undefined;
 	try {
 		const supervisorArgs = [
@@ -113,6 +113,7 @@ export async function startHost(
 			attempt: nonce,
 			coordinated: "reportsStartup" in launch && launch.reportsStartup === true,
 			...(testOptions?.readinessTimeoutMs ? { decisionBudgetMs: testOptions.readinessTimeoutMs } : {}),
+			...(options.onStartupMark === undefined ? {} : { onMark: options.onStartupMark }),
 		});
 		// The fillers are decided by the stdio, and the hand-off in the environment names them: stdio first.
 		const base: ("ignore" | "pipe" | number)[] = options.presenterBootstrap
@@ -228,6 +229,7 @@ export async function startHost(
 			reused: false,
 			release: result.hold.release,
 			startup: attempt.controller.timeline,
+			...(result.presenterEnrollment !== undefined && { presenterEnrollment: result.presenterEnrollment }),
 		};
 	}
 	await testOptions?.beforeReadinessTeardown?.();

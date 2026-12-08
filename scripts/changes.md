@@ -1,3 +1,143 @@
+## 2026-12-06 - Avoid hardcoded retired Anthropic model ID in treeshake smoke entry (senpi#8189)
+
+### What changed
+
+- `scripts/agent-treeshake-smoke-entry.ts`: select the first Anthropic model from the catalog (`models.getModels("anthropic")[0]`) instead of hardcoding `"claude-sonnet-4-5"`, so catalog refreshes that retire that ID pass static checks and browser smoke.
+
+### Why
+
+- Model catalog refresh (#7800) dropped `"claude-sonnet-4-5"`, breaking `ci / Static checks` and `check-browser-smoke.mjs`.
+
+### Why an extension could not handle it
+
+- `scripts/agent-treeshake-smoke-entry.ts` is a repo-level build/smoke verification entry point executed directly by `scripts/check-browser-smoke.mjs` during CI, outside the runtime extension surface.
+
+### Expected merge conflict zones
+
+- `scripts/agent-treeshake-smoke-entry.ts`
+
+## Release staging ships the imagegen skill beside the binary (2026-11-22)
+
+### What changed
+
+- `scripts/build-binaries.sh`: the per-platform staging block copies `dist/core/extensions/builtin/imagegen/skill/` to `skill/` beside each compiled binary, next to the theme and asset directories. `scripts/build-binaries-staging.test.mjs` runs the real staging block and asserts `skill/SKILL.md` lands in the archive.
+
+### Why
+
+- A compiled binary's embedded `type: "file"` import resolves to a Bun locator (`/$bunfs/…`, `B:\~BUN\…`) that no descriptor-based reader or external process can open (senpi#3799). The runtime resolves the skill from the shipped directory beside the executable, so the build must stage it there.
+
+### Why an extension could not handle it
+
+- Release staging is repository build tooling: it runs before any runtime extension loads, and an extension cannot add files to a compiled binary's archive.
+
+### Expected merge conflict zones
+
+- LOW: one staging line pair inside the `# Copy shared files` block, shared with any other lane adding staged assets.
+
+## 2026-12-03 - Standalone archives stage the native grep addon (senpi#3527)
+
+### What changed
+
+- `scripts/copy-native-pty-prebuilds.mjs`: new `--addon pty|grep` (default `pty`); `grep` stages and verifies `native/prebuilds/<target>/senpi_grep.<target>.node` from the merged artifact root under the same required/best-effort rules.
+- `scripts/build-binaries.sh`: each archive stages and, after extraction, verifies both the PTY and the grep addon.
+
+### Why
+
+- The archives carried no grep addon, so every standalone binary ran the rg fallback; the npm tarball was fixed by senpi#3513.
+
+### Why an extension could not handle it
+
+- Release packaging is repository build tooling.
+
+### Expected merge conflict zones
+
+- LOW: the PTY staging and `--verify` blocks of `build-binaries.sh`; argument parsing in `copy-native-pty-prebuilds.mjs`.
+
+## 2026-12-03 - Publish requires the native grep prebuilds in the senpi tarball (senpi#3513)
+
+### What changed
+
+- `.github/workflows/native-prebuilds.yml`: Stage artifact copies the grep addon to `native/prebuilds/<host>/senpi_grep.<host>.node` beside the PTY addon instead of leaving it flat at the artifact root under its napi tag name.
+- `.github/workflows/publish-npm.yml`: new publish-only step "Stage grep prebuilds into the coding-agent package" copies every downloaded target's grep addon into `packages/coding-agent/native/prebuilds/<target>/` and prints its sha256.
+- `scripts/senpi-publish-pack-checks.mjs`: `assertSenpiPackedWorkspaceFiles` takes `requiredNativePrebuildTargets` and throws, naming each missing `native/prebuilds/<target>/senpi_grep.<target>.node`; both pack checks share one supported-target validation.
+- `scripts/publish.mjs`: forwards `--require-native-prebuilds` to the senpi pack check too.
+- `scripts/native-prebuild-staging.test-support.mjs` (new): the workflow-step runner and fixtures shared by `native-prebuild-staging.test.mjs` and the new `native-grep-prebuild-staging.test.mjs`.
+
+### Why
+
+- The release built the grep addon for every target, but nothing staged it into the senpi package and no check required it, so every installed runtime ran the rg fallback and no release failed.
+
+### Why an extension could not handle it
+
+- Release packaging and its gates are repository build tooling.
+
+### Expected merge conflict zones
+
+- LOW: `NATIVE_PREBUILD_FILE_NAMES` and the end of `assertSenpiPackedWorkspaceFiles` in `senpi-publish-pack-checks.mjs`; `validatePack` in `publish.mjs`; the Stage artifact step and the publish-only staging steps in the two workflows.
+
+## 2026-12-01 - Release without the platform-red gate or CI-basis receipt; auto-revert tooling (senpi#7969)
+
+### What changed
+
+- `scripts/release.mjs`, `scripts/release-ci-evidence.mjs`, `scripts/release-preflight.mjs`: no `assertPlatformsGreen` / `platformBlockers`; `secureCiEvidence` takes no receipt and always waits for the commit's green "Check and test" unless `--force-tests`.
+- `scripts/release-cli-args.mjs`: `--ci-basis-receipt` is gone.
+- `scripts/ci-platform-scope.mjs`: `classify({ event })`; `FULL_CI_LABEL` and the `--labels` option are gone.
+- `scripts/publish-catalog-refresh.mjs`: the refresh PR no longer gets the `run-full-ci` label before auto-merge.
+- `scripts/auto-revert.mjs` (new): picks the merge that turned main red and opens its revert PR (idempotent, never a revert of a revert).
+- `scripts/exact-revert.mjs` (new), `scripts/check-pr-changelog.mjs`: a PR that exactly reverts a commit on its base passes the changelog gate.
+- Deleted: `scripts/ci-platform-red.mjs`, `scripts/cancel-closed-pr-runs.mjs`, `scripts/check-bot-branch-commits.mjs` and their tests.
+
+### Why
+
+- The release reads main's full CI result directly; the platform-red issue and the receipt waiver were parallel gates around it. An automatic revert must pass the changelog gate on its own or auto-merge would never land it.
+
+### Why an extension could not handle it
+
+- Release and CI tooling runs before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the evidence block of `release.mjs`, `secureCiEvidence`, `runPreflight`, `parseArgs` in `release-cli-args.mjs`, and `main()` of `check-pr-changelog.mjs`.
+
+## 2026-11-30 - Standalone archives take the PTY addon from the CI artifact (senpi#7902)
+
+### What changed
+
+- `scripts/build-binaries.sh`: new `--native-prebuilds <dir>`. Each archive's `native/prebuilds/<host>/senpi_pty.<host>.node` is staged from that merged artifact root by `scripts/copy-native-pty-prebuilds.mjs`, which prints its sha256 and fails on a missing required target; after the archives are extracted, `--verify` checks the archive's addon equals the artifact's bytes. The checked-in `packages/pty/native/prebuilds` file is no longer read; without the flag the archive ships no PTY addon (pipe fallback).
+
+### Why
+
+- The checked-in darwin-arm64 binary decided what the darwin-arm64 archive shipped, independent of the commit's Rust source.
+
+### Why an extension could not handle it
+
+- The archive layout is produced by the release build script.
+
+### Expected merge conflict zones
+
+- LOW: `scripts/build-binaries.sh` (option parsing, the PTY staging block, the archive extraction loop).
+
+## 2026-11-30 - Hotfix release mode in the release scripts (senpi#7839)
+
+### What changed
+
+- `scripts/release.mjs`, `scripts/release-cli-args.mjs`: `--hotfix-base <tag> --hotfix-picks <pr>=<sha>,...` builds the hotfix tree before stamping, skips main's branch, CI-evidence and platform checks, and pushes only `hotfix/v<version>` and the tag.
+- `scripts/release-preflight.mjs`: `--hotfix-prs`/`--hotfix-base` admit the hotfix (base published, each PR merged into main with its merge commit on main) and output `hotfix_base`/`hotfix_picks`.
+- `scripts/release-hotfix.mjs`, `scripts/release-hotfix-run.mjs`: admission, the base-tag-plus-picks tree with the release tooling taken from the dispatch commit, the gitleaks scan of the delta, the run record.
+- `scripts/hotfix-release.mjs`: the one command agents run; it checks locally and dispatches the workflow.
+
+### Why
+
+- See the `.github/changes.md` entry of senpi#7839.
+
+### Why an extension could not handle it
+
+- Release tooling, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: the evidence and push section of `release.mjs` `main()`; `runPreflight` in `release-preflight.mjs`.
+
 ## 2026-11-29 - Packed and compiled checks for the global default extensions (senpi#7782)
 
 ### What changed

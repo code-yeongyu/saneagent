@@ -39,7 +39,8 @@ const USAGE = `usage: ${APP_NAME} host <ensure|status|stop|handoff|shard-path|gc
 
   ensure      [--launch-spec <file>] [--policy upgrade|fallback|never] [--socket <path>]
   status      [--include-workers] [--all] [--socket <path>]   (--all: every endpoint, ignores --socket)
-  stop        [--drain [--instance <id>] [--wait-ms <n>]] [--force] [--expected-generation <json>] [--socket <path>]
+  stop        [--drain [--instance <id>] [--wait-ms <n>] [--if-idle]] [--force] [--expected-generation <json>] [--socket <path>]
+              (--if-idle requires --drain and --instance; busy or attached generations refuse)
   handoff     [--launch-spec <file>] [--socket <path>] [--allow-downgrade]
               [--when idle --operation <id> --if-instance <id> --if-generation <n> --target-build <sha256:...>]
               (--when idle: the running host hands over to THIS runtime at its next safe idle point)
@@ -103,6 +104,7 @@ function hostOperation(parsed: ParsedHostArgs): HostOperation {
 			return {
 				operation: "stop",
 				drain: parsed.drain,
+				...(parsed.ifIdle && { if_idle: true }),
 				force: parsed.force,
 				immediate: parsed.immediate,
 				...(parsed.expectedGeneration !== undefined && { expected_generation: parsed.expectedGeneration }),

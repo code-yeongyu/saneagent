@@ -7,10 +7,11 @@
 //   key (`<ts:entry.timestamp:3>` is the third entry timestamp). Wall-clock values themselves are never compared:
 //   neighbouring events land in the same millisecond or not by chance, and a value assigned before an event is emitted
 //   can trail one emitted after it, so even their relative order is a race; event and entry order are compared directly;
-// - durations are dropped (duration/elapsed/latency/queued keys); resource measurements (kernel memory byte counts)
-//   keep their key and compare as `<measured>`, so a measurement that appears or disappears is still a difference;
+// - measured durations (duration/elapsed/latency/queued keys) keep their key and compare as `<duration>`, and resource
+//   measurements (kernel memory byte counts) keep their key and compare as `<measured>`: a measurement one path adds or
+//   drops is still a difference (senpi#4739);
 // - the wall-clock elapsed label of the codemode detached-cell status (`\u2197 js \u00b7 <summary> (1s)`, formatElapsedSeconds in
-//   packages/senpi-codemode/src/extension/eval-status.ts) becomes `(<elapsed>)`, under the statusText key only: a cell that
+//   packages/senpi-codemode/src/extension/eval-status.ts) becomes `(<duration>)`, under the statusText key only: a cell that
 //   detaches at its 1 s timeout reads `(0s)` or `(1s)` depending on host load;
 // - only run-scoped prefixes are replaced: the roots the harness allocates (sandbox, checkout, fake-server origin) and
 //   the host facts the CLI renders about the machine it runs on;
@@ -55,6 +56,7 @@ const EMBEDDED_ID_MIN = 6;
 // all-hex strings are real words (`facade`, `decade`) and stay prose.
 const DIGITLESS_HEX_ID = /^[a-f]{8,}$/;
 const RUNTIME_VERSION = "<runtime-version>";
+const ENGINE_VERSION = "<engine-version>";
 const TIME_KEY = /^(ts|at|since|time|timestamp|date)$|(Time|At|Timestamp|Since)(Ms)?$/;
 // `wall_time_seconds` is the bash tool's structured result field (packages/coding-agent/src/core/tools/bash.ts), the
 // command's wall time rounded to 0.1 s (P0-05e: E28 runs bash through the sandbox example).
@@ -63,6 +65,23 @@ const DURATION_KEY =
 /** Measured resource quantities (a kernel's live heap after a cell): the key is compared, the value is `<measured>`. */
 const MEASUREMENT_KEY = /^(liveBytes|rssBytes|heapUsedBytes|heapTotalBytes|externalBytes)$/;
 const MEASURED = "<measured>";
+const DURATION = "<duration>";
+
+// O6 already compares the hook lifecycle stream. Which five runs were slowest is a measurement;
+// compare their count, but leave a malformed or unsorted list visible in the diff.
+function normalizeNestedTiming(call) {
+	if (!call || typeof call !== "object") return call;
+	const result = { ...call };
+	for (const key of ["preflightMs", "executeMs", "afterMs"])
+		if (Number.isFinite(call[key]) && call[key] >= 0) result[key] = MEASURED;
+	const top = call.slowestHandlers;
+	if (Array.isArray(top) && top.length <= 5 && top.every((hook, i) =>
+		hook && typeof hook.extensionPath === "string" && hook.extensionPath.length > 0 &&
+		(hook.hookName === "PreToolUse" || hook.hookName === "PostToolUse") &&
+		Number.isFinite(hook.durationMs) && hook.durationMs >= 0 && (i === 0 || hook.durationMs <= top[i - 1].durationMs)
+	)) result.slowestHandlers = top.length;
+	return result;
+}
 /** The detached-cell status text with its trailing elapsed label, in exactly the forms formatElapsedSeconds emits. */
 const EVAL_STATUS_ELAPSED = /^(\u2197 .* )\((?:\d+s|\d+m|\d+h(?: \d+m)?|\d+d \d+h \d+m)\)$/u;
 // Epoch numbers under a time key: seconds or milliseconds between 2001 and 2286.
@@ -174,8 +193,10 @@ export function createNormalizer({ roots = [], hostFacts = [] } = {}) {
 				// senpi#7672: the runtime a tool result names and the provider's prompt cache key (a hash over the prompt, which
 				// names that runtime) identify the run's Bun, not its behavior; the cache key keeps its equalities as a token.
 				if (key === "version" && parent === "runtime") return RUNTIME_VERSION;
+				// senpi#6626: a session header names the engine build that minted it; the field is compared, the build is not.
+				if (key === "engineVersion") return ENGINE_VERSION;
 				if (key === "prompt_cache_key") return onId("cacheKey", node);
-				const text = key === "statusText" ? node.replace(EVAL_STATUS_ELAPSED, "$1(<elapsed>)") : node;
+				const text = key === "statusText" ? node.replace(EVAL_STATUS_ELAPSED, `$1(${DURATION})`) : node;
 				return rewriteString(text, namespace);
 			}
 			if (typeof node === "number") {
@@ -183,6 +204,8 @@ export function createNormalizer({ roots = [], hostFacts = [] } = {}) {
 				return epoch === undefined ? node : onTimestamp(epoch, namespace);
 			}
 			if (Array.isArray(node)) {
+				if (key === "calls" && parent === "nestedCalls")
+					return node.map((call) => walk(normalizeNestedTiming(call), undefined, key));
 				if (BLOB_ID_FIELDS.has(namespace))
 					return node.map((item) =>
 						typeof item === "string" ? onId("id", item) : walk(item, undefined, key ?? parent),
@@ -192,9 +215,12 @@ export function createNormalizer({ roots = [], hostFacts = [] } = {}) {
 			if (node && typeof node === "object") {
 				const out = {};
 				for (const [childKey, child] of Object.entries(node)) {
-					if (DURATION_KEY.test(childKey)) continue;
 					const outKey = rewriteString(childKey);
-					out[outKey] = MEASUREMENT_KEY.test(childKey) ? MEASURED : walk(child, childKey, key ?? parent);
+					out[outKey] = DURATION_KEY.test(childKey)
+						? DURATION
+						: MEASUREMENT_KEY.test(childKey)
+							? MEASURED
+							: walk(child, childKey, key ?? parent);
 				}
 				return out;
 			}

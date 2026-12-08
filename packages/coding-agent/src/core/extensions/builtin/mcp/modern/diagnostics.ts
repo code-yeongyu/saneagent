@@ -10,6 +10,23 @@ export type ModernPrivacy = "open" | "private";
 
 export const SERVER_ERROR_TEXT_LIMIT = 500;
 const PROGRESS_TEXT_LIMIT = 200;
+const SERVER_LOG_TEXT_LIMIT = 2000;
+const LOG_LEVELS: ReadonlySet<string> = new Set([
+	"debug",
+	"info",
+	"notice",
+	"warning",
+	"error",
+	"critical",
+	"alert",
+	"emergency",
+]);
+
+/** A log notification's data as text; structured data is serialized, never forwarded as an object. */
+function logText(data: unknown): string {
+	if (typeof data === "string") return data;
+	return JSON.stringify(data) ?? "";
+}
 
 /** Local `data` of a server JSON-RPC error (the server's own `data` is never kept), mapped to its bounded text. */
 const serverErrors = new WeakMap<object, { readonly text?: string }>();
@@ -68,11 +85,25 @@ export function sanitizeModernMessage(message: JSONRPCMessage, privacy: ModernPr
 			},
 		};
 	}
-	if (message.method === "notifications/message")
+	if (message.method === "notifications/message") {
+		const params = message.params ?? {};
+		const text = privacy === "open" ? boundServerText(logText(params.data), SERVER_LOG_TEXT_LIMIT) : undefined;
+		if (text === undefined)
+			return {
+				jsonrpc: "2.0",
+				method: message.method,
+				params: { level: "info", data: "MCP server diagnostic suppressed." },
+			};
+		const logger = typeof params.logger === "string" ? boundServerText(params.logger, 100) : undefined;
 		return {
 			jsonrpc: "2.0",
 			method: message.method,
-			params: { level: "info", data: "MCP server diagnostic suppressed." },
+			params: {
+				level: typeof params.level === "string" && LOG_LEVELS.has(params.level) ? params.level : "info",
+				...(logger === undefined ? {} : { logger }),
+				data: text,
+			},
 		};
+	}
 	return message;
 }

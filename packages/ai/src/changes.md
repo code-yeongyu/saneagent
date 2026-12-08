@@ -1,3 +1,89 @@
+## 2026-12-05 - Nested call timing fields (#8073)
+
+### What changed
+- `packages/ai/src/types.ts` describes the three stage durations and bounded hook ranking on a nested call.
+
+### Why
+- Total time alone cannot distinguish a slow tool from a slow extension.
+
+### Why an extension could not handle it
+- The session record is a shared message type.
+
+### Expected merge conflict zones
+- LOW: `NestedToolCallRecord` in `packages/ai/src/types.ts`.
+
+## 2026-12-04 - A signed-out OAuth registration does not pass the auth check (senpi#6884)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `checkProviderAuth` answers `undefined` for a stored OAuth credential that `isSignedOutRegistration` reports, before the provider's own `check` or the no-`check` default, so `checkAuth`, `getAvailable` and `getAllAvailable` drop the provider.
+
+### Why
+
+- A ChatGPT sign-out keeps the registration with every token cleared and `signedOut: true`. `chatgpt-subscription` has no `check`, so the default answered "configured" for it, and its models stayed available after sign-out and across restarts, although the request path already refuses that entry.
+
+### Why an extension could not handle it
+
+- Provider auth checks run inside `Models`; an extension cannot change how a builtin provider's stored credential is judged.
+
+### Expected merge conflict zones
+
+- LOW: the `credential?.type === "oauth"` branch of `checkProviderAuth` and the `./auth/pool/slots.ts` import list in `models.ts`.
+
+## 2026-12-01 - ProviderRequestOptions.sessionGrants (senpi#7944)
+
+### What changed
+
+- `packages/ai/src/types.ts`: `ProviderRequestOptions.sessionGrants?: readonly string[]`, the originating session's policy (`open_session.persona.grants`; absent is unrestricted), so a subprocess-backed provider that loads instruction files, skills or prompt text of its own can load none the grants omit.
+
+### Why
+
+- The Claude subscription lane launches Claude Code, which reads CLAUDE.md files, skills, agents and plugins from its setting sources; a session whose policy withholds them must not get them through the provider.
+
+### Why an extension could not handle it
+
+- The stream options are the only per-request channel from the session to a provider, and their type is owned here.
+
+### Expected merge conflict zones
+
+- LOW: `ProviderRequestOptions` after `affinitySessionId`.
+
+## 2026-11-22 - An out-of-credit refusal is worded as out of credit (senpi#5518)
+
+### What changed
+
+- `packages/ai/src/utils/provider-failure-description.ts`: `describeProviderFailureForUser` describes credit-balance, `insufficient_quota`, and credits-required refusals for both account and model scopes. It tells users to add credit or choose another configured provider.
+
+### Why
+
+- An empty credit balance does not reset. A refusal naming a model can be scoped to that model, so formatting only account-scoped refusals left model-scoped errors unexplained.
+
+### Why an extension could not handle it
+
+- The user-facing failure wording is produced inside pi-ai.
+
+### Expected merge conflict zones
+
+- LOW: the usage-limit wording in `describeProviderFailureForUser`.
+
+## 2026-11-22 - AiUsage carries a summarized-reasoning marker (senpi#3399)
+
+### What changed
+
+- `packages/ai/src/types.ts`: `AiUsage` gains optional `reasoningSummarized?: true` — the billed `output` includes reasoning the provider delivered only as a summary. Stamped only by adapters that know the request's reasoning-display mode.
+
+### Why
+
+- Gives `reasonedBeforeFirstDelta` (senpi#3393, senpi#3399) a contract-based signal so a streamed summary no longer short-circuits the generation window to the first summary chunk.
+
+### Why an extension could not handle it
+
+- The marker travels on the provider-neutral usage object the adapters build; extensions never see the request's display mode.
+
+### Expected merge conflict zones
+
+- LOW: directly below `reasoning` in `AiUsage`.
+
 ## 2026-11-24 - Models.logout honours expectedLoginId (senpi#7406)
 
 ### What changed
