@@ -26,6 +26,7 @@ import { retireSessionById } from "./retire-session.ts";
 import { routeMoveSession } from "./session-move-router.ts";
 import { releaseSession } from "./session-release.ts";
 import { otherAttachments, releaseConnection } from "./session-router-attachments.ts";
+import { liveIncarnation } from "./session-router-relocation.ts";
 import { close, tearDownUnloaded } from "./session-router-close.ts";
 import type { RouterContext } from "./session-router-context.ts";
 import { clearRetiredParks } from "./session-router-dormant.ts";
@@ -141,7 +142,9 @@ async function dispatch(
 	if (command.type === "list_hands") return answerListHands(host, command);
 	if (command.type === "select_hand") return answerSelectHand(host, command);
 	if (command.type === "detach_connection")
-		return detachConnection(command, host.writer.currentConnection(), (id) => releaseConnection(host, id));
+		return detachConnection(command, host.writer.currentConnection(), (id) =>
+			releaseConnection(host, id, liveIncarnation(host, id)),
+		);
 	if (command.type === "open_session") return openWithBarrier(host, command);
 	if (command.type === "claim_session") return claimSession(host, command);
 	if (command.type === "attach_session") return answerAttachSession(host, command);
