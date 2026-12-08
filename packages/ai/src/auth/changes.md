@@ -1,3 +1,21 @@
+## 2026-12-06 - Export `clearTokens` for shadowed duplicate sign-out (senpi#6644)
+
+### What changed
+
+- `packages/ai/src/auth/credential-store.ts`: export `clearTokens` so `coding-agent` reuses the exact sign-out token clear (blanking `access`/`refresh`, zeroing `expires`, setting `signedOut: true`, and deleting `idToken`) when clearing a shadowed duplicate credential under another provider-id spelling.
+
+### Why
+
+- Duplicating the token-clearing shape in `auth-storage.ts` risks drifting from `credential-store.ts` (for example leaving `idToken` behind on shadowed duplicates during sign-out).
+
+### Why an extension could not handle it
+
+- `clearTokens` is an internal auth primitive owned by `packages/ai`'s credential store below the extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `clearTokens` declaration in `packages/ai/src/auth/credential-store.ts`.
+
 ## 2026-12-04 - `isSignedOutRegistration` names a retained signed-out registration (senpi#6884)
 
 ### What changed

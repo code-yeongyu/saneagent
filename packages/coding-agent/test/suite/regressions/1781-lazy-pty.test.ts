@@ -20,21 +20,24 @@ assertWorkspaceBuildPrerequisite(import.meta.url);
 
 const repoRoot = new URL("../../../../..", import.meta.url).pathname;
 
+// Probed while the file is collected: the assertions read the recorded graph, never the probe's duration (senpi#4880).
+const startupGraph = await probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/main.js`);
+
 describe("CLI startup import graph — lazy pi-pty", () => {
 	it("does not statically reach pi-pty or @xterm/headless from dist/main.js", () => {
-		const result = probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/main.js`);
-
 		// Guards the probe itself: a graph this small means the walk failed, not
 		// that the CLI got lean, and every assertion below would pass vacuously.
-		expect(result.entries.length).toBeGreaterThan(500);
+		expect(startupGraph.entries.length).toBeGreaterThan(500);
 
-		const xtermReached = result.entries.filter((entry) => /\/node_modules\/@xterm\/headless\//u.test(entry.url));
+		const xtermReached = startupGraph.entries.filter((entry) =>
+			/\/node_modules\/@xterm\/headless\//u.test(entry.url),
+		);
 		expect(
 			xtermReached.map((entry) => entry.url),
 			"@xterm/headless is statically reachable from dist/main.js; it must stay behind builtin/terminal/pty.lazy.ts",
 		).toEqual([]);
 
-		const ptyReached = result.entries.filter((entry) => /\/packages\/pty\/dist\//u.test(entry.url));
+		const ptyReached = startupGraph.entries.filter((entry) => /\/packages\/pty\/dist\//u.test(entry.url));
 		expect(
 			ptyReached.map((entry) => entry.url),
 			"@earendil-works/pi-pty is statically reachable from dist/main.js; it must stay behind builtin/terminal/pty.lazy.ts",

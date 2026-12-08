@@ -4932,7 +4932,8 @@
        "Deny with feedback"
       ],
       "toolCallId": "<id:7>",
-      "sessionId": "<id:1>"
+      "sessionId": "<id:1>",
+      "raisedBy": "socket-1"
      },
      {
       "type": "entry_appended",
@@ -6122,7 +6123,8 @@
        "Deny with feedback"
       ],
       "toolCallId": "<id:15>",
-      "sessionId": "<id:1>"
+      "sessionId": "<id:1>",
+      "raisedBy": "socket-1"
      },
      {
       "type": "entry_appended",
@@ -8796,6 +8798,7 @@
     {
      "type": "session",
      "version": 3,
+     "engineVersion": "<engine-version>",
      "id": "<uuid:1>",
      "timestamp": "<ts:entries.timestamp:1>",
      "cwd": "<sandbox>/work"
