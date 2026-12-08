@@ -178,6 +178,39 @@ describe("webfetch app-shell detection", () => {
 			false,
 		],
 		["only a JSON-LD script", '<html><body><script type="application/ld+json">{}</script></body></html>', false],
+		// senpi#6048: a short static page that loads a script is not an app shell without a shell signal.
+		[
+			"short static page with only an analytics script",
+			'<html><body><p>Thanks for visiting.</p><script src="https://stats.example.test/a.js"></script></body></html>',
+			false,
+		],
+		[
+			"redirect page",
+			'<html><head><meta http-equiv="refresh" content="0; url=/next"><script>location.replace("/next")</script></head><body><p>Redirecting...</p></body></html>',
+			false,
+		],
+		[
+			"image-only page with a script",
+			'<html><body><img src="/poster.png" alt=""><script src="/track.js"></script></body></html>',
+			false,
+		],
+		[
+			"short loading text in an empty-looking mount point",
+			'<html><body><div id="app">Loading...</div><script type="module" src="/main.js"></script></body></html>',
+			true,
+		],
+		// A mount point outranks the media exclusion: the image is the shell's loading logo.
+		[
+			"mount point holding a loading image",
+			'<html><body><div id="root"><img src="/logo.png"><p>Loading...</p></div><script type="module" src="/main.js"></script></body></html>',
+			true,
+		],
+		// The parser moves a leading body noscript into the head; the notice still counts.
+		[
+			"leading noscript notice the parser moves into the head",
+			'<html><body><noscript>Please enable JavaScript to use this app.</noscript><custom-app>Loading...</custom-app><script type="module" src="/main.js"></script></body></html>',
+			true,
+		],
 	])("%s -> %s", (_name, html, expected) => {
 		expect(looksLikeAppShell(html, "https://example.test/")).toBe(expected);
 	});

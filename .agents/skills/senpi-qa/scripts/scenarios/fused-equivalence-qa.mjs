@@ -17,7 +17,7 @@
 // and does not fail the run. A listed cell whose golden exists fails the run (lib/equivalence-deferred.mjs).
 // A `--record` run fails when a golden already on disk was not rewritten (not selected, failed, or skipped, e.g. E29
 // without a gondolin image store) unless `--leave-unrecorded <ids>` names it: a partial re-record is said out loud
-// (senpi#5189).
+// (senpi#5189). `--leave-unrecorded rest` names every golden the run did not select (senpi#5215).
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
