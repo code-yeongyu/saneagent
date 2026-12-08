@@ -82,7 +82,8 @@ const successOutput = terminalOutput
 			? "Login successful.\n"
 			: "\nLogin successful.\n";
 process.stdout.write("Opening browser to sign in…\n");
-process.stdout.write(`If the browser didn't open, visit: ${manualUrl}\n`);
+// `-split`: 2.1.337 (SDK 0.3.337) prints the copy-code URL on its own line after the prompt (senpi#7173).
+process.stdout.write(`If the browser didn't open, visit:${mode.endsWith("-split") ? "\n" : " "}${manualUrl}\n`);
 if (process.env.BROWSER) spawnSync(process.env.BROWSER, [AUTOMATIC_URL], { stdio: "ignore" });
 process.stdout.write("Paste code here if prompted > ");
 
@@ -96,6 +97,10 @@ if (mode === "login-hang") {
 	process.exit(mode === "login-exit1-success" ? 1 : 0);
 } else if (mode === "login-org-denied") {
 	process.stderr.write("OAuth login failed: cli_auth_login_org_not_allowed\n");
+	process.exit(1);
+} else if (mode === "login-no-code") {
+	// 2.1.336: the browser redirect carried `error=access_denied&error_description=account_on_hold` and no code.
+	process.stderr.write("OAuth login failed: No authorization code received\n");
 	process.exit(1);
 } else {
 	const lines = createInterface({ input: process.stdin });

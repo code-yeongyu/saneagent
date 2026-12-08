@@ -13,12 +13,7 @@ import { type ImageContent, modelsAreEqual } from "@earendil-works/pi-ai";
 import { setCapabilityOverrides } from "@earendil-works/pi-tui";
 import chalk from "chalk";
 import { type Args, type Mode, normalizeSessionName, parseArgs, printHelp, resolveSessionRuntime } from "./cli/args.ts";
-import {
-	type AuthCheckResult,
-	checkProviderAuth,
-	createAuthCheckModelRuntime,
-	getProviderCredential,
-} from "./cli/auth-check.ts";
+import { runAuthCheck } from "./cli/auth-check.ts";
 import {
 	type AuthCommand,
 	AuthCommandError,
@@ -27,10 +22,13 @@ import {
 	isAuthCommandHelp,
 	parseAuthCommand,
 	printAuthCommandHelp,
-	validateAuthCommandArgs,
 } from "./cli/auth-command.ts";
 import { movedSessionToContinue } from "./cli/continue-moved.ts";
 import { resolveCredentialForPrint } from "./cli/credential-print.ts";
+import { classifyInvocation, firstTokenMetaRequest } from "./cli/invocation-class.ts";
+import { LAUNCH_KEY_FAILED_EXIT_CODE, LaunchKeyError, readLaunchKey } from "./cli/launch-key.ts";
+import { createModelListingServices, resolveCliPaths } from "./cli/model-listing.ts";
+import { sessionFlagRefusal } from "./cli/session-flag-refusal.ts";
 import { chooseCrossProjectAction, confirmSameRepositoryRebind } from "./cli/cross-project-session.ts";
 import {
 	dispatchConfigCommand,
@@ -46,6 +44,7 @@ import { buildInitialMessage } from "./cli/initial-message.ts";
 import { listModels } from "./cli/list-models.ts";
 import { isModelsDiscoverCommand, runModelsDiscoverCommand } from "./cli/models-command.ts";
 import { printPromptSizes } from "./cli/print-prompt-sizes.ts";
+import { exportSessionHtml } from "./engine/queries.ts";
 import { pipedStdinOptions } from "./cli/piped-stdin-options.ts";
 import { exitAfterOutput, printThenExit } from "./cli/print-then-exit.ts";
 import { createProjectTrustContext } from "./cli/project-trust.ts";
@@ -77,10 +76,8 @@ import {
 	createAgentSessionServices,
 } from "./core/agent-session-services.ts";
 import { formatNoModelsAvailableMessage } from "./core/auth-guidance.ts";
-import { AuthStorage, ReadOnlyAuthStorage } from "./core/auth-storage.ts";
+import { AuthStorage } from "./core/auth-storage.ts";
 import { envValue } from "./core/brand.ts";
-import { type CredentialAccountSummary, summarizeCredentialAccounts } from "./core/credential-accounts.ts";
-import { exportFromFile } from "./core/export-html/index.ts";
 import { ModelUsabilityBudgetError } from "./core/extensions/builtin/compaction/model-usability-budget.ts";
 import { resolveMovedPath } from "./core/extensions/builtin/moved-path-guard/resolve.ts";
 import type { InlineExtension } from "./core/extensions/types.ts";
@@ -107,14 +104,18 @@ import {
 	type SessionCwdIssue,
 } from "./core/session-cwd.ts";
 import { sessionExtensionFlagValues } from "./core/session-extension-flags.ts";
-import { assertValidSessionId, SessionManager, sessionFileNameId } from "./core/session-manager.ts";
+import { grantedResourceLoaderOptions } from "./core/session-grants.ts";
+import { SessionManager, sessionFileNameId } from "./core/session-manager.ts";
+import { personaToolsUnsupported, withSessionPersona } from "./core/session-persona.ts";
+import { durableSessionPersona } from "./core/session-persona-record.ts";
 import { classifySessionRepository, readSessionCwd, rebindSessionFile } from "./core/session-rebind.ts";
 import { collectSettingsDiagnosticsWithContext } from "./core/settings-diagnostics.ts";
 import { SettingsManager } from "./core/settings-manager.ts";
 import { startSubscriptionUsagePolling } from "./core/subscription-limits/usage-poller.ts";
 import { type ClampedThinkingSelection, formatThinkingClampWarning } from "./core/thinking-levels.ts";
 import { startOpenTimer } from "./core/open-timing.ts";
-import { printTimings, recordTiming, resetTimings, time } from "./core/timings.ts";
+import { armStartupStallNotice, isStdioRpcLaunch, RPC_STARTUP_STALL_DEADLINE_MS } from "./core/startup-stall-notice.ts";
+import { lastTimedPhase, printTimings, recordTiming, resetTimings, time } from "./core/timings.ts";
 import {
 	getSavedProjectTrustState,
 	hasTrustRequiringProjectResources,
@@ -125,6 +126,7 @@ import { getFromSourceRealConfigWarning } from "./from-source-config-guard.ts";
 import { legacyPiEditStartupNotice } from "./legacy-pi-edits.ts";
 import { runMigrations, showDeprecationWarnings } from "./migrations.ts";
 import { takePresenterAccountAuthority } from "./presenter-authority-slot.ts";
+import { takeProgramResumeToken } from "./core/program-resume-token.ts";
 import { initTheme, stopThemeWatcher } from "./modes/interactive/theme/theme.ts";
 import { runPrintMode } from "./modes/print-mode.ts";
 import { startHostChildReaper } from "./modes/rpc/child-reaper.ts";
@@ -132,7 +134,7 @@ import { AUTO_TITLE_SESSIONS_CAPABILITY, parseClientCapabilities } from "./modes
 import type { PreparableRuntimeFactory } from "./modes/rpc/host-warm.ts";
 import { completeCompactFactory } from "./modes/rpc/compact-runtime-factory.ts";
 import { dispatchInternalSupervisor } from "./modes/rpc/supervisor-route.ts";
-import { isLocalPath, normalizePath, resolvePath } from "./utils/paths.ts";
+import { normalizePath, resolvePath } from "./utils/paths.ts";
 import { readPipedStdin } from "./utils/piped-stdin.ts";
 import { cleanupWindowsSelfUpdateQuarantine } from "./utils/windows-self-update.ts";
 
@@ -149,24 +151,32 @@ export async function collectAuthDiagnostics(
 	options: { persistSeen: boolean },
 ): Promise<AgentSessionRuntimeDiagnostic[]> {
 	await authStorage.settleLoad();
-	return [
-		...authStorage.drainErrors().map((error) => error.message),
-		...authStorage.takePendingNotices(options).map((notice) => notice.message),
-	].map((message) => ({ type: "warning", message: `(${context}, auth storage) ${message}` }));
+	// Notices first: recording them as seen can fail, and that failure is an auth error to drain here (senpi#3499).
+	const notices = authStorage.takePendingNotices(options).map((notice) => notice.message);
+	return [...authStorage.drainErrors().map((error) => error.message), ...notices].map((message) => ({
+		type: "warning",
+		message: `(${context}, auth storage) ${message}`,
+	}));
 }
 
-/** The TUI shows auth problems at startup; credential notices are marked seen once shown (senpi#3486). */
+/** The TUI shows auth problems at startup; credential notices are marked seen once painted (senpi#3486, #3499). */
 export async function interactiveAuthNotices(
 	authStorage: AuthStorage,
-): Promise<{ messages: string[]; markSeen: () => void }> {
+): Promise<{ messages: string[]; markSeen: () => readonly string[] }> {
 	await authStorage.settleLoad();
 	const pending = authStorage.takePendingNotices({ persistSeen: false });
+	// Nothing to paint: drop stale seen ids now, since markSeen only runs after a notice is painted (senpi#3499).
+	if (pending.length === 0) authStorage.markNoticesSeen([]);
 	return {
 		messages: [
 			...authStorage.drainErrors().map((error) => error.message),
 			...pending.map((notice) => notice.message),
 		],
-		markSeen: () => authStorage.markNoticesSeen(pending.map((notice) => notice.id)),
+		// A failed seen-file write is recorded as an auth error; it goes back to the TUI to show (senpi#3499).
+		markSeen: () => {
+			authStorage.markNoticesSeen(pending.map((notice) => notice.id));
+			return authStorage.drainErrors().map((error) => error.message);
+		},
 	};
 }
 
@@ -284,37 +294,15 @@ async function runAuthCommand(args: string[]): Promise<boolean> {
 			return true;
 		}
 
-		const requestedAuth = validateAuthCommandArgs(parsed, command.kind);
-		let result: AuthCheckResult;
-		let credential: string | undefined;
-		try {
-			const credentials = command.noRefresh ? new ReadOnlyAuthStorage() : AuthStorage.create();
-			const modelRuntime = await createAuthCheckModelRuntime(credentials);
-			result = await checkProviderAuth(parsed, modelRuntime, { refresh: !command.noRefresh });
-			if (command.credentials && result.status === "ready") {
-				credential = await getProviderCredential(result.provider, modelRuntime, credentials, {
-					refresh: !command.noRefresh,
-				});
-				if (!credential) {
-					result = { status: "not_ready", provider: result.provider, reason: "credential_not_available" };
-				}
-			}
-		} catch {
-			result = {
-				status: "invalid",
-				provider: requestedAuth.provider ?? requestedAuth.model!,
-				reason: "invalid_state",
-			};
-		}
-		let accounts: CredentialAccountSummary[] = [];
-		if (command.json && result.status !== "invalid") {
-			try {
-				const credentials = command.noRefresh ? new ReadOnlyAuthStorage() : AuthStorage.create();
-				accounts = await summarizeCredentialAccounts(result.provider, await credentials.read(result.provider));
-			} catch {
-				// Account enrichment must never turn a readable auth state into a failure.
-			}
-		}
+		const {
+			result,
+			accounts = [],
+			credential,
+		} = await runAuthCheck(parsed, {
+			refresh: !command.noRefresh,
+			json: command.json,
+			credential: command.credentials,
+		});
 		const output = command.json
 			? JSON.stringify({ ...result, accounts, ...(credential ? { credentials: credential } : {}) })
 			: (credential ?? result.status);
@@ -433,63 +421,6 @@ export async function promptConfirm(message: string): Promise<boolean> {
 		});
 		rl.once("close", () => settle(false));
 	});
-}
-
-function validateForkFlags(parsed: Args): void {
-	if (!parsed.fork) return;
-
-	const conflictingFlags = [
-		parsed.session ? "--session" : undefined,
-		parsed.continue ? "--continue" : undefined,
-		parsed.resume ? "--resume" : undefined,
-		parsed.noSession ? "--no-session" : undefined,
-	].filter((flag): flag is string => flag !== undefined);
-
-	if (conflictingFlags.length > 0) {
-		console.error(chalk.red(`Error: --fork cannot be combined with ${conflictingFlags.join(", ")}`));
-		process.exit(1);
-	}
-}
-
-function validateRebindFlags(parsed: Args): void {
-	if (!parsed.rebind) return;
-
-	const conflictingFlags = [
-		parsed.session ? "--session" : undefined,
-		parsed.fork ? "--fork" : undefined,
-		parsed.continue ? "--continue" : undefined,
-		parsed.resume ? "--resume" : undefined,
-		parsed.noSession ? "--no-session" : undefined,
-		parsed.sessionId !== undefined ? "--session-id" : undefined,
-	].filter((flag): flag is string => flag !== undefined);
-
-	if (conflictingFlags.length > 0) {
-		console.error(chalk.red(`Error: --rebind cannot be combined with ${conflictingFlags.join(", ")}`));
-		process.exit(1);
-	}
-}
-
-function validateSessionIdFlags(parsed: Args): void {
-	if (parsed.sessionId === undefined) return;
-
-	const conflictingFlags = [
-		parsed.session ? "--session" : undefined,
-		parsed.continue ? "--continue" : undefined,
-		parsed.resume ? "--resume" : undefined,
-	].filter((flag): flag is string => flag !== undefined);
-
-	if (conflictingFlags.length > 0) {
-		console.error(chalk.red(`Error: --session-id cannot be combined with ${conflictingFlags.join(", ")}`));
-		process.exit(1);
-	}
-
-	try {
-		assertValidSessionId(parsed.sessionId);
-	} catch (error: unknown) {
-		const message = error instanceof Error ? error.message : String(error);
-		console.error(chalk.red(`Error: ${message}`));
-		process.exit(1);
-	}
 }
 
 /**
@@ -743,12 +674,15 @@ export async function createSessionManager(
 			await admitOrExit(movedHere, appMode, attach);
 			return openWithHomeSessionDir(movedHere, sessionDir);
 		}
-		// Loading the recent session can migrate and rewrite it, so its file is admitted before it is loaded.
+		// Loading the recent session can migrate and rewrite it, so its file is admitted before it is loaded, and the
+		// admitted file is the one opened: a second lookup could pick a newer session another process wrote meanwhile
+		// and open it unadmitted (senpi#6183).
 		const recentPath = SessionManager.recentSessionFile(cwd, sessionDir);
-		if (recentPath !== null && existsSync(recentPath)) await admitOrExit(recentPath, appMode, attach);
-		const recent = SessionManager.continueRecent(cwd, sessionDir);
-		const recentFile = recent.getSessionFile();
-		if (recentFile !== undefined && existsSync(recentFile)) return recent;
+		if (recentPath !== null && existsSync(recentPath)) {
+			await admitOrExit(recentPath, appMode, attach);
+			return SessionManager.open(recentPath, sessionDir, cwd);
+		}
+		const recent = SessionManager.create(cwd, sessionDir);
 		const movedChoice = await movedSessionToContinue({
 			cwd,
 			...(sessionDir === undefined ? {} : { sessionDir }),
@@ -892,10 +826,6 @@ function buildSessionOptions(
 	return { options, cliThinkingFromModel, diagnostics };
 }
 
-function resolveCliPaths(cwd: string, paths: string[] | undefined): string[] | undefined {
-	return paths?.map((value) => (isLocalPath(value) ? resolvePath(value, cwd) : value));
-}
-
 async function promptForMissingSessionCwd(
 	issue: SessionCwdIssue,
 	settingsManager: SettingsManager,
@@ -908,6 +838,11 @@ async function promptForMissingSessionCwd(
 
 export interface MainOptions {
 	extensionFactories?: InlineExtension[];
+	/**
+	 * Called once the first-token answers (help, version) are behind and the invocation is about to reach main()'s
+	 * action branches. A caller that drives main() in process observes that point here; the binary passes nothing.
+	 */
+	beforeActions?: () => void;
 }
 
 /**
@@ -1095,7 +1030,11 @@ export function createCliRuntimeFactory(
 				noContextFiles: parsed.noContextFiles,
 				systemPrompt: parsed.systemPrompt,
 				appendSystemPrompt: parsed.appendSystemPrompt,
+				appendSystemPromptText: launchProfile?.persona?.appendSystemPrompt,
 				extensionFactories,
+				// Last: a session's grants (persona.grants, senpi#7944) withhold context files, skills and prompt
+				// templates whatever the host's own flags say.
+				...grantedResourceLoaderOptions(launchProfile?.persona?.grants),
 			},
 		});
 		timer.mark("services");
@@ -1107,9 +1046,15 @@ export function createCliRuntimeFactory(
 		sessionManager,
 		sessionStartEvent,
 		projectTrustContext,
-		launchProfile,
+		launchProfile: requestedProfile,
 		mcpRegistry,
 	}) => {
+		// The persona the session file records, or the opener's recorded now: never less than the file holds (senpi#7979).
+		const persona = await durableSessionPersona(sessionManager, requestedProfile?.persona, cwd);
+		const launchProfile =
+			persona === requestedProfile?.persona
+				? requestedProfile
+				: Object.freeze({ ...(requestedProfile ?? { cwd }), persona });
 		const isInitialRuntime = sessionStartEvent === undefined;
 		const markSwitch = (label: string): void => {
 			if (sessionStartEvent?.reason === "resume") time(label, "switch");
@@ -1146,11 +1091,20 @@ export function createCliRuntimeFactory(
 		// Multi-session opens carry their per-session startup choices here rather
 		// than through process argv. This deliberately feeds the same resolver as
 		// --provider/--model/--thinking, preserving classic flag semantics.
+		if (
+			personaToolsUnsupported(launchProfile?.persona, {
+				...parsed,
+				defaultTools: settingsManager.getDefaultTools(),
+			})
+		)
+			throw new Error(
+				"persona_tools_unsupported: this host restricts its built-in tools by default (--no-builtin-tools or settings defaultTools) without --tools, so open_session.persona.tools cannot be applied without risking a wider tool set",
+			);
 		const runtimeParsed: Args =
 			launchProfile === undefined
 				? parsed
 				: {
-						...parsed,
+						...withSessionPersona(parsed, launchProfile.persona),
 						...(launchProfile.creationModel === undefined
 							? {}
 							: {
@@ -1217,6 +1171,7 @@ export function createCliRuntimeFactory(
 			promptSurface: launchProfile?.promptSurface,
 			browserEngine: launchProfile?.browserEngine,
 			sessionEnv: launchProfile?.sessionEnv,
+			...(launchProfile?.persona?.grants !== undefined ? { grants: launchProfile.persona.grants } : {}),
 			...(toolRuntime !== undefined ? { toolRuntime } : {}),
 		});
 		markSwitch("createSession");
@@ -1232,6 +1187,7 @@ export function createCliRuntimeFactory(
 			...created,
 			services,
 			diagnostics,
+			...(persona !== undefined ? { persona } : {}),
 		};
 	};
 	// A host open creates its session with no start event, so a warm prepares exactly that open.
@@ -1240,14 +1196,61 @@ export function createCliRuntimeFactory(
 	});
 }
 
+/** Prints the help screen from the flags alone and exits 0; never loads the model runtime or a session. */
+async function answerHelp(
+	parsed: Args,
+	cwd: string,
+	agentDir: string,
+	extensionFactories: InlineExtension[],
+): Promise<never> {
+	const projectTrusted = resolveHelpProjectTrust(parsed, cwd, agentDir);
+	const scope = helpFlagsScope(parsed, cwd, agentDir, projectTrusted);
+	const { flags, extensionPaths } = await resolveHelpExtensionFlags({
+		cwd,
+		agentDir,
+		settingsManager: SettingsManager.create(cwd, agentDir, { projectTrusted }),
+		additionalExtensionPaths: resolveCliPaths(cwd, parsed.extensions) ?? [],
+		noExtensions: parsed.noExtensions === true,
+		extensionFactories,
+	});
+	writeHelpFlagsCache({ scope, flags, extensionPaths });
+	return printThenExit(() => {
+		printHelp(flags);
+		printTimings();
+	}, 0);
+}
+
 export async function main(args: string[], options?: MainOptions) {
 	// First statement: seals the slot before any extension or resource path can load code (D11, senpi#4249).
 	const presenterAccountAuthority = takePresenterAccountAuthority();
+	// Before anything can start a child that would inherit the OSC 7577 token (senpi#7493).
+	const programResumeToken = await takeProgramResumeToken();
 	resetTimings();
 	// The pre-main phase - runtime boot, cli.js, and this module's static import graph - is already
 	// over when the first statement runs, so it is read from the process clock rather than measured.
 	recordTiming("processStart->main", Math.round(process.uptime() * 1000));
+	// A stdio RPC client sees nothing until startup ends, so a stall names its last phase on stderr (senpi#7556).
+	const rpcStartupStall = isStdioRpcLaunch(args)
+		? armStartupStallNotice({
+				deadlineMs: RPC_STARTUP_STALL_DEADLINE_MS,
+				label: `${APP_NAME} rpc`,
+				lastPhase: lastTimedPhase,
+				write: (line) => void process.stderr.write(line),
+			})
+		: undefined;
 	const extensionFactories = [...builtInExtensions, ...(options?.extensionFactories ?? [])];
+	// Help or version as the first token is answered here, before any branch can start or run anything: the classifier
+	// calls these invocations exempt by the same predicate, so they never read the private table (B10).
+	const metaRequest = firstTokenMetaRequest(args);
+	if (metaRequest === "version") {
+		await printThenExit(() => console.log(DISPLAY_VERSION), 0);
+		return;
+	}
+	if (metaRequest === "help") {
+		await answerHelp(parseArgs(args), process.cwd(), getAgentDir(), extensionFactories);
+		return;
+	}
+	options?.beforeActions?.();
 	const offlineMode =
 		args.includes("--print-prompt-sizes") || args.includes("--offline") || isTruthyEnvFlag(envValue("OFFLINE"));
 	if (offlineMode) {
@@ -1307,12 +1310,21 @@ export async function main(args: string[], options?: MainOptions) {
 	const hostExitCode = await dispatchHostCommand(args);
 	if (hostExitCode !== undefined) {
 		await exitAfterOutput("", hostExitCode);
+		return;
 	}
 
 	// Durable scheduled prompts: fired out of process, so a job scheduled by an exited --print run still runs.
 	const scheduleExitCode = await dispatchScheduleCommand(args);
 	if (scheduleExitCode !== undefined) {
 		await exitAfterOutput("", scheduleExitCode);
+		return;
+	}
+
+	// `senpi mcp add|remove|list|login|logout` works without a session; loaded on demand like the deferred commands.
+	if (args[0] === "mcp") {
+		const { runMcpCliProcess } = await import("./core/extensions/builtin/mcp/cli.ts");
+		await exitAfterOutput("", await runMcpCliProcess(args.slice(1), cwd, agentDir));
+		return;
 	}
 
 	const parsed = parseArgs(args);
@@ -1325,6 +1337,24 @@ export async function main(args: string[], options?: MainOptions) {
 			process.exit(1);
 		}
 	}
+	// An invocation that starts no session never reads the private table (security design B10).
+	const launchKey =
+		classifyInvocation(args) === "no_session"
+			? undefined
+			: await readLaunchKey().catch((error: unknown) =>
+					error instanceof LaunchKeyError
+						? error
+						: new LaunchKeyError("launch_key_unreadable", "the launch key could not be read"),
+				);
+	if (launchKey instanceof LaunchKeyError) {
+		console.error(chalk.red(`Error: ${launchKey.code}: ${launchKey.message}`));
+		process.exit(LAUNCH_KEY_FAILED_EXIT_CODE);
+	}
+	if (launchKey !== undefined && parsed.apiKey !== undefined) {
+		console.error(chalk.red("Error: --api-key and a launch key cannot be combined"));
+		process.exit(1);
+	}
+	if (launchKey !== undefined) parsed.apiKey = launchKey;
 	const toolRuntimeResolution = resolveToolRuntime(parsed);
 	// --version and --help never run a tool, so a bad tool-runtime env value must not block them.
 	if (!toolRuntimeResolution.ok && !parsed.version && !parsed.help) {
@@ -1336,6 +1366,7 @@ export async function main(args: string[], options?: MainOptions) {
 
 	if (parsed.version) {
 		await printThenExit(() => console.log(DISPLAY_VERSION), 0);
+		return;
 	}
 
 	if (parsed.attach && parsed.session && !parsed.help) {
@@ -1358,16 +1389,14 @@ export async function main(args: string[], options?: MainOptions) {
 	}
 
 	if (parsed.export) {
-		let result: string;
-		try {
-			const outputPath = parsed.messages.length > 0 ? parsed.messages[0] : undefined;
-			result = await exportFromFile(parsed.export, outputPath);
-		} catch (error: unknown) {
-			const message = error instanceof Error ? error.message : "Failed to export session";
-			console.error(chalk.red(`Error: ${message}`));
-			process.exit(1);
+		const outputPath = parsed.messages.length > 0 ? parsed.messages[0] : undefined;
+		const exported = await exportSessionHtml({ session: parsed.export, ...(outputPath ? { out: outputPath } : {}) });
+		if (exported.kind === "error") {
+			console.error(chalk.red(`Error: ${exported.error.message}`));
+			return process.exit(1);
 		}
-		await printThenExit(() => console.log(`Exported to: ${result}`), 0);
+		await printThenExit(() => console.log(`Exported to: ${exported.value.path}`), 0);
+		return;
 	}
 
 	let appMode: AppMode = parsed.printPromptSizes
@@ -1378,22 +1407,30 @@ export async function main(args: string[], options?: MainOptions) {
 	if (shouldTakeOverStdout) {
 		takeOverStdout();
 	}
+	let restoreConsoleLog: (() => void) | undefined;
 	if (parsed.mode === "json") {
-		const log = console.log.bind(console);
+		const log = console.log;
 		console.log = (...args: unknown[]) => console.error(...args);
-		process.once("exit", () => {
+		restoreConsoleLog = () => {
 			console.log = log;
-		});
+		};
+		process.once("exit", restoreConsoleLog);
 	}
+	// A command that returns before print mode hands stdout back as print mode does, for a caller whose
+	// process.exit returns (an embedder or a test).
+	const releaseOutput = (): void => {
+		restoreStdout();
+		if (restoreConsoleLog) {
+			process.off("exit", restoreConsoleLog);
+			restoreConsoleLog();
+		}
+	};
 
-	if (parsed.mode === "rpc" && parsed.fileArgs.length > 0) {
-		console.error(chalk.red("Error: @file arguments are not supported in RPC mode"));
+	const sessionRefusal = sessionFlagRefusal(parsed);
+	if (sessionRefusal !== undefined) {
+		console.error(chalk.red(`Error: ${sessionRefusal}`));
 		process.exit(1);
 	}
-
-	validateForkFlags(parsed);
-	validateRebindFlags(parsed);
-	validateSessionIdFlags(parsed);
 
 	// Run migrations (pass cwd for project-local migrations)
 	const { migratedAuthProviders: migratedProviders, deprecationWarnings } = runMigrations(cwd);
@@ -1401,55 +1438,28 @@ export async function main(args: string[], options?: MainOptions) {
 
 	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
 	reportDiagnostics(collectSettingsDiagnosticsWithContext(startupSettingsManager, "startup session lookup"));
-	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
-	const resolvedSkillPaths = resolveCliPaths(cwd, parsed.skills);
-	const resolvedPromptTemplatePaths = resolveCliPaths(cwd, parsed.promptTemplates);
-	const resolvedThemePaths = resolveCliPaths(cwd, parsed.themes);
 
 	// Help is answered from the flags alone, so it stops here instead of continuing into the model
 	// runtime, the session manager and the rest of the resource load. The flags are cached for the
 	// next run, which `cli.ts` then answers before this module is even imported.
 	if (isPlainHelpRequest(parsed)) {
-		const projectTrusted = resolveHelpProjectTrust(parsed, cwd, agentDir);
-		const scope = helpFlagsScope(parsed, cwd, agentDir, projectTrusted);
-		const { flags, extensionPaths } = await resolveHelpExtensionFlags({
-			cwd,
-			agentDir,
-			settingsManager: SettingsManager.create(cwd, agentDir, { projectTrusted }),
-			additionalExtensionPaths: resolvedExtensionPaths ?? [],
-			noExtensions: parsed.noExtensions === true,
-			...(extensionFactories ? { extensionFactories } : {}),
-		});
-		writeHelpFlagsCache({ scope, flags, extensionPaths });
-		await printThenExit(() => {
-			printHelp(flags);
-			printTimings();
-		}, 0);
+		await answerHelp(parsed, cwd, agentDir, extensionFactories);
+		return;
 	}
 
 	if (parsed.listTips) {
 		const { listTips } = await import("./cli/list-tips.ts");
 		await printThenExit(listTips, 0);
+		releaseOutput();
+		return;
 	}
 
 	if (parsed.listModels !== undefined) {
-		const services = await createAgentSessionServices({
+		const services = await createModelListingServices(parsed, {
 			cwd,
 			agentDir,
 			settingsManager: startupSettingsManager,
-			extensionFlagValues: parsed.unknownFlags,
-			resourceLoaderOptions: {
-				additionalExtensionPaths: resolvedExtensionPaths,
-				additionalSkillPaths: resolvedSkillPaths,
-				additionalPromptTemplatePaths: resolvedPromptTemplatePaths,
-				additionalThemePaths: resolvedThemePaths,
-				noExtensions: parsed.noExtensions,
-				noSkills: true,
-				noPromptTemplates: true,
-				noThemes: true,
-				noContextFiles: true,
-				extensionFactories,
-			},
+			extensionFactories,
 		});
 		reportDiagnostics([
 			...services.diagnostics,
@@ -1457,7 +1467,9 @@ export async function main(args: string[], options?: MainOptions) {
 			...(await collectAuthDiagnostics(services.authStorage, "model listing", { persistSeen: true })),
 		]);
 		const searchPattern = typeof parsed.listModels === "string" ? parsed.listModels : undefined;
-		await printThenExit(() => listModels(services.modelRuntime, searchPattern), 0);
+		await printThenExit(() => listModels(services.modelRegistry, searchPattern), 0);
+		releaseOutput();
+		return;
 	}
 
 	// Experimental first-time setup: theme choice and analytics opt-in.
@@ -1514,6 +1526,7 @@ export async function main(args: string[], options?: MainOptions) {
 						modelsPath: join(agentDir, "models.json"),
 						signal: AbortSignal.timeout(15_000),
 					});
+		void hostModelRuntime?.startBackgroundCatalogRefresh();
 		// The multi-session host below never returns, so the initTheme() call further
 		// down main() is unreachable on this path. Extensions load per open_session and
 		// read the theme proxy: the worker runtime initializes the theme inside each
@@ -1652,6 +1665,9 @@ export async function main(args: string[], options?: MainOptions) {
 	}
 	if (parsed.help) {
 		await printThenExit(() => printHelp(extensionFlags), 0);
+		await runtime.dispose();
+		releaseOutput();
+		return;
 	}
 	time("extensionFlags");
 	// Every full launch refreshes what `--help` reads, so the fast path stays warm without a help
@@ -1726,6 +1742,11 @@ export async function main(args: string[], options?: MainOptions) {
 		process.exit(1);
 	}
 
+	if (appMode !== "interactive" && appMode !== "rpc" && !initialMessage && parsed.messages.length === 0) {
+		console.error(chalk.red(`Error: Print mode requires a prompt. Use "${APP_NAME} --help" for usage.`));
+		process.exit(1);
+	}
+
 	const startupBenchmark = isTruthyEnvFlag(envValue("STARTUP_BENCHMARK"));
 	if (startupBenchmark && appMode !== "interactive") {
 		console.error(chalk.red("Error: PI_STARTUP_BENCHMARK only supports interactive mode"));
@@ -1761,6 +1782,7 @@ export async function main(args: string[], options?: MainOptions) {
 	if (appMode === "rpc") {
 		const { runRpcMode } = await import("./modes/rpc/rpc-mode.ts");
 		printTimings();
+		rpcStartupStall?.ready();
 		await runRpcMode(runtime, toolRuntime);
 	} else if (appMode === "interactive") {
 		// Keep the TUI graph out of headless RPC children. This is intentionally at the
@@ -1781,6 +1803,7 @@ export async function main(args: string[], options?: MainOptions) {
 			chrome: parsed.grokNeo ? "grok" : undefined,
 			tuiMode: parsed.tuiMode,
 			initialThemeSetting: parsed.useTheme,
+			programResumeToken,
 		});
 		if (startupBenchmark) {
 			await interactiveMode.init();

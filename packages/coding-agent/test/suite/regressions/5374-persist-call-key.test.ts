@@ -71,7 +71,7 @@ async function runTurn(sessionManager?: SessionManager): Promise<string> {
 		fauxAssistantMessage("done"),
 	]);
 	await harness.session.prompt("go");
-	expect(JSON.stringify(harness.sessionManager.getEntries())).not.toMatch(/runtimeItemKey|callUnknown/);
+	expect(JSON.stringify(await harness.sessionManager.getEntries())).not.toMatch(/runtimeItemKey|callUnknown/);
 	return harness.sessionManager.getSessionFile() ?? expect.unreachable("no session file");
 }
 
@@ -94,7 +94,7 @@ it("RULING-127 (i)(ii) #5374 a reload reuses each persisted key, and two incarna
 	const reopened = SessionManager.open(file, dirname(file));
 	const [first] = keysOf(file).parts;
 	const [entryId, persisted] = first ?? expect.unreachable("no assistant entry");
-	expect(persistedPartKeys(reopened, String(entryId))).toEqual(persisted);
+	expect(await persistedPartKeys(reopened, String(entryId))).toEqual(persisted);
 	await runTurn(reopened);
 	const all = keysOf(file).parts.flatMap(([, keys]) => keys);
 	expect(all).toHaveLength(6);
@@ -113,10 +113,10 @@ it("RULING-127 (c) #5374 load, rewrite, reload keeps every key: a migration rewr
 	expect(linesOf(file)[0]).toMatchObject({ type: "session", version: 3 });
 	expect(keysOf(file)).toEqual(before);
 	const branched =
-		migrated.createBranchedSession(migrated.getLeafId() ?? expect.unreachable("no leaf")) ??
+		(await migrated.createBranchedSession(migrated.getLeafId() ?? expect.unreachable("no leaf"))) ??
 		expect.unreachable("no branched file");
 	expect(keysOf(branched)).toEqual(before);
 	const reloaded = SessionManager.open(branched, dirname(branched));
 	const [[entryId, persisted] = []] = before.parts;
-	expect(persistedPartKeys(reloaded, String(entryId))).toEqual(persisted);
+	expect(await persistedPartKeys(reloaded, String(entryId))).toEqual(persisted);
 });

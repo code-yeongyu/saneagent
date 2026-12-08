@@ -39,6 +39,7 @@ export class PythonKernel {
 	#active: PendingRun | null = null;
 	#starting: Promise<void> | null = null;
 	#retirement: Promise<void> | null = null;
+	#retireOffer: Promise<boolean> | null = null;
 	#closePromise: Promise<void> | null = null;
 	#failure: Error | null = null;
 	readonly #preludes = new KernelPreludeTracker();
@@ -213,6 +214,35 @@ export class PythonKernel {
 
 	deliverToolReply(): void {}
 
+	async retireIfIdle(): Promise<boolean> {
+		if (
+			this.#closed ||
+			this.#dead ||
+			this.#failure !== null ||
+			this.#active !== null ||
+			this.#queue.length > 0 ||
+			this.#starting !== null ||
+			this.#retirement !== null ||
+			this.#retireOffer !== null ||
+			this.#tools.listNames().length > 0 ||
+			this.#transport === null
+		) {
+			return false;
+		}
+		const transport = this.#transport;
+		const offer = transport.offerRetire();
+		this.#retireOffer = offer;
+		try {
+			const retired = await offer;
+			if (!retired) return false;
+			if (!this.#closed) await this.close();
+			return true;
+		} finally {
+			if (this.#retireOffer === offer) this.#retireOffer = null;
+			if (!this.#closed) this.#startNext();
+		}
+	}
+
 	async close(): Promise<void> {
 		if (this.#closePromise) return await this.#closePromise;
 		this.#permission.revoke();
@@ -222,11 +252,13 @@ export class PythonKernel {
 		this.#tools.retire("tools_unavailable", "Python kernel is closed");
 		this.#settleAllPending("Python kernel closed");
 		const starting = this.#starting;
+		const retireOffer = this.#retireOffer;
 		this.#closePromise = (async () => {
 			await starting?.catch(() => undefined);
 			await this.#retirement?.catch(() => undefined);
 			const transport = this.#transport;
 			if (!transport) {
+				await retireOffer?.catch(() => undefined);
 				this.#permission.dispose();
 				return;
 			}
@@ -236,6 +268,7 @@ export class PythonKernel {
 				if (error instanceof Error) throw this.#recordFailure(error);
 				throw error;
 			}
+			await retireOffer?.catch(() => undefined);
 			if (this.#transport === transport) this.#transport = null;
 			this.#permission.dispose();
 		})();
@@ -250,6 +283,7 @@ export class PythonKernel {
 			this.#active ||
 			this.#starting ||
 			this.#retirement ||
+			this.#retireOffer ||
 			this.#queue.length === 0
 		)
 			return;
@@ -373,6 +407,32 @@ export class PythonKernel {
 			onRetirementFailure: (transport, error) => {
 				if (!this.#transport) this.#transport = transport;
 				this.#recoverWhenGone(transport, this.#recordFailure(error));
+			},
+			onLateRetire: (transport, cleanup) => {
+				if (this.#transport !== transport || this.#closed) return;
+				this.#transport = null;
+				this.#lastMemory = undefined;
+				this.#memory?.processReplaced();
+				this.#tools.retire("tools_unavailable", "Python kernel retired while idle");
+				const active = this.#active;
+				if (active !== null) {
+					if (active.timeoutTimer) clearTimeout(active.timeoutTimer);
+					if (active.escalationTimer) clearTimeout(active.escalationTimer);
+					active.timeoutTimer = null;
+					active.escalationTimer = undefined;
+					active.startedAt = null;
+					this.#active = null;
+					this.#queue.unshift(active);
+				}
+				if (cleanup !== null) {
+					const retirement = cleanup.finally(() => {
+						if (this.#retirement === retirement) this.#retirement = null;
+						this.#startNext();
+					});
+					this.#retirement = retirement;
+					return;
+				}
+				this.#startNext();
 			},
 			onResult: (transport, result) => this.#onResult(transport, result),
 			onError: (transport, error) => this.#onError(transport, error),

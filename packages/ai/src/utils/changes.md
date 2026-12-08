@@ -1,3 +1,59 @@
+## 2026-12-05 - Bedrock/Devin tool schemas drop non-object root branches (senpi#8104)
+
+### What changed
+
+- `packages/ai/src/utils/tool-schema-compat.ts`: `normalizeToolParametersForBedrock` drops root `anyOf`/`oneOf`/`allOf` branches that cannot describe a JSON object (non-object `type`, boolean schemas) before merging the root union, and removes a root combinator left with no branch (including an empty array). The OpenAI-compatible `ensureRootObjectSchema` path is unchanged.
+
+### Why
+
+- senpi#8103: Bedrock Converse (#1947) and Devin's Cascade (#3119) reject any root combinator. `mergeRootObjectUnion` refuses a union with a non-object branch or no branch, so a nullable root schema still reached the wire with its root `anyOf` and broke every request. Tool arguments are always a JSON object, so those branches never match a call.
+
+### Why an extension could not handle it
+
+- The normalizer runs inside the Bedrock and Devin request builders in `@earendil-works/pi-ai`, after extensions supply their tool definitions.
+
+### Expected merge conflict zones
+
+- LOW: the body of `normalizeToolParametersForBedrock` in `packages/ai/src/utils/tool-schema-compat.ts`.
+
+## 2026-12-05 - Non-recoverable fixed-overhead overflow guard, tool schema estimation, and Prompt is too long description (senpi#8093)
+
+### What changed
+
+- `packages/ai/src/utils/overflow.ts`: added `isNonRecoverableFixedOverheadOverflow` so callers can distinguish fixed-overhead overflows that compaction cannot shrink from recoverable conversation-history overflows.
+- `packages/ai/src/utils/estimate.ts`: `estimateContextTokens` includes `context.tools` and `context.systemPrompt` when estimating context without prior billed assistant usage and without explicit system-message tool declarations.
+- `packages/ai/src/utils/provider-failure-description.ts`: `describeProviderFailureForUser` surfaces fixed-overhead overflow messages verbatim and classifies `Prompt is too long` as a context-window overflow instead of falling back to generic unknown-reason copy.
+
+### Why
+
+- senpi#8071 / senpi#8072 (C9): prevents generic "returned an error without saying why" copy on `Prompt is too long`, counts tool schema tokens in pre-usage context estimates, and lets session orchestration avoid futile compaction retries when fixed request overhead alone exceeds the model context window.
+
+### Why an extension could not handle it
+
+- Overflow detection, context token estimation, and user-facing failure descriptions live in `@earendil-works/pi-ai` utilities shared across all providers and UI surfaces.
+
+### Expected merge conflict zones
+
+- LOW: additive helpers and regex branches in `packages/ai/src/utils/overflow.ts`, `packages/ai/src/utils/estimate.ts`, and `packages/ai/src/utils/provider-failure-description.ts`.
+
+## 2026-11-30 - ModelsErrorCode linked_signin (senpi#7815)
+
+### What changed
+
+- `packages/ai/src/utils/models-error.ts`: `ModelsErrorCode` gains `linked_signin`.
+
+### Why
+
+- The engine's refused sign-out of a linked store needs its own code.
+
+### Why an extension could not handle it
+
+- The code union is pi-ai's.
+
+### Expected merge conflict zones
+
+- LOW: the `ModelsErrorCode` union.
+
 ## 2026-11-24 - ModelsError code stale_login (senpi#7406)
 
 ### What changed

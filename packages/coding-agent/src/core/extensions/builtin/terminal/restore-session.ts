@@ -32,7 +32,7 @@ import { sweepTerminalStateDir } from "./terminal-state-gc.ts";
 import type { TerminalToolContext } from "./tools/context.ts";
 import { bindTerminalManifestWriter, unbindTerminalManifestWriter } from "./tools/monitor.ts";
 
-export const RESTORE_STATUS_KEY = "terminal-restore";
+const RESTORE_STATUS_KEY = "terminal-restore";
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -51,6 +51,8 @@ export interface PersistenceState {
 	digestSlot: DigestSlot;
 	generation: number;
 	restoreInFlight: Promise<void>;
+	/** Re-publish whether persistent monitors survive an unload: a writer bound, or a manifest write failed (senpi#3872). */
+	readonly onMonitorDurability: () => void;
 }
 
 const decisions = new Map<string, { promise: Promise<void>; resolve: () => void }>();
@@ -131,7 +133,10 @@ export async function startPersistence({ pi, state, toolCtx, sessionKey }: Start
 	const own = async (lease: AcquireTerminalLeaseResult & { acquired: true }): Promise<void> => {
 		state.lease = { path: lease.path, pid: lease.pid, token: lease.token };
 		ctx?.ui?.setStatus?.(RESTORE_STATUS_KEY, undefined);
-		const writer = new TerminalManifestWriter({ session: sessionManager });
+		const writer = new TerminalManifestWriter({
+			session: sessionManager,
+			onPersistFailure: () => withTerminalContext(state.onMonitorDurability, retire),
+		});
 		state.manifestWriter = writer;
 		state.recordedBackgroundIds.clear();
 		const bundle = state.bundle;
@@ -172,6 +177,7 @@ export async function startPersistence({ pi, state, toolCtx, sessionKey }: Start
 		bindTerminalManifestWriter(sessionKey, writer);
 		// A corrupt manifest is left as it was (fail closed); a readable one is rewritten to the truth.
 		if (restoredFromReadableManifest) await writer.persistRestored();
+		state.onMonitorDurability();
 		state.ensurePersistence = null;
 		const self = { pid: process.pid, bootAtMs: await processBootAtMs(), processStartedAtMs: ownProcessStartedAtMs() };
 		// Housekeeping only: a failed sweep leaves the files for the next start to reclaim.

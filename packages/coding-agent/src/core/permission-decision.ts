@@ -5,7 +5,7 @@ import type { PermissionPresetName } from "./extensions/builtin/permission-syste
 import type { SessionManager } from "./session-manager.ts";
 import { decidingTurnIsDelegated } from "./turn-origin.ts";
 
-type DecisionSessionManager = Pick<SessionManager, "getEntries" | "getHeader" | "getSessionId">;
+type DecisionSessionManager = Pick<SessionManager, "getHeader" | "getSessionId">;
 
 export interface DecisionSession {
 	readonly sessionManager: DecisionSessionManager;

@@ -4,7 +4,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { processImage } from "../../../../utils/image-process.ts";
 import type { ReadonlySessionManager } from "../../../session-manager.ts";
 
-export const IMAGE_ATTACHMENT_REFERENCE_REGEX =
+const IMAGE_ATTACHMENT_REFERENCE_REGEX =
 	/^\s*(?:\[?Image #([1-9]\d*)(?:,[^\]\n]*)?\]?|(?:attachment|image):\/\/([1-9]\d*))\s*$/i;
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -77,8 +77,8 @@ function decodeBase64(input: string): Uint8Array {
 	return data;
 }
 
-function lastUserImages(ctx: LookAtImageInputContext): readonly ImageContent[] {
-	const branch = ctx.sessionManager.getBranch();
+async function lastUserImages(ctx: LookAtImageInputContext): Promise<readonly ImageContent[]> {
+	const branch = await ctx.sessionManager.getBranch();
 	for (let index = branch.length - 1; index >= 0; index--) {
 		const entry = branch[index];
 		if (entry.type !== "message" || entry.message.role !== "user") continue;
@@ -136,7 +136,7 @@ async function loadPathInput(ctx: LookAtImageInputContext, input: string): Promi
 	}
 	const reference = parseImageAttachmentReference(input);
 	if (reference) {
-		const images = lastUserImages(ctx);
+		const images = await lastUserImages(ctx);
 		const image = images[reference.index - 1];
 		if (!image) throw availableAttachmentError(input, images);
 		return finalizeInput(ctx, {

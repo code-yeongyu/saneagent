@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+import { admitRetirement, RetirementFault } from "../../core/session-retirement.ts";
 import { RETRY_ROUTED_OPEN } from "./predecessor-routes.ts";
 import { compactUpdatesEnabled } from "../../core/engine-socket-flag.ts";
 import { startOpenTimer } from "../../core/open-timing.ts";
@@ -7,22 +8,22 @@ import { CompactAdmissionError } from "./compact-admission-error.ts";
 import { runAdmissionProducer } from "./compact-admission-producer.ts";
 
 import type { HandoverParkedEntry } from "./host-handover-parked.ts";
-import { parkedOpenCommand } from "./host-handover-parked-open.ts";
+import { openUnderDormantHandle } from "./session-dormant-handles.ts";
 
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 
 import { sessionHeldCheck } from "./session-held.ts";
 import type { OpenRpcSession } from "./session-registry.ts";
-import { forgetSessionOwnership, releaseOwnedSession, releaseOwnerAttachment } from "./session-router-attachments.ts";
-import { close } from "./session-router-close.ts";
+import { releaseOwnedSession, releaseOwnerAttachment } from "./session-router-attachments.ts";
+import { installOpenBinding } from "./session-router-open-binding.ts";
 import type { RouterContext } from "./session-router-context.ts";
 import { code, detail, error } from "./session-router-errors.ts";
-import { sweepDrain } from "./session-router-occupancy.ts";
 import { openSessionFolder } from "./open-session-folder.ts";
+import { forkForOpen } from "./session-router-open-fork.ts";
 import { invalidSpawnedBy, validatedOpenProfile } from "./session-router-open-profile.ts";
 import { holdOpenConnection, type OpenReplyAs, ownOpen, publishOpen, replyOpen } from "./session-router-open-result.ts";
-import { closePark } from "./session-router-park.ts";
-import { relocationConnection } from "./session-router-relocation.ts";
+import { sweepDrain } from "./session-router-occupancy.ts";
+import { withParkedChoices } from "./session-router-parked-choices.ts";
 import { syncRetainedRecord } from "./session-router-residency.ts";
 import { declareTelemetry } from "./session-router-telemetry.ts";
 import { liveToolMediaScope, toolMediaPersister } from "./tool-media-store.ts";
@@ -34,7 +35,9 @@ export function openWithBarrier(
 	replyAs?: OpenReplyAs,
 ): Promise<RpcResponse | undefined> {
 	if (compactUpdatesEnabled() && command.admissionId !== undefined)
-		return compactOpen(host, command, (accept, signal) => openPhysicalWithBarrier(host, command, accept, signal));
+		return compactOpen(host, command, (accept, signal) =>
+			openPhysicalWithBarrier(host, command, accept, signal, replyAs),
+		);
 	return openPhysicalWithBarrier(host, command, undefined, undefined, replyAs);
 }
 
@@ -46,7 +49,8 @@ function openPhysicalWithBarrier(
 	replyAs?: OpenReplyAs,
 ): Promise<RpcResponse | undefined> {
 	const owner = host.writer.currentConnection();
-	if (owner === undefined) return open(host, command, undefined, { replyAs });
+	const explicitReopen = replyAs === undefined && command.reopenRetired === true;
+	if (owner === undefined) return open(host, command, undefined, { replyAs, explicitReopen });
 	// Every open already accepted anywhere on this host, not just on this connection: the
 	// in-process runtime serves them on ONE loop, so the wait this caller faces is the total.
 	let inFlight = 0;
@@ -61,36 +65,20 @@ function openPhysicalWithBarrier(
 			position: inFlight + 1,
 			in_flight: inFlight,
 		});
-	const start = () => open(host, command, owner, accept === undefined ? { replyAs } : { accept, signal });
+	const start = () => open(host, command, owner, { replyAs, explicitReopen, accept, signal });
 	// A late open's physical session is released by its admission (the accept/rollback path, 4272-admission-
 	// abandonment), so the late response itself owns nothing to release here.
 	const opened = signal === undefined ? start() : runAdmissionProducer(signal, start, async () => {});
 	return opened.finally(releaseBarrier);
 }
 
-/**
- * The successor's reopen of a handoff-parked session: the same open as an `open_session`, with no
- * requesting connection and nothing to reply to (senpi#3368). Resolves `undefined` on success and
- * the failure response otherwise, exactly as an open does. A session that was live when its host ended
- * continues as that host left it (senpi#7020); any other park reopens unattended, holding automatic turns.
- */
-export function reopenParked(host: RouterContext, entry: HandoverParkedEntry): Promise<RpcResponse | undefined> {
-	const command = parkedOpenCommand(entry);
-	return open(host, entry.live === true ? command : { ...command, attended: false }, undefined, {
-		reply: false,
-		defaults: false,
-		contextOverlay: entry.contextOverlay,
-		unattached: true,
-		...(entry.live === true ? { continued: true } : {}),
-	});
-}
-
 export async function open(
 	host: RouterContext,
-	command: Extract<RpcCommand, { type: "open_session" }>,
+	requested: Extract<RpcCommand, { type: "open_session" }>,
 	owner?: string,
 	options?: {
 		readonly reply?: boolean;
+		readonly explicitReopen?: boolean;
 		readonly accept?: OpenAcceptance;
 		readonly signal?: AbortSignal;
 		readonly defaults?: boolean;
@@ -107,9 +95,24 @@ export async function open(
 		readonly routedSince?: number;
 	},
 ): Promise<RpcResponse | undefined> {
-	const validated = validatedOpenProfile(host, command, options);
-	if ("type" in validated) return validated;
+	const chosen = options?.defaults === false ? requested : await withParkedChoices(host, requested);
+	const asked = validatedOpenProfile(host, chosen, options);
+	if ("type" in asked) return asked;
+	// A conditional drain admits nothing more (senpi#6819), a fork included: refused before any fork file is written.
+	if (host.conditionalDrain) return error(chosen.id, "open_session", "host_draining");
+	// A fork (omo#13031) is written before the open and then opened by its file; a refused fork opens nothing.
+	const forked = await forkForOpen(host, chosen);
+	if (forked !== undefined && "type" in forked) return forked;
+	const command = forked?.command ?? chosen;
+	const validated = forked === undefined ? asked : validatedOpenProfile(host, command, options);
+	if ("type" in validated) {
+		await forked?.discard();
+		return validated;
+	}
+	// An ordinary drain still routes opens to the next generation (senpi#7098).
+	host.opensInFlight++;
 	let opened: OpenRpcSession | undefined;
+	let retirement: Awaited<ReturnType<typeof admitRetirement>>;
 	const timer = startOpenTimer(`host-open:${command.id ?? "-"}`);
 	const assertSessionNotHeld = sessionHeldCheck(
 		(observedStarts) => host.registry.holderPids?.(observedStarts) ?? Promise.resolve([]),
@@ -130,18 +133,23 @@ export async function open(
 		timer.mark("held_check");
 		options?.signal?.throwIfAborted();
 		if (invalidSpawnedBy(command)) return error(command.id, "open_session", "invalid_spawned_by");
+		const agentDir = host.registry.agentDir ?? host.defaults.agentDir;
+		retirement = await admitRetirement(agentDir, command, options?.explicitReopen);
 		const ancestry = command.spawnedBy;
-		opened = await host.registry.openSession(
-			ancestry ? { ...profile, spawnedBy: ancestry } : profile,
-			// Host lifecycle policy, deliberately outside the immutable launch profile.
-			{
-				routedHandle: host.routes.handleFor(command.sessionPath),
-				retainOnDisconnect: command.retain_on_disconnect === true,
-				attachOnly: command.expectedHostInstance !== undefined,
-				...(options?.park ? { speculative: true } : {}),
-				// The successor's restore has no requesting connection to own an attachment (senpi#7020).
-				...(options?.unattached === true ? { unattached: true } : {}),
-			},
+		const routed = host.routes.handleFor(command.sessionPath);
+		opened = await openUnderDormantHandle(host, command.sessionPath, routed, (routedHandle) =>
+			host.registry.openSession(
+				ancestry ? { ...profile, spawnedBy: ancestry } : profile,
+				// Host lifecycle policy, deliberately outside the immutable launch profile.
+				{
+					routedHandle,
+					retainOnDisconnect: command.retain_on_disconnect === true,
+					attachOnly: command.expectedHostInstance !== undefined,
+					...(options?.park ? { speculative: true } : {}),
+					// The successor's restore has no requesting connection to own an attachment (senpi#7020).
+					...(options?.unattached === true ? { unattached: true } : {}),
+				},
+			),
 		);
 		timer.mark("registry_open");
 		options?.signal?.throwIfAborted();
@@ -160,6 +168,7 @@ export async function open(
 		const entry = host.registry.getForCommand(openedSession.sessionId, "open_session");
 		if (!opened.attached && options?.contextOverlay !== undefined) entry.contextOverlay = options.contextOverlay;
 		const state = entry.worker?.snapshot?.state;
+		retirement?.check(entry.runtime?.session.sessionId ?? state?.sessionId ?? entry.durableSessionId);
 		// The runtime has now published its own lease. Recheck before attaching or replying,
 		// so an opener racing the initial lookup is rolled back rather than admitted.
 		await assertSessionNotHeld(
@@ -187,62 +196,8 @@ export async function open(
 			telemetryKind,
 		);
 		if (telemetry !== "confirmed") throw new RpcSessionRegistryError("telemetry_update_unconfirmed");
-		if (!host.bindings.has(openedSession.sessionId)) {
-			host.bindings.set(
-				openedSession.sessionId,
-				await host.createBinding(
-					openedSession.sessionId,
-					entry,
-					host.writer,
-					() =>
-						void (entry.speculative
-							? closePark(host, openedSession)
-							: close(host, { type: "close_session", sessionId: openedSession.sessionId })),
-					{
-						...host.connectionOptions,
-						capabilities:
-							owner !== undefined
-								? (host.pendingCapabilities.get(owner) ?? host.connectionOptions?.capabilities ?? [])
-								: host.connectionOptions?.capabilities,
-						connectionRoles: host.connectionRoles,
-						clientInfo: {
-							setCapabilities: (connectionId, capabilities) => {
-								if (connectionId !== undefined) {
-									host.writer.setConnectionCapabilities(connectionId, capabilities);
-									host.pendingCapabilities.set(connectionId, [...capabilities]);
-								}
-							},
-							connectionId: () => host.writer.currentConnection(),
-							relocationConnection: () => relocationConnection(host, openedSession.sessionId),
-							deliverTo: (connection, deliver) => host.writer.withConnection(connection, deliver),
-						},
-					},
-				),
-			);
-			timer.mark("binding");
-			if (entry.worker) entry.worker.bindingReady = true;
-			// Wake the drain sweep the moment a session settles, so a handoff parks it
-			// without waiting for the next timer tick. Both hooks are OPTIONAL: an
-			// embedder's runtime and the suite's fakes implement the session surface
-			// they need and nothing more, and an open must never fail because a
-			// settle notification is unavailable - the periodic sweep still parks it.
-			const settled = () => {
-				if (host.draining) queueMicrotask(() => sweepDrain(host));
-			};
-			if (typeof entry.worker?.subscribeSettled === "function") entry.worker.subscribeSettled(settled);
-			else if (typeof entry.runtime?.session.subscribe === "function")
-				entry.runtime.session.subscribe((event) => {
-					// agent_idle, not agent_settled: settle-time extension handlers may still be writing (omo#11419).
-					if (event.type === "agent_idle") settled();
-				});
-			if (entry.worker)
-				void entry.worker.exited.then(async () => {
-					await host.finalizations.get(openedSession.sessionId)?.promise;
-					host.bindings.delete(openedSession.sessionId);
-					forgetSessionOwnership(host, openedSession.sessionId);
-					host.writer.forgetSession(openedSession.sessionId);
-				});
-		}
+		if (!host.bindings.has(openedSession.sessionId))
+			await installOpenBinding(host, openedSession, entry, owner, timer);
 		options?.signal?.throwIfAborted();
 		if (options?.park) {
 			options.park(openedSession);
@@ -257,6 +212,7 @@ export async function open(
 		// After the open SUCCEEDS (MEDIUM-A): a failed open keeps any record entry, so a later start
 		// still reopens that session.
 		await syncRetainedRecord(host, openedSession.sessionId, command.sessionPath);
+		await retirement?.consume();
 		if (options?.accept) {
 			return undefined;
 		}
@@ -271,6 +227,8 @@ export async function open(
 		);
 		return undefined;
 	} catch (cause) {
+		await retirement?.rollback();
+		retirement = undefined;
 		if (opened) {
 			// Only a non-attached open published session_opened and an open status before this
 			// rollback, and only while the registry still holds the live entry, so only that
@@ -289,7 +247,10 @@ export async function open(
 			}
 			if (!opened.attached || !compactUpdatesEnabled()) host.writer.forgetSession(opened.sessionId);
 		}
+		// A fork that could not be opened leaves no file behind: the caller gets the refusal, never an orphan copy.
+		await forked?.discard();
 		if (cause instanceof CompactAdmissionError) throw cause;
+		if (cause instanceof RetirementFault) return error(command.id, command.type, cause.code, cause.detail);
 		if (
 			!opened &&
 			owner &&
@@ -323,5 +284,9 @@ export async function open(
 			if (routed) return routed;
 		}
 		return error(command.id, "open_session", code(cause), detail(cause));
+	} finally {
+		host.opensInFlight--;
+		await retirement?.release();
+		if (host.draining) void sweepDrain(host);
 	}
 }

@@ -67,7 +67,7 @@ const OPENAI_MODEL_RE = /(^|[/.:])(gpt|chatgpt|codex)[-.]|(^|[/.:])o[134](?:[-.]
  * - `default`: everything else (and no model) — maximum-emphasis fallback.
  */
 /** True only for GPT model ids that receive the terse eval composition dialect. */
-export function isGptCodeModeModel(modelId: string | undefined): boolean {
+function isGptCodeModeModel(modelId: string | undefined): boolean {
 	return modelId !== undefined && /(^|[/.:])gpt[-.]/iu.test(modelId);
 }
 

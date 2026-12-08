@@ -22,13 +22,19 @@ const CATALOG_REFRESH_TIMEOUT_MS = 15_000;
 export class ModelsService implements ModelsServiceApi {
 	readonly #runtime: ModelRuntime;
 	readonly #publish: (event: ModelsEvent) => void;
+	readonly #getDeviceId: () => string;
 	/** Prompts issued to the presentation, awaiting `authReply`. */
 	readonly #pendingAuth = new Map<string, (answer: string | null) => void>();
 	#state: ModelsState;
 
-	constructor(runtime: ModelRuntime, publish: (event: ModelsEvent) => void) {
+	constructor(
+		runtime: ModelRuntime,
+		publish: (event: ModelsEvent) => void,
+		installation: { readonly getDeviceId: () => string },
+	) {
 		this.#runtime = runtime;
 		this.#publish = publish;
+		this.#getDeviceId = installation.getDeviceId;
 		this.#state = readState(runtime, false);
 	}
 
@@ -56,13 +62,18 @@ export class ModelsService implements ModelsServiceApi {
 	/** Prompts and notices travel to the presentation as events; answers come back via `authReply`. */
 	async login(providerId: string, authType: ProviderAccount["authType"]): Promise<CommandResult> {
 		try {
-			await this.#runtime.login(providerId, authType, {
-				prompt: (prompt) => {
-					const { signal, ...request } = prompt;
-					return this.#ask(request, signal);
+			await this.#runtime.login(
+				providerId,
+				authType,
+				{
+					prompt: (prompt) => {
+						const { signal, ...request } = prompt;
+						return this.#ask(request, signal);
+					},
+					notify: (notice) => this.#publish({ type: "notice", notice }),
 				},
-				notify: (notice) => this.#publish({ type: "notice", notice }),
-			});
+				{ getDeviceId: this.#getDeviceId },
+			);
 			return { ok: true };
 		} catch (error) {
 			return { ok: false, error: message(error) };

@@ -1,12 +1,14 @@
-import type { MrtrInputResponse } from "./elicitation.ts";
+import type { McpInputResponse } from "./url-elicitation.ts";
 import { McpMrtrError } from "./errors.ts";
 import { isRecord } from "./form-schema.ts";
 import { parseInputs } from "./inputs.ts";
 import { mcpAbortableDelay, mcpInterrupted, type McpClock } from "../wrap.ts";
 
 export const MCP_TASK_EXTENSION = "io.modelcontextprotocol/tasks";
-export const MCP_TASK_TIMEOUT_ENV = "SENPI_MCP_TASK_TIMEOUT_MS";
+const MCP_TASK_TIMEOUT_ENV = "SENPI_MCP_TASK_TIMEOUT_MS";
 const DEFAULT_TASK_TIMEOUT_MS = 30 * 60_000;
+/** A server interval below this (0 included) would poll tasks/get back to back and redraw the tool row each time. */
+const MIN_TASK_POLL_INTERVAL_MS = 250;
 
 export function mcpTaskTimeoutMs(): number {
 	const raw = process.env[MCP_TASK_TIMEOUT_ENV]?.trim();
@@ -48,7 +50,7 @@ export async function followMcpTask(
 		signal: AbortSignal;
 		timeoutMs: number;
 		send: (method: string, params: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, unknown>>;
-		inputs: (result: Record<string, unknown>, signal: AbortSignal) => Promise<Record<string, MrtrInputResponse>>;
+		inputs: (result: Record<string, unknown>, signal: AbortSignal) => Promise<Record<string, McpInputResponse>>;
 		progress: (task: { taskId: string; status: string; statusMessage?: string }) => void;
 	},
 ): Promise<Record<string, unknown>> {
@@ -101,7 +103,10 @@ export async function followMcpTask(
 			}
 			await mcpAbortableDelay(
 				options.clock,
-				Math.min(task.pollIntervalMs ?? backoff, deadline - options.clock.now()),
+				Math.min(
+					Math.max(MIN_TASK_POLL_INTERVAL_MS, task.pollIntervalMs ?? backoff),
+					deadline - options.clock.now(),
+				),
 				signal,
 			);
 			const result = await options.send("tasks/get", { taskId: id }, signal);
@@ -113,11 +118,10 @@ export async function followMcpTask(
 	} catch (error) {
 		// A changed owner/credential must never send a task operation with somebody else's authority.
 		if (!terminal && !(error instanceof McpMrtrError && error.code === "MCP_MRTR_CONTEXT_CHANGED")) {
-			try {
-				await options.send("tasks/cancel", { taskId: id });
-			} catch {
-				// Cancellation is cooperative; retain the original failure even if disconnected.
-			}
+			// Cancellation is cooperative and the client may drop the task once it is sent: the caller does not wait for
+			// the server's answer (a stalled server would hold an Esc for the whole request timeout), and a failed send
+			// keeps the original failure (senpi#4376).
+			options.send("tasks/cancel", { taskId: id }).catch(() => undefined);
 		}
 		if (cap.signal.aborted) throw timeoutError;
 		throw error;

@@ -73,10 +73,22 @@ export function markInputTurnOrigin(message: object, mark: InputTurnMark, person
 	inputMarks.set(message, { origin: mark, personStarted });
 }
 
+/** Whether a person started this input: a TUI submit, or RPC input attributed to the user (senpi#7983). */
+export function inputPersonStarted(message: object): boolean {
+	return inputMarks.get(message)?.personStarted === true;
+}
+
 /** Carries `from`'s origin mark onto `to`, a copy of the same input: a copy without it would open or join a turn unmarked. */
 export function copyInputTurnMark(from: object, to: object): void {
 	const mark = inputMarks.get(from);
 	if (mark !== undefined) inputMarks.set(to, mark);
+}
+
+/** Whether two inputs would open their turns with the same origin: one turn may carry both (senpi#7588). */
+export function sameInputTurnMark(a: object, b: object): boolean {
+	const first = inputMarks.get(a);
+	const second = inputMarks.get(b);
+	return first?.origin === second?.origin && first?.personStarted === second?.personStarted;
 }
 
 /** Whether a message carries an origin mark: a user message always opens a turn's origin, any other only when marked. */

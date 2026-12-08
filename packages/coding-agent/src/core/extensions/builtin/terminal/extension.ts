@@ -17,6 +17,7 @@ import {
 } from "./extension-state.ts";
 import { currentLeaseToken, releaseTerminalLease, retireLeaseToken } from "./manifest-lease.ts";
 import { MonitorNotifier, type MonitorSpillResult } from "./monitor-notify.ts";
+import { monitorsDurable, publishMonitorWakeState } from "./monitor-wake-state.ts";
 import { appendMonitorOverflow } from "./monitor-overflow-file.ts";
 import { terminalStateDir } from "./monitor-state-dir.ts";
 import { MONITOR_STATUS_KEY } from "./monitor-status.ts";
@@ -34,6 +35,7 @@ import { createBashInputTool } from "./tools/bash-input.ts";
 import { createBashOutputTool } from "./tools/bash-output.ts";
 import { createBashResizeTool } from "./tools/bash-resize.ts";
 import { TERMINAL_CHILD_JOB_KINDS, terminalChildJob } from "./tools/child-placement.ts";
+import { stopAllTerminalWork } from "./stop-all.ts";
 import { createKillBashTool } from "./tools/kill-bash.ts";
 import { resolveForegroundWindowSeconds } from "./tools/foreground-window.ts";
 import { bindTerminalManifestWriter, createMonitorTool } from "./tools/monitor.ts";
@@ -116,7 +118,6 @@ function bindNotifiers(pi: ExtensionAPI, state: TerminalExtensionState): void {
 		getMode: () => state.settings.notify,
 		loopRemote,
 		getSettings: () => state.settings.monitor,
-		pauseMonitors: (ids) => state.bundle?.monitors.pause(ids) ?? [],
 		wakesPerHour: (id) => {
 			const pacing = state.bundle?.monitors.wakePacing(id);
 			return pacing === undefined ? undefined : (pacing.wakesPerHour ?? state.settings.monitor.wakesPerHour);
@@ -160,6 +161,7 @@ export function registerTerminalExtension(pi: ExtensionAPI): void {
 		digestSlot: createDigestSlot(),
 		generation: 0,
 		restoreInFlight: Promise.resolve(),
+		onMonitorDurability: () => publishMonitorWakeState(pi, state),
 		parked: false,
 	};
 	bindNotifiers(pi, state);
@@ -177,6 +179,18 @@ export function registerTerminalExtension(pi: ExtensionAPI): void {
 	pi.registerTool(onChild(createKillBashTool(toolCtx), TERMINAL_CHILD_JOB_KINDS.kill));
 	pi.registerTool(createMonitorTool(toolCtx));
 	registerRestoreDigestRenderer(pi);
+
+	// A full stop (oh-my-openagent#14390): every session and watch ends, and the restore manifest is emptied so a
+	// reopen brings none of them back (the same record a graceful close leaves). A restore still in flight finishes
+	// first, as on a close, so no restored monitor is adopted after the manifest was emptied.
+	pi.on("session_stop", async () => {
+		await state.restoreInFlight;
+		const described = new Map(state.bundle?.backgroundSnapshot().map((entry) => [entry.id, entry.description]));
+		const { monitors, shells, failed } = await stopAllTerminalWork(toolCtx);
+		await state.manifestWriter?.recordClosed();
+		const named = shells.map((shell) => ({ ...shell, label: described.get(shell.id) ?? shell.label }));
+		return { stopped: [...monitors, ...named], failed };
+	});
 
 	pi.on("session_start", async (event, ctx) => {
 		state.ctx = ctx;
@@ -203,21 +217,28 @@ export function registerTerminalExtension(pi: ExtensionAPI): void {
 		state.bundle.bind(bundleSinks(pi, state));
 		stopReplay?.();
 		stopReplay = pi.events?.on(EXTENSION_RPC_SUBSCRIBED_CHANNEL, (reply) => {
-			if (typeof reply === "function" && state.bundle) replayTerminalState(state.bundle, (event) => reply(event));
+			if (typeof reply === "function" && state.bundle)
+				replayTerminalState(state.bundle, monitorsDurable(state), (event) => reply(event));
 		});
 		const holdsLease = sessionKey !== undefined && currentLeaseToken(encodedSessionId(sessionKey)) !== undefined;
 		if (event.reason === "reload" && holdsLease) {
 			// Park/claim and the lease stay untouched: the same pid keeps holding it. The
 			// reload generation only rebinds the recorder so manifest coverage continues.
 			if (sessionKey !== undefined && terminalStateDir(ctx) !== undefined) {
-				const writer = new TerminalManifestWriter({ session: ctx.sessionManager });
+				const writer = new TerminalManifestWriter({
+					session: ctx.sessionManager,
+					onPersistFailure: state.onMonitorDurability,
+				});
 				// SF-2: seed from disk so the first post-reload write keeps the pre-reload entries.
 				await writer.seedFromDisk();
 				state.manifestWriter = writer;
 				state.recordedBackgroundIds.clear();
 				bindTerminalManifestWriter(sessionKey, writer);
+				state.onMonitorDurability();
 			}
-		} else if (sessionKey !== undefined) {
+		} else if (sessionKey !== undefined && event.sizesOnly !== true) {
+			// A sizes-only startup (`--print-prompt-sizes`) inspects; it never takes the session's terminal lease or
+			// restores (and possibly kills) the processes its manifest names (senpi#4104).
 			await startPersistence({ pi, state, toolCtx, sessionKey });
 		}
 		syncToolset(pi, state);
@@ -250,7 +271,7 @@ export function registerTerminalExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.on("input", (event) => {
-		if (event.source === "extension") return;
+		if (event.source === "extension" || event.source === "session_control") return;
 		state.monitorNotifier?.noteActivity();
 		flushRestoreDigest(pi, state);
 		const resumed = state.bundle?.monitors.resume() ?? [];
@@ -274,7 +295,7 @@ export function registerTerminalExtension(pi: ExtensionAPI): void {
 				})}`,
 			};
 		},
-		{ previewSafe: true },
+		{ previewSafe: true, policySafe: true },
 	);
 
 	pi.on("session_shutdown", async (event, ctx) => {
