@@ -14,6 +14,7 @@ import type { InputOrigin } from "../input-origin.ts";
 import type { LifecycleApi } from "../session-lifecycle-types.ts";
 import type { UploadRedaction, UploadRedactionOptions } from "../share/upload-redaction.ts";
 import type { ContextEvent } from "./context-event.ts";
+import type { UserFacingErrorInfo } from "./user-facing-error.ts";
 import type { ExtensionRpcHandleOptions, ExtensionRpcObserveScope, ExtensionRpcRequestHandler } from "./rpc-context.ts";
 
 export type { ContextEvent } from "./context-event.ts";
@@ -4369,7 +4370,10 @@ export interface ExtensionError {
 	extensionPath: string;
 	event: string;
 	error: string;
+	/** Kept for programmatic listeners and the debug log; hosts never render it. */
 	stack?: string;
+	/** Present when the thrown value carried the user-facing contract (see `UserFacingError`). */
+	userFacing?: UserFacingErrorInfo;
 }
 
 /** A second registerDeviceMachine in one session. */
