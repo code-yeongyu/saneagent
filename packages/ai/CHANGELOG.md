@@ -1,14 +1,32 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.8] - 2026-12-08
 
 ### Breaking Changes
 
 ### Added
 
+- `toAnthropicMessageParams` converts a history to Anthropic message params with the Messages API's own rules ([#5091](https://github.com/code-yeongyu/senpi/pull/5091))
+- `sendsTransportKeepAlives(model)` names the routes that send keep-alives while the model thinks, and "Provider transport went silent" is classified and described as a provider stall ([#8232](https://github.com/code-yeongyu/senpi/pull/8232))
+- `usageAtPush(event)` returns the partial's usage as it stood when the provider pushed that event to an `AssistantMessageEventStream` ([#4054](https://github.com/code-yeongyu/senpi/issues/4054)).
+- `ProviderDiagnostic.accountPool`: an all-blocked account pool's diagnostic lists every account (name, block reason, `blockedUntil` or none) and a typed next step (`wait` until `resetsAt`, `relogin` named accounts, or `unblock` one named account), revalidated with its own bounds; `accountPoolDetail` builds it, and omits it for a pool larger than that bound so the flat category, code and reset still reach the caller; new code `account_pool_unavailable` (`unknown`) for a pool nothing brings back on its own ([#8286](https://github.com/code-yeongyu/senpi/issues/8286))
+- `AuthResult.requestTimeAuth` marks a resolution whose provider client authenticates the request itself at send time (AWS SDK signing, Google ADC, Anthropic workload identity federation); Amazon Bedrock, Google Vertex and Anthropic federation set it on every keyless resolution ([#3840](https://github.com/code-yeongyu/senpi/issues/3840))
+
 ### Changed
 
+- The OpenGateway model catalog now matches the gateway: it updates limits, prices, or capabilities for 2 models.
+- The bundled model catalog is refreshed from models.dev and the providers' model listings (`huggingface`, `openrouter`, `vercel-ai-gateway`).
+
 ### Fixed
+
+- A text-tool-call recovery failure for "Invalid assistant content event order" names the refused event and the validator's state (`details.event`), without block content ([#3798](https://github.com/code-yeongyu/senpi/pull/3798))
+- An OpenAI Responses session no longer fails every turn after a request is served as another caller: on `reasoning encrypted_content was not issued to this caller` the turn is sent again without the replayed reasoning items, and the session keeps skipping them ([#1836](https://github.com/code-yeongyu/senpi/issues/1836))
+- OpenAI Responses requests no longer fail with `invalid_function_parameters` when a tool schema has a root union, such as the `eval` tool ([#7093](https://github.com/code-yeongyu/senpi/pull/7093))
+- OpenGateway no longer restores an empty model catalog or replaces a shipped model's current capabilities with stale cached metadata. Models discovered only in the cached listing are still available offline ([#7226](https://github.com/code-yeongyu/senpi/pull/7226)).
+- Reconcile OAuth refreshes with the identified account when flat and pooled tokens differ, without overwriting an unrelated account ([#3407](https://github.com/code-yeongyu/senpi/issues/3407)).
+- The `pi-ai` CLI publishes its device id atomically, so a concurrent first run never reads an empty id, and it repairs a corrupt id instead of keeping it ([#8234](https://github.com/code-yeongyu/senpi/pull/8234), part of [#5107](https://github.com/code-yeongyu/senpi/issues/5107))
+- Sign in with ChatGPT: a refresh that completes after its request was cancelled keeps the new token instead of stranding the account; plan-usage consent keeps the saved account's checks; signing out an unknown account name is refused; cut-off answers explain how to continue ([#8386](https://github.com/code-yeongyu/senpi/pull/8386))
+- Signing out one ChatGPT account no longer blocks or interrupts requests on the provider's other accounts; a refresh token the server refused is removed from storage instead of being retried ([#8390](https://github.com/code-yeongyu/senpi/pull/8390))
 
 ### Removed
 
