@@ -1,10 +1,9 @@
-import { randomUUID } from "node:crypto";
-import { type ExtensionOwner, ExtensionTransportOwner } from "./extension-owner.ts";
+import { BindingGeneration, type ExtensionOwner, ExtensionTransportOwner } from "./extension-owner.ts";
 
 /** One session handler's captures, retired synchronously before replacement or disposal awaits. */
 export class ExtensionOwnerLifetime {
 	private readonly classic: ExtensionTransportOwner | undefined;
-	private generation = randomUUID();
+	private generation = new BindingGeneration();
 	private readonly captures = new Set<ExtensionOwner>();
 
 	private readonly source: (() => ExtensionOwner | undefined) | undefined;
@@ -26,7 +25,8 @@ export class ExtensionOwnerLifetime {
 		const hadCaptures = this.captures.size > 0;
 		for (const owner of this.captures) owner.retire();
 		this.captures.clear();
-		this.generation = randomUUID();
+		this.generation.retire();
+		this.generation = new BindingGeneration();
 		if (hadCaptures) this.onRetireBinding?.();
 	}
 

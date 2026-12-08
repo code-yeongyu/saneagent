@@ -126,6 +126,11 @@ import type {
 	UserBashEventResult,
 	WorkingIndicatorOptions,
 } from "../../core/extensions/index.ts";
+import {
+	describeExtensionError,
+	displayDebugLogPath,
+	type ExtensionFailure,
+} from "../../core/extensions/error-notice.ts";
 import { buildNoticeBox, type NoticeLine, type NoticeSpec } from "../../core/extensions/notice/index.ts";
 import type { QuestionRequest, QuestionResponse, SystemPromptChangeEvent } from "../../core/extensions/types.ts";
 import { emitUserActivity } from "../../core/extensions/user-activity.ts";
@@ -205,13 +210,14 @@ import { getPiUserAgent } from "../../utils/pi-user-agent.ts";
 import { killTrackedDetachedChildren } from "../../utils/shell.ts";
 import { ensureTool, type ToolStatus } from "../../utils/tools-manager.ts";
 import { checkForNewPiVersion, getReleaseChangelogUrl } from "../../utils/version-check.ts";
-import { abortedMessageForRendering, unrunToolCallText } from "./aborted-error-label.ts";
+import { abortedMessageForRendering, isCompactionPause, unrunToolCallText } from "./aborted-error-label.ts";
 import { createChatViewport } from "./chat-viewport.ts";
 import {
 	type CompactionQueuedMessage,
 	transferCompactionQueue,
 	waitForPromptDisposition,
 } from "./compaction-queue-transfer.ts";
+import { afterFirstRender } from "./components/after-first-render.ts";
 import { ArminComponent } from "./components/armin.ts";
 import { getAskUserAnswerHeaders, parseAskUserAnswerFrame } from "./components/ask-user-answer-chip.ts";
 import { matchesAskUserAnswerKey } from "./components/ask-user-answer-key.ts";
@@ -287,7 +293,7 @@ import { UserMessageComponent } from "./components/user-message.ts";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.ts";
 import { insertProgrammaticComposerInput, observeComposerActivity } from "./composer-user-activity.ts";
 import { expandEditorSubmission, expandSubmittedText, transferEditorContent } from "./editor-paste-transfer.ts";
-import { formatExtensionErrorHeadline, sanitizeTuiErrorMessage } from "./extension-error-format.ts";
+import { extensionErrorNoticeSpec, sanitizeTuiErrorMessage } from "./extension-error-format.ts";
 import { editFileInExternalEditor, editInExternalEditor } from "./external-editor.ts";
 import { GrokChrome, type InteractiveChrome, type InteractiveFooter } from "./grok/chrome.ts";
 import {
@@ -1000,8 +1006,11 @@ export interface InteractiveModeOptions {
 	legacyPiEditNotice?: string;
 	/** Runtime diagnostics collected during session creation. */
 	startupDiagnostics?: Array<{ type: "info" | "warning" | "error"; message: string }>;
-	/** Credential notices to show once at startup; `markSeen` runs after they are shown (senpi#3486). */
-	authNotices?: { readonly messages: readonly string[]; readonly markSeen: () => void };
+	/**
+	 * Credential notices to show once at startup; `markSeen` runs after the first frame that shows them and returns
+	 * any failure to record them, which is shown too (senpi#3486, senpi#3499).
+	 */
+	authNotices?: { readonly messages: readonly string[]; readonly markSeen: () => readonly string[] };
 	/** Warning message if session model couldn't be restored */
 	modelFallbackMessage?: string;
 	/** Cwd to trust after reload if it gained a .pi directory during this implicitly trusted session. */
@@ -2085,7 +2094,12 @@ export class InteractiveMode {
 		}
 		if (authNotices && authNotices.messages.length > 0) {
 			for (const message of authNotices.messages) this.showWarning(message);
-			authNotices.markSeen();
+			// Seen only once a frame holding the notices was written; a failed record is shown as well (senpi#3499).
+			this.chatContainer.addChild(
+				afterFirstRender(() => {
+					for (const failure of authNotices.markSeen()) this.showWarning(failure);
+				}),
+			);
 		}
 
 		const modelsJsonError = this.session.modelRuntime.getError();
@@ -4849,26 +4863,11 @@ export class InteractiveMode {
 	}
 
 	/**
-	 * Show an extension error in the UI.
+	 * Show an extension failure as a calm notice: what happened and what to do, or "Something went
+	 * wrong" plus where the details are. The stack is in the debug log (senpi#4990), never on screen.
 	 */
-	private showExtensionError(error: {
-		readonly extensionPath: string;
-		readonly event?: string;
-		readonly error: string;
-		readonly stack?: string;
-	}): void {
-		const errorMsg = formatExtensionErrorHeadline(error);
-		const errorText = new ThemedText(() => theme.fg("error", errorMsg), 1, 0);
-		this.chatContainer.addChild(errorText);
-		if (error.stack) {
-			// Show stack trace in dim color, indented
-			const stackLines = error.stack.split("\n").slice(1); // Skip first line (duplicates error message)
-			if (stackLines.length > 0) {
-				const renderStack = () => stackLines.map((line) => theme.fg("dim", `  ${line.trim()}`)).join("\n");
-				this.chatContainer.addChild(new ThemedText(renderStack, 1, 0));
-			}
-		}
-		this.ui.requestRender();
+	private showExtensionError(error: ExtensionFailure): void {
+		this.showNoticeBox(extensionErrorNoticeSpec(describeExtensionError(error, { logPath: displayDebugLogPath() })));
 	}
 
 	// =========================================================================
@@ -5759,7 +5758,7 @@ export class InteractiveMode {
 						for (const [, component] of this.pendingTools.entries()) {
 							component.updateResult({
 								content: [{ type: "text", text }],
-								isError: true,
+								isError: !isCompactionPause(renderedMessage),
 							});
 						}
 						this.clearPendingTools();

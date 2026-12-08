@@ -39,6 +39,8 @@ export const ATTACH_GATE_EXEMPT: ReadonlySet<RpcCommand["type"]> = new Set<RpcCo
 	"get_loaded_surfaces",
 	"get_available_models",
 	"get_available_thinking_levels",
+	// senpi#4171: the per-model level, an observing read like the available levels (method class `observe`).
+	"get_model_thinking_level",
 	"get_fast_mode",
 	"get_session_stats",
 	"get_pending_inputs",

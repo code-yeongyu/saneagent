@@ -17,7 +17,7 @@ import {
 } from "../../../session-manager.ts";
 import { markFailedTurnFragments } from "./fallback-failed-turn-normalization.ts";
 import { withoutOpaqueSignatures } from "./opaque-signatures.ts";
-import { SummarizationOverflowExhaustedError } from "./overflow-retry.ts";
+import { SummarizationOverflowExhaustedError } from "../../../compaction/overflow-retry.ts";
 import { resolveEffectiveReserveTokens } from "./policy.ts";
 import { isSafeBoundedValue } from "./retained-message-projection.ts";
 import { hasUnsafeRetainedContent } from "./retained-message-safety.ts";

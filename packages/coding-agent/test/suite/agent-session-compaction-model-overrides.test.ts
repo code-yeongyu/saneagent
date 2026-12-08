@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelUsabilityBudgetError } from "../../src/core/extensions/builtin/compaction/model-usability-budget.ts";
 import type { SessionBeforeCompactEvent } from "../../src/core/extensions/index.ts";
 import { createHarness, type Harness } from "./harness.ts";
+import { createHarnessWithMinimalRequestPrefix } from "./minimal-request-prefix.ts";
 
 async function seedHistory(harness: Harness, totalTokens = 650): Promise<string> {
 	const model = harness.session.model!;
@@ -38,7 +39,7 @@ describe("AgentSession compaction model overrides", () => {
 		"uses model token settings for %s compaction and extension preparation",
 		async (path) => {
 			const preparations: SessionBeforeCompactEvent[] = [];
-			const harness = await createHarness({
+			const harness = await createHarnessWithMinimalRequestPrefix({
 				models: [{ id: "faux-1", contextWindow: 4000 }],
 				tools: [],
 				settings: {

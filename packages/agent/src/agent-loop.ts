@@ -598,10 +598,11 @@ function withToolChanges(message: SystemMessage, { toolsAdded, toolsRemoved }: T
 
 /**
  * senpi#2095: a model that accepts an allowed-tools restriction receives every declared tool plus the
- * callable subset by name; any other model receives the callable tools alone, as before.
+ * callable subset by name; any other model receives the callable tools alone, as before. Admission estimates
+ * read the same selection so they count exactly the schemas the request sends (senpi#3159).
  */
-function providerTools(
-	context: AgentContext,
+export function providerTools(
+	context: Pick<AgentContext, "tools" | "declaredTools">,
 	model: AgentLoopConfig["model"] | undefined,
 ): Pick<Context, "tools" | "activeToolNames"> {
 	const declaredTools = context.declaredTools;
@@ -1257,12 +1258,14 @@ async function executeToolCalls(
 			scope: config.executionScope ?? { id: crypto.randomUUID(), root: "" },
 			calls: toolCalls,
 			mode: config.toolExecution ?? "parallel",
+			turn: `${assistantMessage.timestamp}:${assistantMessage.responseId ?? ""}`,
 		},
 		{
 			signal,
 			emit,
 			recordWitness: config.onExecutionPipeline,
 			local: { context: currentContext, assistantMessage },
+			...(config.messageRecorded === undefined ? {} : { recorded: config.messageRecorded }),
 		},
 	);
 

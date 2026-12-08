@@ -17,6 +17,7 @@ import { CredentialAccountRemoveError } from "./credential-account-remove-error.
 import { getAgentDir } from "../config.ts";
 import { discoverEnvSlots } from "./credential-pool/env-slots.ts";
 import { isAvailable } from "./credential-pool/failover.ts";
+import { withoutUsageLiftedBlock } from "./credential-pool/usage-lift.ts";
 import { type ModelBlocks, modelBlockApplies, pruneModelBlocks } from "./credential-pool/model-scope.ts";
 import {
 	applicableStoredState,
@@ -63,6 +64,7 @@ export function accountsNeedingUser(summaries: readonly CredentialAccountSummary
 			(account) =>
 				account.unused === true ||
 				account.signedOut === true ||
+				account.planUsageEnabled === false ||
 				(account.blocked && account.blockedReason !== "rate_limit" && account.paused !== true),
 		)
 		.map((account) => account.name);
@@ -74,7 +76,7 @@ export function accountsNeedingUser(summaries: readonly CredentialAccountSummary
  * model id only, matched by the pool's own rule (senpi#5590).
  */
 export function accountCanServe(account: CredentialAccountSummary, modelId: string, now: number): boolean {
-	if (account.blocked || account.signedOut === true) return false;
+	if (account.blocked || account.signedOut === true || account.planUsageEnabled === false) return false;
 	return !(account.blockedModels ?? []).some((block) => block.until > now && modelBlockApplies(block.model, modelId));
 }
 
@@ -399,8 +401,14 @@ async function summarizeInStoredOrder(
 				access: slot.access,
 				refresh: slot.refresh,
 			});
-			// The same rule the pool selects by: an account's block survives a token refresh (senpi#4093).
-			const applicable = applicableStoredState(persisted, revisions);
+			// The same rules the pool selects by: an account's block survives a token refresh (senpi#4093), and a
+			// rate-limit block its newer usage contradicts is lifted (senpi#3803).
+			const applicable = withoutUsageLiftedBlock(
+				normalizeProviderId(provider),
+				slot.name,
+				applicableStoredState(persisted, revisions),
+				now,
+			);
 			summaries.push({
 				name: slot.name,
 				...(normalizeProviderId(provider) === "chatgpt-subscription" && credential.type === "oauth"
