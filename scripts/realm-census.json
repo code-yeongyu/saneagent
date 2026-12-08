@@ -12281,6 +12281,10 @@
 		"packages/senpi-codemode/src/interpreters/probe-cache.ts#defaultInterpreterProbeCache": {
 			"class": "per-copy-safe",
 			"reason": "host-process memoized interpreter probe cache keyed by (resolvedPath, args, mtimeMs): a split copy only runs one extra --version probe and never shares mutable session state"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/ask-user/typed-message.ts#typedMessageImages": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		}
 	}
 }
