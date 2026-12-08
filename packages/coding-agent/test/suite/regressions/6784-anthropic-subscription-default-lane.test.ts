@@ -146,7 +146,8 @@ describe("issue #6784: stored Claude SDK OAuth account is used by default", () =
 
 		expect(captured).toHaveLength(1);
 		expect(captured[0]?.env?.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
-		expect(captured[0]?.env?.ANTHROPIC_API_KEY).toBe("parent-api-key");
+		expect(captured[0]?.env?.PATH).toBe("/usr/bin");
+		expect(captured[0]?.env).not.toHaveProperty("ANTHROPIC_API_KEY");
 	});
 
 	it("respects an explicit ambient setting even when accounts are stored", async () => {
@@ -160,7 +161,7 @@ describe("issue #6784: stored Claude SDK OAuth account is used by default", () =
 
 		expect(captured).toHaveLength(1);
 		expect(captured[0]?.env?.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
-		expect(captured[0]?.env?.ANTHROPIC_API_KEY).toBe("parent-api-key");
+		expect(captured[0]?.env).not.toHaveProperty("ANTHROPIC_API_KEY");
 	});
 
 	it("reports the provider as configured for fallback without probing ambient auth", async () => {

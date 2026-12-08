@@ -157,6 +157,10 @@ describe("AgentSession compaction race handling", () => {
 			],
 		});
 		harnesses.push(harness);
+		// The initial prompt is history to compact away, not the session's brief: compaction pins the first user
+		// message verbatim (oh-my-openagent#9570), so a small brief leads.
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("initial assistant"), fauxAssistantMessage("second assistant")]);
 
 		const firstPrompt = harness.session.prompt(initialPrompt);
@@ -181,7 +185,7 @@ describe("AgentSession compaction race handling", () => {
 			secondCall?.context.messages.some((message) => hasCompactionSummary(message, "slow threshold summary")),
 		).toBe(true);
 		expect(secondCall?.context.messages.some((message) => contextHasText(message, initialPrompt))).toBe(false);
-		expect(getUserTexts(harness)).toEqual(["prompt during compaction"]);
+		expect(getUserTexts(harness)).toEqual(["session brief", "prompt during compaction"]);
 	});
 
 	it("given overflow compaction has a queued follow-up when a new prompt arrives, when recovery finishes, then queued messages drain before the new prompt", async () => {
@@ -242,7 +246,12 @@ describe("AgentSession compaction race handling", () => {
 				contextHasText(message, "fresh prompt during overflow compaction"),
 			),
 		).toBe(true);
-		expect(getUserTexts(harness)).toEqual(["queued during overflow", "fresh prompt during overflow compaction"]);
+		// The session's first prompt is pinned verbatim by the compaction (oh-my-openagent#9570).
+		expect(getUserTexts(harness)).toEqual([
+			"overflow prompt",
+			"queued during overflow",
+			"fresh prompt during overflow compaction",
+		]);
 	});
 
 	it("given compaction has no concurrent prompt, when it completes, then the next prompt still runs without waiting on a stale barrier", async () => {
@@ -258,6 +267,9 @@ describe("AgentSession compaction race handling", () => {
 			],
 		});
 		harnesses.push(harness);
+		// A small brief leads so the initial prompt is compacted away rather than pinned (oh-my-openagent#9570).
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("initial assistant"), fauxAssistantMessage("after compaction")]);
 
 		const firstPrompt = harness.session.prompt(initialPrompt);
@@ -275,7 +287,7 @@ describe("AgentSession compaction race handling", () => {
 			secondCall?.context.messages.some((message) => hasCompactionSummary(message, "normal threshold summary")),
 		).toBe(true);
 		expect(secondCall?.context.messages.some((message) => contextHasText(message, initialPrompt))).toBe(false);
-		expect(getUserTexts(harness)).toEqual(["after compaction prompt"]);
+		expect(getUserTexts(harness)).toEqual(["session brief", "after compaction prompt"]);
 	});
 
 	it("aborts an active run before manual compaction starts", async () => {

@@ -19,6 +19,7 @@ import { buildContextEntries, sessionEntryToContextMessages } from "../session/c
 import type { CompactionEntry, Entry, JsonValue } from "../session/types.ts";
 import { CompactionError, err, ok, type Result } from "../types.ts";
 import { addUsage } from "../utils/usage.ts";
+import { findSessionBrief, sameMessage } from "./session-brief.ts";
 import {
 	computeFileLists,
 	contentTextForSummary,
@@ -651,6 +652,8 @@ export interface CompactionPreparation {
 	turnPrefixMessages: AgentMessage[];
 	/** Recent messages retained after compaction and stored on the compaction entry. */
 	retainedTail: AgentMessage[];
+	/** The session's first user message, pinned on the entry when it lies before the retained tail (senpi#8307). */
+	firstUserMessage?: AgentMessage;
 	/** Whether compaction splits a turn. */
 	isSplitTurn: boolean;
 	/** Estimated context tokens before compaction. */
@@ -699,7 +702,24 @@ export function prepareCompaction(
 
 	const tokensBefore = estimateCompactionPathTokens(pathEntries);
 
-	const cutPoint = findCutPoint(compactableEntries, 0, boundaryEnd, settings.keepRecentTokens);
+	const brief = findSessionBrief(pathEntries);
+	const pinnedEarlier =
+		prevCompactionIndex >= 0 && (pathEntries[prevCompactionIndex] as CompactionEntry).firstUserMessage !== undefined;
+	const briefIndex =
+		brief === undefined || pinnedEarlier
+			? -1
+			: compactableEntries.findIndex((entry) => entry.type === "message" && sameMessage(entry.message, brief));
+	let cutPoint = findCutPoint(compactableEntries, 0, boundaryEnd, settings.keepRecentTokens);
+	// A brief that alone fills the kept window is pinned instead, so the window moves past it (senpi#8307).
+	if (
+		brief !== undefined &&
+		briefIndex >= cutPoint.firstKeptEntryIndex &&
+		briefIndex + 1 < boundaryEnd &&
+		estimateTokens(brief) >= settings.keepRecentTokens
+	) {
+		cutPoint = findCutPoint(compactableEntries, briefIndex + 1, boundaryEnd, settings.keepRecentTokens);
+	}
+	const firstUserMessage = brief !== undefined && briefIndex < cutPoint.firstKeptEntryIndex ? brief : undefined;
 	const historyEnd = cutPoint.isSplitTurn ? cutPoint.turnStartIndex : cutPoint.firstKeptEntryIndex;
 	const messagesToSummarize: AgentMessage[] = [];
 	for (let i = 0; i < historyEnd; i++) {
@@ -729,6 +749,7 @@ export function prepareCompaction(
 		messagesToSummarize,
 		turnPrefixMessages,
 		retainedTail,
+		...(firstUserMessage === undefined ? {} : { firstUserMessage }),
 		isSplitTurn: cutPoint.isSplitTurn,
 		tokensBefore,
 		previousSummary,

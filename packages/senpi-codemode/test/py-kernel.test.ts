@@ -61,6 +61,29 @@ describe("PythonKernel transport", () => {
 });
 
 describe.skipIf(!(await hasPython3()))("PythonKernel live", () => {
+	// senpi#6583: an environment preparation failure belongs to the run, not kernel startup.
+	it("reports a run preparation error without resetting earlier globals", async () => {
+		const kernel = await liveKernel();
+		try {
+			expect(
+				await runCell(
+					kernel,
+					"import importlib\nsaved = 42\ndef fail():\n    raise RuntimeError('prepare failed')\nimportlib.invalidate_caches = fail",
+				),
+			).toMatchObject({ ok: true });
+			const result = await kernel.run({
+				cellId: "prep-error",
+				envRoot: () => "/fixture-py-env",
+				code: "saved = 0",
+				timeoutMs: 5000,
+			});
+			expect(result).toMatchObject({ ok: false, error: { message: "prepare failed" } });
+			await expect(runCell(kernel, "saved")).resolves.toMatchObject({ ok: true, valueRepr: "42" });
+		} finally {
+			await kernel.close();
+		}
+	});
+
 	// senpi#2980: on Windows a child that inherits the control pipe as stdin blocks at startup while the kernel's
 	// reader thread has a read pending on that pipe (CPython gh-78961), so the cell's own timeout fires.
 	it("gives a cell's child process EOF on stdin instead of the control pipe (#2980)", async () => {
