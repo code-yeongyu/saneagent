@@ -2777,6 +2777,7 @@ export abstract class TuiBase extends Container {
 		prevViewportTop: number,
 		hardwareCursorRow: number,
 		firstChanged: number,
+		movedAbove?: number,
 	): boolean {
 		const shift = insertedAboveViewport(
 			this.previousLines,
@@ -2786,7 +2787,8 @@ export abstract class TuiBase extends Container {
 			newLines.length - this.previousLines.length,
 			firstChanged,
 		);
-		const movedUp = shift > 0 ? 0 : movedAboveViewport(this.previousLines, newLines, prevViewportTop, height);
+		const movedUp =
+			shift > 0 ? 0 : (movedAbove ?? movedAboveViewport(this.previousLines, newLines, prevViewportTop, height));
 		const start = Math.min(prevViewportTop + shift - movedUp, Math.max(0, newLines.length - height));
 		const rowCount = Math.max(height, newLines.length - start);
 		const rows = Array.from({ length: rowCount }, (_, index) => newLines[start + index] ?? "");
@@ -3402,10 +3404,12 @@ export abstract class TuiBase extends Container {
 			}
 
 			// Held: a visible-row diff would overwrite rows that moved up across the viewport top (senpi#3669).
+			const movedAbove =
+				this.#holdScrollbackReplay && !preserveMuxScrollback
+					? movedAboveViewport(this.previousLines, newLines, prevViewportTop, height)
+					: 0;
 			if (
-				this.#holdScrollbackReplay &&
-				!preserveMuxScrollback &&
-				movedAboveViewport(this.previousLines, newLines, prevViewportTop, height) > 0 &&
+				movedAbove > 0 &&
 				this.renderHeldRepaint(
 					newLines,
 					rawLines,
@@ -3415,6 +3419,7 @@ export abstract class TuiBase extends Container {
 					prevViewportTop,
 					hardwareCursorRow,
 					firstChanged,
+					movedAbove,
 				)
 			) {
 				return;

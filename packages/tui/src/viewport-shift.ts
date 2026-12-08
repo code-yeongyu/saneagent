@@ -48,7 +48,12 @@ export function shiftedBlockCheck(
 		while (lastChanged >= floor && newLines[lastChanged] === previousLines[lastChanged]) lastChanged--;
 		if (lastChanged < floor) lastChanged = -1;
 		const run = prevViewportTop - 1 - lastChanged;
-		const repeats = upwardRepeatLengths(previousLines, prevViewportTop, Math.min(prevViewportTop, run + maxShift));
+		// No changed row above (or none a shift can reach) fails every shift below, and a zero run needs no periods,
+		// so the scan stays within the rows the frame diff already compared.
+		const repeats =
+			lastChanged < 1 || run === 0
+				? []
+				: upwardRepeatLengths(previousLines, prevViewportTop, Math.min(prevViewportTop, run + maxShift));
 		unchangedAbove = { lastChanged, run, repeats };
 		return unchangedAbove;
 	};
@@ -106,9 +111,18 @@ export function movedAboveViewport(
 		for (const row of changedRows) total += sharedPrefixLength(previousLines[row] ?? "", newLines[row - up] ?? "");
 		return total;
 	};
+	// A row that moved up across the viewport top lands on a row above it that changed; an unchanged row there is
+	// still the scrollback copy of itself, so an offset reaching it would push that row into the scrollback again.
+	let changedAbove = 0;
+	while (
+		changedAbove < Math.min(height, prevViewportTop) &&
+		newLines[prevViewportTop - 1 - changedAbove] !== previousLines[prevViewportTop - 1 - changedAbove]
+	) {
+		changedAbove++;
+	}
 	let best = 0;
 	let bestResemblance = resemblanceAt(0);
-	for (let up = 1; up <= Math.min(height, prevViewportTop); up++) {
+	for (let up = 1; up <= changedAbove; up++) {
 		const resemblance = resemblanceAt(up);
 		if (resemblance > bestResemblance) {
 			best = up;

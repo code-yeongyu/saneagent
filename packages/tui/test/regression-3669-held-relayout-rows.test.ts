@@ -62,6 +62,36 @@ describe("held repaint keeps every row that was on screen (#3669)", () => {
 		ui.stop();
 	});
 
+	it("does not re-emit unchanged scrollback rows when a row at the viewport top disappears", async () => {
+		// A live card header above the viewport ticks while the row at the old viewport top goes away and a row
+		// appends below: the rows inside the viewport move up, but no row crossed the old viewport top.
+		const terminal = new VirtualTerminal(60, 12);
+		const ui = new TUI(terminal, { muxDetector: () => false });
+		const header = new Text("card header 0", 0, 0);
+		const spinner = new Text("spinner line", 0, 0);
+		const bodyRows = ["alpha row", ...Array.from({ length: 10 }, (_, index) => `live ${index}`)];
+		const body = new Text(bodyRows.join("\n"), 0, 0);
+		ui.addChild(header);
+		ui.addChild(new Text(Array.from({ length: 4 }, (_, index) => `above ${index}`).join("\n"), 0, 0));
+		ui.addChild(spinner);
+		ui.addChild(body);
+		ui.start();
+		ui.renderNow();
+		ui.setScrollbackReplayHold(true);
+
+		header.setText("card header 1");
+		ui.removeChild(spinner);
+		body.setText([...bodyRows, "live 10"].join("\n"));
+		ui.renderNow();
+		await terminal.flush();
+
+		const rows = nonBlankRows(terminal);
+		for (const row of ["above 0", "above 1", "above 2", "above 3", "alpha row"]) {
+			assert.strictEqual(rows.filter((line) => line === row).length, 1, `${row} reaches the buffer once`);
+		}
+		ui.stop();
+	});
+
 	it("detects an insertion above past identical rows longer than twice the screen height", async () => {
 		const terminal = new VirtualTerminal(60, 13);
 		const ui = new TUI(terminal, { muxDetector: () => false });
