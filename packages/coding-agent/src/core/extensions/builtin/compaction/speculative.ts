@@ -42,7 +42,7 @@ import {
 	SUMMARIZATION_INPUT_BUDGET_RATIO,
 	SummarizationOverflowExhaustedError,
 	shrinkSummarizationInputForOverflowRetry,
-} from "./overflow-retry.ts";
+} from "../../../compaction/overflow-retry.ts";
 import { computeEffectiveKeepRecentTokens, computeEffectiveThreshold } from "./policy.ts";
 import { buildPrompt, type MergedCompactionPromptVariant } from "./prompts.ts";
 import {

@@ -32,9 +32,12 @@ import { estimateContextTokens as estimateProviderContextTokens } from "@earendi
 import {
 	allowOverflowRetry,
 	boundSummarizationInput,
+	cjkExtraChars,
+	estimateSerializedTokens,
 	SummarizationOverflowExhaustedError,
 	shrinkSummarizationInputForOverflowRetry,
-} from "../extensions/builtin/compaction/overflow-retry.ts";
+} from "./overflow-retry.ts";
+import { serializeSummarizationInput } from "./summarization-input-text.ts";
 import { resolveEffectiveReserveTokens } from "../extensions/builtin/compaction/policy.ts";
 import { withoutServerSearch } from "../extensions/builtin/server-search-fallback.ts";
 import { convertToLlm, isContextExcludedCustomMessage } from "../messages.ts";
@@ -420,25 +423,6 @@ function weightedChars(text: string): number {
 		chars += match[0].length * (BASE64_CHAR_WEIGHT - 1);
 	}
 	return chars;
-}
-
-/**
- * CJK density correction for cut-point budgets (senpi#4617), mirroring the
- * wire estimate in `extensions/builtin/compaction/overflow-retry.ts`: CJK
- * text tokenizes far denser than the chars/4 prose heuristic (roughly one
- * token per 1.5 Korean characters, not four), so the shared estimator
- * undercounts it by ~3x. Kept local rather than imported so this module
- * does not widen its existing import cycle with overflow-retry.
- */
-const CJK_RUN_RE = /[\u1100-\u11FF\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u{20000}-\u{2FA1F}]+/gu;
-const CJK_CHAR_WEIGHT = 3;
-
-function cjkExtraChars(text: string): number {
-	let extra = 0;
-	for (const match of text.matchAll(CJK_RUN_RE)) {
-		extra += match[0].length * (CJK_CHAR_WEIGHT - 1);
-	}
-	return extra;
 }
 
 /**
@@ -1102,13 +1086,13 @@ export async function generateSummaryWithUsage(
 	// that is close to the window by construction (an overflow, a required pre-prompt compaction) must not make the
 	// summary request overflow the same window, or the compaction - and with it overflow recovery - never succeeds.
 	const boundsHistory = !sourceContext && model.contextWindow > 0;
-	const promptTokens = Math.ceil(
-		`${SUMMARIZATION_SYSTEM_PROMPT}${basePrompt}${transformedSource.previousSummary ?? ""}${SUMMARY_PROMPT_WRAPPERS}`
-			.length / 4,
+	// Weighed like the history (senpi#4079): a CJK previous summary or focus is part of what is sent.
+	const promptTokens = estimateSerializedTokens(
+		`${SUMMARIZATION_SYSTEM_PROMPT}${basePrompt}${transformedSource.previousSummary ?? ""}${SUMMARY_PROMPT_WRAPPERS}`,
 	);
 	// Measured on what is sent (serialization already truncates long tool results), so a fitting request is unchanged.
 	const serializedFits = (messages: AgentMessage[]): boolean =>
-		Math.ceil(serializeConversation(convertToLlm(messages)).length / 4) + promptTokens + maxTokens <=
+		estimateSerializedTokens(serializeConversation(convertToLlm(messages))) + promptTokens + maxTokens <=
 		model.contextWindow;
 	let summarizedMessages = transformedSource.messages;
 	if (boundsHistory && !serializedFits(summarizedMessages)) {
@@ -1120,13 +1104,10 @@ export async function generateSummaryWithUsage(
 	while (true) {
 		let promptText = "";
 		if (!sourceContext) {
-			const llmMessages = convertToLlm(summarizedMessages);
-			const conversationText = serializeConversation(llmMessages);
-			// Bounding drops the oldest history from the summary for good: say so in the request, so the summary records
-			// the gap instead of silently losing it.
-			const omitted = transformedSource.messages.length - summarizedMessages.length;
-			const omittedNote = omitted > 0 ? `<omitted-history messages="${omitted}" />\n` : "";
-			promptText = `<conversation>\n${omittedNote}${conversationText}\n</conversation>\n\n`;
+			// Bounding drops messages from the summary for good: each gap is marked where it is, so the summary records
+			// it instead of silently losing it (senpi#4079).
+			const conversationText = serializeSummarizationInput(transformedSource.messages, summarizedMessages);
+			promptText = `<conversation>\n${conversationText}\n</conversation>\n\n`;
 			if (transformedSource.previousSummary) {
 				promptText += `<previous-summary>\n${transformedSource.previousSummary}\n</previous-summary>\n\n`;
 			}

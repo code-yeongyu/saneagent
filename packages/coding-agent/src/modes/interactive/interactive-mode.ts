@@ -126,6 +126,11 @@ import type {
 	UserBashEventResult,
 	WorkingIndicatorOptions,
 } from "../../core/extensions/index.ts";
+import {
+	describeExtensionError,
+	displayDebugLogPath,
+	type ExtensionFailure,
+} from "../../core/extensions/error-notice.ts";
 import { buildNoticeBox, type NoticeLine, type NoticeSpec } from "../../core/extensions/notice/index.ts";
 import type { QuestionRequest, QuestionResponse, SystemPromptChangeEvent } from "../../core/extensions/types.ts";
 import { emitUserActivity } from "../../core/extensions/user-activity.ts";
@@ -287,7 +292,7 @@ import { UserMessageComponent } from "./components/user-message.ts";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.ts";
 import { insertProgrammaticComposerInput, observeComposerActivity } from "./composer-user-activity.ts";
 import { expandEditorSubmission, expandSubmittedText, transferEditorContent } from "./editor-paste-transfer.ts";
-import { formatExtensionErrorHeadline, sanitizeTuiErrorMessage } from "./extension-error-format.ts";
+import { extensionErrorNoticeSpec, sanitizeTuiErrorMessage } from "./extension-error-format.ts";
 import { editFileInExternalEditor, editInExternalEditor } from "./external-editor.ts";
 import { GrokChrome, type InteractiveChrome, type InteractiveFooter } from "./grok/chrome.ts";
 import {
@@ -329,6 +334,7 @@ import {
 	ProviderErrorPresentation,
 } from "./provider-error-presentation.ts";
 import { providerErrorReason } from "./provider-error-reason.ts";
+import { ProviderWaitStatus } from "./provider-wait-status.ts";
 import { replayAssistantTools } from "./replay-assistant-tools.ts";
 import { interactiveErrorText } from "./required-compaction-wording.ts";
 import { allScopeSessions, chooseResumePath, currentScopeSessions } from "./resume-rebind.ts";
@@ -1237,6 +1243,10 @@ export class InteractiveMode {
 	private providerErrors: ProviderErrorPresentation | undefined;
 	private fallbackAppliedBeforeRetryStart = false;
 	private pendingZeroDelayRetryIndicator: PendingZeroDelayRetryIndicator | undefined = undefined;
+	private readonly providerWait = new ProviderWaitStatus((text) => {
+		if (text === undefined) this.updateWorkingIndicatorMessage();
+		else if (this.activeStatusIndicator?.kind === "working") this.activeStatusIndicator.setMessage(text);
+	});
 
 	// Messages queued while compaction is running
 	private compactionQueuedMessages: CompactionQueuedMessage[] = [];
@@ -3149,9 +3159,13 @@ export class InteractiveMode {
 		this.assistantTextSegments.clear();
 		this.clearPendingTools();
 		this.clearToolHookStatuses();
-		// Queued, so the events the new subscription delivers render after the transcript they follow.
+		// Queued, so the events the new subscription delivers render after the transcript they follow. Input the session
+		// still holds queued stays visible as queued after the repaint, not lost from view (senpi#6425).
 		const session = this.session;
-		void applyInOrder(this, () => this.renderInitialMessages()).catch((error: unknown) => {
+		void applyInOrder(this, async () => {
+			await this.renderInitialMessages();
+			this.updatePendingMessagesDisplay();
+		}).catch((error: unknown) => {
 			if (this.session === session) this.showError(error instanceof Error ? error.message : String(error));
 		});
 	}
@@ -4840,26 +4854,11 @@ export class InteractiveMode {
 	}
 
 	/**
-	 * Show an extension error in the UI.
+	 * Show an extension failure as a calm notice: what happened and what to do, or "Something went
+	 * wrong" plus where the details are. The stack is in the debug log (senpi#4990), never on screen.
 	 */
-	private showExtensionError(error: {
-		readonly extensionPath: string;
-		readonly event?: string;
-		readonly error: string;
-		readonly stack?: string;
-	}): void {
-		const errorMsg = formatExtensionErrorHeadline(error);
-		const errorText = new ThemedText(() => theme.fg("error", errorMsg), 1, 0);
-		this.chatContainer.addChild(errorText);
-		if (error.stack) {
-			// Show stack trace in dim color, indented
-			const stackLines = error.stack.split("\n").slice(1); // Skip first line (duplicates error message)
-			if (stackLines.length > 0) {
-				const renderStack = () => stackLines.map((line) => theme.fg("dim", `  ${line.trim()}`)).join("\n");
-				this.chatContainer.addChild(new ThemedText(renderStack, 1, 0));
-			}
-		}
-		this.ui.requestRender();
+	private showExtensionError(error: ExtensionFailure): void {
+		this.showNoticeBox(extensionErrorNoticeSpec(describeExtensionError(error, { logPath: displayDebugLogPath() })));
 	}
 
 	// =========================================================================
@@ -6241,6 +6240,10 @@ export class InteractiveMode {
 				}
 				break;
 			}
+
+			case "provider_wait":
+				this.providerWait.update(event.silentSince);
+				break;
 
 			case "auto_retry_end": {
 				this.pendingZeroDelayRetryIndicator = undefined;
@@ -10790,6 +10793,7 @@ export class InteractiveMode {
 		const fullscreenExitOutput = typeof options === "string" ? options : undefined;
 		const restoreStderr = typeof options === "string" || options?.restoreStderr !== false;
 		InteractiveMode.restoreCompactionEscapeOverride(this);
+		this.providerWait.dispose();
 		this.streamingReveal.stop();
 		this.toolResultReveal.stop();
 		this.disposeActiveSelector();

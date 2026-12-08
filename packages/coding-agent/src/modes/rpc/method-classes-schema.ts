@@ -8,8 +8,9 @@
  * (unknown additive fields and free-form payloads included) is bounded by the host's own line limit, measured as its
  * JSON.
  *
- * Nothing runs this validator yet: the local connection keeps parsing records as it always has, and where a forwarded
- * record is validated (and whether the package root exports it) is still to be decided.
+ * The host core runs this validator on every record of a connection that declared a `remoteOrigin` and is not
+ * delegated (`remote-origin-records.ts`). The local connection keeps parsing records as it always has, and a delegated
+ * one runs a schema-invalid record of a granted class as a local one does (senpi#5632).
  */
 
 import type { Static, TSchema } from "typebox";

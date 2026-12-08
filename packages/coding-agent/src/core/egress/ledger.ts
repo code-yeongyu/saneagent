@@ -98,7 +98,7 @@ function cancelWrites(row: EgressCallRow): StoreWrite[] {
 
 /** The W9 part the ledger owns: the step's row becomes `closed` and its request chunks are deleted (4.5 retention). */
 export function closeCallWrites(row: EgressCallRow): StoreWrite[] {
-	return [putRow({ ...row, state: "closed" }), ...chunkDeletes(row)];
+	return [putRow({ ...row, state: "closed", requestChunks: 0 }), ...chunkDeletes(row)];
 }
 
 export function createEgressLedger(options: {
@@ -159,7 +159,12 @@ export function createEgressLedger(options: {
 			const created = withRequest({ ...next, state: "dispatched", requestChunks: 0 }, requestJson);
 			const retire = previous
 				? [
-						putRow({ ...previous, state: previous.state === "ended" ? "closed" : previous.state }),
+						// Its chunks go in this write, so the row claims none (senpi#6241).
+						putRow({
+							...previous,
+							state: previous.state === "ended" ? "closed" : previous.state,
+							requestChunks: 0,
+						}),
 						...chunkDeletes(previous),
 					]
 				: [];
