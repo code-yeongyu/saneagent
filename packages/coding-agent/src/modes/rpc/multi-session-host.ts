@@ -331,7 +331,7 @@ export function createHostCore(
 		// Read at line receipt, so a connection that ends before the open is dispatched still counts as delegated.
 		const delegated = writer.delegations.isDelegated(connection);
 		if (writer.handleMcpForm(parsed)) return;
-		if (await gate.intercept(parsed, (answer) => writer.enqueueControl(answer))) return;
+		// Before the gate's intercepts: `drain_if_idle` has an inbound schema and must not run unchecked (senpi#4324).
 		const remoteRefusal = remoteOriginRecordRefusal(
 			parsed,
 			connection === undefined ? undefined : writer.originOf?.(connection),
@@ -341,6 +341,7 @@ export function createHostCore(
 			await writer.enqueueControl(remoteRefusal);
 			return;
 		}
+		if (await gate.intercept(parsed, (answer) => writer.enqueueControl(answer))) return;
 		const shapeError = rpcCommandShapeError(parsed);
 		if (shapeError) {
 			await writer.enqueueControl(parseError(shapeError));

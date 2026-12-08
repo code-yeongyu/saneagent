@@ -5,6 +5,7 @@
 // schema-invalid record exactly as a local connection does (`rpc-delegated-connection.test.ts` pins that).
 import { expect, it } from "vitest";
 import { dataOf, statusHost } from "../rpc-session-status-support.ts";
+import { drainRig, expectAdmitting } from "./6819-conditional-drain-support.ts";
 
 const ORIGIN = { deviceId: "device-4324" };
 
@@ -40,6 +41,34 @@ it("still runs a remote-origin connection's valid records", async () => {
 	const { rig, remote, sessionId } = await prepared();
 	await using _rig = rig;
 	expect(await remote.request({ type: "get_state", sessionId })).toMatchObject({ success: true });
+});
+
+// The host core's own intercepts run a schema-covered record too: `drain_if_idle` is checked before the drain runs.
+it("refuses a remote-origin connection's schema-invalid drain_if_idle and leaves the host admitting", async () => {
+	await using rig = await drainRig();
+	await rig.detach();
+	const remote = await rig.proven();
+	expect(await remote.send({ type: "set_client_info", width: 80, remoteOrigin: ORIGIN })).toMatchObject({
+		success: true,
+	});
+	expect(await remote.send({ ...rig.command, admissionId: 123 })).toMatchObject({
+		command: "drain_if_idle",
+		success: false,
+		errorCode: "remote_record_invalid",
+	});
+	await expectAdmitting(rig);
+});
+
+// `begin_handover` has no inbound schema: it stays the handover gate's own control record on any connection.
+it("still hands a remote-origin connection's begin_handover to the handover gate", async () => {
+	await using rig = await drainRig();
+	const remote = await rig.proven();
+	expect(await remote.send({ type: "set_client_info", width: 80, remoteOrigin: ORIGIN })).toMatchObject({
+		success: true,
+	});
+	const answer = await remote.send({ type: "begin_handover" });
+	expect(answer).toMatchObject({ command: "begin_handover" });
+	expect(answer).not.toMatchObject({ errorCode: "remote_record_invalid" });
 });
 
 it("leaves a local connection's schema-invalid record to the local path", async () => {
