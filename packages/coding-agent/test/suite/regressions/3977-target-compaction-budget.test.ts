@@ -115,7 +115,7 @@ describe("#3977 / #3636 target-owned compaction budget", () => {
 				model: "million",
 				usage: { ...assistant.usage, input: 100, totalTokens: 100 },
 			});
-			harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			await harness.session.setModel(requireModel(harness, "target"));
 			expect(harness.session.model?.id).toBe("target");
 			expect(harness.session.pendingModelSwitch).toBeUndefined();
