@@ -1,5 +1,23 @@
 # loop-guard changes
 
+## 2026-12-06 - The loop guard ignores a delivered message (senpi#8229)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/loop-guard/index.ts`: `session_control` input does not reset the guard.
+
+### Why
+
+- While a blocking ask-user question waited, a message the user typed or sent through a messenger was queued as a steer behind the blocking tool, so the question waited for its 30-minute timeout and Stop dropped the message (#3774, #3786). Ported from #3777.
+
+### Why an extension could not handle it
+
+- The loop guard's reset rule lives in the builtin.
+
+### Expected merge conflict zones
+
+- LOW: the `input` handler.
+
 ## loop-guard: give polling blocks a terminal recovery action (2026-08-25)
 
 - Block reasons for `bash_output` and `task_output` now tell the agent to stop

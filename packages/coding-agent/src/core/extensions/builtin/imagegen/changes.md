@@ -1,3 +1,22 @@
+## 2026-12-05 - The native-bypass decision is per session (senpi#5674)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/imagegen/state.ts`: the native bypass is recorded per session in a `WeakSet` keyed by the session's `sessionManager`; `setNativeBypass(session, enabled)` and `isNativeBypass(session)` replace the module-level flag.
+- `packages/coding-agent/src/core/extensions/builtin/imagegen/tool.ts`: `generate_image` reads the bypass for its own `ctx.sessionManager`.
+
+### Why
+
+- senpi#5674: in a host running several sessions in one process, whichever session refreshed the arbitration last decided the bypass for every session, so a Claude session was told to call a native image tool it does not have.
+
+### Why an extension could not handle it
+
+- The bypass seam is this builtin's own state, shared with the openai-image-gen builtin.
+
+### Expected merge conflict zones
+
+- LOW: the `setNativeBypass`/`isNativeBypass` signatures in `state.ts` and their callers.
+
 ## Bundled skill resolves to a real file beside the executable (2026-11-22)
 
 ### What changed

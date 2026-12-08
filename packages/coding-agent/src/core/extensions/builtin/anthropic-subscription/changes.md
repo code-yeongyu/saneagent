@@ -1,3 +1,212 @@
+## 2026-12-08 - Refuse adding an already-connected Claude account (senpi#3928)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-auth-status.ts`: the profile keeps `orgId`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/accounts.ts`: `ClaudeCliAccountProfile.orgId`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-login-slots.ts`: `connectedAs` finds another slot holding the same account (email, case-insensitive, in the same organization by `orgId`, else `orgName`).
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/oauth-login.ts`: the locked slot write throws the "already connected as" refusal; the guarded step rolls the sign-in back.
+
+### Why
+
+- The CLI sign-in completes against the browser's claude.ai session, so Add account commonly re-signs the existing account and stored a duplicate slot.
+
+### Why an extension could not handle it
+
+- This is the anthropic-subscription builtin's own login flow.
+
+### Expected merge conflict zones
+
+- LOW: the locked `credentials.modify` callback in `oauth-login.ts`; the profile fields in `claude-cli-auth-status.ts`.
+
+## 2026-12-08 - The claude CLI credential read refuses a swapped-in FIFO instead of blocking (senpi#5768)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-account-dir.ts`: `readClaudeCliLogin` opens `.credentials.json` with `O_NONBLOCK` beside `O_NOFOLLOW`, so a FIFO swapped in after the `lstat` is opened at once and refused by the post-open `isFile`/inode check. The open-and-verify step is the exported `readFileAsChecked(file, checked)`, so the regression test swaps the file between check and read without mocking `node:fs/promises`.
+
+### Why
+
+- Without `O_NONBLOCK`, opening a FIFO with no writer blocked forever, and the usage poller's single-flight guard then stopped every later poll in the process.
+
+### Why an extension could not handle it
+
+- The read is this builtin extension's own code.
+
+### Expected merge conflict zones
+
+- LOW: `readClaudeCliLogin`'s read step, now the `readFileAsChecked` call.
+
+## 2026-12-07 - Expected-rebuild classification and turn cache cost on continuity observations (senpi#1976)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/continuity-turn-cost.ts` (new): `continuityTurnCost` reads the last SDK `result` of a turn into `cacheRead`, `cacheWrite`, `inputTokens`, `numTurns`; unreported fields stay absent.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/session-observability.ts`: `ContinuityObservation` gains those optional fields and `expectedRebuild`; `observeSessionSyncDecision` sets `expectedRebuild` for a flatten whose reason is `tainted_compaction`, `model_changed`, `branch_diverged`, `tainted_fork` or `cross_root_unsupported`; the staged `emit` merges a turn cost; the session.log line writes the new fields.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/session-turn-attempt.ts`: the retained-completion path emits the staged decision with `continuityTurnCost(turn.messages)`.
+
+### Why
+
+- Expected rebuilds read like defects, and proving a cold re-send needed correlating transcript timestamps with a separate usage dump.
+
+### Why an extension could not handle it
+
+- The observation is staged and emitted inside this builtin's resident turn attempt; no extension sees the retained attempt's SDK `result`.
+
+### Expected merge conflict zones
+
+- MEDIUM: `ContinuityObservation`, `observeSessionSyncDecision`'s flatten branch, `stageContinuityDecision` and `emitContinuityObservation`; the `staged.emit` line in `createSessionTurnAttempt`.
+
+## 2026-12-05 - The ambient lane never hands Claude Code the host API key (senpi#1195)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-environment.ts`: new `stripAmbientAuthEnvironment` drops `SENPI_*` and the host API and gateway auth (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, the `CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR` key descriptor and the `CLAUDE_CODE_USE_GATEWAY` switch); `stripManagedAuthEnvironment` builds on it. Both strips and the request-token merge compare names upper-cased, since Windows environment names are case-insensitive and a spread of `process.env` no longer folds case.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane.ts`: the ambient branch of `queryWithAuthLane` builds the SDK child environment with `stripAmbientAuthEnvironment`; `options.env` still layers last, so a models.json `baseUrl` (senpi#4765) still reaches Claude Code.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/availability.ts`: `probeAmbientClaudeAuthStatus` spawns `claude auth status` with the same environment.
+
+### Why
+
+- Claude Code prefers a host `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` over the claude.ai login, so a stale key in the host environment (one captured by a long-lived multi-session RPC host) billed the key on every ambient subscription turn and failed only with a credit message. A host gateway URL and its headers go with the credential: kept alone, the gateway would receive the claude.ai bearer. The probe shares the environment so a host key cannot read as a login.
+
+### Why an extension could not handle it
+
+- The child environment is assembled inside this builtin provider immediately before each SDK spawn; no hook sees it.
+
+### Expected merge conflict zones
+
+- LOW: the ambient branch at the top of `queryWithAuthLane` in `auth-lane.ts`, `stripManagedAuthEnvironment` in `auth-environment.ts`, and the probe spawn in `availability.ts`.
+
+## 2026-11-10 - Account stickiness follow-ups (senpi#2987)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/failover.ts`: the in-place same-account retry for a transient failure now waits the server's `retry-after`/`retry-after-ms` hint when it is present and at most 30 seconds (`TRANSIENT_RETRY_AFTER_CAP_MS`); a longer hint falls back to the doubling backoff so a stalled turn fails and session-level retry takes over.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/stream.ts`: the direct `queryWithAuthLane` branch (non-main requests, and main turns with no resident session because `resumeMode` is `"off"` or there is no session id) now passes the session's `preferredAccount`, derived the same way as the resident path (`getSession(sessionId)?.accountName ?? getBinding(sessionId)?.accountName`), instead of letting a fresh HRW selection pick the winning account.
+- `packages/coding-agent/test/suite/regressions/2891-anthropic-subscription-account-stickiness.test.ts`: `runTurn` failures now throw `FailedTurnError` carrying `attempts`/`sleeps`/`cause` instead of module-level `attemptLog`/`sleepLog` variables, and three tests cover the `retry-after` wait (seconds, milliseconds, over-cap fallback).
+- `packages/coding-agent/test/suite/regressions/2987-anthropic-subscription-account-stickiness.test.ts` (new): regression tests prove through the real resident path with a two-account pool that the next turn prefers the live session's account, a restored binding's account after restart, and that aborting cuts a transient-retry wait short.
+
+### Why
+
+- senpi#2987 items 1–4: the transient retry ignored the server's `retry-after` and always waited the fixed doubling backoff; a summary request re-ran HRW selection and could land on a different account than the session's transcript lives under; test failure logs were module-level variables shared across turns.
+- Item 5 (long sessions no longer split across accounts) is by design, observation only, and is not changed by this PR.
+
+### Why an extension could not handle it
+
+- The transient-retry wait and the non-main request's account selection live in this builtin provider's own failover and streaming machinery.
+
+### Expected merge conflict zones
+
+- LOW: the transient-retry branch in `runFailover` and the `queryWithAuthLane` call site in `stream.ts`.
+
+## 2026-11-22 - Release finished child sessions' idle resident processes (senpi#5689)
+
+### What changed
+
+- A settled child identified by `spawnedBy` releases its resident process once its active turn is idle. Saving its binding preserves any pending model switch. Ordinary sessions and forks retain their normal idle TTL.
+- `SENPI_CLAUDE_SDK_OAUTH_MAX_IDLE_SESSIONS` caps idle residents (default 8). The registry evicts least-recently-used idle entries without counting active turns.
+
+### Why
+
+- Finished task children previously kept their provider processes for the same 30-minute interval as interactive sessions.
+
+### Why an extension could not handle it
+
+- The builtin subscription provider owns the resident registry, its reaper, and the binding needed to resume a child.
+
+### Expected merge conflict zones
+
+- The registry's admission and settlement handlers share lifecycle state with the idle reaper and model switching.
+
+## 2026-10-30 - Cold seed replays the history as native frames, flat fallback once (senpi#5098)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/session-stream.ts`: a resident cold seed (flatten/bootstrap, or a failed reattach) in `coldSeedReplay: "frames"` mode sizes the seed, writes it with `writeSeedTranscript` into the attempt lane's transcript root, then spawns the entry with `resume: <seed id>` and sends only the final user message (or `CONTINUE_TURN_INSTRUCTION` after trailing tool results). The seeded assistant uuids populate `assistantUuidByIndex`, keyed by sent user/tool-result count. The entry is created after the size check, so an over-budget seed spawns and writes nothing. `residentSessionMessages` re-runs the turn once with the flat replay when the frames seed is rejected before any visible output (`flatReplayReason: "frames_seed_rejected"`).
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/stream.ts`: the one-shot lane passes the same seed through `Options.sessionStore` + `resume`, with the same once-only flat fallback. Both lanes record a `claude_sdk_oauth_frames_seed_rejected` diagnostic. A resident lane in frames mode pins `CLAUDE_CODE_PROMPT_CACHE_TTL` like the one-shot lane.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/cold-seed-frames.ts` (new): `buildColdSeedFrames`, `framesApply`, `seedConfigDir`, `seedSessionStore`, `isFramesSeedRejection`, `withFlatFallbackOnce`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.lazy.ts` (new): the lazy boundary for `history-transcript.ts`, which reaches pi-ai's Anthropic Messages conversion (about 20 ms at startup otherwise).
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.ts`: reaches `toAnthropicMessageParams` through a top-level dynamic import, so the bundler keeps pi-ai's Anthropic Messages module in its own `anthropic-messages-*.js` chunk with the `claudeCodeVersion` declaration a downstream installer rewrites; `isFramesSeedRejection` is module-private.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/cold-seed-images.ts`: `frameHistoryImages` applies the frame image policy: hash dedupe, a cut at 2x the target in target-sized steps (tool images first), and a 20 MiB byte cap in half-cap steps.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/settings.ts`: `coldSeedReplay` (`frames` default, `flat`) and `SENPI_CLAUDE_SDK_OAUTH_REPLAY`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/session-observability.ts`: `replayMode` on flatten observations and in the log; reason `frames_seed_rejected`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/prompt-cache-ttl.ts`: `pinnedPromptCacheTtl(env)`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/sdk-boundary.ts`: re-exports the SDK `SessionStore` type.
+
+### Why
+
+- senpi#1977 and the image half of senpi#3231: the flattened envelope lost tool structure, never matched a native transcript (no cache reuse), and surfaced historical tool images as fresh user attachments. A probe against the pinned Claude Code binary showed that a seeded transcript plus `resume` replays the turns natively and in order.
+
+### Why an extension could not handle it
+
+- It is extension code; this entry records the behavior change for the extension's tracker.
+
+### Expected merge conflict zones
+
+- HIGH: `session-stream.ts` `createResidentAttempt` (entry creation moved after the size check) and `residentSessionMessages`; `stream.ts` `buildOptions` and the one-shot `queryWithAuthLane` call.
+- LOW: the `ContinuityReason` union and `SANITIZED_REASONS` in `session-observability.ts`; the provider settings parsers in `settings.ts`.
+
+## 2026-10-30 - Seeded Claude Code transcript builder, not wired yet (senpi#5091)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.ts` (new): `buildSeedTranscript` turns a senpi history (minus a final user message) into Claude Code transcript chain entries via `toAnthropicMessageParams`, with SDK tool names, deterministic content-chained uuids, `assistantUuidByIndex` keyed like the session binding, `payloadBytes`, and one optional tail `cache_control`. `writeSeedTranscript` writes them to `<config root>/projects/<project>/<session>.jsonl` (temporary file + rename, 0600); `claudeProjectDirName` mirrors the CLI's project-key rule including its long-path hash.
+- `packages/coding-agent/test/anthropic-subscription-seed-transcript.test.ts` (new): writes a 3-turn history and reads it back with the SDK's `getSessionMessages`.
+
+### Why
+
+- Step 1 of the native-frame cold seed (senpi#1977, image half of #3231): a seeded transcript plus `resume` replays history natively, where the flattened `<conversation_history>` envelope loses tool structure, misses the cache and surfaces tool images as user attachments.
+
+### Why an extension could not handle it
+
+- It is extension code; this entry records the new module for the extension's tracker.
+
+### Expected merge conflict zones
+
+- NONE: new files only; no live path imports `history-transcript.ts` yet.
+
+## 2026-10-30 - A failing turn moves to at most one cold seat (oh-my-openagent#10304, senpi#5013)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/cold-seat-budget.ts` (new): per-session memory of the one cold seat the current turn used, keyed by a digest of the turn's sent messages, expiring after 1 h and capped at 256 sessions; `ColdSeedLimitError` names the cache-holding account and the cold account. It includes their due-back time only when no account can serve the requested model now, so goal recovery immediately starts a new turn when an untried seat is eligible.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/failover.ts`: `runFailover` takes `warmAccount` and `turnKey`. With the warm seat in the pool and account fallback on: while the warm seat can serve, another attempt (a pin) spends nothing and a failure there falls through to it; once it cannot, the turn may use one cold seat (turn retries may run there again) and any other cold seat throws `ColdSeedLimitError` without dispatching. A cold seat's account-level failure is still blocked as before, then the turn stops instead of selecting another seat. Same-seat transient retries, the refused-1M retry and the superseded-token retry are unchanged. A served turn clears the record.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane.ts`: passes `preferredAccount` as `warmAccount`, and `turnKey`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/session-stream.ts`: computes `turnKey` from the turn's sent-message hashes.
+
+### Why
+
+- Prompt caches are per organization and every subscription seat is its own organization, so each move off the seat that served the session re-sends the whole conversation uncached. One failing turn walked every seat in the pool, and each of the session's turn retries moved to the same cold seat again (6 seat changes for one turn with the default 5 retries).
+
+### Why an extension could not handle it
+
+- Account selection and failover run inside this builtin provider's `runFailover`; no extension hook sits between attempts.
+
+### Expected merge conflict zones
+
+- LOW: `FailoverOptions`, the attempt-selection head of the `runFailover` loop and its post-failure `onFailover` branch in `failover.ts`; the `runFailover` options in `queryWithAuthLane` (`auth-lane.ts`); `residentAuthLaneMessages` in `session-stream.ts`.
+
+## 2026-11-02 - One query, several Anthropic responses: the provider keeps its event protocol sequential
+
+### What changed
+
+- `stream-events.ts`: `applyStreamEvent` ends every block the SDK left open (`closeOpenBlocks`: a `content_block_stop` the provider synthesizes for each block whose `index` is still set, oldest first) before it starts a new block and before a later `message_start`. A later `message_start` (`startResponse`, counted by the new `SdkResponseTracker` in `StreamEventContext`) also appends a `claude_sdk_oauth_response_restart` diagnostic (`response`, `closedBlocks`, `previousStopReason`) and keeps the first response's id. Blocks keep appending by position, as before. Usage keeps main's per-request accounting (`updateUsage` scope `request-start` resets the counters, the SDK's terminal `result` restores the cumulative billing), so a restarted response neither overwrites nor double-counts the billed total.
+- `stream.ts`: one `createSdkResponseTracker()` per query, passed in the event context. The terminal `result` usage is applied as before (the SDK's own total).
+- `test/anthropic-subscription-output-limit-continuation.test.ts`: the real provider wrapped by the real `wrapStreamWithModelRecovery` against scripted SDK streams: a continuation after a cap stop between blocks, after a cap stop inside a block, a restart while the continuation's own block is open, a block re-emitted at the same index, and the usage split (the latest response as request context, the terminal result as billing).
+
+### Why
+
+Claude Code's output-limit recovery: when a response stops with `max_tokens` (its output cap, 64000 tokens in 2.1.296), the CLI appends its "Output token limit hit. Resume directly …" meta prompt and streams a second response inside the same query; a retried request restarts a response the same way. Every response numbers its blocks from zero and reports its usage from zero, and the restart can arrive while the earlier block is still open. The text-tool-call recovery middleware validates a strict sequential protocol on the provider's events (one open block, indices that only grow) and ends the turn with "Invalid assistant content event order" otherwise; the whole response, 64k tokens of reasoning on Claude Fable 5.1 at `xhigh`, was lost each time.
+
+### Why an extension could not handle it
+
+The builtin lane maps the SDK stream to pi-ai events; an extension sees only the mapped events, after the middleware has already refused them.
+
+### Expected merge conflict zones
+
+- `stream-events.ts`: `applyStreamEvent` (the `message_start` branch moved to `startResponse`), `StreamEventContext`.
+- `stream.ts`: the `applyStreamEvent` call's context literal.
+
 ## 2026-12-06 - a lost owner refresh lock aborts the claude CLI refresh (senpi#8196)
 
 ### What changed
