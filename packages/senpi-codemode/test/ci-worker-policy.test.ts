@@ -10,7 +10,7 @@ describe("codemode CI worker policy", () => {
 		{ flag: "CI", value: "1", budget: undefined, maxWorkers: 2 },
 		{ flag: "GITHUB_ACTIONS", value: "true", budget: undefined, maxWorkers: 2 },
 		{ flag: undefined, value: undefined, budget: undefined, maxWorkers: null },
-		// senpi#8391: a heavy-run budget lowers the CI bound and never raises it.
+		// senpi#8011: a heavy-run budget lowers the CI bound and never raises it.
 		{ flag: "CI", value: "true", budget: "8", maxWorkers: 2 },
 		{ flag: "CI", value: "true", budget: "1", maxWorkers: 1 },
 		{ flag: undefined, value: undefined, budget: "3", maxWorkers: 3 },

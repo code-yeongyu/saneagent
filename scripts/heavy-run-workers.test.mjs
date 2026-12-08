@@ -56,7 +56,7 @@ describe("heavy-run worker budget", () => {
 	});
 
 	it("adds each runner's own worker cap and leaves runners unchanged without a budget", () => {
-		// Vitest gets no inserted flag: a CLI --maxWorkers replaces the config's own bound (senpi#8391).
+		// Vitest gets no inserted flag: a CLI --maxWorkers replaces the config's own bound (senpi#8011).
 		assert.deepEqual(cappedRunnerArguments("vitest", ["--run"], 2), ["--run"]);
 		assert.deepEqual(cappedRunnerArguments("node", ["--test", "--import", "tsx", "a.test.ts"], 3), [
 			"--test",
