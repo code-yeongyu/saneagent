@@ -99,6 +99,14 @@ describe("describeProviderFailureForUser", () => {
 		).toBe("The provider kept the connection alive but sent no response within 15m, so the request was cancelled.");
 	});
 
+	it("describes a request that received no bytes at all", () => {
+		expect(
+			describeProviderFailureForUser(
+				"Provider transport went silent and timed out after 60000ms (raise transportSilenceTimeoutMs: retry.provider.transportSilenceTimeoutMs in senpi settings; 0 disables)",
+			),
+		).toBe("The provider sent no bytes at all (not even keep-alives) within 60s, so the request was cancelled.");
+	});
+
 	it("returns undefined for failures it has no wording for", () => {
 		expect(describeProviderFailureForUser("Codex error: stream ended with an error response")).toBeUndefined();
 		expect(describeProviderFailureForUser(undefined)).toBeUndefined();
