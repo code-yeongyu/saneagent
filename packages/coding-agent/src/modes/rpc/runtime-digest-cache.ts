@@ -72,10 +72,7 @@ function parseEntries(raw: Record<string, unknown> | undefined): Map<string, str
 }
 
 /** `now` judges whether a file has settled; tests pass a later clock to stand for a later host start. */
-export async function openRuntimeDigestCache(
-	path: string,
-	now: () => number = Date.now,
-): Promise<RuntimeDigestCache> {
+export async function openRuntimeDigestCache(path: string, now: () => number = Date.now): Promise<RuntimeDigestCache> {
 	const known = parseEntries(await readJsonObject(path));
 	const fresh = new Map<string, string>();
 	let changed = false;
