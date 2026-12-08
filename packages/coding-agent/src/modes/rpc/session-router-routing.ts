@@ -1,6 +1,6 @@
 import { detachConnection } from "./connection-detach.ts";
 import { compactUpdatesEnabled } from "../../core/engine-socket-flag.ts";
-import { compactAdmissionGate, declareSocketClient } from "./compact-socket-commands.ts";
+import { compactAdmissionGate, declareSessionless, preDeclare } from "./compact-socket-commands.ts";
 import { invalidCompactAdmission, unknownCompactAdmission } from "./compact-admission-validation.ts";
 import { compactSubscribe } from "./compact-subscribe-admission.ts";
 import { withAdmissionRequest } from "./compact-admission-reply.ts";
@@ -25,7 +25,7 @@ import { findSession } from "./find-session.ts";
 import { retireSessionById } from "./retire-session.ts";
 import { routeMoveSession } from "./session-move-router.ts";
 import { releaseSession } from "./session-release.ts";
-import { releaseConnection } from "./session-router-attachments.ts";
+import { otherAttachments, releaseConnection } from "./session-router-attachments.ts";
 import { close, tearDownUnloaded } from "./session-router-close.ts";
 import type { RouterContext } from "./session-router-context.ts";
 import { clearRetiredParks } from "./session-router-dormant.ts";
@@ -72,12 +72,10 @@ function admitted(host: RouterContext, command: RpcCommand): Promise<RpcResponse
 	// RULING-111 (LEAK-B/C): the host-side pre-declaration belongs to the compact negotiation; with the flag off a
 	// session-scoped declaration reaches its session exactly as on main.
 	if (command.type === "set_client_info" && compactUpdatesEnabled()) {
-		const reply = declareSocketClient(host, command);
-		if (!reply.success) return Promise.resolve(reply);
-		const peer = host.writer.currentConnection();
-		if (command.capabilities !== undefined && peer !== undefined)
-			command = { ...command, capabilities: [...(host.pendingCapabilities.get(peer) ?? [])] };
-		if (command.id === undefined && command.capabilities === undefined) return Promise.resolve(undefined);
+		const declared = preDeclare(host, command);
+		if (declared === "done") return Promise.resolve(undefined);
+		if ("success" in declared) return Promise.resolve(declared);
+		command = declared;
 	}
 	const sessionId = "sessionId" in command ? command.sessionId : undefined;
 	// A parked handle is answered by its terminal record and connection close, never unknown_session.
@@ -112,12 +110,6 @@ function admitted(host: RouterContext, command: RpcCommand): Promise<RpcResponse
 			if (host.draining) void sweepDrain(host);
 		}),
 	);
-}
-
-/** Attachments held by connections other than the caller: every one of the caller's own holds is excluded. */
-function otherAttachments(host: RouterContext, caller: string | undefined, sessionId: string): number {
-	const own = caller === undefined ? 0 : (host.sessionsByConnection.get(caller)?.get(sessionId) ?? 0);
-	return Math.max(0, (host.registry.peek(sessionId)?.attachments ?? 0) - own);
 }
 
 async function dispatch(
@@ -218,8 +210,7 @@ async function dispatch(
 			command,
 		);
 	}
-	if (command.type === "set_client_info" && !command.sessionId)
-		return command.id === undefined && compactUpdatesEnabled() ? undefined : declareSocketClient(host, command);
+	if (command.type === "set_client_info" && !command.sessionId) return declareSessionless(host, command);
 	if (command.type === "subscribe_sessions") {
 		if (host.admissions && command.admissionId !== undefined) return compactSubscribe(host, command);
 		const connection = host.writer.currentConnection();
