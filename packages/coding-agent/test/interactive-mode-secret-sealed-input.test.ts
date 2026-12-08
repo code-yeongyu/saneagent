@@ -1,12 +1,17 @@
 import { expect, it, vi } from "vitest";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
+import type { TerminalSealedSecrets } from "../src/modes/interactive/terminal-sealed-secrets.ts";
 
 // D11 secret phase S5-5 (senpi#4249): the TUI's own `ctx.ui.input` routes a secret prompt through the terminal's sealed
 // race, so the terminal's answer reaches the shared latch. Only the dialog plumbing and the TUI component are stubbed.
 
 type Stub = Record<string, unknown>;
+// senpi#8161: the TUI route's double must include the per-request withdrawal check used by the sealed race.
+type SealedInput = Pick<TerminalSealedSecrets, "open" | "withdrawn"> & {
+	readonly requests: Pick<TerminalSealedSecrets["requests"], "answerLocal">;
+};
 
-function mode(sealed: unknown) {
+function mode(sealed: SealedInput) {
 	const typed = Promise.withResolvers<string | undefined>();
 	const self = Object.create(InteractiveMode.prototype) as Stub;
 	Object.assign(self, {
@@ -24,6 +29,7 @@ it("a TUI secret prompt with a sealed route goes through the race, and the TUI a
 	const result = Promise.withResolvers<string | undefined>();
 	const sealed = {
 		open: vi.fn(() => ({ id: "request-1", result: result.promise })),
+		withdrawn: vi.fn(() => false),
 		requests: { answerLocal: vi.fn() },
 	};
 	const { ui, typed } = mode(sealed);
@@ -42,7 +48,7 @@ it("a TUI secret prompt with a sealed route goes through the race, and the TUI a
 });
 
 it("a non-secret TUI input never touches the sealed route", async () => {
-	const sealed = { open: vi.fn(), requests: { answerLocal: vi.fn() } };
+	const sealed = { open: vi.fn(), withdrawn: vi.fn(() => false), requests: { answerLocal: vi.fn() } };
 	const { ui, typed } = mode(sealed);
 	const answered = ui.input("Name", undefined, {});
 	typed.resolve("plain");
