@@ -22,9 +22,10 @@ export const TUI_METHOD_CLASS_EXCLUSIONS: Readonly<Record<string, string>> = {
 	mcp_form_presented: "presenter client record: decided by the delegated gate's answer grant, not the shared table",
 	mcp_form_response: "presenter client record: decided by the delegated gate's answer grant, not the shared table",
 	mcp_form_sync: "presenter client record: decided by the delegated gate's answer grant, not the shared table",
-	// A sealed secret answer: only a local presenter connection the secret was presented to may answer it; a
-	// relay forwarder never declares secret_input_v1 for another device's secret (docs/rpc.md, Private secret
-	// input), so remote use stays unclassified and refused.
+	// A sealed secret answer: only the presenter connection the secret was presented to may answer it - a local
+	// raiser-lane presenter (docs/rpc.md, Private secret input) or an enrolled same-account sealed holder over its
+	// own presenter connection (docs/rpc.md, Sealed holders (same-account presenters)). It is never forwarded
+	// through RPC_METHOD_CLASS or the delegated presenter gate, so a relay forwarder's use stays refused.
 	mcp_presenter_secret_answer:
-		"sealed secret answer: local presenter only, never relayed (docs/rpc.md, Private secret input)",
+		"sealed secret answer: only the presenter connection it was presented to (local presenter or enrolled same-account sealed holder); never forwarded via the method-class table or the delegated presenter gate",
 };
