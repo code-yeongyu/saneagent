@@ -200,16 +200,9 @@ export class McpRefreshManager {
 					resource,
 					fetchFn: oauthFetch(this.#options.fetchFn),
 				});
-				if (
-					tokens.issuer !== undefined &&
-					canonicalAuthorizationServerIssuer(tokens.issuer) !==
-						canonicalAuthorizationServerIssuer(authorizationServer)
-				) {
-					this.#provider.store.writeUnlocked(undefined);
-					throw new OAuthFlowError("needs_auth", "MCP refresh response names a different issuer.", {
-						serverName: this.#provider.serverName,
-					});
-				}
+				// A token response never names its issuer: @modelcontextprotocol/sdk parses it with `issuer` omitted
+				// (client/auth.js:174, `TokenResponseSchema`). The grant is bound to the authorization server discovered
+				// now, the one this refresh was sent to, so both sides of the merge are stamped with it (senpi#8175).
 				const next = mergeTokensIntoStoredAuth(
 					{
 						...current,

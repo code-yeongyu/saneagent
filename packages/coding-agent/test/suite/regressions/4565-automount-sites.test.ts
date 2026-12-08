@@ -79,7 +79,7 @@ async function decide(toolName: string, input: Record<string, unknown>): Promise
 		[{ permission: "*", pattern: "*", action: "ask" }],
 		[],
 		createLocalEventEmitter(),
-		"full-access",
+		{ name: "full-access", layer: "cli" },
 		"/tmp/senpi-4565-project",
 		"/tmp/senpi-4565-agent",
 	);

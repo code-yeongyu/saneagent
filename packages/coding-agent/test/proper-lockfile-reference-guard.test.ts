@@ -314,19 +314,7 @@ describe("proper-lockfile reference guard", () => {
 			expect(vendoredSelfContainedViolations(`${valid}${call}`)).toEqual([]);
 		});
 
-		it("RED: a /* inside a regular expression does not hide the code after it", () => {
-			const hidden = 'const pattern = /a/*x/;\nimport("../../../file-lock.ts");\nconst end = 1; // */\n';
-			expect(vendoredSelfContainedViolations(`${hidden}${valid}`)).toEqual(["imports ../../../file-lock.ts"]);
-		});
-
-		// #4035 review: a division after a postfix ++/-- or a closing bracket is not a regex, so nothing after it is hidden.
-		it.each(["x++ / y", "x-- / y", "(x) / y", "x[0] / y", "x / y"])(
-			"RED: code after a division %s with a later // stays visible",
-			(division) => {
-				const hidden = `const q = ${division}; const s = "a/b//c"; import("../../../file-lock.ts");\n`;
-				expect(vendoredSelfContainedViolations(`${hidden}${valid}`)).toEqual(["imports ../../../file-lock.ts"]);
-			},
-		);
+		// Regex-versus-division and comment evasions of the tokenizer: test/lock-site-scan-tokenizer.test.ts.
 
 		it("accepts a spread before onCompromised and a handler whose text contains ...", () => {
 			const calls = [

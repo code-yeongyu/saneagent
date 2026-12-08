@@ -12,11 +12,19 @@ export function abortedMessageForRendering(
 	abortSource: AgentAbortSource | undefined,
 ): AssistantMessage {
 	if (message.stopReason !== "aborted") return message;
+	// A compaction pause is not a failure: its own text stands, live and on replay (senpi#4172).
+	if (message.abortSource === "compaction") return message;
 	return { ...message, errorMessage: abortedErrorLabel(message.errorMessage, retryAttempt, abortSource) };
+}
+
+/** Compaction stopped the turn on purpose: its unrun tool calls are not failures (senpi#4172). */
+export function isCompactionPause(message: AssistantMessage): boolean {
+	return message.stopReason === "aborted" && message.abortSource === "compaction";
 }
 
 /** Result text for a tool call the model emitted but that never ran because the turn ended (senpi#5064). */
 export const UNRUN_AFTER_ERROR = "Not run: the request failed.";
+const UNRUN_AFTER_COMPACTION_PAUSE = "Not run: paused to compact the conversation.";
 
 /**
  * `rendered` has been through `abortedMessageForRendering`. An abort keeps its label: when the turn ends in a
@@ -24,6 +32,7 @@ export const UNRUN_AFTER_ERROR = "Not run: the request failed.";
  * card never repeats the raw provider error.
  */
 export function unrunToolCallText(rendered: AssistantMessage): string {
+	if (isCompactionPause(rendered)) return UNRUN_AFTER_COMPACTION_PAUSE;
 	return rendered.stopReason === "aborted" ? rendered.errorMessage || "Provider request failed" : UNRUN_AFTER_ERROR;
 }
 
