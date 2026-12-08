@@ -145,7 +145,9 @@ describe("CK22 reference hosted session driver (custody 15.1, 15.2)", () => {
 		await driver.prompt("second");
 
 		expect(driver.rebuilds).toBe(1);
-		expect(driver.session.sessionManager.buildSessionContext().messages).toEqual(projectHistoryRows(driver.rows));
+		expect((await driver.session.sessionManager.buildSessionContext()).messages).toEqual(
+			projectHistoryRows(driver.rows),
+		);
 	});
 
 	it("a follow-up submitted while latched does not re-signal the rebuild: exactly one rebuild, delivered once (Fable C.P4 P1)", async () => {

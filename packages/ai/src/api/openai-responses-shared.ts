@@ -1285,7 +1285,12 @@ export async function processResponsesStream<TApi extends Api>(
 		} else if (event.type === "response.completed" || event.type === "response.incomplete") {
 			finalizeResponse(event.response);
 			if (options?.siwc && event.type === "response.incomplete") {
-				throw new Error(`Response incomplete: ${event.response.incomplete_details?.reason ?? "unknown reason"}`);
+				const reason = event.response.incomplete_details?.reason ?? "unknown reason";
+				const recovery =
+					reason === "max_output_tokens"
+						? ". The answer was cut off at the output token limit; ask the model to continue, or raise the output token limit."
+						: "";
+				throw new Error(`Response incomplete: ${reason}${recovery}`);
 			}
 		} else if (event.type === "error") {
 			const errorEvent = event as typeof event & {

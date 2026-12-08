@@ -11,7 +11,7 @@ import type { RpcConnectionSink } from "./connection-handler.ts";
  * as the peer reads again, and only a peer that is still silent after this grace is
  * destroyed, which keeps the teardown bounded for a peer that never returns.
  */
-export const SOCKET_CUT_GRACE_MS = 5_000;
+const SOCKET_CUT_GRACE_MS = 5_000;
 
 /**
  * The output side of one accepted socket connection.

@@ -3,8 +3,9 @@ import { Type } from "typebox";
 import { modelOnlyText } from "../../../../tools/model-only-text.ts";
 import { defineTool } from "../../../types.ts";
 
-import { htmlToMarkdown, htmlToText, looksLikeAppShell, stripScripts } from "./content.lazy.ts";
+import { convertHtml, htmlToMarkdown, htmlToText, stripScripts } from "./content.lazy.ts";
 import { clampTimeout, fetchUrl, type WebfetchFormat } from "./fetcher.ts";
+import { assertSourceRetrieved } from "./source-denial.ts";
 import {
 	BrowserSkillError,
 	type ConnectedBrowser,
@@ -205,12 +206,15 @@ export function createWebfetchTool(options: WebfetchToolOptions = {}) {
 			let browser: ConnectedBrowser | undefined = signedInBrowser;
 			let renderTruncated = false;
 			let renderedUrl: string | undefined;
+			let renderedHtml: string | undefined;
 
 			if (isHtml && format !== "html") {
 				const convert = format === "markdown" ? htmlToMarkdown : htmlToText;
-				text = await convert(raw, fetched.url);
+				const staticPage = await convertHtml(raw, fetched.url, format);
+				text = staticPage.text;
 				converted = true;
-				if (!signedInPage && (await looksLikeAppShell(raw, fetched.url))) {
+				// A refused response fails below whatever a browser would show, so it opens no browser.
+				if (!signedInPage && fetched.status < 400 && staticPage.appShell) {
 					const budgetMs = startedAt + timeoutSeconds * 1000 - Date.now();
 					let outcome: RenderOutcome = {
 						skipped: { reason: "disabled", message: `${BROWSER_ENV}=0 turns browser reads off` },
@@ -225,12 +229,23 @@ export function createWebfetchTool(options: WebfetchToolOptions = {}) {
 						browser = outcome.browser;
 						renderTruncated = outcome.truncated === true;
 						renderedUrl = outcome.url;
+						renderedHtml = outcome.html;
 					} else {
 						renderSkipped = outcome.skipped;
 					}
 				}
 			}
 
+			assertSourceRetrieved({
+				url: params.url,
+				finalUrl: renderedUrl ?? fetched.url,
+				status: fetched.status,
+				// A rendered read is judged by the page the browser showed, which can be a challenge the static shell was not.
+				raw: renderedHtml ?? raw,
+				isHtml,
+				text,
+				emptyExplained: renderSkipped !== undefined,
+			});
 			const capped = capWebfetchOutput(text);
 
 			const details: WebfetchDetails = {
@@ -279,6 +294,8 @@ function isBrowserEnabled(): boolean {
 
 interface RenderOutcome {
 	readonly text?: string;
+	/** The rendered page's HTML with its scripts removed. */
+	readonly html?: string;
 	readonly url?: string;
 	readonly browser?: ConnectedBrowser;
 	readonly truncated?: boolean;
@@ -303,11 +320,12 @@ async function readRendered(
 			timeoutMs: budgetMs,
 			...(signal === undefined ? {} : { signal }),
 		});
-		const text = await convert(await stripScripts(page.html, page.url), page.url);
+		const html = await stripScripts(page.html, page.url);
+		const text = await convert(html, page.url);
 		if (text.trim().length <= staticText.trim().length) {
 			return { skipped: { reason: "no_more_text", message: "the rendered page had no more text" } };
 		}
-		return { text, url: page.url, browser, truncated: page.truncated };
+		return { text, html, url: page.url, browser, truncated: page.truncated };
 	} catch (error) {
 		if (signal?.aborted) throw error;
 		if (error instanceof BrowserSkillError) return { skipped: error.skip };
@@ -401,7 +419,7 @@ function signedInNotice(
 	return `[This host is listed for signed-in reads, but it was read anonymously; ${skipped.reason}: ${skipped.message}${detail}.]`;
 }
 
-export function parseWebfetchFormat(value: unknown): WebfetchFormat {
+function parseWebfetchFormat(value: unknown): WebfetchFormat {
 	if (value === undefined) return "markdown";
 	for (const format of WEBFETCH_FORMATS) {
 		if (value === format) return format;

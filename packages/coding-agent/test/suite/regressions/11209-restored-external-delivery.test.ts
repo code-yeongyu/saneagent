@@ -37,7 +37,7 @@ it.each([false, true])(
 		original.session.workObligations.endDelivery(ticket);
 		const file = original.sessionManager.getSessionFile();
 		if (file === undefined) throw new Error("No persisted session");
-		expect(original.sessionManager.getEntries().some((entry) => entry.type === "custom_message")).toBe(false);
+		expect((await original.sessionManager.getEntries()).some((entry) => entry.type === "custom_message")).toBe(false);
 		original.session.dispose();
 
 		const reopened = await createHarness({
@@ -61,9 +61,9 @@ it.each([false, true])(
 		}
 
 		// Then custody recovery and gateway admission have one owner and produce one durable entry and model turn.
-		const deliveries = reopened.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE);
+		const deliveries = (await reopened.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE,
+		);
 		expect(deliveries).toHaveLength(1);
 		expect(admissionKind).toBe("already_admitted");
 		expect(reopened.eventsOfType("message_end").filter((event) => event.message.role === "assistant")).toHaveLength(

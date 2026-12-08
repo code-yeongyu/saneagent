@@ -219,8 +219,12 @@ interface SessionEntryBase {
 First line of the file. Metadata only, not part of the tree (no `id`/`parentId`).
 
 ```json
-{"type":"session","version":3,"id":"uuid","timestamp":"2024-12-03T14:00:00.000Z","cwd":"/path/to/project"}
+{"type":"session","version":3,"engineVersion":"2026.11.22-2","id":"uuid","timestamp":"2026-11-22T14:00:00.000Z","cwd":"/path/to/project"}
 ```
+
+`version` identifies the file format. `engineVersion` identifies the engine build that created this
+file; it does not identify the engine used for every later turn. Older headers can omit it and are
+not backfilled on resume. Forked files record the build that created the fork.
 
 For sessions with a parent (created via `/fork`, `/clone`, or `newSession({ parentSession })`):
 
@@ -493,7 +497,7 @@ Key methods for working with sessions programmatically.
 ### Instance Methods - Session Management
 - `newSession(options?)` - Start a new session (options: `{ id?: string, parentSession?: string }`)
 - `setSessionFile(path)` - Switch to a different session file
-- `createBranchedSession(leafId)` - Extract branch to new session file
+- `createBranchedSession(leafId)` - Extract branch to new session file (async)
 
 ### Instance Methods - Appending (all return entry ID)
 - `appendMessage(message)` - Add message (the session history keeps its own JSON copy)
@@ -507,22 +511,28 @@ Key methods for working with sessions programmatically.
 - `appendCustomMessageEntry(customType, content, display, details?)` - Extension message (in context)
 - `appendLabelChange(targetId, label)` - Set/clear label
 
+### Reading entries
+
+An opened session keeps entry bodies in its file, not in memory. Every method that can return an entry body is async, takes an optional `{ signal?: AbortSignal }` as its last argument, and resolves to a snapshot of the history as of the call. A read pending when the session is disposed rejects with `SessionDisposedError`; a body the file no longer holds rejects with `SessionTranscriptUnreadableError` (with `entryId`). `entries({ branch?, signal? })` streams the history (or root to `branch`) one entry at a time. See [Extensions](extensions.md#ctxsessionmanager) for the full table and migration notes.
+
 ### Instance Methods - Tree Navigation
 - `getLeafId()` - Current position
-- `getLeafEntry()` - Get current leaf entry
-- `getEntry(id)` - Get entry by ID
-- `getBranch(fromId?)` - Walk from entry to root
-- `getTree()` - Get full tree structure
-- `getChildren(parentId)` - Get direct children
+- `getLeafEntry()` - Get current leaf entry (async)
+- `getEntry(id)` - Get entry by ID (async)
+- `getBranch(fromId?)` - Walk from entry to root (async)
+- `getTree()` - Get full tree structure (async)
+- `getChildren(parentId)` - Get direct children (async)
 - `getLabel(id)` - Get label for entry
 - `branch(entryId)` - Move leaf to earlier entry
 - `resetLeaf()` - Reset leaf to null (before any entries)
 - `branchWithSummary(entryId, summary, details?, fromHook?, usage?)` - Branch with context summary; `entryId` may be `null` to branch from the root
 
 ### Instance Methods - Context & Info
-- `buildContextEntries()` - Get active branch entries with compaction applied
-- `buildSessionContext()` - Get messages, thinkingLevel, and model for LLM
-- `getEntries()` - All entries (excluding header)
+- `buildContextEntries()` - Get active branch entries with compaction applied (async)
+- `buildSessionContext()` - Get messages, thinkingLevel, and model for LLM (async)
+- `getEntries()` - All entries (excluding header) (async)
+- `entries({ branch?, signal? })` - Stream entries one at a time (async iterator)
+- `getEntryCount()` - Number of entries (excluding header), without reading bodies
 - `getHeader()` - Session header metadata
 - `getSessionName()` - Get display name from latest session_info entry
 - `getCwd()` - Working directory

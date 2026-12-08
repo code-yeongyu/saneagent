@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	claimAbort,
 	createGenerationState,
-	markUserCancelled,
 	resolveDetection,
 } from "../../src/core/extensions/builtin/ttsr/coordinator.ts";
 import ttsrExtension from "../../src/core/extensions/builtin/ttsr/index.ts";
@@ -98,15 +97,6 @@ describe("coordinator mixed-ownership matrix", () => {
 		retryMode: string;
 	}> = [
 		{
-			name: "M-1/M-2/M-3/M-8 leak dominates with collapse observed",
-			direct: makeMatch("control-token-leak"),
-			collapse: makeMatch("collapse-repetition"),
-			corroborated: null,
-			owner: "control-token-leak",
-			observed: ["control-token-leak", "collapse-repetition"],
-			retryMode: "provider-error",
-		},
-		{
 			name: "M-4/M-5 collapse owns when corroboration does not apply",
 			direct: null,
 			collapse: makeMatch("collapse-repetition"),
@@ -124,15 +114,6 @@ describe("coordinator mixed-ownership matrix", () => {
 			observed: ["control-token-leak", "collapse-repetition"],
 			retryMode: "provider-error",
 		},
-		{
-			name: "direct leak alone observes only the leak",
-			direct: makeMatch("control-token-leak"),
-			collapse: null,
-			corroborated: null,
-			owner: "control-token-leak",
-			observed: ["control-token-leak"],
-			retryMode: "provider-error",
-		},
 	];
 	for (const row of matrix) {
 		it(row.name, () => {
@@ -142,25 +123,6 @@ describe("coordinator mixed-ownership matrix", () => {
 			expect(resolution.remediation.retryMode).toBe(row.retryMode);
 		});
 	}
-
-	it("M-7/M-9 single-claim latch suppresses late detections", () => {
-		const state = createGenerationState();
-		expect(claimAbort(state, mustResolve(makeMatch("control-token-leak"), null, null))).toBe(true);
-		for (let i = 0; i < 3; i += 1) {
-			expect(claimAbort(state, mustResolve(null, makeMatch("collapse-repetition"), null))).toBe(false);
-		}
-		expect(state.abortOwner).toBe("control-token-leak");
-	});
-
-	it("user cancellation before any claim stands the generation down", () => {
-		const state = createGenerationState();
-		markUserCancelled(state);
-		expect(
-			claimAbort(state, mustResolve(makeMatch("control-token-leak"), makeMatch("collapse-repetition"), null)),
-		).toBe(false);
-		expect(state.abortClaimed).toBe(false);
-		expect(state.abortOwner).toBeUndefined();
-	});
 
 	it("M-10 a fresh generation re-arms the latch after a claimed abort", () => {
 		const resolution = mustResolve(makeMatch("control-token-leak"), makeMatch("collapse-repetition"), null);

@@ -9,7 +9,7 @@ import type { LimitWindow } from "./limit-windows.ts";
 import { windowLabel } from "./limit-windows.ts";
 
 export const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
-export const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
+const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 
 export type UsageProvider = "anthropic-subscription" | "chatgpt-subscription";
 
@@ -33,7 +33,8 @@ export class UsageHttpError extends Error {
 
 export type UsageFetch = (url: string, headers: Readonly<Record<string, string>>) => Promise<unknown>;
 
-const USAGE_TIMEOUT_MS = 10_000;
+/** How long one usage read may take; a pass reads every account at once, so it also bounds a forced re-read. */
+export const USAGE_TIMEOUT_MS = 10_000;
 
 /** `redirect: "error"`: a redirecting usage endpoint is a login wall, and the bearer token must not follow it. */
 export const fetchUsageJson: UsageFetch = async (url, headers) => {
@@ -44,7 +45,7 @@ export const fetchUsageJson: UsageFetch = async (url, headers) => {
 	return await response.json();
 };
 
-export function retryAfterMs(value: string | null, now: number): number | undefined {
+function retryAfterMs(value: string | null, now: number): number | undefined {
 	if (value === null) return undefined;
 	const seconds = Number(value);
 	if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;

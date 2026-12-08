@@ -21,7 +21,9 @@ terminal/
 ├── file-monitor-{record,guard,registration,check}.ts # File record shape, deadline-raced registration window,
 │                         target identity proof, one check pass
 ├── monitor-notify.ts    # Event → notification delivery: coalescing, per-monitor wake pacing (token bucket), overflow spill
+├── monitor-wake-streak.ts # Session-wide pace of line-only wakes: base rate for `wakeBudget` wakes, then doubling gaps
 ├── monitor-overflow-file.ts # Per-monitor overflow file (<terminal dir>/overflow/<mon_id>.log, rotates once at 4 MiB)
+├── monitor-wake-state.ts # `terminal-monitors` wake source + `restorableCount` (persistent watches, only while a manifest writer is bound and healthy)
 ├── monitor-status*.ts   # Footer status text + 1s unref'd ticker
 ├── notify.ts            # TerminalNotifier
 ├── output-format.ts     # Output shaping/sanitization
@@ -89,7 +91,7 @@ terminal/
 - **Write on transition only.** `TerminalManifestWriter` persists lifecycle transitions (register, settle, pause/resume, background start/exit, shutdown) plus debounced checkpoints — never per output line, never a runtime handle. `adoptRestored` deliberately does not write; the restored entry reaches disk on the next real transition.
 - **`pause`/`resume`/`rearm` resolve RUNTIME ids only.** `MonitorRegistry` keys records by `bash_N`/`watch_N`, so handing it a stable `mon_` id silently no-ops. A restore must re-apply a persisted mute with the FRESH runtime id it just allocated (`reapplyPersistedMute`); resolve a caller-supplied id through `resolveTerminalId` first.
 
-- **A busy watch is paced, never muted.** A persistent command watch wakes at most `terminal.monitorWakesPerHour` (default 12, or its `wakes_per_hour`) times an hour on average; lines matched in between batch into the next wake and lines over the batch cap go to its overflow file, which the wake names. Only the runaway guard (`terminal.monitorRunawayLinesPerMinute` lines a minute for `terminal.monitorRunawayMinutes` minutes in a row) pauses one, with a visible summary that names the rearm call. Never reintroduce a line-count mute.
+- **A busy watch is paced, never muted.** A persistent command watch wakes at most `terminal.monitorWakesPerHour` (default 12, or its `wakes_per_hour`) times an hour on average; lines matched in between batch into the next wake and lines over the batch cap go to its overflow file, which the wake names. Only the runaway guard (`terminal.monitorRunawayLinesPerMinute` lines a minute for `terminal.monitorRunawayMinutes` minutes in a row) pauses one, with a visible summary that names the rearm call. Never reintroduce a line-count mute. Every watch, persistent or not, also shares the session-wide wake streak (`monitor-wake-streak.ts`, senpi#7682): after `terminal.monitorWakeBudget` consecutive line-only wakes with no tool call or user input, each next line-only wake waits twice the previous gap, up to the `monitorWakesPerHour` pace, and the wake states the next gap. A text-only reply is how a model waits, so the streak paces and never pauses; completions are never held, and a tool call or user input restores the base rate. Never turn the streak back into a pause.
 
 ## ANTI-PATTERNS
 

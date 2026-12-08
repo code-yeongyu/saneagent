@@ -1,4 +1,4 @@
-export const KERNEL_TOOL_ERROR_CODES = [
+const KERNEL_TOOL_ERROR_CODES = [
 	"tools_unavailable",
 	"invalid_tool_definition",
 	"reserved_tool_name",
