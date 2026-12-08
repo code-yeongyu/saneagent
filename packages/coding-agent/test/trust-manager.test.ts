@@ -109,6 +109,36 @@ describe("ProjectTrustStore", () => {
 		}
 	});
 
+	it("asks for trust for each project file that names commands or MCP servers, in both config dirs", () => {
+		const originalHome = process.env.HOME;
+		process.env.HOME = tempDir;
+		try {
+			const cases = [
+				...[CONFIG_DIR_NAME, ".pi"].flatMap((dir) =>
+					["hooks.json", "hooks-state.json", "settings.jsonc"].map((name) => join(dir, name)),
+				),
+				".mcp.json",
+			];
+			for (const relative of cases) {
+				const path = join(cwd, relative);
+				mkdirSync(join(path, ".."), { recursive: true });
+				writeFileSync(path, "{}");
+				expect({ relative, requiresTrust: hasTrustRequiringProjectResources(cwd) }).toEqual({
+					relative,
+					requiresTrust: true,
+				});
+				rmSync(path, { force: true });
+				expect(hasTrustRequiringProjectResources(cwd)).toBe(false);
+			}
+		} finally {
+			if (originalHome === undefined) {
+				delete process.env.HOME;
+			} else {
+				process.env.HOME = originalHome;
+			}
+		}
+	});
+
 	it("asks for trust when a project codemode file sets an executable-naming setting, and only then", () => {
 		const originalHome = process.env.HOME;
 		process.env.HOME = tempDir;

@@ -18,9 +18,17 @@ type Probe = { readonly kind: "exists"; readonly path: string } | { readonly kin
 type Answer = boolean | string | undefined;
 type Walk<T> = Generator<Probe, T, Answer>;
 
+/**
+ * Project config entries that load code or grant authority: their presence alone asks for a trust decision. The hooks
+ * files are here because a project `hooks.json` names shell commands and a project `hooks-state.json` marks them
+ * trusted; both are read once the folder counts as trusted.
+ */
 const TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES = [
 	"settings.json",
+	"settings.jsonc",
 	"mcp.json",
+	"hooks.json",
+	"hooks-state.json",
 	"extensions",
 	"skills",
 	"prompts",
@@ -30,6 +38,9 @@ const TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES = [
 ] as const;
 
 const LEGACY_PROJECT_CONFIG_DIR_NAME = ".pi";
+
+/** Files at the project root that declare MCP servers (`.mcp.json`, imported when the user enables `importConfigs`). */
+const TRUST_REQUIRING_PROJECT_ROOT_FILES = [".mcp.json"] as const;
 
 function* exists(path: string): Walk<boolean> {
 	return (yield { kind: "exists", path }) === true;
@@ -135,6 +146,9 @@ function* trustRequiringResources(cwd: string): Walk<boolean> {
 			for (const entry of TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES) {
 				if (yield* exists(join(configDir, entry))) return true;
 			}
+		}
+		for (const entry of TRUST_REQUIRING_PROJECT_ROOT_FILES) {
+			if (yield* exists(join(currentDir, entry))) return true;
 		}
 		if (yield* projectCodemodeNamesExecutable(join(currentDir, CONFIG_DIR_NAME))) return true;
 	}
