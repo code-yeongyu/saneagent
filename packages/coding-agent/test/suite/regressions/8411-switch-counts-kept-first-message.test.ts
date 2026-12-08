@@ -6,9 +6,13 @@ import { createHarness, type Harness } from "../harness.ts";
 // context below it. A switch to a model whose window cannot hold that message must be refused when it is asked for,
 // not predicted to fit after a compaction that then cannot deliver.
 
-function appendTurn(harness: Harness, prompt: string, reply: string, timestamp: number): void {
+function appendTurn(harness: Harness, prompt: string, reply: string, timestamp: number, reportedInput = 0): string {
 	const model = harness.getModel();
-	harness.sessionManager.appendMessage({ role: "user", content: [{ type: "text", text: prompt }], timestamp });
+	const userId = harness.sessionManager.appendMessage({
+		role: "user",
+		content: [{ type: "text", text: prompt }],
+		timestamp,
+	});
 	harness.sessionManager.appendMessage({
 		role: "assistant",
 		content: [{ type: "text", text: reply }],
@@ -17,22 +21,69 @@ function appendTurn(harness: Harness, prompt: string, reply: string, timestamp: 
 		model: model.id,
 		stopReason: "stop",
 		usage: {
-			input: 0,
+			input: reportedInput,
 			output: 0,
 			cacheRead: 0,
 			cacheWrite: 0,
-			totalTokens: 0,
+			totalTokens: reportedInput,
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 		},
 		timestamp: timestamp + 1,
 	});
+	return userId;
 }
 
-async function seedOversizedBrief(harness: Harness): Promise<void> {
+const OVERSIZED_BRIEF = "oversized session brief ".repeat(40_000);
+
+async function seedOversizedBrief(harness: Harness, reportedInput = 0): Promise<void> {
 	const timestamp = Date.now();
-	appendTurn(harness, "oversized session brief ".repeat(40_000), "earlier response", timestamp - 4);
-	appendTurn(harness, "continue", "still working", timestamp - 2);
+	appendTurn(harness, OVERSIZED_BRIEF, "earlier response", timestamp - 4, reportedInput);
+	appendTurn(harness, "continue", "still working", timestamp - 2, reportedInput);
 	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
+}
+
+// The brief after a compaction kept a window that starts past it: the compaction entry pins it (#8305).
+async function seedPinnedOversizedBrief(harness: Harness, reportedInput: number): Promise<void> {
+	const timestamp = Date.now();
+	appendTurn(harness, OVERSIZED_BRIEF, "earlier response", timestamp - 6, reportedInput);
+	const keptId = appendTurn(harness, "continue", "still working", timestamp - 4, reportedInput);
+	harness.sessionManager.appendCompaction("earlier work summary", keptId, reportedInput);
+	appendTurn(harness, "next step", "done", timestamp - 2, reportedInput);
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
+}
+
+async function createSwitchHarness(harnesses: Harness[]): Promise<Harness> {
+	const harness = await createHarness({
+		models: [
+			{ id: "million", contextWindow: 1_000_000, maxTokens: 32_000 },
+			{ id: "272k", contextWindow: 272_000, maxTokens: 32_000 },
+		],
+		settings: { compaction: { keepRecentTokens: 1 } },
+	});
+	harnesses.push(harness);
+	return harness;
+}
+
+async function expectKeptBriefRefusal(harness: Harness): Promise<void> {
+	const target = harness.getModel("272k");
+	if (!target) throw new Error("missing 272k target fixture");
+	const refusal = await harness.session.setModel(target).then(
+		() => undefined,
+		(error: unknown) => error,
+	);
+	expect(refusal).toBeInstanceOf(ModelUsabilityBudgetError);
+	if (!(refusal instanceof ModelUsabilityBudgetError)) return;
+	const fixedTokens = refusal.projection.requiredTokens - refusal.projection.keptFirstMessageTokens;
+	expect(refusal.projection.liveContextTokens).toBeGreaterThan(0);
+	expect(refusal.projection.liveContextTokens + fixedTokens).toBeLessThanOrEqual(target.contextWindow);
+	expect(refusal.projection.verdict).toBe("impossible");
+	expect(refusal.projection.usable).toBe(false);
+	expect(refusal.projection.keptFirstMessageOutgrowsWindow).toBe(true);
+	expect(refusal.projection.requiredTokens).toBeGreaterThan(target.contextWindow);
+	expect(refusal.projection.shortfallTokens).toBe(refusal.projection.requiredTokens - target.contextWindow);
+	expect(harness.session.pendingModelSwitch).toBeUndefined();
+	expect(harness.eventsOfType("compaction_start")).toHaveLength(0);
+	expect(harness.session.model?.id).toBe("million");
 }
 
 describe("senpi#8411: the model-switch prediction counts the first message compaction keeps", () => {
@@ -76,5 +127,25 @@ describe("senpi#8411: the model-switch prediction counts the first message compa
 		expect(harness.eventsOfType("compaction_start")).toHaveLength(0);
 		expect(harness.session.model?.id).toBe("million");
 		expect(harness.eventsOfType("model_change_rejected")).toHaveLength(1);
+	});
+
+	it("refuses even when positive reported usage makes the live context look small enough to fit", async () => {
+		// Given: the oversized brief, with providers reporting a live context the 272k window could hold on its own.
+		const harness = await createSwitchHarness(harnesses);
+		await seedOversizedBrief(harness, 200_000);
+
+		// When / Then: the kept brief is a floor on the requirement, so `fits-now` cannot win.
+		await expectKeptBriefRefusal(harness);
+	});
+
+	it("refuses the same way once a compaction pins the brief", async () => {
+		// Given: a compaction whose kept window starts after the brief, so the compaction entry now holds it.
+		const harness = await createSwitchHarness(harnesses);
+		await seedPinnedOversizedBrief(harness, 200_000);
+		const compaction = (await harness.sessionManager.getEntries()).find((entry) => entry.type === "compaction");
+		expect(compaction?.type === "compaction" ? compaction.firstUserMessage : undefined).toBeDefined();
+
+		// When / Then
+		await expectKeptBriefRefusal(harness);
 	});
 });

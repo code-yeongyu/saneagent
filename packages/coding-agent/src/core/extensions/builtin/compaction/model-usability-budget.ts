@@ -140,9 +140,12 @@ export function projectModelUsabilityBudget<TApi extends Api>(
 	);
 	const postCompactionRequiredTokens = effectiveKeepRecentTokens + baseRequiredTokens;
 	const keptFirstMessageTokens = input.keptFirstMessageTokens ?? 0;
-	const keptFirstMessageFits = keptFirstMessageTokens + baseRequiredTokens <= input.model.contextWindow;
+	// The kept message is a floor, not more live context: reported usage already counts it while it is live, but no
+	// reading of usage (or compaction) takes the requirement below it, so it bounds every verdict, `fits-now` included.
+	const keptFirstMessageRequiredTokens = keptFirstMessageTokens + baseRequiredTokens;
+	const keptFirstMessageFits = keptFirstMessageRequiredTokens <= input.model.contextWindow;
 
-	let requiredTokens = uncompactedRequiredTokens;
+	let requiredTokens = Math.max(uncompactedRequiredTokens, keptFirstMessageRequiredTokens);
 	let shortfallTokens = Math.max(0, requiredTokens - input.model.contextWindow);
 	let usable = shortfallTokens === 0;
 	const verdict: ModelUsabilityVerdict = usable
@@ -154,9 +157,10 @@ export function projectModelUsabilityBudget<TApi extends Api>(
 	if (!usable && admission === "resume" && input.compaction.enabled && !includeSpeculationLead) {
 		if (
 			compactionRequiredTokens <= input.model.contextWindow &&
-			postCompactionRequiredTokens <= input.model.contextWindow
+			postCompactionRequiredTokens <= input.model.contextWindow &&
+			keptFirstMessageFits
 		) {
-			requiredTokens = Math.max(compactionRequiredTokens, postCompactionRequiredTokens);
+			requiredTokens = Math.max(compactionRequiredTokens, postCompactionRequiredTokens, keptFirstMessageRequiredTokens);
 			shortfallTokens = 0;
 			usable = true;
 		}
@@ -195,7 +199,7 @@ export class ModelUsabilityBudgetError extends Error {
 			projection.admission === "resume"
 				? `Model "${projection.model}" cannot resume: target context window ${projection.contextWindow} tokens is ${projection.shortfallTokens} tokens short of the ${projection.requiredTokens}-token requirement (live context ${projection.liveContextTokens}, ${breakdown}).`
 				: projection.admission === "switch" && projection.keptFirstMessageOutgrowsWindow
-					? `Model "${projection.model}" cannot switch: the session's first user message (${projection.keptFirstMessageTokens} tokens) is kept verbatim through every compaction, so target context window ${projection.contextWindow} tokens cannot hold it beside the ${projection.requiredTokens - projection.liveContextTokens}-token fixed requirement (${breakdown}). Compacting cannot make this model fit; choose a model with a larger context window.`
+					? `Model "${projection.model}" cannot switch: the session's first user message (${projection.keptFirstMessageTokens} tokens) is kept verbatim through every compaction, so target context window ${projection.contextWindow} tokens cannot hold it beside the ${projection.systemPromptTokens + projection.activeToolSchemaTokens + projection.outputReserveTokens + projection.compactionReserveTokens + projection.speculationLeadTokens + projection.safetyMarginTokens}-token fixed requirement (${breakdown}). Compacting cannot make this model fit; choose a model with a larger context window.`
 					: projection.admission === "switch"
 						? `Model "${projection.model}" cannot switch: target context window ${projection.contextWindow} tokens is ${projection.shortfallTokens} tokens short of the ${projection.requiredTokens}-token requirement (live context ${projection.liveContextTokens}, ${breakdown}). Compact the session, then revalidate and retry the model switch.`
 						: `Model "${projection.model}" cannot start: context window ${projection.contextWindow} tokens is ${projection.shortfallTokens} tokens short of the ${projection.requiredTokens}-token minimum (${breakdown}).`;
