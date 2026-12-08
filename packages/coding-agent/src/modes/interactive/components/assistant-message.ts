@@ -242,6 +242,7 @@ export class AssistantMessageComponent extends Container {
 				return this.withThinkingToggle(new Text(descriptor.text, this.outputPad, 0), descriptor);
 			case "error-text":
 			case "status-text":
+			case "notice-text":
 				return new Text(descriptor.text, this.outputPad, 0);
 			case "provider-native-summary":
 				return new Text(descriptor.text, 1, 0);
