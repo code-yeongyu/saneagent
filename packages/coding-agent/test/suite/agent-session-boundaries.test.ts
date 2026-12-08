@@ -991,6 +991,59 @@ describe("durable length recovery", () => {
 		expect(harness.session.messages.some((message) => getMessageText(message) === "retained error")).toBe(false);
 	});
 
+	it("recovers an explicit overflow of an oversized turn when earlier history exists (senpi#8308)", async () => {
+		// Given: an earlier answered turn, then a turn whose own prompt is larger than the whole window.
+		let replaced = false;
+		const retries: number[] = [];
+		const harness = await createHarness({
+			models: [{ id: "faux-1", contextWindow: 1_000, maxTokens: 100 }],
+			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
+			extensionFactories: [
+				(pi) => {
+					pi.on("turn_end", (event) => {
+						if (replaced || event.outcome !== "error") return;
+						replaced = true;
+						return {
+							entries: [
+								{
+									type: "context_edit",
+									targetId: event.messageEntryId,
+									replacement: { content: [{ type: "text", text: "retained error" }] },
+								},
+							],
+						};
+					});
+					pi.on("session_before_compact", (event) => ({
+						compaction: {
+							summary: "recovered overflow",
+							firstKeptEntryId: event.preparation.firstKeptEntryId,
+							tokensBefore: event.preparation.tokensBefore,
+						},
+					}));
+				},
+			],
+		});
+		harnesses.push(harness);
+		harness.setResponses([
+			fauxAssistantMessage("earlier answer"),
+			fauxAssistantMessage("retained error", { stopReason: "error", errorMessage: "prompt is too long" }),
+			(context) => {
+				retries.push(context.messages.length);
+				return fauxAssistantMessage("recovered");
+			},
+		]);
+		await harness.session.prompt("earlier prompt");
+
+		// When: the oversized turn overflows.
+		await harness.session.prompt("x".repeat(5_000));
+
+		// Then: the overflow is compacted and retried once, exactly as it is without earlier history.
+		expect(retries).toHaveLength(1);
+		expect(harness.faux.state.callCount).toBe(3);
+		expect(harness.session.getLastAssistantText()).toBe("recovered");
+		expect(harness.session.messages.some((message) => getMessageText(message) === "retained error")).toBe(false);
+	});
+
 	it("keeps follow-up work behind an automatic error retry", async () => {
 		let queued = false;
 		const requests: string[] = [];

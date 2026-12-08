@@ -1247,7 +1247,8 @@ function findProjectedCutPoint(
 	const weighted = keepBudgetWeighted(entries.slice(startIndex, endIndex).flatMap((entry) => entry.messages));
 	for (let i = endIndex - 1; i >= startIndex; i--) {
 		const messageTokens = keepBudgetTokens(entries[i].messages, weighted);
-		if (messageTokens === 0) continue;
+		// Keeping nothing cuts at the newest cut point; a weightless failed attempt must not pull it back (senpi#8308).
+		if (messageTokens === 0 && keepRecentTokens > 0) continue;
 		accumulatedTokens += messageTokens;
 		if (accumulatedTokens >= keepRecentTokens) {
 			exceededBudget = true;
