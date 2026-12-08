@@ -28,6 +28,8 @@ export interface HandCall {
 	readonly promptSurface?: string;
 	/** Whether the issuing session's client shows a page inline, when it sent that (see `RemoteInvoke.inlineHtml`). */
 	readonly inlineHtml?: boolean;
+	/** The nested planes the brain serves to this call (S26b); empty when it serves none. */
+	readonly planes?: readonly string[];
 }
 
 /**
@@ -195,6 +197,7 @@ export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExec
 								nested: planes.requestFor(call.executionId, lane, controller.signal),
 								...(call.promptSurface === undefined ? {} : { promptSurface: call.promptSurface }),
 								...(call.inlineHtml === undefined ? {} : { inlineHtml: call.inlineHtml }),
+								planes: call.planes ?? [],
 							})
 						: scope.file === undefined
 							? fileRefusal("unsupported", "this hand serves no file channel")

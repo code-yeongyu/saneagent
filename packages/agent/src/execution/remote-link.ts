@@ -133,9 +133,12 @@ export function createHandLink(
 		} else if (message.kind === "refused") settle(message.executionId, { kind: "refused", reason: message.reason });
 	});
 
+	const served = Object.keys(planeHandlers);
 	return {
 		dispatch(unstamped, signal) {
-			const message: RemoteInvoke | RemoteFile = { ...unstamped, ...stamp };
+			const stamped: RemoteInvoke | RemoteFile = { ...unstamped, ...stamp };
+			const message: RemoteInvoke | RemoteFile =
+				stamped.kind === "invoke" && served.length > 0 ? { ...stamped, planes: served } : stamped;
 			const { executionId } = message;
 			const replied = new Promise<HandReply>((resolve) => {
 				pending.set(executionId, { message, resolve });

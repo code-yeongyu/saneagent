@@ -12297,6 +12297,26 @@
 		"packages/coding-agent/src/core/extensions/builtin/ask-user/typed-message.ts#typedMessageImages": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
+		"packages/agent/src/execution/testing/dialog-cases.ts#PLACEMENTS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/agent/src/execution/testing/dialog-cases.ts#DIALOG_DECLARATIONS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/agent/src/execution/testing/dialog-cases.ts#DIALOG_CASES": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/agent/src/execution/testing/dialog-registry.ts#DIALOG_REGISTRY": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/ui-remote-dialog.ts#DIALOGS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
 		}
 	}
 }
