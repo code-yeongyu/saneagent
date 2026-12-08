@@ -12322,6 +12322,18 @@
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
+		"packages/coding-agent/src/modes/rpc/remote-origin-presenter-records.ts#PRESENTER_RECORD_SCHEMAS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/remote-origin-presenter-records.ts#dialog": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/remote-origin-presenter-records.ts#grantScope": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
 		"packages/coding-agent/src/modes/hand/hand-device-auth.ts#TRANSCRIPT_TAG": {
 			"class": "constant",
 			"reason": "fixed domain-separation prefix of the carrier device proof; never written after load"
