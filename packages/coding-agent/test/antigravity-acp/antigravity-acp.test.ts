@@ -2572,15 +2572,15 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 			expect(turn.final.stopReason).toBe("stop");
 			expect(activeSessionCount()).toBe(1);
 			for (const fn of extA.handlers.get("session_start") ?? []) {
-				fn(
+				await fn(
 					{ reason: "new" },
-					{ cwd: projectDir, sessionManager: { getSessionId: () => "s-owned-by-A", getBranch: () => [] } },
+					{ cwd: projectDir, sessionManager: { getSessionId: () => "s-owned-by-A", getBranch: async () => [] } },
 				);
 			}
 			for (const fn of extB.handlers.get("session_start") ?? []) {
-				fn(
+				await fn(
 					{ reason: "new" },
-					{ cwd: projectDir, sessionManager: { getSessionId: () => "s-owned-by-B", getBranch: () => [] } },
+					{ cwd: projectDir, sessionManager: { getSessionId: () => "s-owned-by-B", getBranch: async () => [] } },
 				);
 			}
 			for (const fn of extB.handlers.get("session_shutdown") ?? []) {
@@ -2796,7 +2796,7 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 			expect(getBinding("s-compact-hook")).toBeDefined();
 
 			for (const fn of handlers.get("session_compact") ?? []) {
-				fn({}, { sessionManager: { getSessionId: () => "s-compact-hook", getBranch: () => [] } });
+				fn({}, { sessionManager: { getSessionId: () => "s-compact-hook", getBranch: async () => [] } });
 			}
 			expect(getSession("s-compact-hook")).toBeUndefined();
 			expect(getBinding("s-compact-hook")).toBeUndefined();
@@ -3446,7 +3446,7 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 					{ ...event, toolCallId: "tc-search-1" },
 					{
 						model: { provider: "antigravity-acp" },
-						sessionManager: { getSessionId: () => "s-ts-clean", getBranch: () => [] },
+						sessionManager: { getSessionId: () => "s-ts-clean", getBranch: async () => [] },
 					},
 				);
 				expect(ret).toBeUndefined();
@@ -3501,6 +3501,68 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 		expect(rawToolResult.content[0]?.type === "text" ? rawToolResult.content[0].text : "").not.toContain(
 			BRIDGE_TOOL_PREFIX,
 		);
+	});
+
+	test("awaits async sessionManager.getBranch() on session_start resume and session_tree", async () => {
+		const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>();
+		const host = {
+			registerProvider() {},
+			registerTool() {},
+			getAllTools: () => [],
+			appendEntry() {},
+			on(event: string, fn: (...args: unknown[]) => unknown) {
+				const list = handlers.get(event) ?? [];
+				list.push(fn);
+				handlers.set(event, list);
+			},
+		};
+		vi.stubEnv("SENPI_ANTIGRAVITY_ACP_SUBSCRIPTION_ENABLED", "false");
+		try {
+			antigravityAcpExtension(host as never);
+			const bindingData = {
+				schemaVersion: 1,
+				conversationId: "conv-async-branch",
+				syncedCount: 2,
+				prefixDigest: "digest-async-prefix",
+				modelId: "gemini-4-neon",
+			};
+			const branchEntry = { type: "custom", customType: "antigravity-acp-binding", data: bindingData };
+			for (const fn of handlers.get("session_start") ?? []) {
+				await fn(
+					{ reason: "resume" },
+					{
+						cwd: projectDir,
+						sessionManager: {
+							getSessionId: () => "s-async-resume",
+							getBranch: async () => [branchEntry],
+						},
+					},
+				);
+			}
+			expect(getBinding("s-async-resume")?.conversationId).toBe("conv-async-branch");
+
+			const treeData = {
+				schemaVersion: 1,
+				conversationId: "conv-async-tree",
+				syncedCount: 4,
+				prefixDigest: "digest-tree-prefix",
+				modelId: "gemini-4-carbon",
+			};
+			for (const fn of handlers.get("session_tree") ?? []) {
+				await fn(
+					{},
+					{
+						sessionManager: {
+							getSessionId: () => "s-async-resume",
+							getBranch: async () => [{ type: "custom", customType: "antigravity-acp-binding", data: treeData }],
+						},
+					},
+				);
+			}
+			expect(getBinding("s-async-resume")?.conversationId).toBe("conv-async-tree");
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 });
 

@@ -178,7 +178,7 @@ export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 
 	pi.registerProvider(ANTIGRAVITY_ACP_PROVIDER_ID, config);
 
-	pi.on("session_start", (event, ctx) => {
+	pi.on("session_start", async (event, ctx) => {
 		if (ctx.cwd) currentCwd = ctx.cwd;
 		const sessionId = ctx.sessionManager.getSessionId();
 		ownedSessionKeys.add(sessionId);
@@ -187,7 +187,7 @@ export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 			toolSearchOverlaysBySession.delete(sessionId);
 			return;
 		}
-		const binding = newestBinding(ctx.sessionManager.getBranch());
+		const binding = newestBinding(await ctx.sessionManager.getBranch());
 		if (binding !== undefined) seedBinding(sessionId, binding);
 		else {
 			discoveredBySession.delete(sessionId);
@@ -199,11 +199,11 @@ export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 		toolSearchOverlaysBySession.delete(sessionId);
 		closeSession(sessionId, "session_compact", { keepConversation: false });
 	});
-	pi.on("session_tree", (_event, ctx) => {
+	pi.on("session_tree", async (_event, ctx) => {
 		const sessionId = ctx.sessionManager.getSessionId();
 		toolSearchOverlaysBySession.delete(sessionId);
 		closeSession(sessionId, "session_tree", { keepConversation: false });
-		const binding = newestBinding(ctx.sessionManager.getBranch());
+		const binding = newestBinding(await ctx.sessionManager.getBranch());
 		if (binding !== undefined) seedBinding(sessionId, binding);
 	});
 	pi.on("model_select", (event, ctx) => {
