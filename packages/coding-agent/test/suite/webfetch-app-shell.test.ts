@@ -645,11 +645,11 @@ describe("webfetch renders app shells only through the connected browser, incogn
 		const started: Array<Record<string, unknown>> = [];
 		const daemon = await fakeDaemon(
 			connectedBrowser(url, {
-				"session.start": async (call) => {
-					controller.abort(new Error("user cancelled"));
-					await new Promise((resolve) => setTimeout(resolve, 50));
+				// The daemon creates the session, but the user aborts before its reply could arrive.
+				"session.start": (call) => {
 					started.push(call.params);
-					return { result: { session_id: "s-orphan" } };
+					controller.abort(new Error("user cancelled"));
+					return "never";
 				},
 				"system.status": () => ({
 					result: {
@@ -661,9 +661,14 @@ describe("webfetch renders app shells only through the connected browser, incogn
 			}),
 		);
 
-		await expect(
-			fetchWith(createWebfetchTool({ renderer: renderer(daemon) }), url, "markdown", controller.signal),
-		).rejects.toThrow("user cancelled");
+		const tool = createWebfetchTool({ renderer: renderer(daemon) });
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		const rejected = expect(fetchWith(tool, url, "markdown", controller.signal)).rejects.toThrow("user cancelled");
+
+		// The renderer gives an abandoned start 1.5 s to show up in system.status before it looks it up.
+		await daemon.received("session.start");
+		await vi.advanceTimersByTimeAsync(1_500);
+		await rejected;
 
 		const stop = daemon.calls.find((call) => call.method === "session.stop");
 		expect(stop?.params).toEqual({ session_id: "s-orphan" });
