@@ -36,17 +36,31 @@ const BRACKETED_PASTE_START = "\x1b[200~";
 const BRACKETED_PASTE_END = "\x1b[201~";
 const LINE_BREAK = /\r\n|\r|\n/g;
 
-/** 8-bit string controls become their 7-bit form only outside bracketed paste bodies, which stay verbatim. */
-function normalizeOutsidePastes(text: string, inPaste: boolean): string {
+/** The end of `held` that the next read can still complete into a bracketed paste opener. */
+function heldPasteOpenerPrefix(held: string): string {
+	for (let length = Math.min(held.length, BRACKETED_PASTE_START.length - 1); length > 0; length--) {
+		const prefix = BRACKETED_PASTE_START.slice(0, length);
+		if (held.endsWith(prefix)) return prefix;
+	}
+	return "";
+}
+
+/**
+ * 8-bit string controls become their 7-bit form only outside bracketed paste bodies, which stay verbatim.
+ * `held` is input already buffered from earlier reads: an opener split across reads starts there, so the
+ * scan runs over its partial opener joined to `text` and returns only the part that came from `text`.
+ */
+function normalizeOutsidePastes(text: string, inPaste: boolean, held: string): string {
+	const context = inPaste ? "" : heldPasteOpenerPrefix(held);
 	let normalized = "";
-	let rest = text;
+	let rest = context + text;
 	let pasting = inPaste;
 	for (;;) {
 		const marker = pasting ? BRACKETED_PASTE_END : BRACKETED_PASTE_START;
 		const index = rest.indexOf(marker);
 		const segment = index === -1 ? rest : rest.slice(0, index + marker.length);
 		normalized += pasting ? segment : normalizeC1StringControls(segment);
-		if (index === -1) return normalized;
+		if (index === -1) return normalized.slice(context.length);
 		rest = rest.slice(index + marker.length);
 		pasting = !pasting;
 	}
@@ -386,7 +400,7 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 		} else {
 			str = data;
 		}
-		str = normalizeOutsidePastes(str, this.pasteMode);
+		str = normalizeOutsidePastes(str, this.pasteMode, this.buffer);
 
 		if (str.length === 0 && this.buffer.length === 0) {
 			if (!decodedFromBuffer) {

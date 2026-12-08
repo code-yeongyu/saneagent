@@ -145,6 +145,17 @@ describe("StdinBuffer terminal string sequences (#4352)", () => {
 		assert.deepEqual(split.pastes, ["a\u009fb"]);
 	});
 
+	it("keeps an 8-bit string control inside a bracketed paste whose opener or closer spans reads", () => {
+		const paste = "\x1b[200~a\u009fb\x1b[201~";
+		const closerAt = paste.indexOf("\x1b[201~");
+		const cuts = [1, 2, 3, 4, 5, closerAt + 1, closerAt + 2, closerAt + 3, closerAt + 4, closerAt + 5];
+		for (const cut of cuts) {
+			const input = capture();
+			feed(input, [paste.slice(0, cut), paste.slice(cut)], false);
+			assert.deepEqual(input.pastes, ["a\u009fb"], `split at ${cut}`);
+		}
+	});
+
 	it("keeps single keystrokes after a legacy Alt+_ or Escape press", () => {
 		const altUnderscore = capture();
 		feed(altUnderscore, ["\x1b_", "x"], true);
