@@ -29,6 +29,7 @@ const TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES = [
 	"mcp.json",
 	"hooks.json",
 	"hooks-state.json",
+	"websearch.json",
 	"extensions",
 	"skills",
 	"prompts",

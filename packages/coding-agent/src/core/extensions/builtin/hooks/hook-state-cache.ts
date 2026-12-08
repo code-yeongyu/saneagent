@@ -56,6 +56,18 @@ export function fallbackHookSources(cwd: string): LoadedHookSources {
 	};
 }
 
+/**
+ * The handlers an untrusted folder may run: none of its own. Project-scope handlers are dropped (with their diagnostics
+ * kept), so no hook trust entry, global or project, can vouch for a hook the folder's trust decision has not allowed.
+ */
+export function withoutUntrustedProjectHandlers(parsed: ParsedHookConfig, projectTrusted: boolean): ParsedHookConfig {
+	if (projectTrusted) return parsed;
+	return {
+		...parsed,
+		executableHandlers: parsed.executableHandlers.filter((handler) => handler.source.scope !== "project"),
+	};
+}
+
 export function mergeTrustStates(globalState: HookTrustState, projectState: HookTrustState): HookTrustState {
 	return { version: 1, hooks: { ...globalState.hooks, ...projectState.hooks } };
 }
@@ -98,7 +110,7 @@ export function createHookStateCache(options: { readonly fs?: HooksSyncFs } = {}
 		if (cachedSnapshot !== undefined && cachedKey === key) {
 			return cachedSnapshot;
 		}
-		const parsed = loadHookConfigSources({
+		const loaded = loadHookConfigSources({
 			agentDir: sources.agentDir,
 			cwd: sources.cwd,
 			fileSystem: {
@@ -115,6 +127,7 @@ export function createHookStateCache(options: { readonly fs?: HooksSyncFs } = {}
 			projectSettingsHooks: sources.projectSettingsHooks,
 			runtimeHookSourcePaths: sources.runtimeHookSourcePaths,
 		});
+		const parsed = withoutUntrustedProjectHandlers(loaded, projectTrusted);
 		const storage = new FileHookStateStorage({ agentDir: sources.agentDir, cwd: sources.cwd });
 		const globalTrust = customFs
 			? readHookTrustStateJson(fs.readFileSync(join(sources.agentDir, "hooks-state.json")))

@@ -114,7 +114,7 @@ export default function (pi: ExtensionAPI): void {
 		state =
 			!nativeFailed && hasServerSearch(model)
 				? { ok: false, reason: "provider_native_bypass", message: NATIVE_BYPASS_MESSAGE }
-				: await loadWebsearchConfig({ cwd: ctx.cwd });
+				: await loadWebsearchConfig({ cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted() });
 		const active = pi.getActiveTools();
 		const withoutMoonshot = active.filter((name) => name !== "$web_search");
 		const moonshotEnabled = !nativeFailed && additionalServerSearch(model) === "moonshot";

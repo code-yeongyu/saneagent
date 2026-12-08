@@ -34,7 +34,7 @@ async function loadConfigWithProvider(provider: string, apiKey?: string) {
 	const entry: Record<string, unknown> = { provider };
 	if (apiKey !== undefined) entry.apiKey = apiKey;
 	await writeFile(join(cwd, ".senpi", "websearch.json"), JSON.stringify({ auto: false, providers: [entry] }));
-	return loadWebsearchConfig({ cwd, homeDir: home });
+	return loadWebsearchConfig({ projectTrusted: true, cwd, homeDir: home });
 }
 
 describe("vendored websearch deepseek provider", () => {

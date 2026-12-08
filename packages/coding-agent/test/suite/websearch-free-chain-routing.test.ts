@@ -83,7 +83,11 @@ describe("default free engine chain", () => {
 	});
 
 	it("tries keyless engines in order when no websearch.json exists", async () => {
-		const loaded = await loadWebsearchConfig({ cwd: join(root, "project"), homeDir: join(root, "home") });
+		const loaded = await loadWebsearchConfig({
+			projectTrusted: true,
+			cwd: join(root, "project"),
+			homeDir: join(root, "home"),
+		});
 
 		expect(loaded.ok).toBe(true);
 		if (!loaded.ok) return;
@@ -110,7 +114,7 @@ describe("default free engine chain", () => {
 			const home = join(root, `home-${index}`);
 			mkdirSync(join(home, ".senpi"), { recursive: true });
 			writeFileSync(join(home, ".senpi", "websearch.json"), example);
-			const result = await loadWebsearchConfig({ cwd: join(root, "project"), homeDir: home });
+			const result = await loadWebsearchConfig({ projectTrusted: true, cwd: join(root, "project"), homeDir: home });
 			expect(result, `example ${index + 1}`).toMatchObject({
 				ok: true,
 				source: join(home, ".senpi", "websearch.json"),
@@ -134,7 +138,7 @@ describe("default free engine chain", () => {
 			JSON.stringify({ providers: [{ provider: "searxng", baseUrl: "http://localhost:8888" }] }),
 		);
 
-		const loaded = await loadWebsearchConfig({ cwd: join(root, "project"), homeDir: home });
+		const loaded = await loadWebsearchConfig({ projectTrusted: true, cwd: join(root, "project"), homeDir: home });
 
 		expect(loaded.ok).toBe(true);
 		if (loaded.ok) expect(loaded.config.providers.map(providerEntryLabel)).toEqual(["searxng"]);

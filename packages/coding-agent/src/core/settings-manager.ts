@@ -1407,7 +1407,16 @@ export class SettingsManager {
 	private withdrawLapsedTrust(): void {
 		const folder = this.trustLapseFolder;
 		if (folder === undefined || this.projectTrusted !== true) return;
-		if (hasTrustRequiringProjectResources(folder.cwd, folder.agentDir)) this.setProjectTrusted(false);
+		if (hasTrustRequiringProjectResources(folder.cwd, folder.agentDir)) this.applyProjectTrusted(false);
+	}
+
+	/**
+	 * True when this session's trust was only implicit (the folder held nothing that asks for trust at open) and the folder
+	 * now holds content that does: a decision is needed, and until one is made the project is untrusted.
+	 */
+	needsProjectTrustDecision(): boolean {
+		const folder = this.trustLapseFolder;
+		return folder !== undefined && hasTrustRequiringProjectResources(folder.cwd, folder.agentDir);
 	}
 
 	private projectTrustLocked = false;
@@ -1439,8 +1448,13 @@ export class SettingsManager {
 		return this.trustEpoch;
 	}
 
+	/** A trust decision: the session's trust is no longer implicit. */
 	setProjectTrusted(trusted: boolean): void {
 		this.trustLapseFolder = undefined;
+		this.applyProjectTrusted(trusted);
+	}
+
+	private applyProjectTrusted(trusted: boolean): void {
 		if (this.projectTrusted === trusted) {
 			return;
 		}

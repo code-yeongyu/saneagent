@@ -41,7 +41,7 @@ describe("websearch nativeModel config and status (senpi#2340)", () => {
 		await writeConfig({ nativeModel: "claude-haiku-4-5", providers: [{ provider: "duckduckgo-html" }] });
 
 		// when
-		const loaded = await loadWebsearchConfig({ cwd, homeDir: cwd });
+		const loaded = await loadWebsearchConfig({ projectTrusted: true, cwd, homeDir: cwd });
 
 		// then
 		expect(loaded.ok && loaded.config.nativeModel).toBe("claude-haiku-4-5");
@@ -52,7 +52,7 @@ describe("websearch nativeModel config and status (senpi#2340)", () => {
 		await writeConfig({ nativeModel: 42, providers: [{ provider: "duckduckgo-html" }] });
 
 		// when
-		const loaded = await loadWebsearchConfig({ cwd, homeDir: cwd });
+		const loaded = await loadWebsearchConfig({ projectTrusted: true, cwd, homeDir: cwd });
 
 		// then
 		expect(loaded.ok).toBe(false);

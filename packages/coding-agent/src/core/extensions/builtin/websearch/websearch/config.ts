@@ -90,6 +90,8 @@ const DEFAULT_FREE_CONFIG: WebsearchConfig = {
 export interface ConfigLoadOptions {
 	cwd: string;
 	homeDir?: string;
+	/** False skips the project's websearch files: they are read only once the project is trusted. */
+	projectTrusted: boolean;
 }
 
 function isJsonObject(value: unknown): value is JsonObject {
@@ -333,11 +335,13 @@ async function fileExists(path: string): Promise<boolean> {
 	}
 }
 
-/** Every location the loader reads, in order (senpi#4178: the exhaustion guidance names exactly these). */
-export function websearchConfigPaths(cwd: string, home: string): string[] {
+/**
+ * Every location the loader reads, in order (senpi#4178: the exhaustion guidance names exactly these). The project's
+ * files are read only once the project is trusted.
+ */
+export function websearchConfigPaths(cwd: string, home: string, projectTrusted: boolean): string[] {
 	return [
-		join(cwd, CONFIG_DIR_NAME, "websearch.json"),
-		join(cwd, ".pi", "websearch.json"),
+		...(projectTrusted ? [join(cwd, CONFIG_DIR_NAME, "websearch.json"), join(cwd, ".pi", "websearch.json")] : []),
 		join(home, "websearch.json"),
 		join(home, CONFIG_DIR_NAME, "websearch.json"),
 		join(home, ".pi", "websearch.json"),
@@ -346,7 +350,7 @@ export function websearchConfigPaths(cwd: string, home: string): string[] {
 
 export async function loadWebsearchConfig(options: ConfigLoadOptions): Promise<ConfigLoadResult> {
 	const home = options.homeDir ?? homedir();
-	const paths = websearchConfigPaths(options.cwd, home);
+	const paths = websearchConfigPaths(options.cwd, home, options.projectTrusted);
 
 	for (const path of paths) {
 		if (!(await fileExists(path))) continue;

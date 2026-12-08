@@ -52,37 +52,40 @@ export async function resolveLooplessSettings(
 		hasTrustRequiringResources &&
 		parsed.projectTrustOverride === undefined &&
 		savedProjectTrust !== true;
+	// Trusted only because nothing in the folder asked for a decision: content that does withdraws it, and the next load
+	// asks for a decision.
+	const trustLapsesWithProjectResources =
+		!hasTrustRequiringResources &&
+		parsed.projectTrustOverride === undefined &&
+		!fullAccessTrust &&
+		savedProjectTrust !== true;
 	const settingsManager = SettingsManager.create(cwd, agentDir, {
 		projectTrusted,
 		trustFromFullAccess,
 		projectTrustLocked: parsed.projectTrustOverride !== undefined,
-		// Trusted only because nothing in the folder asked for a decision: content that does withdraws it.
-		trustLapsesWithProjectResources:
-			!hasTrustRequiringResources &&
-			parsed.projectTrustOverride === undefined &&
-			!fullAccessTrust &&
-			savedProjectTrust !== true,
+		trustLapsesWithProjectResources,
 	});
+	const askProjectTrust: NonNullable<ResourceLoaderReloadOptions["resolveProjectTrust"]> = ({ extensionsResult }) =>
+		resolveProjectTrusted({
+			cwd,
+			agentDir,
+			trustStore,
+			trustOverride: parsed.projectTrustOverride,
+			defaultProjectTrust: startupSettingsManager.getDefaultProjectTrust(),
+			extensionsResult,
+			projectTrustContext: createProjectTrustContext({
+				cwd,
+				mode: appMode,
+				settingsManager: startupSettingsManager,
+				hasUI: false,
+			}),
+			onExtensionError: (message) => diagnostics.push({ type: "warning", message }),
+		});
 	const reloadOptions: ResourceLoaderReloadOptions | undefined = shouldResolveProjectTrust
-		? {
-				resolveProjectTrust: ({ extensionsResult }) =>
-					resolveProjectTrusted({
-						cwd,
-						agentDir,
-						trustStore,
-						trustOverride: parsed.projectTrustOverride,
-						defaultProjectTrust: startupSettingsManager.getDefaultProjectTrust(),
-						extensionsResult,
-						projectTrustContext: createProjectTrustContext({
-							cwd,
-							mode: appMode,
-							settingsManager: startupSettingsManager,
-							hasUI: false,
-						}),
-						onExtensionError: (message) => diagnostics.push({ type: "warning", message }),
-					}),
-			}
-		: undefined;
+		? { resolveProjectTrust: askProjectTrust }
+		: trustLapsesWithProjectResources
+			? { resolveLapsedProjectTrust: askProjectTrust }
+			: undefined;
 	return { settingsManager, flagValues, reloadOptions };
 }
 

@@ -20,6 +20,7 @@ import {
 	fallbackHookSources,
 	type HooksSyncFs,
 	mergeTrustStates,
+	withoutUntrustedProjectHandlers,
 } from "./hook-state-cache.ts";
 import {
 	buildNotificationHookInput,
@@ -119,13 +120,14 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 				ctx,
 			);
 			const sources = ctx.getLoadedHookSources?.() ?? fallbackHookSources(ctx.cwd);
-			const parsed = await loadHookConfigSourcesAsync(sources);
+			const projectTrusted = ctx.isProjectTrusted();
+			const parsed = withoutUntrustedProjectHandlers(await loadHookConfigSourcesAsync(sources), projectTrusted);
 			const handlers = parsed.executableHandlers.filter((handler) => handler.event === "Notification");
 			if (handlers.length === 0) return;
 			const storage = new FileHookStateStorage({ agentDir: sources.agentDir, cwd: sources.cwd });
 			const [globalTrust, projectTrust] = await Promise.all([
 				storage.readAsync("global"),
-				ctx.isProjectTrusted() ? storage.readAsync("project") : emptyHookTrustState(),
+				projectTrusted ? storage.readAsync("project") : emptyHookTrustState(),
 			]);
 			const result = await dispatchNotificationHookEvent({
 				cwd: ctx.cwd,

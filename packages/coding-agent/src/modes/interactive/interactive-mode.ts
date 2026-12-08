@@ -1018,7 +1018,6 @@ export interface InteractiveModeOptions {
 	/** Warning message if session model couldn't be restored */
 	modelFallbackMessage?: string;
 	/** Cwd to trust after reload if it gained a .pi directory during this implicitly trusted session. */
-	autoTrustOnReloadCwd?: string;
 	/** Initial message to send on startup (can include @file content) */
 	initialMessage?: string;
 	/** Images to attach to the initial message */
@@ -1313,7 +1312,6 @@ export class InteractiveMode {
 	private readonly onRightClickPaste = (): void => {
 		void this.handleRightClickPaste();
 	};
-	private autoTrustOnReloadCwd: string | undefined;
 	private themeController: InteractiveThemeController;
 
 	// Convenience accessors
@@ -1341,7 +1339,6 @@ export class InteractiveMode {
 		const tuiMode = options.tuiMode ?? this.settingsManager.getTuiMode();
 		this.options = { ...options, tuiMode };
 		this.chrome = options.chrome === "grok" ? new GrokChrome() : options.chrome;
-		this.autoTrustOnReloadCwd = options.autoTrustOnReloadCwd;
 		this.runtimeHost.setBeforeSessionInvalidate(() => {
 			InteractiveMode.restoreCompactionEscapeOverride(this);
 			this.resetExtensionUI();
@@ -8780,33 +8777,15 @@ export class InteractiveMode {
 		}
 	}
 
-	private async maybeSaveImplicitProjectTrustAfterReload(): Promise<boolean> {
-		const cwd = this.sessionManager.getCwd();
-		if (this.autoTrustOnReloadCwd !== cwd) {
-			return false;
-		}
-		if (
-			!this.settingsManager.isProjectTrusted() ||
-			!hasTrustRequiringProjectResources(cwd, this.runtimeHost.services.agentDir)
-		) {
-			return false;
-		}
-
+	/**
+	 * A reload that found trust-requiring project content in a folder this session trusted only implicitly left it
+	 * untrusted: ask for the decision with the /trust selector, unless one is already saved for the folder.
+	 */
+	private askForProjectTrustAfterReload(trustNeededDecision: boolean): void {
+		if (!trustNeededDecision || this.settingsManager.isProjectTrusted()) return;
 		const trustStore = new ProjectTrustStore(this.runtimeHost.services.agentDir);
-		try {
-			if (trustStore.get(cwd) !== null) {
-				this.autoTrustOnReloadCwd = undefined;
-				return false;
-			}
-			await trustStore.set(cwd, true);
-			this.autoTrustOnReloadCwd = undefined;
-			return true;
-		} catch (error) {
-			this.showWarning(
-				`Could not save project trust after reload: ${error instanceof Error ? error.message : String(error)}`,
-			);
-			return false;
-		}
+		if (trustStore.get(this.sessionManager.getCwd()) !== null) return;
+		this.showTrustSelector();
 	}
 
 	private showTrustSelector(): void {
@@ -10140,6 +10119,7 @@ export class InteractiveMode {
 		};
 
 		try {
+			const trustNeededDecision = this.settingsManager.needsProjectTrustDecision();
 			const reloadResult = await this.session.reload({
 				beforeSessionStart: restoreChatBeforeSessionStart,
 			});
@@ -10165,20 +10145,18 @@ export class InteractiveMode {
 				force: false,
 				showDiagnosticsWhenQuiet: true,
 			});
-			const savedImplicitProjectTrust = await this.maybeSaveImplicitProjectTrustAfterReload();
 			const modelsJsonError = this.session.modelRuntime.getError();
 			if (modelsJsonError) {
 				this.showError(`models.json error: ${modelsJsonError}`);
 			}
-			const reloadedMessage = savedImplicitProjectTrust
-				? "Reloaded keybindings, extensions, skills, prompts, themes, and context files; saved project trust"
-				: "Reloaded keybindings, extensions, skills, prompts, themes, and context files";
+			const reloadedMessage = "Reloaded keybindings, extensions, skills, prompts, themes, and context files";
 			const reloadTimings = formatTimings("reload");
 			this.showStatus(
 				reloadTimings === undefined ? reloadedMessage : `${reloadedMessage} | reload timings: ${reloadTimings}`,
 			);
 			dismissReloadBox(this.editor as Component);
 			reloadBoxDismissed = true;
+			this.askForProjectTrustAfterReload(trustNeededDecision);
 		} catch (error) {
 			if (!reloadBoxDismissed) {
 				dismissReloadBox(previousEditor as Component);

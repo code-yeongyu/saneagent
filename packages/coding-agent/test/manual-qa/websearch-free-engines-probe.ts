@@ -45,7 +45,7 @@ for (const engine of engines) {
 
 const emptyHome = mkdtempSync(join(tmpdir(), "websearch-probe-"));
 try {
-	const loaded = await loadWebsearchConfig({ cwd: emptyHome, homeDir: emptyHome });
+	const loaded = await loadWebsearchConfig({ projectTrusted: true, cwd: emptyHome, homeDir: emptyHome });
 	if (!loaded.ok) throw new Error(loaded.message);
 	console.log(`\n# Default chain with no websearch.json (${loaded.source})`);
 	const details = await performSearch(
