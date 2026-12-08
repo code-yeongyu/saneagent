@@ -44,6 +44,8 @@ pub struct PtySessionOptions {
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(String, String)>,
+    /// Names the child must not inherit from this process's environment.
+    pub env_remove: Vec<String>,
     pub cols: u16,
     pub rows: u16,
     pub timeout: Option<Duration>,
@@ -56,6 +58,7 @@ impl PtySessionOptions {
             args: Vec::new(),
             cwd: None,
             env: Vec::new(),
+            env_remove: Vec::new(),
             cols: 80,
             rows: 24,
             timeout: None,
@@ -74,6 +77,11 @@ impl PtySessionOptions {
 
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.env.push((key.into(), value.into()));
+        self
+    }
+
+    pub fn env_remove(mut self, key: impl Into<String>) -> Self {
+        self.env_remove.push(key.into());
         self
     }
 
@@ -133,6 +141,9 @@ impl PtySession {
         }
         for (key, value) in &opts.env {
             command.env(key, value);
+        }
+        for key in &opts.env_remove {
+            command.env_remove(key);
         }
 
         let reader = pair

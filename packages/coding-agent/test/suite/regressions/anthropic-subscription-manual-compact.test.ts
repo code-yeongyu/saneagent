@@ -101,6 +101,8 @@ describe("manual compaction on the Claude subscription lane", () => {
 		harness.agent.streamFunction = residentStream;
 		const sessionId = harness.sessionManager.getSessionId();
 		harness.agent.sessionId = sessionId;
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		const discarded = "discarded-history-fixture ".repeat(400);
 		await harness.session.prompt(discarded);
 		await harness.session.prompt("kept-history-fixture");

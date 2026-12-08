@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent, type ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { getModel, type Model, streamSimple } from "@earendil-works/pi-ai/compat";
+import { type Model, streamSimple } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentSession, type AgentSessionEvent } from "../../src/core/agent-session.ts";
 import { AuthStorage } from "../../src/core/auth-storage.ts";
@@ -30,6 +30,7 @@ import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { createSyntheticSourceInfo } from "../../src/core/source-info.ts";
 import { createCodingTools } from "../../src/index.ts";
 import { API_KEY, createTestResourceLoader, getRealAuthStorage } from "../utilities.ts";
+import { catalogModel } from "../../../ai/test/catalog-model.ts";
 
 describe.skipIf(!process.env.PI_RUN_INTEGRATION)("Compaction extensions (real API)", () => {
 	let session: AgentSession;
@@ -93,7 +94,7 @@ describe.skipIf(!process.env.PI_RUN_INTEGRATION)("Compaction extensions (real AP
 	}
 
 	async function createSession(extensions: Extension[]) {
-		const model = getModel("anthropic", "claude-sonnet-4-5")!;
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const agent = new Agent({
 			getApiKey: () => API_KEY,
 			streamFn: streamSimple,
@@ -234,7 +235,7 @@ describe.skipIf(!process.env.PI_RUN_INTEGRATION)("Compaction extensions (real AP
 
 		const afterEvent = compactEvents[0];
 		if (afterEvent.type === "session_compact") {
-			const entries = session.sessionManager.getEntries();
+			const entries = await session.sessionManager.getEntries();
 			const hasCompactionEntry = entries.some((e: { type: string }) => e.type === "compaction");
 			expect(hasCompactionEntry).toBe(true);
 		}
@@ -401,7 +402,7 @@ describe.skipIf(!process.env.PI_RUN_INTEGRATION)("Compaction extensions (real AP
 		expect(typeof session.sessionManager.getEntries).toBe("function");
 		expect(typeof session.modelRuntime.getAuth).toBe("function");
 
-		const entries = session.sessionManager.getEntries();
+		const entries = await session.sessionManager.getEntries();
 		expect(Array.isArray(entries)).toBe(true);
 		expect(entries.length).toBeGreaterThan(0);
 	}, 120000);
@@ -453,7 +454,7 @@ function loadLargeSessionEntries() {
 describe.skipIf(!process.env.PI_RUN_INTEGRATION)("LLM summarization", () => {
 	it("should generate a compaction result for the large session", async () => {
 		const entries = loadLargeSessionEntries();
-		const model = getModel("anthropic", "claude-sonnet-4-5")!;
+		const model = catalogModel("anthropic", "anthropic-messages");
 
 		const preparation = prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS);
 		expect(preparation).toBeDefined();
@@ -474,7 +475,7 @@ describe.skipIf(!process.env.PI_RUN_INTEGRATION)("LLM summarization", () => {
 	it("should produce valid session after compaction", async () => {
 		const entries = loadLargeSessionEntries();
 		const loaded = buildSessionContext(entries);
-		const model = getModel("anthropic", "claude-sonnet-4-5")!;
+		const model = catalogModel("anthropic", "anthropic-messages");
 
 		const preparation = prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS);
 		expect(preparation).toBeDefined();
@@ -552,8 +553,8 @@ describe.skipIf(!process.env.PI_RUN_INTEGRATION)("Compaction with thinking model
 		return session;
 	}
 
-	it("should compact successfully with claude-sonnet-4-5 and thinking level high", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5")!;
+	it("should compact successfully with a reasoning Anthropic model and thinking level high", async () => {
+		const model = catalogModel("anthropic", "anthropic-messages", (candidate) => candidate.reasoning);
 		createSession(model, "high");
 
 		await session.prompt("Write down the first 10 prime numbers.");
@@ -599,7 +600,7 @@ describe.skipIf(!process.env.PI_RUN_INTEGRATION)("AgentSession compaction e2e", 
 	});
 
 	function createSession(inMemory = false) {
-		const model = getModel("anthropic", "claude-sonnet-4-5")!;
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const agent = new Agent({
 			getApiKey: () => API_KEY,
 			streamFn: streamSimple,
@@ -685,7 +686,7 @@ describe.skipIf(!process.env.PI_RUN_INTEGRATION)("AgentSession compaction e2e", 
 
 		await session.compact();
 
-		const entries = sessionManager.getEntries();
+		const entries = await sessionManager.getEntries();
 
 		const compactionEntries = entries.filter((e) => e.type === "compaction");
 		expect(compactionEntries.length).toBe(1);
@@ -713,7 +714,7 @@ describe.skipIf(!process.env.PI_RUN_INTEGRATION)("AgentSession compaction e2e", 
 		expect(result.summary).toBeDefined();
 		expect(result.summary.length).toBeGreaterThan(0);
 
-		const entries = sessionManager.getEntries();
+		const entries = await sessionManager.getEntries();
 		const compactionEntries = entries.filter((e) => e.type === "compaction");
 		expect(compactionEntries.length).toBe(1);
 	}, 120000);

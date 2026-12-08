@@ -56,7 +56,7 @@ describe("Cursor token-bearing resource_exhausted quota fallback", () => {
 					content: [{ type: "text", text: "large prior context ".repeat(45_000) }],
 					timestamp: Date.now() - 2_000,
 				});
-				harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+				harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			}
 			return originalStream(...args);
 		};

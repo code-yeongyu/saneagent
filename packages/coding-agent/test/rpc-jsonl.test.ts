@@ -29,9 +29,12 @@ describe("RPC JSONL framing", () => {
 		expect(JSON.parse(lines[0])).toEqual({ text: "a\u2028b\u2029c" });
 	});
 
-	test("handles CRLF-delimited input", async () => {
+	test.each([
+		["CRLF-delimited input", '{"a":1}\r\n{"b":2}\r\n', ['{"a":1}', '{"b":2}']],
+		["a final line without trailing LF", '{"a":1}', ['{"a":1}']],
+	])("emits every record of %s", async (_label, input, expected) => {
 		const lines: string[] = [];
-		const stream = Readable.from([Buffer.from('{"a":1}\r\n{"b":2}\r\n')]);
+		const stream = Readable.from([Buffer.from(input)]);
 
 		const done = new Promise<void>((resolve) => {
 			stream.on("end", resolve);
@@ -43,24 +46,7 @@ describe("RPC JSONL framing", () => {
 
 		await done;
 
-		expect(lines).toEqual(['{"a":1}', '{"b":2}']);
-	});
-
-	test("emits a final line without trailing LF", async () => {
-		const lines: string[] = [];
-		const stream = Readable.from([Buffer.from('{"a":1}')]);
-
-		const done = new Promise<void>((resolve) => {
-			stream.on("end", resolve);
-		});
-
-		attachJsonlLineReader(stream, (line) => {
-			lines.push(line);
-		});
-
-		await done;
-
-		expect(lines).toEqual(['{"a":1}']);
+		expect(lines).toEqual(expected);
 	});
 
 	test("reports one oversized record, discards through LF, and resynchronizes", async () => {

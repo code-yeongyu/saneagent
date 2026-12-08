@@ -53,11 +53,11 @@ function assistantFrom(model: Model<string>, text: string): AssistantMessage {
 }
 
 describe("getBranchSelection", () => {
-	function select(build: (sessionManager: SessionManager) => void, runtime: ModelRuntime) {
+	async function select(build: (sessionManager: SessionManager) => void, runtime: ModelRuntime) {
 		const sessionManager = SessionManager.inMemory();
 		build(sessionManager);
 		const lookups: string[] = [];
-		const selection = getBranchSelection(sessionManager.getBranch(), (provider, modelId) => {
+		const selection = getBranchSelection(await sessionManager.getBranch(), (provider, modelId) => {
 			lookups.push(`${provider}/${modelId}`);
 			return runtime.getModel(provider, modelId);
 		});
@@ -70,14 +70,14 @@ describe("getBranchSelection", () => {
 		const small = runtime.getModel("faux", "small")!;
 		const large = runtime.getModel("faux", "large")!;
 
-		const physical = select((sessionManager) => {
+		const physical = await select((sessionManager) => {
 			sessionManager.appendModelChange(small.provider, small.id);
 			for (let i = 0; i < 100; i++) sessionManager.appendMessage(assistantFrom(large, "ok"));
 		}, runtime);
 		expect(physical.selection).toEqual({ provider: "faux", modelId: "large" });
 		expect(physical.lookups).toEqual(["faux/small"]);
 
-		const routed = select((sessionManager) => {
+		const routed = await select((sessionManager) => {
 			sessionManager.appendModelChange(small.provider, small.id);
 			sessionManager.appendMessage(assistantFrom(small, "ok"));
 			sessionManager.appendModelChange(virtual.provider, virtual.id);
@@ -90,7 +90,7 @@ describe("getBranchSelection", () => {
 	it("uses the last model_change without responses after it", async () => {
 		const { runtime, virtual } = await createRuntime();
 		const small = runtime.getModel("faux", "small")!;
-		const { selection, lookups } = select((sessionManager) => {
+		const { selection, lookups } = await select((sessionManager) => {
 			sessionManager.appendModelChange(virtual.provider, virtual.id);
 			sessionManager.appendMessage(assistantFrom(small, "ok"));
 			sessionManager.appendModelChange(small.provider, small.id);
@@ -103,7 +103,7 @@ describe("getBranchSelection", () => {
 		const { runtime, virtual } = await createRuntime();
 		const small = runtime.getModel("faux", "small")!;
 		const large = runtime.getModel("faux", "large")!;
-		const { selection, lookups } = select((sessionManager) => {
+		const { selection, lookups } = await select((sessionManager) => {
 			sessionManager.appendMessage(assistantFrom(small, "ok"));
 			sessionManager.appendMessage(assistantFrom(large, "ok"));
 			// Failed routing leaves the virtual model on its message.
@@ -412,8 +412,9 @@ describe("createAgentSession with virtual models", () => {
 			model: small,
 		});
 
-		const modelChanges = () => sessionManager.getBranch().filter((entry) => entry.type === "model_change").length;
-		const initial = modelChanges();
+		const modelChanges = async () =>
+			(await sessionManager.getBranch()).filter((entry) => entry.type === "model_change").length;
+		const initial = await modelChanges();
 
 		await session.prompt("one");
 		await session.prompt("two");
@@ -422,23 +423,20 @@ describe("createAgentSession with virtual models", () => {
 			{ model: "small" },
 			{ model: "small" },
 		]);
-		expect(modelChanges()).toBe(initial);
+		expect(await modelChanges()).toBe(initial);
 	});
 
 	it("records an explicit model override on resume with the next prompt", async () => {
 		const { runtime, faux } = await createRuntime();
 		faux.setResponses([fauxAssistantMessage("ok")]);
-		const lastModelChange = () =>
-			sessionManager
-				.getBranch()
-				.filter((entry) => entry.type === "model_change")
-				.at(-1);
+		const lastModelChange = async () =>
+			(await sessionManager.getBranch()).filter((entry) => entry.type === "model_change").at(-1);
 
 		const { session, sessionManager } = await resume(runtime, runtime.getModel("faux", "small"));
 		// Opening the session does not write to it.
-		expect(lastModelChange()).toMatchObject({ provider: "router", modelId: "auto" });
+		expect(await lastModelChange()).toMatchObject({ provider: "router", modelId: "auto" });
 
 		await session.prompt("again");
-		expect(lastModelChange()).toMatchObject({ provider: "faux", modelId: "small" });
+		expect(await lastModelChange()).toMatchObject({ provider: "faux", modelId: "small" });
 	});
 });

@@ -56,34 +56,21 @@ describe("skills", () => {
 			).toBe(false);
 		});
 
-		it("should warn when name contains invalid characters", () => {
+		it.each([
+			["invalid-name-chars", 1, "invalid characters"],
+			["long-name", 1, "exceeds 64 characters"],
+			["consecutive-hyphens", 1, "consecutive hyphens"],
+			["missing-description", 0, "description is required"],
+			["no-frontmatter", 0, "description is required"],
+			["invalid-yaml", 0, "at line"],
+		])("loads fixture %s as %i skill(s) with a %s diagnostic", (fixture, loaded, diagnostic) => {
 			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "invalid-name-chars"),
+				dir: join(fixturesDir, fixture),
 				source: "test",
 			});
 
-			expect(skills).toHaveLength(1);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("invalid characters"))).toBe(true);
-		});
-
-		it("should warn when name exceeds 64 characters", () => {
-			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "long-name"),
-				source: "test",
-			});
-
-			expect(skills).toHaveLength(1);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("exceeds 64 characters"))).toBe(true);
-		});
-
-		it("should warn and skip skill when description is missing", () => {
-			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "missing-description"),
-				source: "test",
-			});
-
-			expect(skills).toHaveLength(0);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("description is required"))).toBe(true);
+			expect(skills).toHaveLength(loaded);
+			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes(diagnostic))).toBe(true);
 		});
 
 		it("should ignore unknown frontmatter fields", () => {
@@ -119,30 +106,12 @@ describe("skills", () => {
 			expect(diagnostics).toHaveLength(0);
 		});
 
-		it("should skip files without frontmatter", () => {
-			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "no-frontmatter"),
-				source: "test",
-			});
-
-			// no-frontmatter has no description, so it should be skipped
-			expect(skills).toHaveLength(0);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("description is required"))).toBe(true);
-		});
-
-		it("should warn and skip skill when YAML frontmatter is invalid", () => {
-			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "invalid-yaml"),
-				source: "test",
-			});
-
-			expect(skills).toHaveLength(0);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("at line"))).toBe(true);
-			expect(diagnostics[0]).toMatchObject({ kind: "parse-error" });
-		});
-
 		// senpi#4943 review: the scalar hint belongs only to the YAML error code it fixes.
 		it("adds the YAML scalar hint only to compact-mapping scalar errors", () => {
+			const invalid = loadSkillsFromDir({ dir: join(fixturesDir, "invalid-yaml"), source: "test" });
+			expect(invalid.diagnostics[0]).toMatchObject({ kind: "parse-error" });
+			expect(invalid.diagnostics[0]?.hint).toBeUndefined();
+
 			const scalar = loadSkillsFromDir({ dir: join(fixturesDir, "invalid-scalar"), source: "test" });
 			expect(scalar.diagnostics).toHaveLength(1);
 			expect(scalar.diagnostics[0]).toMatchObject({ kind: "parse-error" });
@@ -223,16 +192,6 @@ describe("skills", () => {
 			expect(skills[0].description).toContain("\n");
 			expect(skills[0].description).toContain("This is a multiline description.");
 			expect(diagnostics).toHaveLength(0);
-		});
-
-		it("should warn when name contains consecutive hyphens", () => {
-			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "consecutive-hyphens"),
-				source: "test",
-			});
-
-			expect(skills).toHaveLength(1);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("consecutive hyphens"))).toBe(true);
 		});
 
 		it("should load all skills from fixture directory", () => {

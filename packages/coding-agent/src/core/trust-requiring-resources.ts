@@ -110,7 +110,7 @@ function homeDirectory(): string {
 	return canonicalizePath(resolvePath(process.env.HOME || homedir()));
 }
 
-function* agentsSkillDirs(cwd: string): Walk<string[]> {
+function* agentsSkillDirs(cwd: string, stopAt?: string): Walk<string[]> {
 	const homeDir = homeDirectory();
 	const startDir = resolvePath(cwd);
 	const gitRepoRoot = yield* findGitRepoRoot(startDir);
@@ -119,6 +119,7 @@ function* agentsSkillDirs(cwd: string): Walk<string[]> {
 	while (!isHomeOrAboveDir(canonicalizePath(currentDir), homeDir)) {
 		dirs.push(join(currentDir, ".agents", "skills"));
 		if (currentDir === gitRepoRoot) break;
+		if (stopAt !== undefined && canonicalizePath(currentDir) === stopAt) break;
 		const parentDir = dirname(currentDir);
 		if (parentDir === currentDir) break;
 		currentDir = parentDir;
@@ -182,8 +183,8 @@ async function runAsync<T>(walk: Walk<T>): Promise<T> {
  * review): paths stay as spelled (resources are compared as strings), and each folder's real path
  * decides whether it is home or above, so a symlink can't carry the walk past home either way.
  */
-export function projectAgentsSkillDirs(cwd: string): string[] {
-	return runSync(agentsSkillDirs(cwd));
+export function projectAgentsSkillDirs(cwd: string, stopAt?: string): string[] {
+	return runSync(agentsSkillDirs(cwd, stopAt));
 }
 
 /**

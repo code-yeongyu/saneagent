@@ -10,7 +10,7 @@ import { assistantMsg, userMsg } from "./utilities.ts";
 
 const busyMessage = "Wait for the current compaction or tree navigation to finish before navigating the session tree.";
 
-function createTreeUI() {
+async function createTreeUI() {
 	const sessionManager = SessionManager.inMemory();
 	const targetId = sessionManager.appendMessage(userMsg("first"));
 	sessionManager.appendMessage(assistantMsg("reply"));
@@ -56,8 +56,10 @@ function createTreeUI() {
 		promptBranchSummaryChoice: Reflect.get(InteractiveMode.prototype, "promptBranchSummaryChoice"),
 		runTreeNavigation: Reflect.get(InteractiveMode.prototype, "runTreeNavigation"),
 	};
-	const showTreeSelector = Reflect.get(InteractiveMode.prototype, "showTreeSelector") as (this: typeof ui) => void;
-	showTreeSelector.call(ui);
+	const showTreeSelector = Reflect.get(InteractiveMode.prototype, "showTreeSelector") as (
+		this: typeof ui,
+	) => Promise<void>;
+	await showTreeSelector.call(ui);
 
 	return {
 		ui,
@@ -75,7 +77,7 @@ describe("InteractiveMode tree navigation availability", () => {
 
 	// Regression for #9178 / PR #9179: rejection must not replace the active operation's UI.
 	it.each(["Summarize", "No summary"])("preserves operation UI when choosing %s while busy", async (choice) => {
-		const { ui, onEscape, select } = createTreeUI();
+		const { ui, onEscape, select } = await createTreeUI();
 		const originalLeafId = ui.sessionManager.getLeafId();
 		ui.showExtensionSelector.mockImplementation(async () => {
 			// Compaction or another navigation can start while the dialog is open.
@@ -95,7 +97,7 @@ describe("InteractiveMode tree navigation availability", () => {
 	});
 
 	it("allows navigation when compaction finishes while the dialog is open", async () => {
-		const { ui, targetId, select } = createTreeUI();
+		const { ui, targetId, select } = await createTreeUI();
 		ui.session.isCompacting = true;
 		ui.showExtensionSelector.mockImplementation(async () => {
 			ui.session.isCompacting = false;
@@ -112,7 +114,7 @@ describe("InteractiveMode tree navigation availability", () => {
 	});
 
 	it("still aborts an active response before navigating", async () => {
-		const { ui, select } = createTreeUI();
+		const { ui, select } = await createTreeUI();
 		ui.session.isStreaming = true;
 		ui.session.navigateTree.mockImplementation(async () => {
 			expect(ui.session.isStreaming).toBe(false);
@@ -128,7 +130,7 @@ describe("InteractiveMode tree navigation availability", () => {
 	});
 
 	it("rechecks availability after the response abort settles", async () => {
-		const { ui, onEscape, select } = createTreeUI();
+		const { ui, onEscape, select } = await createTreeUI();
 		ui.session.isStreaming = true;
 		ui.showExtensionSelector.mockResolvedValue("Summarize");
 		ui.session.abort.mockImplementation(async () => {

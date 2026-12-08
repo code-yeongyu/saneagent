@@ -5,7 +5,7 @@
 
 import { basename, dirname, join } from "node:path";
 
-export const CANONICAL_SECTIONS = [
+const CANONICAL_SECTIONS = [
 	"What changed",
 	"Why",
 	"Why an extension could not handle it",
@@ -26,8 +26,8 @@ const LOCKFILE_PATTERN =
 const NON_PRODUCTION_METADATA_PATTERN = /(^|\/)(\.gitignore|LICENSE)$/;
 
 export const isTrackerPath = (path) => TRACKER_PATTERN.test(path);
-export const isTestFile = (path) => TEST_TREE_PATTERN.test(path) || TEST_FILE_PATTERN.test(path);
-export const isDocsFile = (path) => DOCS_PATTERN.test(path);
+const isTestFile = (path) => TEST_TREE_PATTERN.test(path) || TEST_FILE_PATTERN.test(path);
+const isDocsFile = (path) => DOCS_PATTERN.test(path);
 
 /** Release-gate classifier: runtime source that historically required CHANGELOG.md. */
 export function isRuntimeSourceChange(path) {
@@ -47,7 +47,7 @@ export function isProductionPath(path) {
 }
 
 /** Exact nearest ancestor changes.md for a path among the known trackers. */
-export function nearestTrackerFor(path, knownTrackers) {
+function nearestTrackerFor(path, knownTrackers) {
 	const known = new Map([...knownTrackers].map((tracker) => [tracker.toLowerCase(), tracker]));
 	const parts = path.split("/");
 	const candidates = ["changes.md"];
@@ -62,7 +62,7 @@ export function nearestTrackerFor(path, knownTrackers) {
 }
 
 /** Coverage requires the exact audited path plus every canonical section. */
-export function entryCovers(entry, path) {
+function entryCovers(entry, path) {
 	return (entry?.covers ?? []).includes(path) && CANONICAL_SECTIONS.every((s) => (entry?.sections ?? []).includes(s));
 }
 

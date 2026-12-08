@@ -62,6 +62,7 @@ function replayHost(sessionManager: SessionManager) {
 		},
 		chatContainer: new Container(),
 		pendingTools: new Map(),
+		askUserAnswerHeaders: new WeakMap(),
 		ui: { requestRender: vi.fn() },
 		editor: { addToHistory: vi.fn() },
 		outputPad: 1,
@@ -72,7 +73,12 @@ function replayHost(sessionManager: SessionManager) {
 		addContinuityNotice: vi.fn(),
 		getMarkdownThemeWithSettings: getMarkdownTheme,
 		getMarkdownTransformers: () => [],
-	}) as { chatContainer: Container; renderSessionEntries(entries: SessionEntry[]): void };
+	}) as {
+		chatContainer: Container;
+		sessionEntryItems(entries: SessionEntry[]): unknown[];
+		prepareTranscript(items: unknown[]): Promise<unknown>;
+		renderSessionItems(transcript: unknown): void;
+	};
 	return host;
 }
 
@@ -152,7 +158,7 @@ describe("ask-user answer chips", () => {
 		cleanups.push(() => controller.abort());
 		const response = Promise.withResolvers<QuestionResponse>();
 		const ctx = delivery.context(() => response.promise);
-		const before = delivery.harness.sessionManager.buildSessionContext().messages;
+		const before = (await delivery.harness.sessionManager.buildSessionContext()).messages;
 		const execution = delivery.tool.execute(
 			"chip-request",
 			{ questions, waitForAnswer: false },
@@ -163,19 +169,19 @@ describe("ask-user answer chips", () => {
 		const settled = delivery.settled(ctx, "chip-request");
 		await execution;
 		expect(
-			delivery.harness.sessionManager
-				.getEntries()
+			(await delivery.harness.sessionManager.getEntries())
 				.filter((entry) => entry.type === "custom" && entry.customType === "ask-user:question")
 				.map((entry) => (entry.type === "custom" ? entry.data : undefined)),
 		).toEqual([{ requestId: "chip-request", headers: ["Auth"] }]);
-		expect(delivery.harness.sessionManager.buildSessionContext().messages).toEqual(before);
+		expect((await delivery.harness.sessionManager.buildSessionContext()).messages).toEqual(before);
 		response.resolve(answered);
 		await settled;
-		expect(delivery.deliveries).toEqual([{ content: frame, options: { deliverAs: "followUp" } }]);
+		// #3785: async answers retain their frame and take priority over queued input.
+		expect(delivery.deliveries).toEqual([{ content: frame, options: { deliverAs: "followUp", ahead: true } }]);
 	});
 	it.each(["answered", "timed_out", "comment-submitted"] as const)(
 		"renders a saved %s frame as a chip through session replay",
-		(status) => {
+		async (status) => {
 			const root = mkdtempSync(join(tmpdir(), "ask-user-chip-replay-"));
 			cleanups.push(() => rmSync(root, { recursive: true, force: true }));
 			const writer = SessionManager.create(root, join(root, "sessions"));
@@ -213,7 +219,7 @@ describe("ask-user answer chips", () => {
 			if (!path) throw new Error("Missing persisted replay file");
 			const loaded = SessionManager.open(path);
 			const host = replayHost(loaded);
-			host.renderSessionEntries(loaded.getBranch());
+			host.renderSessionItems(await host.prepareTranscript(host.sessionEntryItems(await loaded.getBranch())));
 			const lines = host.chatContainer.render(80).map((line) => stripAnsi(line).trimEnd());
 			const chip = {
 				answered: "↳ Auth: OAuth",

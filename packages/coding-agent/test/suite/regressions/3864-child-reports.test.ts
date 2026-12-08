@@ -61,9 +61,9 @@ it("ignores a stale child generation without replacing live custody", async () =
 			],
 		},
 	});
-	const reports = h.sessionManager
-		.getEntries()
-		.filter((entry) => entry.type === "custom" && entry.customType === "child-lifecycle");
+	const reports = (await h.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom" && entry.customType === "child-lifecycle",
+	);
 	expect(reports).toHaveLength(1);
 });
 
@@ -173,9 +173,9 @@ it("restores named and legacy child reports while dropping malformed optional de
 	harnesses.push(h);
 	await h.session.bindExtensions({ mode: "rpc" });
 	h.session.reportChildLifecycle(named);
-	const persisted = manager
-		.getEntries()
-		.find((entry) => entry.type === "custom" && entry.customType === "child-lifecycle");
+	const persisted = (await manager.getEntries()).find(
+		(entry) => entry.type === "custom" && entry.customType === "child-lifecycle",
+	);
 	expect(persisted).toMatchObject({ data: named });
 	manager.appendCustomEntry("child-lifecycle", {
 		sessionId: h.session.sessionId,

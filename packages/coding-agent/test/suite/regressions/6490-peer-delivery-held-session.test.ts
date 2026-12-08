@@ -35,9 +35,8 @@ function idleOrHeld(h: Harness): Promise<"idle" | "held"> {
 	});
 }
 
-function deliveries(h: Harness): unknown[] {
-	return h.sessionManager
-		.getEntries()
+async function deliveries(h: Harness): Promise<unknown[]> {
+	return (await h.sessionManager.getEntries())
 		.filter((entry) => entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE)
 		.map((entry) => (entry.type === "custom_message" ? entry.content : undefined));
 }
@@ -59,13 +58,13 @@ it("a peer delivery to an unattended session releases the hold and starts its tu
 		text: "[from lead] merge the train",
 		deliverAs: "followUp",
 	});
-	expect(answer).toEqual({ kind: "started", turn_epoch: 0 });
+	expect(answer).toEqual({ kind: "started", turn_epoch: 1 });
 	expect(await outcome).toBe("idle");
 
 	expect(h.faux.state.callCount).toBe(1);
 	expect(h.session.paused).toBe(false);
 	expect(h.session.pausedNoticeCount).toBe(0);
-	expect(deliveries(h)).toEqual(["[from lead] merge the train"]);
+	expect(await deliveries(h)).toEqual(["[from lead] merge the train"]);
 	expect(h.session.externalAdmission.list()).toEqual({ pending: [], emitted: ["ny2-1"] });
 	expect(h.events.some((event) => event.type === "session_resumed" && event.cause === "input")).toBe(true);
 	// The held monitor wake rides into the same turn ahead of the delivery, as it does ahead of a person's message.
@@ -141,13 +140,13 @@ it("a peer delivery during an unattended Resume's release barrier attends the se
 			text: "[from lead] next step",
 			deliverAs: "followUp",
 		}),
-	).toEqual({ kind: "started", turn_epoch: 0 });
+	).toEqual({ kind: "started", turn_epoch: 1 });
 	release();
 	expect(await outcome).toBe("emitted");
 	await resumed;
 	await h.session.waitForIdle();
 	expect(h.faux.state.callCount).toBe(2);
-	expect(deliveries(h)).toEqual(["[from lead] next step"]);
+	expect(await deliveries(h)).toEqual(["[from lead] next step"]);
 	expect(h.session.paused).toBe(false);
 	expect(h.session.pausedNoticeCount).toBe(0);
 });
@@ -189,7 +188,13 @@ it("a peer delivery under a person's Stop is answered held, stays a notice, and 
 
 	expect(
 		h.session.externalAdmission.admit({ delivery_id: "stop-1", text: "[from lead] go on", deliverAs: "followUp" }),
-	).toEqual({ kind: "held", holds: ["session_hold"], turn_epoch: 0 });
+	).toEqual({
+		kind: "held",
+		holds: ["session_hold"],
+		turn_epoch: 0,
+		queue_position: 1,
+		hold: { kind: "session_hold", key: "session_hold", queueDepth: 1, since: expect.any(String) },
+	});
 	expect(
 		h.session.externalAdmission.admit({ delivery_id: "stop-1", text: "[from lead] go on", deliverAs: "followUp" })
 			.kind,
@@ -198,7 +203,7 @@ it("a peer delivery under a person's Stop is answered held, stays a notice, and 
 	expect(h.faux.state.callCount).toBe(0);
 	expect(h.session.paused).toBe(true);
 	expect(h.session.pausedNoticeCount).toBe(1);
-	expect(deliveries(h)).toEqual([]);
+	expect(await deliveries(h)).toEqual([]);
 
 	await h.session.resumeSession();
 	await h.session.resumeSettled();
@@ -217,10 +222,16 @@ it("a peer delivery after an interrupted run is answered held: continuing it nee
 	h.session["_lifecycleBinding"].controller.ledger.interrupted = true;
 	expect(
 		h.session.externalAdmission.admit({ delivery_id: "int-1", text: "[from lead] go on", deliverAs: "followUp" }),
-	).toEqual({ kind: "held", holds: ["session_hold", "unattended"], turn_epoch: 0 });
+	).toEqual({
+		kind: "held",
+		holds: ["session_hold", "unattended"],
+		turn_epoch: 0,
+		queue_position: 1,
+		hold: { kind: "unattended", key: "unattended", queueDepth: 1, since: expect.any(String) },
+	});
 	await h.session.waitForIdle();
 	expect(h.faux.state.callCount).toBe(0);
 	expect(h.session.paused).toBe(true);
 	expect(h.session.holds.map((hold) => hold.key).sort()).toEqual(["interrupted-run", "unattended"]);
-	expect(deliveries(h)).toEqual([]);
+	expect(await deliveries(h)).toEqual([]);
 });

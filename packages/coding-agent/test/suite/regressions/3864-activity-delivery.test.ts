@@ -101,9 +101,25 @@ it.each([false, true])(
 			];
 			for (const record of records) expect(writer.enqueue("worker", record)).toBe(true);
 			await writer.flush();
-			for (const [index, line] of lines.entries()) {
-				expect(JSON.parse(line)).toEqual({ ...observeLifecycleDelivery(records[index]), sessionId: "worker" });
-			}
+			// Literal shapes (senpi#4286): every delivery carries the lifecycle unchanged plus the clock's `observedAt`.
+			const observed = { ...lifecycle, observedAt: "2026-10-25T01:00:00.000Z" };
+			expect(lines.map((line) => JSON.parse(line))).toEqual([
+				{ type: "session_lifecycle", lifecycle: observed, sessionId: "worker" },
+				{
+					type: "response",
+					command: "get_state",
+					success: true,
+					data: { lifecycle: observed },
+					sessionId: "worker",
+				},
+				{
+					type: "response",
+					command: "open_session",
+					success: true,
+					data: { state: { lifecycle: observed } },
+					sessionId: "worker",
+				},
+			]);
 			const event = { type: "session_lifecycle", sessionId: "worker", lifecycle };
 			const cached = `${JSON.stringify(event)}\n`;
 			fanout.rememberSnapshot("worker", event, cached);

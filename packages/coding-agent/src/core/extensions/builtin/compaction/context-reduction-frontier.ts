@@ -10,9 +10,9 @@ import {
 	clearReductionAnchor,
 	createContextReductionState,
 } from "./context-reduction-state.ts";
-import { estimateTotalTokens } from "./overflow-retry.ts";
+import { estimateTotalTokens } from "../../../compaction/overflow-retry.ts";
 
-export function projectedReductionTokens(
+function projectedReductionTokens(
 	messages: AgentMessage[],
 	state: ContextReductionState,
 	unreducedMessages: AgentMessage[],

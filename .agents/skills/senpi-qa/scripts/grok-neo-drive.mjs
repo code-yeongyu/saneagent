@@ -288,7 +288,7 @@ async function teardownPty(term, stream, timeoutMs) {
  * Execute a scenario. The returned report is intentionally plain JSON so a
  * future visual QA lane can persist it next to the ordered .ans snapshots.
  */
-export async function runScenario(rawScenario, { ptyModule } = {}) {
+async function runScenario(rawScenario, { ptyModule } = {}) {
 	const scenario = normalizeScenario(rawScenario);
 	const pty = ptyModule ?? (await loadNodePty());
 	const term = pty.spawn(scenario.command, scenario.args, {
@@ -526,4 +526,4 @@ if (isMain) {
 	});
 }
 
-export { DriveError, SYNC_BEGIN, SYNC_END, waitForContent, waitForPostResize };
+;
