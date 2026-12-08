@@ -3543,6 +3543,14 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-environment.ts#AMBIENT_STRIPPED": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-environment.ts#MANAGED_STRIPPED": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane-boundary.ts#activeBoundary": {
 			"class": "per-copy-safe",
 			"reason": "test seam or dependency override set and read inside one copy"
