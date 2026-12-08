@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -93,6 +93,22 @@ it("logs an unknown live child once per generation and pid across repeated and c
 	expect(log.supervisorLog).toHaveBeenCalledTimes(3);
 	vi.mocked(processIdentity.processIsLive).mockReturnValue(false);
 	expect(await hostChildAlive(generation)).toBe(false);
+});
+
+// #3067 L3: once-per-pair suppression survives more than the former 1,024-pair history limit.
+it("keeps the first unknown-child warning suppressed after 1,025 other distinct pairs", async () => {
+	vi.mocked(processIdentity.readProcessIdentity).mockResolvedValue({ kind: "error", error: new Error("unreadable") });
+	vi.mocked(childIdentity.observeProcess).mockResolvedValue({ kind: "unknown" });
+	await writeFile(generation.childPidFile, JSON.stringify({ pid: 123 }));
+	expect(await hostChildAlive(generation)).toBe(true);
+	for (let pid = 124; pid <= 1_148; pid++) {
+		await writeFile(generation.childPidFile, JSON.stringify({ pid }));
+		expect(await hostChildAlive(generation)).toBe(true);
+	}
+	expect(log.supervisorLog).toHaveBeenCalledTimes(1_026);
+	await writeFile(generation.childPidFile, JSON.stringify({ pid: 123 }));
+	expect(await hostChildAlive(generation)).toBe(true);
+	expect(log.supervisorLog).toHaveBeenCalledTimes(1_026);
 });
 
 it.each([

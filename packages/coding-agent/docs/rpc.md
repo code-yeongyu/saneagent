@@ -2002,6 +2002,10 @@ are what this decision encodes; the other two are what a client must not undo el
   that window, while its process is alive, the ensure fails with `HostEnsureRefusedError { reason: "host_stalled" }`
   and sends no signal, starts no generation beside it and leaves its registration untouched - a stalled host is still
   serving its sessions.
+  A live child with unknown start identity is preserved unless its generation heartbeat has stopped past
+  `SENPI_RPC_STALL_REFUSAL_MS`. The preserving-generation warning is emitted once per generation-record path
+  and PID, using a process-local Set retained without eviction for that module copy's lifetime. A separate
+  process or loaded module copy can emit its own warning; every read still rechecks liveness and heartbeat.
   When no registration names the endpoint at all, yet something still accepts connections at the public path and did
   not answer `get_protocol_info`, the ensure fails with `HostEnsureRefusedError { reason: "endpoint_occupied" }` (exit 3)
   and leaves that process and its entry alone: a start there could only lose the bind and exit without a reason. An

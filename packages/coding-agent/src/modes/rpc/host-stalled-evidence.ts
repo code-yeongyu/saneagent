@@ -160,9 +160,8 @@ export async function holderGenerationEnded(
 	);
 }
 
-// Process-local diagnostic budget, never liveness evidence. Bound history for long-lived ensure/GC callers.
+// Process-local diagnostic history for this module copy's lifetime; never liveness evidence.
 const unknownChildren = new Set<string>();
-const UNKNOWN_CHILD_LOG_LIMIT = 1_024;
 
 /**
  * Whether the generation's host CHILD is running, from its own pid record; `undefined` when unrecorded.
@@ -204,10 +203,6 @@ export async function hostChildAlive(generation: HostGenerationPaths): Promise<b
 	const key = `${generation.childPidFile}:${pid}`;
 	if (!unknownChildren.has(key)) {
 		unknownChildren.add(key);
-		if (unknownChildren.size > UNKNOWN_CHILD_LOG_LIMIT) {
-			const oldest = unknownChildren.values().next().value;
-			if (oldest !== undefined) unknownChildren.delete(oldest);
-		}
 		supervisorLog(`host child pid ${pid} start time unreadable; preserving generation`);
 	}
 	return true;

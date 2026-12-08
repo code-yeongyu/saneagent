@@ -9172,7 +9172,7 @@
 		},
 		"packages/coding-agent/src/modes/rpc/host-stalled-evidence.ts#unknownChildren": {
 			"class": "per-copy-safe",
-			"reason": "bounded warn-once diagnostic history; a split only repeats a diagnostic, never changes liveness"
+			"reason": "process-local warn-once pairs retained for this module copy's lifetime without eviction; a separate copy can repeat a diagnostic, never change liveness"
 		},
 		"packages/coding-agent/src/modes/rpc/host-stop-intent.ts#SENDER_KINDS": {
 			"class": "constant",
