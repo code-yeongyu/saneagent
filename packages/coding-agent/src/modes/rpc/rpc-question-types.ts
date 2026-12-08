@@ -162,7 +162,9 @@ export type RpcSecretInputSettledEvent = {
 };
 
 export type RpcExtensionUIResponse =
-	| (RpcExtensionUIResponseFrame & { value: string })
+	| (RpcExtensionUIResponseFrame & { secret?: false; value: string })
+	/** A `secret: true` text answer; its schema marks the value secret (senpi#5328). */
+	| (RpcExtensionUIResponseFrame & { secret: true; value: string })
 	| (RpcExtensionUIResponseFrame & { confirmed: boolean })
 	| (RpcExtensionUIResponseFrame & { cancelled: true })
 	| (RpcExtensionUIResponseFrame & { answers: RpcQuestionAnswers; comment?: string });
