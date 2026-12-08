@@ -3930,6 +3930,22 @@ presenter channel itself waits up to 180 s for its first frame; the existing 30 
 frame. A successor started by a command that is not the engine's own keeps the old order and waits for its public
 answer under the 180 s legacy phase (formerly a fixed 30 s).
 
+Three consequences a launcher must plan for (senpi#4376):
+
+- `host ensure` picks its route itself: an upgrade ends in a successor started as `replacement`, while a fresh
+  start (also next to a stranded predecessor) starts as `initial`. A launcher commits the presenter `launchKind` and
+  predecessor before it knows the route, and a mismatch drops the enrollment while `ensure` still exits 0. Read
+  `presenterEnrollment` on the ensure JSON (`enrolled`, `unavailable`, `closed`) instead of assuming the exchange
+  ran.
+- A deferred idle handover waits up to 30 s for the enrolled owner to answer `mcp_presenter_successor_prepare`. For
+  that window the host reports `handover_switching` and refuses new work; an owner that never answers costs that
+  wait, and the successor then starts without presenter authority.
+- On shutdown the supervisor first stops its child and records the child's exit, then waits for its own startup
+  writes (the endpoint publication and the public socket identity) to settle, with no separate time limit on that
+  join, so it never removes a directory one of those writes is still filling. Only then does it stop its
+  public-socket-loss and drain-request watchers. The watchers therefore stay armed through the child's SIGTERM/SIGKILL grace window;
+  both are inert by then, because shutdown already set `shuttingDown` and stopped the drain.
+
 Every rename or remove of the public socket entry - the successor's adoption, a generation's close-time shield and
 its final unlink - runs under one short cross-process fence per canonical endpoint (an exclusive SQLite lock next to
 the ensure lock, released by the kernel when its holder dies) and re-reads the endpoint's owner token
