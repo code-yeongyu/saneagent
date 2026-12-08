@@ -20,6 +20,7 @@ import type {
 import type { Static, TSchema } from "typebox";
 import type { DurableStore } from "./durable/store.ts";
 import type { ExecutionPipelineWitness, ExecutionScope, ToolHost } from "./execution/tool-host.ts";
+import type { TransportSilenceStatus } from "./transport-silence.ts";
 
 /**
  * Opens a new, empty store for one tool batch, which the batch claims at epoch 1. A batch never reuses another's
@@ -261,6 +262,16 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 * hold a request without any assistant event. Unset or non-positive values leave keep-alives unbounded.
 	 */
 	streamKeepAliveTimeoutMs?: number;
+
+	/**
+	 * Ends a provider request that received no bytes at all (no events, no keep-alives) for this long, on routes that
+	 * send keep-alives while the model thinks (`sendsTransportKeepAlives`). Any received byte re-arms it. Unset or
+	 * non-positive values disable it.
+	 */
+	transportSilenceTimeoutMs?: number;
+
+	/** The provider-wait status of the active request, on every route: shown after 15 s without bytes, then cleared. */
+	onTransportSilence?: (status: TransportSilenceStatus) => void;
 
 	/** Provider/SDK timeout override for only the first request in this loop invocation. */
 	initialRequestTimeoutMs?: number;

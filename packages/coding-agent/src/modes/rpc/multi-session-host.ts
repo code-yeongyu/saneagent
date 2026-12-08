@@ -58,6 +58,7 @@ import { attachJsonlLineReader, MAX_RPC_LINE_CHARACTERS } from "./jsonl.ts";
 import { MachineOpHandler } from "./machine-op/handler.ts";
 import { withOpenRetention } from "./open-retention.ts";
 import { hostGeneration, hostInstanceId, protocolIdentity } from "./protocol-identity.ts";
+import { remoteOriginRecordRefusal } from "./remote-origin-records.ts";
 import { rpcCommandShapeError } from "./rpc-input-validation.ts";
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 import { computeRuntimeBuildId, RUNTIME_IDENTITY_HANDOVER_CAPABILITY } from "./runtime-build-id.ts";
@@ -330,6 +331,16 @@ export function createHostCore(
 		// Read at line receipt, so a connection that ends before the open is dispatched still counts as delegated.
 		const delegated = writer.delegations.isDelegated(connection);
 		if (writer.handleMcpForm(parsed)) return;
+		// Before the gate's intercepts: `drain_if_idle` has an inbound schema and must not run unchecked (senpi#4324).
+		const remoteRefusal = remoteOriginRecordRefusal(
+			parsed,
+			connection === undefined ? undefined : writer.originOf?.(connection),
+			delegated,
+		);
+		if (remoteRefusal) {
+			await writer.enqueueControl(remoteRefusal);
+			return;
+		}
 		if (await gate.intercept(parsed, (answer) => writer.enqueueControl(answer))) return;
 		const shapeError = rpcCommandShapeError(parsed);
 		if (shapeError) {

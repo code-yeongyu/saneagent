@@ -90,7 +90,8 @@ export function deliverAnswer(
 ): void {
 	if (response.status === "cancelled" && !showsPartialAnswers(response)) return;
 	const content = formatUserMessage(response, request.requestId, request.questions, request.required === true);
-	const options = { deliverAs: ctx.isIdle() ? ("followUp" as const) : ("steer" as const) };
+	// The agent asked for this answer: it goes ahead of anything the user queued meanwhile (senpi#3785).
+	const options = { deliverAs: ctx.isIdle() ? ("followUp" as const) : ("steer" as const), ahead: true };
 	if (response.status === "answered" || response.status === "comment-submitted") releaseQuestionInput(ctx);
 	pi.sendUserMessage(content, options);
 	if (response.status === "cancelled") return;
