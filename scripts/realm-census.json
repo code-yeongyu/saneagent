@@ -12309,6 +12309,10 @@
 		"packages/coding-agent/src/modes/hand/hand-device-auth.ts#PROOF_KEYS": {
 			"class": "constant",
 			"reason": "lookup data literal (the exact proof key set); never written after load"
+		},
+		"packages/coding-agent/src/modes/hand/socket-carrier.ts#sideLinks": {
+			"class": "per-copy-safe",
+			"reason": "WeakMap of the link id each carrier side this copy's attachSocketCarrier carries; a brain dials its hand through one copy, so a split only keeps separate tables for sides that never cross copies"
 		}
 	}
 }

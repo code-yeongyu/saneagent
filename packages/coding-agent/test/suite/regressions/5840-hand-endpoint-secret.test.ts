@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { answerHandChallenge } from "../../../src/modes/hand/hand-device-auth.ts";
+import { answerHandChallenge, createHandLinkId } from "../../../src/modes/hand/hand-device-auth.ts";
 import { handEndpointSecret, handSocketPath } from "../../../src/modes/hand/hand-entry.ts";
 import { type CarrierSide, serveSocketCarrier } from "../../../src/modes/hand/socket-carrier.ts";
 import { SOCKET_SECRET_BYTES, sendSocketHandshake, socketSecretPath } from "../../../src/modes/rpc/socket-transport.ts";
@@ -80,7 +80,7 @@ function proveDevice(socket: Socket): Promise<void> {
 			const end = buffer.indexOf("\n");
 			if (end === -1) return;
 			socket.off("data", onData);
-			const proof = answerHandChallenge(buffer.slice(0, end), key);
+			const proof = answerHandChallenge(buffer.slice(0, end), key, createHandLinkId());
 			if (proof === undefined) return reject(new Error("the hand wrote no device challenge"));
 			socket.write(proof);
 			resolve();
