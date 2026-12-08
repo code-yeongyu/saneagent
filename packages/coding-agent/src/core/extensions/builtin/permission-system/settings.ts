@@ -27,6 +27,8 @@ export function loadPermissionSettings(
 	projectDir: string,
 	cliPresetOverride?: PermissionPresetName,
 	agentDir?: string,
+	/** The session's trust decision for the project; defaults to the decision `settingsManager` holds (senpi#8324). */
+	projectTrusted = settingsManager.isProjectTrusted(),
 ): { staticRuleset: Ruleset; approved: Ruleset; preset: PermissionPresetName; notice: string | undefined } {
 	const globalSettings = settingsManager.getGlobalSettings() as Settings & PermissionSettings;
 	const globalPreset = parseSettingsPreset(globalSettings.permissionPreset, "global");
@@ -35,13 +37,13 @@ export function loadPermissionSettings(
 
 	const projectSettings = settingsManager.getProjectSettings() as Settings & PermissionSettings;
 	const { preset: projectPreset, notice: presetNotice } = honouredProjectPreset(
-		settingsManager,
+		projectTrusted,
 		parseSettingsPreset(projectSettings.permissionPreset, "project"),
 		globalPreset,
 	);
 	const projectPresetRuleset = projectPreset ? rulesForPreset(projectPreset) : [];
 	const { rules: projectRuleset, notice: rulesNotice } = honouredProjectRules(
-		settingsManager,
+		projectTrusted,
 		projectSettings.permission ? fromConfig(projectSettings.permission) : [],
 	);
 	const notices = [presetNotice, rulesNotice].filter((notice) => notice !== undefined);
@@ -71,16 +73,12 @@ export function loadPermissionSettings(
  * the default). A wider or incomparable one is ignored, with its rules, and the notice names it. Unknown trust is untrusted.
  */
 function honouredProjectPreset(
-	settingsManager: SettingsManager,
+	projectTrusted: boolean,
 	projectPreset: PermissionPresetName | undefined,
 	globalPreset: PermissionPresetName | undefined,
 ): { preset: PermissionPresetName | undefined; notice: string | undefined } {
 	const ownPreset = globalPreset ?? DEFAULT_PERMISSION_PRESET;
-	if (
-		projectPreset === undefined ||
-		presetWithin(projectPreset, ownPreset) ||
-		settingsManager.isProjectSettingsTrusted()
-	) {
+	if (projectPreset === undefined || presetWithin(projectPreset, ownPreset) || projectTrusted) {
 		return { preset: projectPreset, notice: undefined };
 	}
 	return {
@@ -94,11 +92,11 @@ function honouredProjectPreset(
  * ignored and the notice names them; its `ask` and `deny` rules still apply. Unknown trust is untrusted.
  */
 function honouredProjectRules(
-	settingsManager: SettingsManager,
+	projectTrusted: boolean,
 	rules: Ruleset,
 ): { rules: Ruleset; notice: string | undefined } {
 	const ignored = rules.filter((rule) => rule.action === "allow");
-	if (ignored.length === 0 || settingsManager.isProjectSettingsTrusted()) return { rules, notice: undefined };
+	if (ignored.length === 0 || projectTrusted) return { rules, notice: undefined };
 	const names = ignored.map((rule) => `${rule.permission}: ${JSON.stringify(rule.pattern)}`).join(", ");
 	return {
 		rules: rules.filter((rule) => rule.action !== "allow"),
@@ -125,7 +123,7 @@ export function resolvePermissionPreset(
 	const globalPreset = parseSettingsPreset(globalSettings.permissionPreset, "global");
 	return pickPermissionPreset(
 		cliPresetOverride,
-		honouredProjectPreset(settingsManager, projectPreset, globalPreset).preset,
+		honouredProjectPreset(settingsManager.isProjectTrusted(), projectPreset, globalPreset).preset,
 		globalPreset,
 	);
 }
