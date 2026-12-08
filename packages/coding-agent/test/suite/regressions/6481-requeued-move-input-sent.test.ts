@@ -68,12 +68,12 @@ describe("input a move put back is queued when the session is next opened (senpi
 		// Hold the journal read the reopened session starts eagerly, so the clear lands while it is opening.
 		const readReleased = Promise.withResolvers<void>();
 		const read = SessionPendingInputJournal.prototype.read;
-		const heldRead = vi
-			.spyOn(SessionPendingInputJournal.prototype, "read")
-			.mockImplementationOnce(async function (this: SessionPendingInputJournal) {
-				await readReleased.promise;
-				return read.call(this);
-			});
+		const heldRead = vi.spyOn(SessionPendingInputJournal.prototype, "read").mockImplementationOnce(async function (
+			this: SessionPendingInputJournal,
+		) {
+			await readReleased.promise;
+			return read.call(this);
+		});
 		const opened = await createHarness({
 			sessionManager: await SessionManager.openAsync(file),
 			restoreSessionContext: true,
