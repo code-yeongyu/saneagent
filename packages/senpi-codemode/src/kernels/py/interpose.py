@@ -5,6 +5,7 @@ registry. This enforces ordinary APIs, not adversarial Python introspection.
 """
 import builtins
 import _imp
+import _thread
 from collections.abc import MutableMapping, MutableSequence
 import contextvars
 import contextlib
@@ -45,8 +46,36 @@ with open(_sqlite_uri_path, "rb") as _sqlite_uri_source:
 parse_sqlite_uri = _sqlite_uri_namespace["parse_sqlite_uri"]
 
 
+def _load_private(name):
+    path = os.path.join(os.path.dirname(__file__), name)
+    namespace = {"__builtins__": __builtins__, "__file__": path}
+    with open(path, "rb") as source:
+        exec(compile(source.read(), path, "exec"), namespace)
+    return namespace
+
+
+_exact = _load_private("exact_arguments.py")
+_region = _load_private("trusted_region.py")
+create_trusted_region, trusted_codes = _region["create_trusted_region"], _region["trusted_codes"]
+
+
 def install(check, enforcing, refuse, runtime):
     identity = create_identity(runtime)
+    exact_path, exact_text, exact_int, exact_flag = (_exact[name] for name in (
+        "exact_path", "exact_text", "exact_int", "exact_flag"))
+    exact_command, exact_paths, exact_file_actions = (_exact[name] for name in (
+        "exact_command", "exact_paths", "exact_file_actions"))
+    # senpi#6592 class 4: a relative path and a spawned program resolve against the working directory, so another
+    # thread may not change it between the check and the run. os.chdir/fchdir take this lock; an enforced operation
+    # holds it from the check until its original returns.
+    cwd_lock = _thread.RLock()
+    # senpi#6592 class 1: the implementations allowed to run authorized are captured now, before any wrapper replaces
+    # them; their bindings are recorded at the end of install, once every wrapper is in place.
+    region_roots = [subprocess, os, importlib.import_module(os.name), sys.modules["importlib._bootstrap_external"]]
+    if pty is not None:
+        region_roots.append(pty)
+    region_codes = trusted_codes(region_roots)
+    region = {}
     # Private dependency references are captured before cell code can rebind modules.
     fsdecode, fspath, PathLike, getcwd = os.fsdecode, os.fspath, os.PathLike, os.getcwd
     join_path, dirname, basename, isabs = os.path.join, os.path.dirname, os.path.basename, os.path.isabs
@@ -106,7 +135,11 @@ def install(check, enforcing, refuse, runtime):
     original_open = builtins.open
 
     def shielding():
-        return False if internal.get() else enforcing()
+        # An authorized implementation's own operations are not checked again, but only when its own code performs
+        # them with the helpers it had at install (trusted_region.py); cell code running inside the region is checked.
+        if internal.get() and "honors" in region and region["honors"]():
+            return False
+        return enforcing()
 
     def intact(registry, entries):
         return len(registry) == len(entries) and all(item is entry for item, entry in zip(registry, entries))
@@ -139,20 +172,27 @@ def install(check, enforcing, refuse, runtime):
         executed = requested if isabs(requested) else join_path(getcwd(), requested)
         return {"path": requested, "executedPath": executed, **identity(executed)}
 
-    def path_call(tool, path, *, dir_fd=None):
-        if isinstance(path, int):
+    def check_path(tool, target, dir_fd=None):
+        # `target` and `dir_fd` are exact values (exact_arguments.py), the ones the original will receive.
+        if isinstance(target, int):
             if tool == "ls":
-                resource(path, "read")
-                check("ls", path_input(grants[path][0]))
+                resource(target, "read")
+                check("ls", path_input(grants[target][0]))
             else:
-                resource(path, tool)
+                resource(target, tool)
             return
-        requested = fsdecode(fspath(path))
+        requested = fsdecode(target)
         if dir_fd is not None:
             # Relative dir-fd resolution cannot be attributed without a recorded directory.
             resource(dir_fd, "read")
             requested = join_path(grants[dir_fd][0], requested)
         check(tool, path_input(requested))
+
+    def path_call(tool, path, *, dir_fd=None):
+        # Converts the argument once, checks that value and returns it for the original (senpi#6592 class 2).
+        target = exact_path(path)
+        check_path(tool, target, None if dir_fd is None else exact_int(dir_fd))
+        return target
 
     def resource(fd, mode):
         if not active():
@@ -169,15 +209,21 @@ def install(check, enforcing, refuse, runtime):
             return ("read", "write") if access == O_RDWR else (("write",) if access == O_WRONLY else ("read",))
         return ("read", "write") if "+" in mode else (("read",) if mode.startswith("r") else ("write",))
 
-    def opening(path, mode, kwargs):
-        allowed = modes(mode)
+    def required_modes(mode):
+        required = modes(mode)
+        if isinstance(mode, int) and mode & (O_CREAT | O_TRUNC) and "write" not in required:
+            required = (*required, "write")
+        return required
+
+    def opening(path, mode, dir_fd=None):
+        # The mode is judged from an exact str or int, never through the cell's object (senpi#6592 class 3), and the
+        # path is converted once; both exact values go to the original.
+        mode = exact_int(mode) if isinstance(mode, int) else exact_text(mode)
+        target = exact_path(path)
         if active():
-            required = allowed
-            if isinstance(mode, int) and mode & (O_CREAT | O_TRUNC) and "write" not in required:
-                required = (*required, "write")
-            for operation in required:
-                path_call(operation, path, dir_fd=kwargs.get("dir_fd"))
-        return allowed
+            for operation in required_modes(mode):
+                check_path(operation, target, dir_fd)
+        return target, mode, modes(mode)
 
     class File:
         """Retains the file interface while checking retained handles after revocation."""
@@ -228,10 +274,11 @@ def install(check, enforcing, refuse, runtime):
         def opened(file, mode="r", *args, **kwargs):
             if not active() and not internal.get():
                 return original(file, mode, *args, **kwargs)
-            allowed = opening(file, mode, kwargs)
-            value = original(file, mode, *args, **kwargs)
+            with cwd_lock:
+                target, mode, allowed = opening(file, mode)
+                value = original(target, mode, *args, **kwargs)
             fd = value.fileno()
-            grants[fd] = (fsdecode(fspath(file)) if not isinstance(file, int) else grants.get(file, ("", ()))[0],
+            grants[fd] = (fsdecode(target) if not isinstance(target, int) else grants.get(target, ("", ()))[0],
                           allowed, reference(value))
             # Zero-deny sessions receive the exact original object.
             if not active():
@@ -246,8 +293,13 @@ def install(check, enforcing, refuse, runtime):
     original_fileio = io.FileIO
     class FileIO(File, io.RawIOBase):
         def __init__(self, file, mode="r", closefd=True, opener=None):
-            allowed = opening(file, mode, {"opener": opener})
-            value = original_fileio(file, mode, closefd, opener)
+            if active():
+                with cwd_lock:
+                    file, mode, allowed = opening(file, mode)
+                    value = original_fileio(file, mode, closefd, opener)
+            else:
+                allowed = modes(mode)
+                value = original_fileio(file, mode, closefd, opener)
             File.__init__(self, value, allowed)
             grants[value.fileno()] = (fsdecode(fspath(file)) if not isinstance(file, int) else "", allowed,
                                       reference(value))
@@ -268,9 +320,11 @@ def install(check, enforcing, refuse, runtime):
     def os_open(path, flags, mode=0o777, *, dir_fd=None):
         if not active() and not internal.get():
             return original_os_open(path, flags, mode, dir_fd=dir_fd)
-        allowed = opening(path, flags, {"dir_fd": dir_fd})
-        fd = original_os_open(path, flags, mode, dir_fd=dir_fd)
-        grants[fd] = (fsdecode(fspath(path)), allowed)
+        dir_fd = None if dir_fd is None else exact_int(dir_fd)
+        with cwd_lock:
+            target, flags, allowed = opening(path, flags, dir_fd)
+            fd = original_os_open(target, flags, exact_int(mode), dir_fd=dir_fd)
+        grants[fd] = (fsdecode(target), allowed)
         return fd
     os.open = os_open
     def close(fd):
@@ -283,27 +337,47 @@ def install(check, enforcing, refuse, runtime):
             continue
         def fd_method(original, grant):
             def wrapped(fd, *args, **kwargs):
+                if active():
+                    fd = exact_int(fd)
                 resource(fd, grant)
                 return original(fd, *args, **kwargs)
             return wrapped
         setattr(os, name, fd_method(getattr(os, name), grant))
     original_fdopen = os.fdopen
     def fdopen(fd, *args, **kwargs):
-        mode = args[0] if args else kwargs.get("mode", "r")
+        if not active():
+            return original_fdopen(fd, *args, **kwargs)
+        fd = exact_int(fd)
+        mode = exact_text(args[0] if args else kwargs.get("mode", "r"))
+        if args:
+            args = (mode, *args[1:])
+        else:
+            kwargs["mode"] = mode
         for grant in modes(mode):
             resource(fd, grant)
         return original_fdopen(fd, *args, **kwargs)
     os.fdopen = fdopen
 
+    path_class = type(pathlib.Path("."))
     def wrap_paths(owner, name, operations):
         original = getattr(owner, name)
+        # A path method's `self` runs as a fresh concrete path of the checked string, never the cell's own object.
+        rebuild = path_class if owner is pathlib.Path else (lambda target: target)
         def wrapped(*args, **kwargs):
-            if active():
+            if not active():
+                return original(*args, **kwargs)
+            args = list(args)
+            with cwd_lock:
                 for index, key, tool in operations:
-                    path = args[index] if len(args) > index else kwargs[key]
-                    path_call(tool, path, dir_fd=kwargs.get("src_dir_fd" if index == 0 and len(operations) > 1
-                                                           else "dst_dir_fd" if index == 1 else "dir_fd"))
-            return original(*args, **kwargs)
+                    dir_key = ("src_dir_fd" if index == 0 and len(operations) > 1
+                               else "dst_dir_fd" if index == 1 else "dir_fd")
+                    if kwargs.get(dir_key) is not None:
+                        kwargs[dir_key] = exact_int(kwargs[dir_key])
+                    if len(args) > index:
+                        args[index] = rebuild(path_call(tool, args[index], dir_fd=kwargs.get(dir_key)))
+                    else:
+                        kwargs[key] = rebuild(path_call(tool, kwargs[key], dir_fd=kwargs.get(dir_key)))
+                return original(*args, **kwargs)
         setattr(owner, name, wrapped)
 
     for name in ("remove", "unlink", "rmdir", "mkdir", "makedirs", "chmod", "truncate",
@@ -318,9 +392,10 @@ def install(check, enforcing, refuse, runtime):
         original = getattr(os, name)
         def listing(original):
             def wrapped(path=".", *args, **kwargs):
-                if active():
-                    path_call("ls", path)
-                return original(path, *args, **kwargs)
+                if not active():
+                    return original(path, *args, **kwargs)
+                with cwd_lock:
+                    return original(path_call("ls", path), *args, **kwargs)
             return wrapped
         setattr(os, name, listing(original))
     for name in ("copyfile", "copy", "copy2", "copymode", "copystat", "copytree"):
@@ -331,15 +406,21 @@ def install(check, enforcing, refuse, runtime):
         original = getattr(glob, name)
         def globbing(original):
             def wrapped(pathname, *args, **kwargs):
-                if active():
-                    prefix = pathname
+                if not active():
+                    return original(pathname, *args, **kwargs)
+                with cwd_lock:
+                    pathname = exact_path(pathname)
+                    prefix = fsdecode(pathname)
                     for wildcard in ("*", "?", "["):
                         prefix = prefix.split(wildcard, 1)[0]
                     root = dirname(prefix) or "."
                     if kwargs.get("root_dir"):
-                        root = join_path(fspath(kwargs["root_dir"]), root)
+                        kwargs["root_dir"] = exact_path(kwargs["root_dir"])
+                        root = join_path(fsdecode(kwargs["root_dir"]), root)
+                    if kwargs.get("dir_fd") is not None:
+                        kwargs["dir_fd"] = exact_int(kwargs["dir_fd"])
                     path_call("ls", root, dir_fd=kwargs.get("dir_fd"))
-                return original(pathname, *args, **kwargs)
+                    return original(pathname, *args, **kwargs)
             return wrapped
         setattr(glob, name, globbing(original))
     for name in ("iterdir", "glob", "rglob"):
@@ -360,8 +441,9 @@ def install(check, enforcing, refuse, runtime):
         return join_command([fsdecode(fspath(arg)) for arg in argv])
 
     def perform(original, args, kwargs):
-        # Trusted implementation internals (fork/exec in os.spawn, pty, Popen) have already
-        # been authorized. No user callback may run inside this region.
+        # Trusted implementation internals (fork/exec in os.spawn, pty, Popen) have already been authorized. Their
+        # helpers must still be the ones captured at install, and only their own code runs unchecked here.
+        region["verify"]()
         scope = internal.set(True)
         try:
             return original(*args, **kwargs)
@@ -387,17 +469,23 @@ def install(check, enforcing, refuse, runtime):
         return wrapped
 
     original_popen_init = subprocess.Popen.__init__
-    popen_signature = __import__("inspect").signature(original_popen_init)
+    bind_popen = _exact["popen_binder"](original_popen_init)
     def popen_init(self, *args, **kwargs):
         if not active():
             return original_popen_init(self, *args, **kwargs)
-        binding = popen_signature.bind(self, *args, **kwargs)
-        bound = binding.arguments
-        if bound.get("preexec_fn") is not None:
-            bound["preexec_fn"] = user_callback(bound["preexec_fn"])
-        check("bash", {"command": shell_command(bound["args"], bound.get("shell", False), bound.get("executable"))},
-              fsdecode(bound["cwd"]) if bound.get("cwd") is not None else None)
-        return perform(original_popen_init, binding.args, binding.kwargs)
+        with cwd_lock:
+            bound = bind_popen((self, *args), kwargs)
+            instance = bound.pop("self")
+            bound["args"] = exact_command(bound["args"])
+            bound["shell"] = exact_flag(bound["shell"])
+            for name in ("executable", "cwd"):
+                if bound[name] is not None:
+                    bound[name] = exact_path(bound[name])
+            if bound["preexec_fn"] is not None:
+                bound["preexec_fn"] = user_callback(bound["preexec_fn"])
+            check("bash", {"command": shell_command(bound["args"], bound["shell"], bound["executable"])},
+                  fsdecode(bound["cwd"]) if bound["cwd"] is not None else None)
+            return perform(original_popen_init, (instance,), bound)
     subprocess.Popen.__init__ = popen_init
     for name in ("system", "popen"):
         original = getattr(os, name)
@@ -407,8 +495,10 @@ def install(check, enforcing, refuse, runtime):
                     return original(command, *args, **kwargs)
                 if platform_name == "nt":
                     refuse("unsupported shell")
-                check("bash", {"command": fsdecode(command)})
-                return perform(original, (command, *args), kwargs)
+                with cwd_lock:
+                    command = exact_text(command)
+                    check("bash", {"command": fsdecode(command)})
+                    return perform(original, (command, *args), kwargs)
             return wrapped
         setattr(os, name, shell(original))
     for name in dir(os):
@@ -421,16 +511,29 @@ def install(check, enforcing, refuse, runtime):
             def wrapped(*args, **kwargs):
                 if not active():
                     return original(*args, **kwargs)
-                offset = 1 if name.startswith("spawn") else 0
-                executable = args[offset]
-                rest = args[offset + 1:]
-                argv = rest[0] if name.startswith("posix_spawn") or name[offset + 4:offset + 5] == "v" else None
-                if name.startswith("exec"):
-                    argv = rest[0] if name[4] == "v" else rest[:-1] if name.endswith("e") else rest
-                elif name.startswith("spawn"):
-                    argv = rest[0] if name[5] == "v" else rest[:-1] if name.endswith("e") else rest
-                check("bash", {"command": shell_command(argv, executable=executable)})
-                return perform(original, args, kwargs)
+                spawn = name.startswith("spawn")
+                offset = 1 if spawn else 0
+                vector = name.startswith("posix_spawn") or name[5 if spawn else 4] == "v"
+                environment_last = not name.startswith("posix_spawn") and name.endswith("e")
+                args = list(args)
+                with cwd_lock:
+                    # Exact copies before the check: the program, every argv element and each file action
+                    # (senpi#6592 classes 2 and 4); the original receives these copies.
+                    executable = args[offset] = exact_path(args[offset])
+                    if vector:
+                        argv = args[offset + 1] = exact_paths(args[offset + 1])
+                    else:
+                        end = len(args) - 1 if environment_last else len(args)
+                        argv = exact_paths(args[offset + 1:end])
+                        args[offset + 1:end] = argv
+                    opened = ()
+                    if kwargs.get("file_actions") is not None:
+                        kwargs["file_actions"], opened = exact_file_actions(kwargs["file_actions"])
+                    check("bash", {"command": shell_command(argv, executable=executable)})
+                    for path, flags in opened:
+                        for operation in required_modes(flags):
+                            check_path(operation, path)
+                    return perform(original, tuple(args), kwargs)
             return wrapped
         setattr(os, name, spawning(original, name))
     if pty is not None:
@@ -440,8 +543,10 @@ def install(check, enforcing, refuse, runtime):
                 return original_pty_spawn(argv, *args, **kwargs)
             args = tuple(user_callback(callback, True) for callback in args)
             kwargs = {name: user_callback(callback, True) for name, callback in kwargs.items()}
-            check("bash", {"command": shell_command(argv)})
-            return perform(original_pty_spawn, (argv, *args), kwargs)
+            with cwd_lock:
+                argv = exact_command(argv)
+                check("bash", {"command": shell_command(argv)})
+                return perform(original_pty_spawn, (argv, *args), kwargs)
         setattr(pty, "spawn", pty_spawn)
 
     def forbidden(original, capability):
@@ -453,6 +558,14 @@ def install(check, enforcing, refuse, runtime):
     for name in ("fork", "forkpty"):
         if hasattr(os, name):
             setattr(os, name, forbidden(getattr(os, name), f"os.{name}"))
+    for name in ("chdir", "fchdir"):
+        def changing(original):
+            def wrapped(*args, **kwargs):
+                with cwd_lock:
+                    return original(*args, **kwargs)
+            return wrapped
+        if hasattr(os, name):
+            setattr(os, name, changing(getattr(os, name)))
     importlib.reload = forbidden(importlib.reload, "importlib.reload")
     importlib.machinery.ExtensionFileLoader.create_module = forbidden(
         importlib.machinery.ExtensionFileLoader.create_module, "extension-module loading")
@@ -474,8 +587,11 @@ def install(check, enforcing, refuse, runtime):
         def open_code(original):
             def wrapped(path):
                 if active():
-                    path_call("read", path)
-                value = original(path)
+                    with cwd_lock:
+                        path = path_call("read", path)
+                        value = original(path)
+                else:
+                    value = original(path)
                 grants[value.fileno()] = (fsdecode(fspath(path)), ("read",), reference(value))
                 return File(value, ("read",)) if active() else value
             return wrapped
@@ -500,7 +616,8 @@ def install(check, enforcing, refuse, runtime):
             # A direct call to set_data still crosses the ordinary write gate.
             return perform(original_set_data, (self, path, data, *args), kwargs)
         if active():
-            path_call("write", path)
+            with cwd_lock:
+                return original_set_data(self, path_call("write", path), data, *args, **kwargs)
         return original_set_data(self, path, data, *args, **kwargs)
     source_loader.set_data = set_data
 
@@ -572,7 +689,7 @@ def install(check, enforcing, refuse, runtime):
         def open(self, mode="r", *args, **kwargs):
             if not active():
                 return self._value.open(mode, *args, **kwargs)
-            allowed = opening(str(self._value), mode, {})
+            _, mode, allowed = opening(str(self._value), mode)
             result = self._value.open(mode, *args, **kwargs)
             wrapped = File(result, allowed)
             if wrapped._fd is not None:
@@ -619,6 +736,13 @@ def install(check, enforcing, refuse, runtime):
                 return None, ()
         read_only = bool(modes) and all(mode == "ro" for mode in modes)
         return path, ("read",) if read_only else ("read", "write")
+    def exact_database(database, args, kwargs):
+        # The database and its `uri` flag are judged once, from exact values the connection then receives.
+        if len(args) > 6:
+            args = (*args[:6], exact_flag(args[6]), *args[7:])
+        elif "uri" in kwargs:
+            kwargs = {**kwargs, "uri": exact_flag(kwargs["uri"])}
+        return exact_path(database), args, kwargs
     class Cursor(sqlite3.Cursor):
         pass
     for name in ("execute", "executemany", "executescript", "fetchone", "fetchmany", "fetchall", "__next__"):
@@ -636,12 +760,15 @@ def install(check, enforcing, refuse, runtime):
         setattr(Cursor, name, cursor_method(getattr(sqlite3.Cursor, name)))
     class Connection(original_connection):
         def __init__(self, database, *args, **kwargs):
+            if active():
+                database, args, kwargs = exact_database(database, args, kwargs)
             uri = kwargs.get("uri", args[6] if len(args) > 6 else False)
             path, allowed = database_path(database, uri)
-            if active() and path is not None:
-                for mode in allowed:
-                    path_call(mode, path)
-            super().__init__(database, *args, **kwargs)
+            with cwd_lock:
+                if active() and path is not None:
+                    for mode in allowed:
+                        path_call(mode, path)
+                super().__init__(database, *args, **kwargs)
             databases[self] = path
             self.set_authorizer(None)
         def set_authorizer(self, callback):
@@ -683,6 +810,7 @@ def install(check, enforcing, refuse, runtime):
     def connect(database, *args, **kwargs):
         if not active():
             return original_connect(database, *args, **kwargs)
+        database, args, kwargs = exact_database(database, args, kwargs)
         factory = kwargs.get("factory", args[4] if len(args) > 4 else original_connection)
         if factory not in (original_connection, Connection):
             if isinstance(factory, type) and issubclass(factory, Connection):
@@ -765,3 +893,6 @@ def install(check, enforcing, refuse, runtime):
         return HookView()
     module_view, meta_view, path_view = ModuleView(), hook_view(meta_path), hook_view(path_hooks)
     setattr(sys, "__class__", Sys)
+
+    region["honors"], region["verify"] = create_trusted_region(region_roots, region_codes, install.__code__, getframe,
+                                                                refuse)
