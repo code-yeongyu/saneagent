@@ -11,7 +11,7 @@ import {
 	type RemoteInvoke,
 	toRemoteToolResult,
 } from "./remote-protocol.ts";
-import { authorize, type HandAuthority } from "./grant-verify.ts";
+import { authorize, fenceSender, type HandAuthority } from "./grant-verify.ts";
 import { answerFloor, HAND_SELF_SENDER, type HandEpochFence } from "./remote-epoch.ts";
 import type { HandLedger } from "./remote-hand-ledger.ts";
 import type { ExecutionScope } from "./tool-host.ts";
@@ -108,7 +108,7 @@ interface ScopeState {
  */
 export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExecutor {
 	const { transport, openScope, ledger, authority, fence } = options;
-	const sender = authority.kind === "peer" ? authority.peer : HAND_SELF_SENDER;
+	const sender = fenceSender(authority, HAND_SELF_SENDER);
 	const admits = (lane: string, epoch: number | undefined): boolean =>
 		fence === undefined || fence.admits(lane, epoch, sender);
 	const scopes = new Map<string, ScopeState>();

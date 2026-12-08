@@ -1310,7 +1310,7 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/ai/src/auth/oauth/openai-chatgpt.ts#REDIRECT_URI": {
+		"packages/ai/src/auth/oauth/openai-chatgpt-callback.ts#DEFAULT_REDIRECT_URI": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
@@ -3074,7 +3074,7 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
-		"packages/coding-agent/src/core/auth-storage.ts#KIND_LABEL": {
+		"packages/coding-agent/src/core/auth-notices.ts#KIND_LABEL": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
@@ -4362,6 +4362,18 @@
 		"packages/coding-agent/src/core/extensions/builtin/session-liveness/state.ts#WAKE_SOURCE_LABELS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/session-liveness/child-tasks.ts#batch": {
+			"class": "per-copy-safe",
+			"reason": "marks one poll batch of the copy that runs it; another copy lists its directories in its own batch"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/session-liveness/child-tasks.ts#directories": {
+			"class": "per-copy-safe",
+			"reason": "derived-value cache; a split only recomputes or misses"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/session-liveness/watcher.ts#sharedPolls": {
+			"class": "per-copy-safe",
+			"reason": "poll timer of the copy whose sessions subscribe; another copy runs its own, which only costs one more timer"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/history-search/indexer.ts#SYSTEM_PREFIXES": {
 			"class": "constant",
@@ -12321,6 +12333,22 @@
 		"packages/coding-agent/src/modes/rpc/remote-origin-presenter-records.ts#grantScope": {
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/hand/hand-device-auth.ts#TRANSCRIPT_TAG": {
+			"class": "constant",
+			"reason": "fixed domain-separation prefix of the carrier device proof; never written after load"
+		},
+		"packages/coding-agent/src/modes/hand/hand-device-auth.ts#ED25519_SPKI_PREFIX": {
+			"class": "constant",
+			"reason": "fixed DER prefix of an Ed25519 SPKI key; never written after load"
+		},
+		"packages/coding-agent/src/modes/hand/hand-device-auth.ts#PROOF_KEYS": {
+			"class": "constant",
+			"reason": "lookup data literal (the exact proof key set); never written after load"
+		},
+		"packages/coding-agent/src/modes/hand/socket-carrier.ts#sideLinks": {
+			"class": "per-copy-safe",
+			"reason": "WeakMap of the link id each carrier side this copy's attachSocketCarrier carries; a brain dials its hand through one copy, so a split only keeps separate tables for sides that never cross copies"
 		},
 		"packages/agent/src/execution/testing/dialog-cases.ts#PLACEMENTS": {
 			"class": "constant",
