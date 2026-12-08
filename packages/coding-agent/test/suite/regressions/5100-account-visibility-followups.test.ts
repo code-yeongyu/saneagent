@@ -56,12 +56,13 @@ describe("per-session account memories stay bounded (senpi#5100)", () => {
 		const repository = new CredentialSlotRepository(join(tmpdir(), "senpi-5100-unused-state.json"));
 		for (let index = 0; index <= MAX_HEADROOM_SESSIONS; index++) {
 			rememberHeadroomAccount(repository, "p", `session-${index}`, "spare");
-			// Moving session 1 again keeps it recent, so session 0 is the one forgotten.
-			if (index === MAX_HEADROOM_SESSIONS - 1) rememberHeadroomAccount(repository, "p", "session-1", "other");
+			// Moving session 0, the oldest entry, again makes it recent: only a recency refresh keeps it, so session 1
+			// is the one forgotten. A first-in-first-out memory would forget session 0 instead.
+			if (index === MAX_HEADROOM_SESSIONS - 1) rememberHeadroomAccount(repository, "p", "session-0", "other");
 		}
 
-		expect(rememberedHeadroomAccount(repository, "p", "session-0")).toBeUndefined();
-		expect(rememberedHeadroomAccount(repository, "p", "session-1")).toBe("other");
+		expect(rememberedHeadroomAccount(repository, "p", "session-0")).toBe("other");
+		expect(rememberedHeadroomAccount(repository, "p", "session-1")).toBeUndefined();
 		expect(rememberedHeadroomAccount(repository, "p", `session-${MAX_HEADROOM_SESSIONS}`)).toBe("spare");
 	});
 
@@ -71,10 +72,11 @@ describe("per-session account memories stay bounded (senpi#5100)", () => {
 		const kept = roundRobinState.session(provider, "session-1");
 		for (let index = 2; index <= MAX_ROUND_ROBIN_SESSIONS; index++) {
 			roundRobinState.session(provider, `session-${index}`);
-			if (index === MAX_ROUND_ROBIN_SESSIONS - 1) roundRobinState.session(provider, "session-1");
+			// Touching session 0, the oldest entry, keeps it; a first-in-first-out memory would evict it here.
+			if (index === MAX_ROUND_ROBIN_SESSIONS - 1) roundRobinState.session(provider, "session-0");
 		}
 
-		expect(roundRobinState.session(provider, "session-1")).toBe(kept);
-		expect(roundRobinState.session(provider, "session-0")).not.toBe(first);
+		expect(roundRobinState.session(provider, "session-0")).toBe(first);
+		expect(roundRobinState.session(provider, "session-1")).not.toBe(kept);
 	});
 });
