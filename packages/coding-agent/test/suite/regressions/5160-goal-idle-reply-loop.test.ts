@@ -522,9 +522,9 @@ describe("issue #5160: reworded idle replies and live wake sources", () => {
 		if (reset === null) throw new Error("Expected the paused goal to persist");
 		monitor.noteUserPrompt();
 		await monitor.afterAgentEnd({ ctx, goal: reset, messages: [reply("Noted, I'll wait for your database pick.")] });
-		expect(monitor.scheduledContinuation()).toBe("monitor");
+		expect(monitor.scheduledContinuation()).toBe("userGrace");
 		const resumed = waitForSentCount(harness, sentBeforeResume + 1);
-		await vi.advanceTimersByTimeAsync(ASK_USER_WINDOW_MS);
+		await vi.advanceTimersByTimeAsync(GOAL_USER_GRACE_DELAY_MS + ASK_USER_WINDOW_MS);
 		await resumed;
 
 		expect(harness.sent).toHaveLength(sentBeforeResume + 1);
@@ -558,8 +558,9 @@ describe("issue #5160: reworded idle replies and live wake sources", () => {
 		await monitor.afterAgentEnd({ ctx, goal, messages: [reply("Armed a monitor for the build.")] });
 		await vi.advanceTimersByTimeAsync(GOAL_USER_GRACE_DELAY_MS * 3);
 
-		// No grace timer was ever armed, so no admission (and no in-flight delivery) can exist.
-		expect(timerStates(events)).toEqual(["armed:monitor"]);
+		// The person's turn arms the grace as usual (#4050); when it fires, the live wake source owns the resumption.
+		expect(timerStates(events).at(0)).toBe("armed:userGrace");
+		expect(timerStates(events).at(-1)).toBe("armed:monitor");
 		expect(monitor.scheduledContinuation()).toBe("monitor");
 		expect(harness.sent).toHaveLength(0);
 
