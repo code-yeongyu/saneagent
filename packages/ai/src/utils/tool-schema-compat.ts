@@ -313,6 +313,10 @@ export function resolveRootObjectSchema(schema: Record<string, unknown>): Record
  */
 export function normalizeToolParametersForObjectRoot(schema: Record<string, unknown>): Record<string, unknown> {
 	let normalized = structuredClone(schema);
+	// A root that admits an object through a type list (`["object", "null"]`) is that object for a tool call: the
+	// arguments are always a JSON object, so the other listed types never match. Projected here, before any merge,
+	// because mergeRootObjectUnion only accepts an object or untyped branch. Nested schemas keep their type lists.
+	if (Array.isArray(normalized.type) && normalized.type.includes("object")) normalized.type = "object";
 	for (const combiner of COMBINER_KEYS) {
 		const branches = normalized[combiner];
 		if (!Array.isArray(branches)) continue;

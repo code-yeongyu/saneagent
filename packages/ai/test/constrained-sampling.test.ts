@@ -13,6 +13,7 @@ import {
 } from "../src/api/openai-responses-shared.ts";
 import type { AssistantMessage, Model, Tool, ToolCall } from "../src/types.ts";
 import { AssistantMessageEventStream } from "../src/utils/event-stream.ts";
+import { normalizeToolParametersForObjectRoot } from "../src/utils/tool-schema-compat.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 
 function makeModel(): Model<"openai-responses"> {
@@ -228,6 +229,40 @@ describe("constrained tool sampling", () => {
 			expect(pruned, JSON.stringify(impossible)).not.toHaveProperty("anyOf");
 			expect(pruned.required).toEqual(["code"]);
 		}
+	});
+
+	// #7092: a root branch typed ["object", "null"] admits the object every call carries; it must merge, not survive.
+	it.each(["anyOf", "oneOf", "allOf"] as const)(
+		"flattens a root %s whose branch admits an object through a type list",
+		(combiner) => {
+			const [converted] = convertResponsesTools([
+				makeTool({
+					parameters: {
+						[combiner]: [{ type: ["object", "null"], properties: { path: { type: "string" } } }],
+					} as unknown as Tool["parameters"],
+				}),
+			]);
+			if (converted?.type !== "function") throw new Error("expected a function tool");
+			const parameters = converted.parameters ?? {};
+			expect(parameters).not.toHaveProperty(combiner);
+			expect(parameters).toMatchObject({ type: "object", properties: { path: { type: "string" } } });
+		},
+	);
+
+	it("keeps a nested property's nullable object type when it flattens an object-admitting root branch", () => {
+		const flattened = normalizeToolParametersForObjectRoot({
+			anyOf: [
+				{
+					type: ["object", "null"],
+					properties: { options: { type: ["object", "null"], properties: { depth: { type: "integer" } } } },
+				},
+			],
+		});
+		expect(flattened).not.toHaveProperty("anyOf");
+		expect(flattened.type).toBe("object");
+		expect(flattened.properties).toEqual({
+			options: { type: ["object", "null"], properties: { depth: { type: "integer" } } },
+		});
 	});
 
 	it("replays grammar calls as custom Responses items", () => {
