@@ -11,7 +11,7 @@ import { validateRpcInboundRecord } from "./method-classes-schema.ts";
 import type { RpcRemoteOrigin } from "./remote-origin.ts";
 import type { RpcResponse } from "./rpc-types.ts";
 
-export const REMOTE_RECORD_INVALID = "remote_record_invalid";
+const REMOTE_RECORD_INVALID = "remote_record_invalid";
 
 /** The refusal for `parsed` on a connection that declared `origin` and is not delegated, or undefined to dispatch it. */
 export function remoteOriginRecordRefusal(
