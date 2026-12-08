@@ -3070,7 +3070,9 @@ reaches the wire.
 In classic `--mode rpc` (one client over stdio), `SENPI_RPC_CLIENT_CAPABILITIES` is the initial set and a
 `set_client_info` that carries `capabilities` replaces it, after the `interactive_user` role check; one without
 `capabilities` keeps it. Withdrawing `question` settles each pending structured question once as `question_resolved` with
-outcome `cancelled`, and withdrawing or declaring `extension_events` stops or starts extension events.
+outcome `cancelled`; the withdraw passes no abort signal, so a question whose own extension signal aborts with `timed_out`
+in the same tick settles `timed_out` instead. A second withdraw finds nothing pending, and a question asked after the
+withdraw degrades to `select`. Withdrawing or declaring `extension_events` stops or starts extension events.
 
 ### Session kind and context (`open_session`)
 
@@ -4222,6 +4224,12 @@ registrant opens no socket and writes no registry directory.
     default, holds input on an idle session for its next turn; `start` starts one; `prompt` always starts). A
     steer that names no `expected_turn_id` steers the current turn. The answer's `disposition` is `started`,
     `queued` or `held` (with `holds`: kept as a notice until the person releases a Stop or an interrupted run; or with `engineTurnCap`: recorded behind the engine-turn cap, senpi#7138); `held_draft` (the user's submitted input has not reached the runtime yet), `turn_conflict` and `held_deliveries_full` (the session already holds 64 peer deliveries while paused) are refusals with a reason and an action.
+    Input into a session file this process no longer owns (moved away, or a copy sealed by a revoke) is refused
+    before admission with `session_moved_away`, exactly as a host answers it (see the "Sealed session" refusal):
+    `errorData` carries `state` only, and the action text is in `error`. A retry of input admitted before the seal
+    is still answered from its receipt; reads, `abort` and `interrupt` keep working on the sealed session. Any
+    endpoint command whose handler fails unexpectedly is answered with `internal_error` (`errorData.detail`), as on a
+    host, so a request is never left without an answer.
     Unlike a host's input, the message lands as a remote delivery (a `session_control_delivery` entry the
     terminal renders as "remote message"), not a user message: there are no prompt templates, slash commands or
     skills. Input sent with a `clientMessageId` is answered with an admission receipt,
@@ -5007,7 +5015,7 @@ codes or code prefixes in `error`:
   - **Mid-turn policy:** a turn admitted before the foreign holder appeared finishes and persists its results; subsequent writing RPCs are refused. Read/control requests, including abort, queue clearing, `extension_ui_response` and `extension_ui_progress`, remain available.
   - **Conservative admission:** `new_session`, `fork`, `clone`, and settings or account commands carrying this session's routing handle are also refused while its current file is held. Close the handle and open another session to leave a held file.
   - Holder records are admission evidence, not an exclusive filesystem lock. SessionManager's append API is synchronous and fresh process-identity checks are asynchronous; changing append to asynchronous admission would change the SDK contract and could discard results of already-executed tools.
-- `session_path_in_use` (path held by an opening or quarantined owner; a fully-open current owner is attached instead, an owner whose teardown is already in flight is waited out on the in-process runtime, and a detached path an older-build owner has superseded is released rather than held). A path held by ANOTHER GENERATION of the daemon carries `errorData { owner: { instanceId, pid, processStartTime, sessionPath, current, strict_transfer? }, retry_after_ms: 2000 }`: that generation is still writing the file and is parking it, so the open is a retry, not a failure. An open that arrives while ANOTHER open of the same path is still taking that cross-generation claim waits for it - bounded by the close grace window - and then attaches to the session that open is building; a claim that does not settle in that window answers `errorData { reason: "claim_in_progress", retry_after_ms: 2000 }`. When the claim it waited on is refused, the next waiting open takes the claim itself and later ones wait on that, so no racing open answers a bare refusal; a path still reserved by a session past its teardown grace answers `errorData { reason: "path_still_held", retry_after_ms: 2000 }` (senpi#3485). Only a claim whose owner serves the socket (`current: true`) or still has a client attached refuses an open at all - a superseded, attachment-less claim is reclaimed instead
+- `session_path_in_use` (path held by an opening or quarantined owner; a fully-open current owner is attached instead, an owner whose teardown is already in flight is waited out on the in-process runtime, and a detached path an older-build owner has superseded is released rather than held). A path held by ANOTHER GENERATION of the daemon carries `errorData { owner: { instanceId, pid, processStartTime, sessionPath, current, strict_transfer? }, retry_after_ms: 2000 }`: that generation is still writing the file and is parking it, so the open is a retry, not a failure. An open that arrives while ANOTHER open of the same path is still taking that cross-generation claim waits for it - bounded by the close grace window - and then attaches to the session that open is building; a claim that does not settle in that window answers `errorData { reason: "claim_in_progress", retry_after_ms: 2000 }`. The waits chain, and each is bounded on its own: an open can wait out a closing reservation (up to the close grace window), then a pending claim (up to the close grace window again), then the in-flight open it attaches to (up to 45 s, `SENPI_OPEN_IN_PROGRESS_WAIT_MS`), so the longest wait before an answer is twice the close grace window plus 45 s (65 s at the 10 s default). When the claim it waited on is refused, the next waiting open takes the claim itself and later ones wait on that, so no racing open answers a bare refusal; a path still reserved by a session past its teardown grace answers `errorData { reason: "path_still_held", retry_after_ms: 2000 }` (senpi#3485). Only a claim whose owner serves the socket (`current: true`) or still has a client attached refuses an open at all - a superseded, attachment-less claim is reclaimed instead
   - On the worker runtime, an `open_session` naming a session whose worker is quarantined (it stopped answering, so the host is ending it) answers `session_path_in_use` with `errorData { reason: "session_quarantined", action: "retry", retry_after_ms: 2000 }`. The refusal releases nothing: the quarantined entry keeps its claim and reservations, because a worker stuck in a system call can still be writing the file. When the worker's thread exits, the host first removes its session claim, waiting at most the close grace window (it carries on when the window ends even if the removal has not settled), and only then drops the entry and its reservations. Until that drop, every open naming the session gets this same refusal, including one sent just after the thread exited. Retry after `retry_after_ms`: the first open after the drop is no longer refused for the quarantine and opens the session from its file in a new worker (senpi#6452).
 - `session_reservation_limit` (this worker already holds 64 live session paths; the open or session replacement was refused without disturbing the existing session)
 - `missing_session_id` (session-scoped command without `sessionId` in multi mode)
@@ -5277,7 +5285,7 @@ cannot run one. The `error` text is the same guidance the TUI shows; the `errorC
 {"type": "response", "command": "prompt", "success": false, "error": "No API key found for openai. ...", "errorCode": "provider_credentials_missing", "errorData": {"provider": "openai"}}
 ```
 
-**Sealed session**: A `prompt`, `steer` or `follow_up` into a session file that is read-only because it was moved away or revoked (see [Moving a session to another device](#moving-a-session-to-another-device-move_session)) is refused with `errorCode: "session_moved_away"` and `errorData.state`: `moving` while the move is still in flight, `moved` once it finished or the copy was revoked. Nothing is written; the session stays readable, and a copy under a new session id is writable.
+**Sealed session**: A `prompt`, `steer` or `follow_up` into a session file that is read-only because it was moved away or revoked (see [Moving a session to another device](#moving-a-session-to-another-device-move_session)) is refused with `errorCode: "session_moved_away"` and `errorData.state`: `moving` while the move is still in flight, `moved` once it finished or the copy was revoked. Nothing is written; the session stays readable, and a copy under a new session id is writable. The refusal comes before anything else the input would do: an extension command (`prompt "/cmd"`) is refused too, read-only ones included, and input from a connection without `interactive_user` that a Stop would otherwise hold as a notice (`heldAsNotice`) is refused rather than held.
 
 ```json
 {"type": "response", "command": "prompt", "success": false, "error": "This session was moved to another device; it is read-only here. ...", "errorCode": "session_moved_away", "errorData": {"state": "moved"}}
@@ -5781,7 +5789,7 @@ Each gated decision picks its preset in this order:
 
 The `model` field is a full [Model](#model) object or `null`. `pendingModelSwitch` is always present: `null` means no held switch, while an object with `provider` and `id` identifies a switch that applies after the next compaction. The `sessionName` field is the display name set via `set_session_name`, or omitted if not set.
 
-`pendingDialogs` contains the live `extension_ui_request` frames for select, confirm, input and editor dialogs, or `[]` when none await an answer. Still-open dialogs remain listed after session replacement; resolved, cancelled and timed-out requests are removed. Use these frames to reconcile dialogs during event recovery, separately from `pendingQuestions`.
+`pendingDialogs` contains the session's live `extension_ui_request` frames for select, confirm, input and editor dialogs, regardless of which binding raised them. It is `[]` when none await an answer. Still-open dialogs remain listed after session replacement; resolved, cancelled and timed-out requests are removed. Use these frames to reconcile dialogs during event recovery, separately from `pendingQuestions`.
 
 Each model keeps its own thinking level per session. `sessionModelThinkingLevels` maps `provider/id` to the level that model last ran at in this session, rebuilt from the session file on resume. A model switch (`set_model`, `cycle_model`, the TUI's `/model`) restores, in order: this session's level for the model, a favorite's `:level`, the model's last level in any session (`modelThinkingLevels` in settings), the model's own default, then the configured default, always clamped to the levels the model supports. `thinkingLevelSource` says which one applies: `explicit` (set directly), `session`, `global`, `model-default`, `default`, `fallback` (a retry fallback's temporary level) or `clamped` (a requested or restored level the model cannot run, replaced by the nearest one it can). Hosts before this change omit both fields.
 
@@ -7598,6 +7606,7 @@ Events are streamed to stdout as JSON lines during agent operation. Events do no
 | `compaction_end` | Compaction completes |
 | `auto_retry_start` | Auto-retry begins (after transient error) |
 | `auto_retry_end` | Auto-retry completes (success or final failure) |
+| `provider_wait` | The active provider request received no bytes for 15 s (`silentSince`, epoch ms of the last byte), or bytes resumed or the request ended (no `silentSince`) |
 | `retry_fallback_applied` | The turn moved to a fallback model after an outage (`from`, `to`, `chainKey`, `reason`: `transient` \| `hard-error` \| `billing`, `scope`, optional `limit`). `scope: "turn"` means the next turn starts on the chosen model again (the default `retry.fallbackRevertPolicy: "turn"`); `"session"` means an opted-in revert policy keeps it. A policy refusal never produces this event |
 | `retry_fallback_exhausted` | Every model in the fallback chain failed this turn (`chainKey`, `lastError`, optional `primaryError`, `failures`) |
 | `summarization_retry_scheduled` | Retry scheduled for a transient compaction or branch-summary summarization error |
@@ -8220,6 +8229,17 @@ On final failure (max retries exceeded):
 }
 ```
 
+### provider_wait
+
+Emitted when the active provider request has received no bytes at all (no events, no keep-alives) for 15 seconds, and again without `silentSince` when bytes resume or the request ends. A client shows `waiting for provider · Ns silent`, counting from `silentSince`. On routes known to send keep-alives, `retry.provider.transportSilenceTimeoutMs` (default 60000) then ends the attempt with `Provider transport went silent and timed out after 60000ms ...`, which the provider-timeout retry takes over; steering queued meanwhile stays queued.
+
+```json
+{
+  "type": "provider_wait",
+  "silentSince": 1796587949540
+}
+```
+
 ### retry_fallback_exhausted
 
 Emitted when the turn's model fallback chain runs out: the primary and every fallback rung failed.
@@ -8530,6 +8550,12 @@ channel to enroll the launch owner of a new host. The runtime-selecting CLI re-e
 supervisor and host child preserve that channel. The option alone enables enforcement,
 not a presenter; fd 4 alone does not enable enforcement.
 
+When a fresh `host ensure` starts a presenter exchange, its JSON result includes
+`presenterEnrollment`: `enrolled` for a confirmed enrollment, `unavailable` for an
+explicit refusal, or `closed` if the channel ended without either answer. A usable
+RPC host can therefore return exit code 0 with `presenterEnrollment: "closed"`.
+Reuse and launches without an exchange omit this field.
+
 An enforcing predecessor keeps enforcement in its successor, including when an older
 handoff caller omits the option. Conditional `handoff --when idle` carries the non-secret
 `mcp_presenter_enforcement` boolean in `begin_handover`, independently of the launch
@@ -8562,10 +8588,14 @@ An embedding distribution may inject a `PresenterAccountAuthority` at host start
 environment variable, settings file, or session state can supply one. The CLI's
 only way in is code the distribution runs before the CLI loads: it calls
 `registerPresenterAccountAuthority(authority)` from the side-effect-free
-`@code-yeongyu/senpi/presenter-authority` entry, then imports the CLI. `main()`
-takes the registration as its first statement and seals it, so a second
-registration throws `presenter_authority_already_registered` and any later one
-(an extension, a session, a later import) throws `presenter_authority_sealed`. A
+`@code-yeongyu/senpi/presenter-authority` entry, then imports the CLI. That entry
+exports registration only; nothing that imports it can read the authority back.
+A value that is not an object with `hostAccount`, `verify` and `onAccountChange`
+functions (`null` and `undefined` included) throws `presenter_authority_invalid`
+and leaves the slot unregistered. `main()` takes the registration as its first
+statement and seals it, so a second registration throws
+`presenter_authority_already_registered` and any later one (an extension, a
+session, a later import) throws `presenter_authority_sealed`. A
 process the CLI or a host supervisor starts on senpi's own entry has no
 registration and behaves as a host without an authority. An enforced host
 with such an authority has the management endpoint even without the descriptor-4
@@ -9069,7 +9099,7 @@ a terminal outcome while detached is published once through the next bound exten
 
 `RpcSessionState.pendingQuestions` (returned by `open_session` and `get_state`) lists any questions still waiting for an answer. Connections that attach after the question was asked receive the pending record immediately.
 
-`RpcSessionState.pendingDialogs` lists the still-open select, confirm, input and editor request frames, including requests that remain live across `new_session`, `switch_session`, `fork`, `clone` and `import_jsonl`. The array is empty once all dialogs are resolved, cancelled or timed out. Clients recovering from a gap can restore these dialogs and remove dialogs absent from this authoritative snapshot.
+`RpcSessionState.pendingDialogs` lists the session's still-open select, confirm, input and editor request frames, including dialogs raised through an earlier binding and requests that remain live across `new_session`, `switch_session`, `fork`, `clone` and `import_jsonl`. The array is empty once all dialogs are resolved, cancelled or timed out. Clients recovering from a gap can restore these dialogs and remove dialogs absent from this authoritative snapshot.
 
 Clients without the `question` capability get a sequential fallback: one `select` per question (options plus "Other (type an answer)", which asks one `input` for that question's typed answer). No comment prompt follows the last question. The result maps back to the same `QuestionResponse` without a `comment`: `answered` when at least one question was answered (the others listed in `unanswered`), `cancelled` when none was. An abort of the question's signal opens no further dialog and settles `cancelled` (or `timed_out` when the abort reason is `"timed_out"`), never `answered`, keeping the answers given before it.
 

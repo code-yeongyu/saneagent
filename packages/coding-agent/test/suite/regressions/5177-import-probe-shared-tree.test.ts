@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 describe("import-graph probe (#5177)", () => {
-	it("leaves the dependency tree of the checkout it probes untouched", () => {
+	it("leaves the dependency tree of the checkout it probes untouched", async () => {
 		// Given: a checkout whose entry records, at import time, whether the nested link exists
 		const root = mkdtempSync(join(tmpdir(), "probe-5177-"));
 		roots.push(root);
@@ -29,7 +29,7 @@ describe("import-graph probe (#5177)", () => {
 		);
 
 		// When
-		probeImportGraph(root, entry);
+		await probeImportGraph(root, entry);
 
 		// Then: nothing was linked while the probe ran, and nothing was left behind
 		expect(readFileSync(seen, "utf8")).toBe("absent");
