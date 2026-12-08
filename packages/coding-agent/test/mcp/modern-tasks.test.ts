@@ -109,7 +109,7 @@ describe("modern negotiated task lifecycle", () => {
 	it.each(["terminal", "private"] as const)(
 		"answers through the %s presenter once per task input key",
 		async (kind) => {
-			const input = task("input_required", { inputRequests: { question: formInput() }, pollIntervalMs: 10 });
+			const input = task("input_required", { inputRequests: { question: formInput() }, pollIntervalMs: 250 });
 			const f = await fixture([handle(), input, {}, input, task("completed", { result: final })], true);
 			const ui = mrtrTui();
 			const present = vi.fn(async () => ({
@@ -136,14 +136,14 @@ describe("modern negotiated task lifecycle", () => {
 				}),
 			);
 			await firstPoll;
-			const afterInput = f.clock.nextScheduled(10);
+			const afterInput = f.clock.nextScheduled(250);
 			f.clock.advance(400_000);
 			await afterInput;
-			const afterDuplicate = f.clock.nextScheduled(10);
-			f.clock.advance(10);
+			const afterDuplicate = f.clock.nextScheduled(250);
+			f.clock.advance(250);
 			// The repeated key is already answered and must not cause another tasks/update.
 			await afterDuplicate;
-			f.clock.advance(10);
+			f.clock.advance(250);
 			expect(await pending).toMatchObject(final);
 			const updates = f.transport.calls.filter((call) => "method" in call && call.method === "tasks/update");
 			expect(updates).toHaveLength(1);
@@ -198,7 +198,7 @@ describe("modern negotiated task lifecycle", () => {
 			[
 				task("working", { resultType: "task", pollIntervalMs: undefined }),
 				task("working", { pollIntervalMs: undefined }),
-				task("working", { pollIntervalMs: 7 }),
+				task("working", { pollIntervalMs: 300 }),
 				task("completed", { result: { ...final, isError: true } }),
 			],
 			true,
@@ -209,10 +209,10 @@ describe("modern negotiated task lifecycle", () => {
 		const second = f.clock.nextScheduled(2000);
 		f.clock.advance(1000);
 		await second;
-		const third = f.clock.nextScheduled(7);
+		const third = f.clock.nextScheduled(300);
 		f.clock.advance(2000);
 		await third;
-		f.clock.advance(7);
+		f.clock.advance(300);
 		expect(await pending).toHaveProperty("isError", true);
 		expect(f.clock.timers.size).toBe(0);
 	});
