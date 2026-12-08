@@ -2434,6 +2434,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/ai/src/tool-call-middleware/recovery-stream-failure.ts#recoveryFailureDiagnosticTypes": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/ai/src/utils/assistant-capture.ts#capturedAny": {
 			"class": "per-copy-safe",
 			"reason": "counter or id sequence for this copy's own objects; a split cannot collide across them"
