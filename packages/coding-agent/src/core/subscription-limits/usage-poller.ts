@@ -162,8 +162,9 @@ function describeFailure(error: unknown, interval: number): { error: string; wai
 /**
  * What a forced re-read did: `refreshed` once a pass ran (a failed fetch keeps the last reading, and the store says
  * so), `unavailable` where nothing can read usage (print mode, `--offline`, a provider without a usage endpoint).
+ * A worker's host request can also fail with `timed_out` or `host_disconnected` (senpi#8341).
  */
-export type UsageRefreshOutcome = "refreshed" | "unavailable";
+export type UsageRefreshOutcome = "refreshed" | "unavailable" | "timed_out" | "host_disconnected";
 
 export type UsageRefresher = (provider: UsageProvider) => Promise<UsageRefreshOutcome>;
 
