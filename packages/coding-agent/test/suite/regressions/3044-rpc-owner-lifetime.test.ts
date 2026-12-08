@@ -80,7 +80,12 @@ async function caller(
 	const output = captureStderr(child);
 	processes.owner(child);
 	// A caller that dies before reporting fails here with its exit status and stderr, not after the whole bound.
+	const spawnedAt = performance.now();
 	const ready = await processes.callerReport(child, { timeoutMs: readinessMs, output }, runtime !== "bun");
+	// senpi#8442: printed on success too, so a passing run shows each fresh caller's readiness against its deadline.
+	process.stderr.write(
+		`3044-timing caller=${expect.getState().currentTestName ?? "warm-up"} runtime=${runtime} ready=+${Math.round(performance.now() - spawnedAt)}ms deadline=${readinessMs}ms\n`,
+	);
 	if (failure) {
 		expect(ready).toMatchObject({ type: "failure", error: expect.stringContaining(failure) });
 		return child;
