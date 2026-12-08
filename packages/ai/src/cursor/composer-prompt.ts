@@ -1,5 +1,75 @@
 /**
- * Cursor Composer operating prefix.
+ * Operating prefix for every Cursor-routed model.
+ *
+ * Cursor's server drives a fixed set of native tools (read, ls, grep, write,
+ * delete, shell, the todo list) over the exec channel, and the client answers
+ * those calls with its own tools of the same job. Every other client tool is
+ * advertised as an MCP tool. Any model served there, whether Composer or a
+ * resold Claude/GPT/Kimi model, therefore sees tool names that differ from the
+ * ones the host prompt names, and without a map it calls names from Cursor's
+ * own harness or names this client does not expose (senpi#3624). The tool map
+ * is built per request from the tools actually advertised, so it can never name
+ * a tool the session lacks.
+ */
+const CURSOR_CLIENT_INTRO = "You are running in this client, not in Cursor.";
+const CURSOR_FOREIGN_TOOLS_RULE = "Tool names from other harnesses are unavailable here.";
+
+/** Host tool name -> the Cursor-native tool that serves it through the exec bridge. */
+const CURSOR_NATIVE_STAND_INS: ReadonlyMap<string, string> = new Map([
+	["read", "read"],
+	["ls", "ls"],
+	["grep", "grep"],
+	["write", "write"],
+	["delete", "delete"],
+	["bash", "shell"],
+	["todo", "todo list"],
+]);
+
+/**
+ * Local tools Cursor already drives natively over the exec channel, so
+ * advertising them again as MCP tools would give the model two ways to call
+ * the same thing.
+ */
+export const CURSOR_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set(CURSOR_NATIVE_STAND_INS.keys());
+
+/** MCP server identifier every forwarded host tool is published under. */
+export const CURSOR_MCP_PROVIDER_IDENTIFIER = "pi-agent";
+
+/** The tool map for one request: native stand-ins first, then the forwarded MCP tools by exact name. */
+export function buildCursorToolMapPrompt(toolNames: readonly string[]): string {
+	const nativeLines = toolNames.flatMap((name) => {
+		const nativeName = CURSOR_NATIVE_STAND_INS.get(name);
+		return nativeName === undefined ? [] : [`- ${name} -> your built-in ${nativeName} tool`];
+	});
+	const mcpNames = toolNames.filter((name) => !CURSOR_NATIVE_TOOL_NAMES.has(name));
+	const sections = [`${CURSOR_CLIENT_INTRO} ${CURSOR_FOREIGN_TOOLS_RULE} Call only the tools named below.`];
+	if (nativeLines.length > 0) {
+		sections.push(
+			`Your built-in tools serve this client's tools of the same job. When an instruction names the tool on the left, call the built-in tool on the right:\n${nativeLines.join("\n")}`,
+		);
+	}
+	if (mcpNames.length > 0) {
+		sections.push(
+			`This client's other tools are MCP tools from the "${CURSOR_MCP_PROVIDER_IDENTIFIER}" server. Call them by these exact names: ${mcpNames.join(", ")}.`,
+		);
+	}
+	return sections.join("\n\n");
+}
+
+/**
+ * The system blob that leads a Cursor request, or `undefined` when there is
+ * nothing to add. Composer keeps its operating rules after the tool map; with
+ * no advertised tools it falls back to its static tool line.
+ */
+export function buildCursorOperatingPrefix(modelId: string | undefined, toolNames: readonly string[]): string | undefined {
+	const composer = modelId !== undefined && isCursorComposerModel(modelId);
+	if (toolNames.length === 0) return composer ? CURSOR_COMPOSER_PROMPT : undefined;
+	const toolMap = buildCursorToolMapPrompt(toolNames);
+	return composer ? `${toolMap}\n\n${CURSOR_COMPOSER_OPERATING_RULES}` : toolMap;
+}
+
+/**
+ * Cursor Composer operating rules.
  *
  * Composer 2 and 2.5 are Cursor's continued pretraining plus large-scale
  * agentic RL on top of Moonshot's Kimi K2.5 checkpoint, and Cursor trains them
@@ -22,9 +92,7 @@
  * current case is the prohibited one, while a named tool and a terminal
  * condition install the behavior directly.
  */
-export const CURSOR_COMPOSER_PROMPT = `You are running in this client, not in Cursor. Your tools on this surface are read, ls, grep, write, delete, diagnostics, and shell. Tool names from other harnesses are unavailable here.
-
-Reach for repository files through the native tools: read for file contents, ls for directory entries, grep for content and filename search, write to create or modify, delete to remove, diagnostics for a file's current errors. These carry line anchors and result metadata that shell output does not.
+const CURSOR_COMPOSER_OPERATING_RULES = `Reach for repository files through the native tools: read for file contents, ls for directory entries, grep for content and filename search, write to create or modify, delete to remove, diagnostics for a file's current errors. These carry line anchors and result metadata that shell output does not.
 
 Keep shell for terminal work: tests, builds, package scripts, git, and process control. Put only the command in the command string.
 
@@ -37,6 +105,10 @@ Run independent searches and reads together in one batch. Keep dependent steps i
 A task is finished when the requested behavior is in place and you have watched it work: the relevant test, build, or command run, and its output read. Until you have that, keep going. If something remains unproven or broken, say which part and why.
 
 When asked a question, answer it from the code and stop there. Edit when a change was requested or when a fix is confirmed.`;
+
+export const CURSOR_COMPOSER_PROMPT = `${CURSOR_CLIENT_INTRO} Your tools on this surface are read, ls, grep, write, delete, diagnostics, and shell. ${CURSOR_FOREIGN_TOOLS_RULE}
+
+${CURSOR_COMPOSER_OPERATING_RULES}`;
 
 /**
  * Composer ids on this provider, e.g. `composer-2.5`, `composer-2.6-thinking-max`,
