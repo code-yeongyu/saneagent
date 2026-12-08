@@ -178,6 +178,27 @@ describe("webfetch app-shell detection", () => {
 			false,
 		],
 		["only a JSON-LD script", '<html><body><script type="application/ld+json">{}</script></body></html>', false],
+		// senpi#6048: a short static page that loads a script is not an app shell without a shell signal.
+		[
+			"short static page with only an analytics script",
+			'<html><body><p>Thanks for visiting.</p><script src="https://stats.example.test/a.js"></script></body></html>',
+			false,
+		],
+		[
+			"redirect page",
+			'<html><head><meta http-equiv="refresh" content="0; url=/next"><script>location.replace("/next")</script></head><body><p>Redirecting...</p></body></html>',
+			false,
+		],
+		[
+			"image-only page with a script",
+			'<html><body><img src="/poster.png" alt=""><script src="/track.js"></script></body></html>',
+			false,
+		],
+		[
+			"short loading text in an empty-looking mount point",
+			'<html><body><div id="app">Loading...</div><script type="module" src="/main.js"></script></body></html>',
+			true,
+		],
 	])("%s -> %s", (_name, html, expected) => {
 		expect(looksLikeAppShell(html, "https://example.test/")).toBe(expected);
 	});

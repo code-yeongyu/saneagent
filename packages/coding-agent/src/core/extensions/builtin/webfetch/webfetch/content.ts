@@ -17,6 +17,9 @@ const MIN_EXPLICIT_ARTICLE_TEXT_LENGTH = 30;
 // Below this much visible body text, a page that runs scripts is treated as an unrendered app shell.
 const APP_SHELL_MAX_TEXT_LENGTH = 200;
 const EXECUTABLE_SCRIPT_TYPES = new Set(["", "module", "text/javascript", "application/javascript"]);
+// What a framework mounts into, and what a static page shows without any script (senpi#6048).
+const MOUNT_POINT_SELECTOR = "#root, #app, #__next, #__nuxt, #svelte, [data-reactroot], [ng-version], [ng-app]";
+const STATIC_CONTENT_SELECTOR = "img, picture, video, audio, iframe, object, embed";
 const EXPLICIT_ARTICLE_SELECTORS = [
 	".article_view",
 	".tt_article_useless_p_margin",
@@ -89,7 +92,7 @@ export function htmlToText(html: string, url: string): string {
 /**
  * Removes every script element from rendered HTML. A page read through the user's browser has already
  * run its scripts, and inline bootstrap state (`window.__INITIAL_STATE__`) is where session tokens and
- * CSRF secrets sit; this drops that carrier before any format, including raw html, leaves the tool.
+ * CSRF secrets sit; this drops that carrier before the rendered page is converted to markdown or text.
  */
 export function stripScripts(html: string, url: string): string {
 	const document = parseWebDocument(html, url);
@@ -98,8 +101,10 @@ export function stripScripts(html: string, url: string): string {
 }
 
 /**
- * Whether static HTML is a client-rendered app shell: it runs scripts and shows almost no text
- * before they run (an empty mount point, a noscript notice). Such a page needs a rendered read.
+ * Whether static HTML is a client-rendered app shell: it runs scripts, shows almost no text before they run, and
+ * carries a shell signal: a framework mount point, a noscript notice, or nothing visible at all. A short page that
+ * redirects (`meta refresh`), shows media, or shows its own text beside a tracking script is static (senpi#6048).
+ * Such a shell needs a rendered read.
  */
 export function looksLikeAppShell(html: string, url: string): boolean {
 	const document = parseWebDocument(html, url);
@@ -107,9 +112,13 @@ export function looksLikeAppShell(html: string, url: string): boolean {
 		EXECUTABLE_SCRIPT_TYPES.has((script.getAttribute("type") ?? "").trim().toLowerCase()),
 	);
 	if (!runsScripts) return false;
+	if (document.querySelector('meta[http-equiv="refresh" i]')) return false;
+	const noscript = document.body.querySelector("noscript") !== null;
 	const body = document.importNode(document.body, true);
 	for (const element of body.querySelectorAll("script, style, noscript, template, svg")) element.remove();
-	return normalizePlainText(body.textContent ?? "").length < APP_SHELL_MAX_TEXT_LENGTH;
+	const text = normalizePlainText(body.textContent ?? "");
+	if (text.length >= APP_SHELL_MAX_TEXT_LENGTH || body.querySelector(STATIC_CONTENT_SELECTOR)) return false;
+	return noscript || text.length === 0 || body.querySelector(MOUNT_POINT_SELECTOR) !== null;
 }
 
 function htmlFragmentToPlainText(root: HTMLElement): string {
