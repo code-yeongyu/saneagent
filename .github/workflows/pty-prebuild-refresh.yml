@@ -212,7 +212,9 @@ jobs:
           echo "sha=${commit}" >> "${GITHUB_OUTPUT}"
 
       # The only step that holds the push token. It runs one git command, push, with no system or global config,
-      # fsmonitor off and hooks pointed at /dev/null, after checking .git/config still has the recorded digest.
+      # fsmonitor off and hooks pointed at /dev/null, after checking .git/config still has the recorded digest. It
+      # computes that digest itself rather than running the placement script, so it executes nothing from a path that
+      # only the artifact download's own path checks keep the artifact from overwriting.
       - name: Push to the pull request branch
         if: steps.place.outputs.changed == 'true'
         env:
@@ -231,7 +233,9 @@ jobs:
           [[ "${COMMIT}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit step produced no commit"; exit 1; }
           head="$(gh pr view "${PR}" --repo "${GITHUB_REPOSITORY}" --json headRefOid --jq .headRefOid)"
           [[ "${head}" == "${SHA}" ]] || { echo "::error::#${PR} moved from ${SHA} to ${head} during the build; dispatch again"; exit 1; }
-          digest="$("${TRUSTED}/scripts/pty-prebuild-place.sh" config-digest "${CHECKOUT}")"
+          [[ -d "${CHECKOUT}/.git" && ! -L "${CHECKOUT}/.git" && -f "${CHECKOUT}/.git/config" && ! -L "${CHECKOUT}/.git/config" ]] ||
+            { echo "::error::${CHECKOUT}/.git/config is not a regular file in a real .git directory; refusing to push"; exit 1; }
+          digest="$(sha256sum "${CHECKOUT}/.git/config" | cut -d ' ' -f 1)"
           [[ "${digest}" == "${CONFIG_DIGEST}" ]] || { echo "::error::.git/config changed since checkout; refusing to push"; exit 1; }
 
           auth="$(printf 'x-access-token:%s' "${PUSH_TOKEN}" | base64 | tr -d '\n')"

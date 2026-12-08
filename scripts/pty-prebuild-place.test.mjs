@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -61,13 +61,24 @@ function writePrebuild(repo, bytes) {
 	chmodSync(join(repo, PREBUILD), 0o755);
 }
 
-function run(base, ...args) {
-	const result = spawnSync("bash", [script, ...args], {
+function bash(base, argv) {
+	const result = spawnSync("bash", argv, {
 		encoding: "utf8",
-		env: { ...process.env, HOME: join(base, "home"), GIT_AUTHOR_NAME: "YeonGyu-Kim", GIT_AUTHOR_EMAIL: "code.yeon.gyu@gmail.com" },
+		env: {
+			...process.env,
+			HOME: join(base, "home"),
+			GIT_AUTHOR_NAME: "YeonGyu-Kim",
+			GIT_AUTHOR_EMAIL: "code.yeon.gyu@gmail.com",
+			PLACE_SCRIPT: script,
+		},
 	});
 	return { status: result.status, stdout: result.stdout.trim(), stderr: result.stderr };
 }
+
+const run = (base, ...args) => bash(base, [script, ...args]);
+// Sources the script, redefines one of its functions with `stub`, then calls `command` with the remaining arguments.
+const runStubbed = (base, stub, command, ...args) =>
+	bash(base, ["-c", `source "$PLACE_SCRIPT"\n${stub}\n${command} "$@"`, "stubbed", ...args]);
 
 function artifact(base, bytes) {
 	const file = join(base, "artifact.node");
@@ -128,11 +139,70 @@ describe("pty-prebuild-place.sh", () => {
 		});
 	}
 
-	it("refuses a destination under .git or with .. components", () => {
+	// The write alone, with the path checks stubbed out: rename(2) replaces a link at the destination, where a copy or
+	// a redirect would write the artifact into whatever the link points at.
+	it("replaces a symlink at the destination instead of writing through it", () => {
+		const { base, repo } = fixture((repo) => writePrebuild(repo, machO(1)));
+		const outside = join(base, "outside.node");
+		writeFileSync(outside, machO(9));
+		rmSync(join(repo, PREBUILD));
+		symlinkSync(outside, join(repo, PREBUILD));
+		const bytes = machO(10);
+		const stub = 'check_destination() { printf "%s/%s\\n" "$(realpath -e -- "$1")" "$2"; }';
+		const placed = runStubbed(base, stub, "place", repo, PREBUILD, artifact(base, bytes), sha256(bytes));
+		assert.equal(placed.status, 0, placed.stderr);
+		assert.equal(placed.stdout, "changed=true");
+		assert.equal(lstatSync(join(repo, PREBUILD)).isSymbolicLink(), false);
+		assert.deepEqual(readFileSync(join(repo, PREBUILD)), bytes);
+		assert.deepEqual(readFileSync(outside), machO(9));
+	});
+
+	// HEAD tracks a symlink or a directory at the destination while the work tree holds a plain file there, so every
+	// work-tree check passes and only the ls-tree mode check can refuse.
+	for (const [mode, build] of [
+		["120000", (repo) => {
+			mkdirSync(join(repo, dirname(PREBUILD)), { recursive: true });
+			symlinkSync("elsewhere", join(repo, PREBUILD));
+		}],
+		["040000", (repo) => {
+			mkdirSync(join(repo, PREBUILD), { recursive: true });
+			writeFileSync(join(repo, PREBUILD, "inner"), "x");
+		}],
+	]) {
+		it(`refuses a destination HEAD tracks with mode ${mode}, whatever the work tree holds`, () => {
+			const { base, repo } = fixture(build);
+			rmSync(join(repo, PREBUILD), { force: true, recursive: true });
+			writePrebuild(repo, machO(1));
+			const bytes = machO(11);
+			const placed = run(base, "place", repo, PREBUILD, artifact(base, bytes), sha256(bytes));
+			assert.notEqual(placed.status, 0);
+			assert.match(placed.stderr, new RegExp(`HEAD tracks \\S+ with mode ${mode}, not a regular file`));
+			assert.deepEqual(readFileSync(join(repo, PREBUILD)), machO(1));
+		});
+	}
+
+	// Each of these parents exists, is no symlink and resolves in place, so only the .git component check refuses.
+	it("refuses a .git component in any letter case", () => {
+		const { base, repo } = fixture((repo) => writePrebuild(repo, machO(1)));
+		mkdirSync(join(repo, ".GIT"));
+		mkdirSync(join(repo, "packages", ".Git"), { recursive: true });
+		const before = configBytes(repo);
+		const bytes = machO(5);
+		const file = artifact(base, bytes);
+		for (const rel of [".git/senpi_pty.node", ".GIT/senpi_pty.node", "packages/.Git/senpi_pty.node"]) {
+			const placed = run(base, "place", repo, rel, file, sha256(bytes));
+			assert.notEqual(placed.status, 0, rel);
+			assert.match(placed.stderr, /is under \.git/, rel);
+			assert.equal(existsSync(join(repo, rel)), false, rel);
+		}
+		assert.deepEqual(configBytes(repo), before);
+	});
+
+	it("refuses an absolute destination or one with .. components", () => {
 		const { base, repo } = fixture((repo) => writePrebuild(repo, machO(1)));
 		const bytes = machO(5);
 		const file = artifact(base, bytes);
-		for (const rel of [".git/config", "packages/../.git/config", "/etc/passwd", ".GIT/config"]) {
+		for (const rel of ["packages/../.git/config", "/etc/passwd"]) {
 			const placed = run(base, "place", repo, rel, file, sha256(bytes));
 			assert.notEqual(placed.status, 0, rel);
 		}
@@ -175,15 +245,20 @@ describe("pty-prebuild-place.sh", () => {
 		assert.equal(existsSync(sentinel), false, existsSync(sentinel) ? readFileSync(sentinel, "utf8") : "");
 	});
 
-	it("refuses to commit when .git/config changed after the recorded digest", () => {
+	it("refuses to commit, before touching HEAD, when .git/config changed between place and commit", () => {
 		const { base, repo } = fixture((repo) => writePrebuild(repo, machO(1)));
 		const digest = run(base, "config-digest", repo).stdout;
+		const head = git(repo, "rev-parse", "HEAD");
+		const bytes = machO(12);
+		const placed = run(base, "place", repo, PREBUILD, artifact(base, bytes), sha256(bytes));
+		assert.equal(placed.stdout, "changed=true", placed.stderr);
 		git(repo, "config", "core.fsmonitor", "true");
 		const message = join(base, "message");
 		writeFileSync(message, "x\n");
 		const committed = run(base, "commit", repo, PREBUILD, message, digest);
 		assert.notEqual(committed.status, 0);
-		assert.match(committed.stderr, /\.git\/config changed/);
+		assert.match(committed.stderr, /\.git\/config changed since checkout/);
+		assert.equal(git(repo, "rev-parse", "HEAD"), head);
 	});
 });
 
@@ -207,6 +282,9 @@ describe("pty-prebuild-refresh.yml commit job", () => {
 		assert.match(withToken[0], /core\.fsmonitor=false/);
 		assert.match(withToken[0], /core\.hooksPath=\/dev\/null/);
 		assert.match(withToken[0], /GIT_CONFIG_NOSYSTEM=1/);
-		assert.match(withToken[0], /config-digest/);
+		// The digest is computed in the step itself: nothing the token step executes comes from a path an artifact could
+		// overwrite.
+		assert.match(withToken[0], /sha256sum "\$\{CHECKOUT\}\/\.git\/config"/);
+		assert.doesNotMatch(withToken[0], /TRUSTED|pty-prebuild-place/);
 	});
 });

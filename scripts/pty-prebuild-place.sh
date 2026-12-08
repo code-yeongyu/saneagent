@@ -17,6 +17,7 @@
 #   pty-prebuild-place.sh place <repo> <path> <artifact> <sha256>      prints changed=true|false
 #   pty-prebuild-place.sh commit <repo> <path> <message-file> <config-digest>   prints the new commit's sha
 # `commit` reads GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL from the environment for both author and committer.
+# Sourced instead of run, it only defines the functions, so a test can call one check with an earlier one stubbed.
 
 set -euo pipefail
 
@@ -138,6 +139,8 @@ commit() {
 	[[ "$(config_digest "${repo}")" == "${digest}" ]] || die ".git/config changed while committing"
 	printf '%s\n' "${sha}"
 }
+
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 case "${1:-}" in
 	config-digest)
