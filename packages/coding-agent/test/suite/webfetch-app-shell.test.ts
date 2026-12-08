@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { createServer as createSocketServer, type Server as SocketServer } from "node:net";
+import { createServer as createSocketServer, type Server as SocketServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,8 @@ import {
 	NOT_CONNECTED_MESSAGE,
 	type BrowserSkillOptions,
 } from "../../src/core/extensions/builtin/webfetch/webfetch/browser-skill.ts";
-import { looksLikeAppShell } from "../../src/core/extensions/builtin/webfetch/webfetch/content.ts";
+import { convertHtml, looksLikeAppShell } from "../../src/core/extensions/builtin/webfetch/webfetch/content.ts";
+import { parseWebDocument } from "../../src/core/extensions/builtin/webfetch/webfetch/parse-web-document.ts";
 import { createWebfetchTool, type WebfetchDetails } from "../../src/core/extensions/builtin/webfetch/webfetch/tool.ts";
 import type { ExtensionToolContext } from "../../src/core/extensions/types.ts";
 
@@ -30,6 +31,7 @@ const FIVE_MIB = 5 * 1024 * 1024;
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
+	vi.useRealTimers();
 	vi.unstubAllEnvs();
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
@@ -38,8 +40,8 @@ function closeLater(server: Server | SocketServer): void {
 	cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
 }
 
-function tempHome(): string {
-	const home = mkdtempSync(join(tmpdir(), "bsk-"));
+function tempHome(parent = tmpdir()): string {
+	const home = mkdtempSync(join(parent, "bsk-"));
 	cleanups.push(() => rmSync(home, { recursive: true, force: true }));
 	return home;
 }
@@ -69,15 +71,33 @@ interface FakeDaemon {
 	connections: number;
 	liveSessions: number;
 	maxLiveSessions: number;
+	/** Resolves with the first call of `method`, whether it already arrived or arrives later. */
+	received(method: string): Promise<DaemonCall>;
 }
 
 /** A BrowserSkill daemon stand-in: daemon.json in a temp BSK_HOME and JSON Lines over its Unix socket. */
-async function fakeDaemon(handler: (call: DaemonCall) => Reply | Promise<Reply>): Promise<FakeDaemon> {
-	const home = tempHome();
+async function fakeDaemon(
+	handler: (call: DaemonCall) => Reply | Promise<Reply>,
+	home = tempHome(),
+): Promise<FakeDaemon> {
 	const sockPath = join(home, "d.sock");
-	const daemon: FakeDaemon = { home, calls: [], connections: 0, liveSessions: 0, maxLiveSessions: 0 };
+	const waiters: Array<{ method: string; resolve: (call: DaemonCall) => void }> = [];
+	const sockets = new Set<Socket>();
+	const daemon: FakeDaemon = {
+		home,
+		calls: [],
+		connections: 0,
+		liveSessions: 0,
+		maxLiveSessions: 0,
+		received: (method) => {
+			const seen = daemon.calls.find((call) => call.method === method);
+			return seen ? Promise.resolve(seen) : new Promise((resolve) => waiters.push({ method, resolve }));
+		},
+	};
 	const server = createSocketServer((socket) => {
 		daemon.connections++;
+		sockets.add(socket);
+		socket.on("close", () => sockets.delete(socket));
 		socket.setEncoding("utf8");
 		let buffer = "";
 		socket.on("error", () => {});
@@ -92,6 +112,10 @@ async function fakeDaemon(handler: (call: DaemonCall) => Reply | Promise<Reply>)
 			};
 			const call = { method: frame.method, params: frame.params };
 			daemon.calls.push(call);
+			for (const waiter of waiters.filter((entry) => entry.method === call.method)) {
+				waiters.splice(waiters.indexOf(waiter), 1);
+				waiter.resolve(call);
+			}
 			if (call.method === "session.start") {
 				daemon.liveSessions++;
 				daemon.maxLiveSessions = Math.max(daemon.maxLiveSessions, daemon.liveSessions);
@@ -102,8 +126,24 @@ async function fakeDaemon(handler: (call: DaemonCall) => Reply | Promise<Reply>)
 			socket.end(`${JSON.stringify({ ...reply, id: reply.id ?? frame.id })}\n`);
 		});
 	});
-	await new Promise<void>((resolve) => server.listen(sockPath, resolve));
+	// A socket path over the platform limit (~108 bytes on Linux) fails listen with EINVAL; without this handler the
+	// error is uncaught and the test hangs until its timeout instead of failing here.
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", (error) =>
+			reject(
+				new Error(
+					`fake BrowserSkill daemon could not listen on ${sockPath} (${sockPath.length} characters; Unix socket paths are limited to about 108): ${error.message}`,
+				),
+			),
+		);
+		server.listen(sockPath, resolve);
+	});
 	closeLater(server);
+	// A reply the test left stalled would otherwise keep its connection, and server.close, open forever; cleanups run
+	// in reverse, so this runs before the close above.
+	cleanups.push(() => {
+		for (const socket of sockets) socket.destroy();
+	});
 	writeFileSync(join(home, "daemon.json"), JSON.stringify({ sock_path: sockPath }));
 	return daemon;
 }
@@ -143,6 +183,14 @@ function connectedBrowser(
 				return { result: {} };
 		}
 	};
+}
+
+/** With the fake clock frozen, runs due timers and lets real socket I/O through until `done()` holds. */
+async function runIoUntil(done: () => boolean): Promise<void> {
+	while (!done()) {
+		await vi.advanceTimersByTimeAsync(0);
+		await new Promise((resolve) => setImmediate(resolve));
+	}
 }
 
 function renderer(daemon: { home: string }, options: Partial<BrowserSkillOptions> = {}) {
@@ -376,17 +424,56 @@ describe("webfetch renders app shells only through the connected browser, incogn
 		expect(daemon.calls.at(-1)?.method).toBe("session.stop");
 	});
 
-	it("cancels and stops after its own deadline and returns the static text", async () => {
+	it("returns at its own deadline while cancel and session.stop stall, then still cancels and stops (senpi#6048)", async () => {
 		const url = await serveHtml(APP_SHELL);
-		const daemon = await fakeDaemon(connectedBrowser(url, { "tool.navigate": () => "never" }));
+		const daemon = await fakeDaemon(
+			connectedBrowser(url, {
+				"tool.navigate": () => "never",
+				cancel: () => "never",
+				"session.stop": () => "never",
+			}),
+		);
 		const tool = createWebfetchTool({ renderer: renderer(daemon) });
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		const startedAt = Date.now();
+		let returnedAt: number | undefined;
+		const result = fetchWith(tool, url, "markdown", undefined, 4).finally(() => {
+			returnedAt = Date.now();
+		});
 
-		const { details } = await fetchWith(tool, url, "markdown", undefined, 4);
+		// The clock moves only once navigate is in flight, so no earlier daemon call can time out.
+		await daemon.received("tool.navigate");
+		while (returnedAt === undefined && Date.now() - startedAt < 10_000) await vi.advanceTimersByTimeAsync(100);
 
-		expect(details.renderSkipped?.reason).toBe("timeout");
-		const methods = daemon.calls.map((call) => call.method);
-		expect(methods).toContain("cancel");
-		expect(methods.at(-1)).toBe("session.stop");
+		expect(returnedAt === undefined ? undefined : returnedAt - startedAt).toBeLessThanOrEqual(4_100);
+		expect((await result).details.renderSkipped?.reason).toBe("timeout");
+		await daemon.received("cancel");
+		// Teardown outlives the call: once the stalled cancel lapses, the session is still stopped.
+		const stopped = daemon.received("session.stop");
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect((await stopped).params).toEqual({ session_id: "s1" });
+	});
+
+	it("fails clearly instead of hanging when the daemon socket path is over the Unix limit", async () => {
+		const deep = join(tempHome(), "x".repeat(120));
+		mkdirSync(deep);
+
+		await expect(fakeDaemon(() => status(), deep)).rejects.toThrow(/Unix socket paths are limited/u);
+	});
+
+	// senpi#6048: the static conversion and the shell check share one parse.
+	it.each(["markdown", "text"] as const)("converts a %s page and checks it for a shell from one parse", (format) => {
+		const parse = vi.fn(parseWebDocument);
+
+		const article = convertHtml(ARTICLE, "https://example.test/", format, parse);
+		const shell = convertHtml(APP_SHELL, "https://example.test/", format, parse);
+
+		expect(article).toMatchObject({
+			appShell: false,
+			text: expect.stringContaining("long articles keep every paragraph"),
+		});
+		expect(shell.appShell).toBe(true);
+		expect(parse).toHaveBeenCalledTimes(2);
 	});
 
 	it("rejects with the abort and still stops the session when the call is aborted mid-render", async () => {
@@ -537,17 +624,19 @@ describe("webfetch renders app shells only through the connected browser, incogn
 			}),
 		);
 
-		const { details, userText } = await fetchWith(
-			createWebfetchTool({ renderer: renderer(daemon) }),
-			url,
-			"markdown",
-			undefined,
-			4,
-		);
+		const tool = createWebfetchTool({ renderer: renderer(daemon) });
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		const result = fetchWith(tool, url, "markdown", undefined, 4);
+
+		// The third read never answers; only then does the clock run to the deadline.
+		await runIoUntil(() => reads > 2);
+		const stopped = daemon.received("session.stop");
+		await vi.advanceTimersByTimeAsync(4_000);
+		const { details, userText } = await result;
 
 		expect(details.rendered).toBe(true);
 		expect(userText).toContain("Three cards are waiting for review");
-		expect(daemon.calls.at(-1)?.method).toBe("session.stop");
+		expect((await stopped).params).toEqual({ session_id: "s1" });
 	});
 
 	it("stops a session the daemon created after the start call was abandoned", async () => {
