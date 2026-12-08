@@ -3669,7 +3669,7 @@
     "senpi-testing/no-flake-masking": 3
   },
   "packages/coding-agent/test/suite/regressions/issue-2842-attach-preset-during-rebuild.test.ts": {
-    "senpi-testing/no-flake-masking": 5
+    "senpi-testing/no-flake-masking": 4
   },
   "packages/coding-agent/test/suite/regressions/issue-2871-closed-scope-late-reply.test.ts": {
     "senpi-testing/no-module-mock": 1

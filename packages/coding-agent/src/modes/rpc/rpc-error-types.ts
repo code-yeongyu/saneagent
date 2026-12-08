@@ -147,6 +147,14 @@ export const RPC_ERROR_INVALID_SESSION_ID = "invalid_session_id";
 export const RPC_ERROR_SESSION_ID_IN_USE = "session_id_in_use";
 
 /**
+ * `release_session`: the session behind the route is not the one the release is about, so nothing was released. Either
+ * `expectSessionId` names another session (`errorData.expected` repeats the caller's id), or the session was replaced
+ * while the release was in progress (no `expected` unless the caller sent one). After an interrupt, `taken_from` is the
+ * durable id of the session the input in `dropped` came out of, which the handle no longer names.
+ */
+export const RPC_ERROR_SESSION_MISMATCH = "session_mismatch";
+
+/**
  * Sent only by hosts released before senpi#2207, which declined NEW worker sessions above an RSS
  * watermark with `errorData { rssMb, retry_after_ms }`. Current hosts never refuse an open for
  * memory; clients keep recognizing the code while older generations may still answer.

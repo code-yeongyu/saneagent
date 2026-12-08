@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { InMemoryCredentialStore } from "../src/auth/credential-store.ts";
+import { refreshContinuity } from "../src/auth/oauth-refresh-continuity.ts";
 import type { ApiKeyAuth, CredentialStore, OAuthAuth, OAuthCredential, ProviderAuth } from "../src/auth/types.ts";
 import { calculateCost, createModels, createProvider, hasApi, type Provider } from "../src/models.ts";
 import { InMemoryModelsStore, type ModelsStore, type ModelsStoreEntry } from "../src/models-store.ts";
@@ -799,7 +800,11 @@ describe("Models runtime", () => {
 			const replacement = { ...previous, access: "new", refresh: "new-refresh", expires: Date.now() + 60_000 };
 			finishRefresh?.(replacement);
 			await stored.promise;
-			expect(await credentials.read("p1")).toEqual(replacement);
+			// #3407: the completed exchange is stored with the continuity hash binding it to the token set it replaced.
+			expect(await credentials.read("p1")).toEqual({
+				...replacement,
+				refreshContinuity: await refreshContinuity(previous, replacement),
+			});
 			expect(revoke).not.toHaveBeenCalled();
 		},
 	);
