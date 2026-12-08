@@ -2532,13 +2532,17 @@ which prints the bare socket path).
 
   `pointer` (additive) says which generation the daemon directory names as the one serving the socket:
   `{ state: "current", instanceId, candidates: [] }` normally. When the pruned pointer named a dead generation
-  (or none exists), the read gives it back to the ONE generation whose record proves it still serves this socket
-  (its own instance id and this public socket path, a live pid with the recorded start time, and no stop intent or
-  drain request), reported as `{ state: "elected", instanceId, candidates: [instanceId] }`. With zero or several
+  (or none exists), the read gives it back to the ONE generation whose record names this socket and whose process is
+  alive (its own instance id and this public socket path, a live pid with the recorded start time, and no stop intent
+  or drain request). The socket itself is not probed, so a successor that registered but is not serving yet can be
+  elected; its own registration replaces the pointer when it is ready, and a failed start releases it. It is reported as `{ state: "elected", instanceId, candidates: [instanceId] }`. With zero or several
   such generations nothing is elected: `{ state: "missing", instanceId: null, candidates }` lists the ones it saw,
   and `host stop` / `host handoff` then refuse `unknown_owner`. `host stop` and `host handoff` run the same
   election under the ensure lock; `status --all` only reports it. An election never replaces a pointer another
   writer created meanwhile, and a prune never removes a pointer a registration replaced after the prune read it.
+  A prune moves the pointer aside before it decides, so a reader can briefly find no pointer; a prune or election
+  that dies in that window leaves `host.pid.prune-*.tmp` / `host.pid.elect-*.tmp`, which the next prune settles: a
+  parked pointer goes back when none stands, and every staging file of a dead writer is removed.
 
   The last five fields and `memory_pressure` are additive (a client that does not know them ignores them):
   - `memory_pressure`: whether the ANSWERING generation's memory sampler currently reads its footprint above
