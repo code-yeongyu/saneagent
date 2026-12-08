@@ -5,6 +5,7 @@ import {
 	type InvocationSession,
 	registerInvocationSession,
 } from "../shared/invocation-authority.ts";
+import { assertEnforceableKernel } from "./enforcement-runtime.ts";
 import type { WorkerRetirement } from "./interrupt-bounds.ts";
 import type { CellAuthorityToken, JavaScriptKernelOptions } from "./kernel-contract.ts";
 import type { KernelToolsInvokeOptions, KernelToolsInvokeRequest } from "./kernel-tools-types.ts";
@@ -64,6 +65,7 @@ export class KernelPermissionHost {
 		await this.#session.pending;
 		await this.#retiring;
 		this.assertSessionLive();
+		assertEnforceableKernel(this.#options);
 	}
 
 	assertSessionLive(): void {

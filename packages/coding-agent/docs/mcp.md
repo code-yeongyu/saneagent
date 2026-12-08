@@ -110,7 +110,11 @@ Extra HTTP headers for `type:"http"` servers. A value may be a
 `bearer`, and an `Authorization` header (any letter case) turns autodetection
 off; otherwise a 401 from an HTTP server triggers the OAuth flow, whatever other
 headers (a tenant or version header, say) are configured. `false` disables auth
-entirely.
+entirely. For an unauthenticated HTTP server, set `auth: false` and let
+catalog discovery finish once under that configuration. If `auth` is omitted
+and OAuth autodetection applies, senpi does not reuse the on-disk catalog
+without an identity derived from a stored grant, even if the server answers unauthenticated
+requests.
 
 ### `bearerTokenEnv`
 Name of the environment variable holding a bearer token (the value itself
@@ -159,8 +163,10 @@ OAuth tuning:
 Default `true`. Disabled servers stay in config but never spawn.
 
 ### `lifecycle`
-`"lazy"` (default: connect on first use), `"eager"` (connect at session start),
-`"keep-alive"` (eager + a liveness probe every 30s + automatic reconnect; never idles out). The probe is `ping` on
+`"lazy"` (default: connect on first use if the cached catalog is fresh;
+otherwise start a background connect), `"eager"` (start a background connect
+at session start), `"keep-alive"` (eager + a liveness probe every 30s + automatic
+reconnect; never idles out). The probe is `ping` on
 legacy servers and `server/discover` on MCP 2026-07-28 servers, which have no `ping`; senpi never sends `ping` to a
 modern server, and a modern connection is not probed before each call.
 
@@ -181,23 +187,30 @@ Applies only to tool calls on modern servers advertising the
 `io.modelcontextprotocol/tasks` extension. After a task handle arrives, the tool
 row stays pending and displays task status until completion, failure, cancellation,
 or this cap. Each poll has its own `requestTimeoutMs` timeout and follows the
-server's `pollIntervalMs`; absent that hint, polling backs off from 1 to 30 seconds.
-Esc requests `tasks/cancel`. Reaching the cap also requests cancellation and fails
+server's `pollIntervalMs`, never faster than one poll per 250 ms (a hint of `0`
+waits 250 ms); absent that hint, polling backs off from 1 to 30 seconds.
+Esc sends `tasks/cancel` and ends the call at once, without waiting for the
+server to answer it. Reaching the cap also requests cancellation and fails
 with an error naming the task ID and this setting. Cancellation is cooperative;
 it does not guarantee that the server stops its work. Tasks are not resumed after
 a restart. Ordinary non-task calls retain their existing whole-operation deadline.
+An invalid value fails every tool call to a server that advertises tasks, including
+calls that would not have become tasks, with an error naming this setting.
 
 ### `connectTimeoutMs`
 Connect + initialize handshake timeout. Default `15000`.
 
 ### `startupTimeoutMs`
-Bounded startup window (ms) that a server's first connect + catalog fetch is
-raced against during session attach. A server that does not settle inside the
-window keeps connecting in the background and surfaces its tools when ready, so
-a slow or wedged server never blocks the first turn. Default `250`. Set higher
-to wait for tools before the first turn, `0` to never wait. The
-`SENPI_MCP_STARTUP_TIMEOUT_MS` environment variable overrides this for every
-server.
+Accepted for compatibility but ignored. `SENPI_MCP_STARTUP_TIMEOUT_MS` also has
+no effect. The first turn does not wait for remote catalog discovery, including
+for `"eager"` and `"keep-alive"` servers.
+
+Senpi reads the saved catalog from `<agentDir>/cache/mcp-cache.json`. If its
+configuration and credential identity match, its direct tools can be offered
+on the first request, including in `--print`. Age alone does not disqualify a
+matching catalog: after seven days (or a shorter server-provided TTL), senpi
+refreshes it in the background. Without a matching catalog, tools become
+available once live discovery completes.
 
 ### `includeTools`
 Glob allowlist (`*` wildcards) over server-side tool names. Default: all.
@@ -413,7 +426,7 @@ senpi's own names are what `/mcp add` and `senpi mcp add` write.
 | Default | senpi | pi | Change it with |
 |---|---|---|---|
 | Request timeout | `requestTimeoutMs` default (see above) | 60 s, reset by progress | `requestTimeoutMs` |
-| Startup | lazy: tools come from a 7-day catalog cache, a 250 ms startup race, connect on first use | every server connects in the background; the first prompt waits up to 10 s for direct tools | `lifecycle: "eager"`, `startupTimeoutMs` |
+| Startup | the first turn uses matching cached tools without waiting for remote discovery | every server connects in the background; the first prompt waits up to 10 s for direct tools | `lifecycle` controls when a connection starts, not whether the first turn waits |
 | Idle shutdown | 10 minutes without calls | none | `idleTimeoutMin`, `lifecycle: "keep-alive"` |
 | Connect timeout | 15 s | not configurable | `connectTimeoutMs` |
 | Output cap | 50 KB / 2,000 lines, the rest in a spill file | 20 KB, middle truncated | `settings.outputGuard` |
@@ -767,7 +780,8 @@ in the file: `--oauth-client-secret-env <NAME>` writes
 | child exits at spawn (EOF) | bad `command`/`args`/`env` | `/mcp logs <name>` shows the captured stderr |
 | `s256_unsupported` | the authorization server's metadata does not list `S256` in `code_challenge_methods_supported`. senpi refuses to authorize without PKCE, as the MCP spec requires (stricter than pi) | fix the server metadata |
 | `issuer mismatch` (listed vs document) | the `issuer` in the authorization server's metadata is not character-for-character the URL the MCP server lists, a single trailing slash included; the MCP spec requires them to be identical | fix the server's protected-resource metadata or its `issuer` |
-| slow first call | lazy server cold boot (tools attach in the background) | raise `startupTimeoutMs`, or use `lifecycle:"eager"` / `"keep-alive"` |
+| direct tools missing on the first request | no matching local catalog and live discovery is still running | let discovery finish to warm the cache for the next run; use `auth: false` for an unauthenticated HTTP server |
+| slow first call | lazy server connects on demand | use `lifecycle: "eager"` or `"keep-alive"` to start the connection earlier |
 
 ### How connections ride out failures
 

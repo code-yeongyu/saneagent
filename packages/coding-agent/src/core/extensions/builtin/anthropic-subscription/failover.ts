@@ -18,10 +18,10 @@ import { isConfirmedAccountUsageLimit, usageLimitBlockMs } from "./usage-limit-b
 export const MAX_RATE_LIMIT_BLOCK_MS = 48 * 60 * 60 * 1_000;
 export const DEFAULT_RATE_LIMIT_BLOCK_MS = 60_000;
 /** Same-account retries per turn for a transient failure (overload, network, server error); it never rotates. */
-export const TRANSIENT_RETRIES_PER_TURN = 2;
-export const TRANSIENT_RETRY_DELAY_MS = 1_000;
+const TRANSIENT_RETRIES_PER_TURN = 2;
+const TRANSIENT_RETRY_DELAY_MS = 1_000;
 /** A transient same-account retry waits the server's `retry-after` only up to this long; a longer hint falls back to the doubling delay so a stalled turn fails and session-level retry takes over (senpi#2987). */
-export const TRANSIENT_RETRY_AFTER_CAP_MS = 30_000;
+const TRANSIENT_RETRY_AFTER_CAP_MS = 30_000;
 export const TURN_RETRY_SUPPRESSION_PREFIX = "senpi:no-turn-retry:";
 
 type RecordValue = Record<string, unknown>;

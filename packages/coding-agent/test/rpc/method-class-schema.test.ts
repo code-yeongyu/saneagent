@@ -164,6 +164,35 @@ describe("inbound record bounds (senpi#4324)", () => {
 		expect(refused({ type: "get_state", note: 1n })).toBe("the record is not JSON-serializable.");
 	});
 
+	// senpi#5328: the failing path echoes caller-chosen property names, so it is capped like an unknown type.
+	it("caps the failing field path a refusal echoes", () => {
+		const name = "A".repeat(3000);
+
+		expect(refused({ type: "open_session", context: { [name]: 1 } })).toMatch(
+			/^open_session: does not match its schema at \/context\/A{55}\.\.\.: /,
+		);
+	});
+
+	// senpi#5328: a secret value carries a schema marker, so a logger reading the schema can withhold it.
+	it("marks every secret value the inbound schemas accept", () => {
+		type Field = { readonly secret?: unknown; readonly const?: unknown };
+		type ObjectSchema = { readonly properties: Readonly<Record<string, Field>> };
+		const plain = <T>(schema: unknown): T => JSON.parse(JSON.stringify(schema)) as T;
+		const uiArms = plain<{ readonly anyOf: readonly ObjectSchema[] }>(
+			RPC_INBOUND_SCHEMAS.extension_ui_response,
+		).anyOf;
+
+		expect(plain<ObjectSchema>(RPC_INBOUND_SCHEMAS.login_api_key).properties.key?.secret).toBe(true);
+		expect(plain<ObjectSchema>(RPC_INBOUND_SCHEMAS.verify_api_key).properties.key?.secret).toBe(true);
+		expect(
+			uiArms.filter((arm) => arm.properties.secret?.const === true).map((arm) => arm.properties.value?.secret),
+		).toEqual([true]);
+		expect(
+			validateRpcInboundRecord({ type: "extension_ui_response", id: "i", secret: true, value: "s3cret" }),
+		).toEqual(ACCEPTED);
+		expect(validateRpcInboundRecord({ type: "extension_ui_response", id: "i", value: "plain" })).toEqual(ACCEPTED);
+	});
+
 	it("refuses a type named after an Object.prototype key", () => {
 		for (const type of ["__proto__", "constructor", "toString", "hasOwnProperty", "valueOf", "__defineGetter__"])
 			expect(refused({ type })).toBe(`unknown record type: ${JSON.stringify(type)}.`);

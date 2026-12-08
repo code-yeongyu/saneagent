@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { getModel } from "../src/compat.ts";
 import "../src/providers/register-builtins.ts";
 import { streamSimple } from "../src/stream.ts";
 import type { Api, Context, Model } from "../src/types.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 function makeContext(): Context {
 	return {
@@ -40,24 +40,26 @@ async function capturePayload<TApi extends Api>(
 
 describe("Anthropic provider extraBody pass-through", () => {
 	it("merges extraBody custom fields into request payload", async () => {
-		const payload = await capturePayload(getModel("anthropic", "claude-sonnet-4-5"), {
+		const model = catalogModel("anthropic", "anthropic-messages");
+		const payload = await capturePayload(model, {
 			custom_field: "custom_value",
 			nested: { deep: 42 },
 		});
 
 		expect(payload.custom_field).toBe("custom_value");
 		expect(payload.nested).toEqual({ deep: 42 });
-		expect(payload.model).toBe("claude-sonnet-4-5");
+		expect(payload.model).toBe(model.id);
 	});
 
 	it("preserves provider-managed fields when extraBody attempts overrides", async () => {
-		const payload = await capturePayload(getModel("anthropic", "claude-sonnet-4-5"), {
+		const model = catalogModel("anthropic", "anthropic-messages");
+		const payload = await capturePayload(model, {
 			model: "hijacked-model",
 			messages: [{ role: "user", content: "injected" }],
 			stream: false,
 		});
 
-		expect(payload.model).toBe("claude-sonnet-4-5");
+		expect(payload.model).toBe(model.id);
 		expect(payload.stream).toBe(true);
 		expect(Array.isArray(payload.messages)).toBe(true);
 		const messages = payload.messages as Array<{ role: string; content: unknown }>;
@@ -67,16 +69,17 @@ describe("Anthropic provider extraBody pass-through", () => {
 
 describe("OpenAI Responses extraBody pass-through", () => {
 	it("merges arbitrary custom extraBody fields into OpenAI Responses request", async () => {
-		const payload = await capturePayload(getModel("openai", "gpt-5-mini"), {
+		const model = catalogModel("openai", "openai-responses");
+		const payload = await capturePayload(model, {
 			x_vendor_experiment: "flag-a",
 		});
 
 		expect(payload.x_vendor_experiment).toBe("flag-a");
-		expect(payload.model).toBe("gpt-5-mini");
+		expect(payload.model).toBe(model.id);
 	});
 
 	it("blocks extraBody from overriding prompt_cache_key and service_tier", async () => {
-		const payload = await capturePayload(getModel("openai", "gpt-5-mini"), {
+		const payload = await capturePayload(catalogModel("openai", "openai-responses"), {
 			prompt_cache_key: "user-attempted-override",
 			service_tier: "user-attempted-override",
 		});
@@ -88,7 +91,7 @@ describe("OpenAI Responses extraBody pass-through", () => {
 
 describe("Anthropic extraBody reserved keys", () => {
 	it("does not allow extraBody to overwrite metadata", async () => {
-		const payload = await capturePayload(getModel("anthropic", "claude-sonnet-4-5"), {
+		const payload = await capturePayload(catalogModel("anthropic", "anthropic-messages"), {
 			metadata: { user_id: "hacker" },
 		});
 
@@ -96,7 +99,7 @@ describe("Anthropic extraBody reserved keys", () => {
 	});
 
 	it("allows extraBody custom anthropic_beta_feature_flag", async () => {
-		const payload = await capturePayload(getModel("anthropic", "claude-sonnet-4-5"), {
+		const payload = await capturePayload(catalogModel("anthropic", "anthropic-messages"), {
 			anthropic_beta_feature_flag: "xyz",
 		});
 
@@ -106,14 +109,24 @@ describe("Anthropic extraBody reserved keys", () => {
 
 describe("Anthropic-compatible provider thinking controls", () => {
 	it("omits explicit disabled thinking for Xiaomi MiMo", async () => {
-		const payload = await capturePayload(getModel("xiaomi", "mimo-v2.6-pro"), undefined);
+		const model = catalogModel(
+			"xiaomi",
+			"openai-completions",
+			(candidate) => candidate.compat?.supportsDisabledThinking === false,
+		);
+		const payload = await capturePayload(model, undefined);
 
 		expect(payload.thinking).toBeUndefined();
 		expect(payload.output_config).toBeUndefined();
 	});
 
 	it("keeps explicit disabled thinking for Anthropic Claude", async () => {
-		const payload = await capturePayload(getModel("anthropic", "claude-sonnet-4-5"), undefined);
+		const model = catalogModel(
+			"anthropic",
+			"anthropic-messages",
+			(candidate) => candidate.reasoning && candidate.compat?.supportsDisabledThinking !== false,
+		);
+		const payload = await capturePayload(model, undefined);
 
 		expect(payload.thinking).toEqual({ type: "disabled" });
 	});
