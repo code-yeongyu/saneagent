@@ -64,6 +64,25 @@ export function hasDispatchAuthorizer(session: object): boolean {
 	return authorizers.has(session);
 }
 
+/**
+ * The decision a call would get now, without asking or recording an approval: the path facts are prepared first, as
+ * `authorizeToolDispatch` prepares them (senpi#4565). It refuses exactly where `authorizeToolDispatch` refuses before
+ * it asks: no authorizer, a retired one, or a policy that cannot decide.
+ */
+export async function decideDispatchPolicy(
+	session: object,
+	request: DispatchRequest,
+	ctx: ExtensionContext,
+): Promise<DispatchPolicy> {
+	const registration = authorizers.get(session);
+	if (!registration) throw new Error("Permission authorizer is unavailable");
+	registration.retired.signal.throwIfAborted();
+	await registration.authorizer.prepare?.(request, ctx);
+	registration.retired.signal.throwIfAborted();
+	if (authorizers.get(session) !== registration) throw new Error("Permission authorizer was retired");
+	return registration.authorizer.policy(request, ctx);
+}
+
 /** Keep the policy and operation that were actually presented, not their post-reply replacements. */
 export function prepareDispatchApproval(session: object, request: DispatchRequest, policy: DispatchPolicy): () => void {
 	const registration = authorizers.get(session);
