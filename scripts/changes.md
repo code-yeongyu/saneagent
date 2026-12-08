@@ -1,3 +1,361 @@
+## 2026-12-06 - Avoid hardcoded retired Anthropic model ID in treeshake smoke entry (senpi#8189)
+
+### What changed
+
+- `scripts/agent-treeshake-smoke-entry.ts`: select the first Anthropic model from the catalog (`models.getModels("anthropic")[0]`) instead of hardcoding `"claude-sonnet-4-5"`, so catalog refreshes that retire that ID pass static checks and browser smoke.
+
+### Why
+
+- Model catalog refresh (#7800) dropped `"claude-sonnet-4-5"`, breaking `ci / Static checks` and `check-browser-smoke.mjs`.
+
+### Why an extension could not handle it
+
+- `scripts/agent-treeshake-smoke-entry.ts` is a repo-level build/smoke verification entry point executed directly by `scripts/check-browser-smoke.mjs` during CI, outside the runtime extension surface.
+
+### Expected merge conflict zones
+
+- `scripts/agent-treeshake-smoke-entry.ts`
+
+## Release staging ships the imagegen skill beside the binary (2026-11-22)
+
+### What changed
+
+- `scripts/build-binaries.sh`: the per-platform staging block copies `dist/core/extensions/builtin/imagegen/skill/` to `skill/` beside each compiled binary, next to the theme and asset directories. `scripts/build-binaries-staging.test.mjs` runs the real staging block and asserts `skill/SKILL.md` lands in the archive.
+
+### Why
+
+- A compiled binary's embedded `type: "file"` import resolves to a Bun locator (`/$bunfs/…`, `B:\~BUN\…`) that no descriptor-based reader or external process can open (senpi#3799). The runtime resolves the skill from the shipped directory beside the executable, so the build must stage it there.
+
+### Why an extension could not handle it
+
+- Release staging is repository build tooling: it runs before any runtime extension loads, and an extension cannot add files to a compiled binary's archive.
+
+### Expected merge conflict zones
+
+- LOW: one staging line pair inside the `# Copy shared files` block, shared with any other lane adding staged assets.
+
+## 2026-12-03 - Standalone archives stage the native grep addon (senpi#3527)
+
+### What changed
+
+- `scripts/copy-native-pty-prebuilds.mjs`: new `--addon pty|grep` (default `pty`); `grep` stages and verifies `native/prebuilds/<target>/senpi_grep.<target>.node` from the merged artifact root under the same required/best-effort rules.
+- `scripts/build-binaries.sh`: each archive stages and, after extraction, verifies both the PTY and the grep addon.
+
+### Why
+
+- The archives carried no grep addon, so every standalone binary ran the rg fallback; the npm tarball was fixed by senpi#3513.
+
+### Why an extension could not handle it
+
+- Release packaging is repository build tooling.
+
+### Expected merge conflict zones
+
+- LOW: the PTY staging and `--verify` blocks of `build-binaries.sh`; argument parsing in `copy-native-pty-prebuilds.mjs`.
+
+## 2026-12-03 - Publish requires the native grep prebuilds in the senpi tarball (senpi#3513)
+
+### What changed
+
+- `.github/workflows/native-prebuilds.yml`: Stage artifact copies the grep addon to `native/prebuilds/<host>/senpi_grep.<host>.node` beside the PTY addon instead of leaving it flat at the artifact root under its napi tag name.
+- `.github/workflows/publish-npm.yml`: new publish-only step "Stage grep prebuilds into the coding-agent package" copies every downloaded target's grep addon into `packages/coding-agent/native/prebuilds/<target>/` and prints its sha256.
+- `scripts/senpi-publish-pack-checks.mjs`: `assertSenpiPackedWorkspaceFiles` takes `requiredNativePrebuildTargets` and throws, naming each missing `native/prebuilds/<target>/senpi_grep.<target>.node`; both pack checks share one supported-target validation.
+- `scripts/publish.mjs`: forwards `--require-native-prebuilds` to the senpi pack check too.
+- `scripts/native-prebuild-staging.test-support.mjs` (new): the workflow-step runner and fixtures shared by `native-prebuild-staging.test.mjs` and the new `native-grep-prebuild-staging.test.mjs`.
+
+### Why
+
+- The release built the grep addon for every target, but nothing staged it into the senpi package and no check required it, so every installed runtime ran the rg fallback and no release failed.
+
+### Why an extension could not handle it
+
+- Release packaging and its gates are repository build tooling.
+
+### Expected merge conflict zones
+
+- LOW: `NATIVE_PREBUILD_FILE_NAMES` and the end of `assertSenpiPackedWorkspaceFiles` in `senpi-publish-pack-checks.mjs`; `validatePack` in `publish.mjs`; the Stage artifact step and the publish-only staging steps in the two workflows.
+
+## 2026-12-01 - Release without the platform-red gate or CI-basis receipt; auto-revert tooling (senpi#7969)
+
+### What changed
+
+- `scripts/release.mjs`, `scripts/release-ci-evidence.mjs`, `scripts/release-preflight.mjs`: no `assertPlatformsGreen` / `platformBlockers`; `secureCiEvidence` takes no receipt and always waits for the commit's green "Check and test" unless `--force-tests`.
+- `scripts/release-cli-args.mjs`: `--ci-basis-receipt` is gone.
+- `scripts/ci-platform-scope.mjs`: `classify({ event })`; `FULL_CI_LABEL` and the `--labels` option are gone.
+- `scripts/publish-catalog-refresh.mjs`: the refresh PR no longer gets the `run-full-ci` label before auto-merge.
+- `scripts/auto-revert.mjs` (new): picks the merge that turned main red and opens its revert PR (idempotent, never a revert of a revert).
+- `scripts/exact-revert.mjs` (new), `scripts/check-pr-changelog.mjs`: a PR that exactly reverts a commit on its base passes the changelog gate.
+- Deleted: `scripts/ci-platform-red.mjs`, `scripts/cancel-closed-pr-runs.mjs`, `scripts/check-bot-branch-commits.mjs` and their tests.
+
+### Why
+
+- The release reads main's full CI result directly; the platform-red issue and the receipt waiver were parallel gates around it. An automatic revert must pass the changelog gate on its own or auto-merge would never land it.
+
+### Why an extension could not handle it
+
+- Release and CI tooling runs before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the evidence block of `release.mjs`, `secureCiEvidence`, `runPreflight`, `parseArgs` in `release-cli-args.mjs`, and `main()` of `check-pr-changelog.mjs`.
+
+## 2026-11-30 - Standalone archives take the PTY addon from the CI artifact (senpi#7902)
+
+### What changed
+
+- `scripts/build-binaries.sh`: new `--native-prebuilds <dir>`. Each archive's `native/prebuilds/<host>/senpi_pty.<host>.node` is staged from that merged artifact root by `scripts/copy-native-pty-prebuilds.mjs`, which prints its sha256 and fails on a missing required target; after the archives are extracted, `--verify` checks the archive's addon equals the artifact's bytes. The checked-in `packages/pty/native/prebuilds` file is no longer read; without the flag the archive ships no PTY addon (pipe fallback).
+
+### Why
+
+- The checked-in darwin-arm64 binary decided what the darwin-arm64 archive shipped, independent of the commit's Rust source.
+
+### Why an extension could not handle it
+
+- The archive layout is produced by the release build script.
+
+### Expected merge conflict zones
+
+- LOW: `scripts/build-binaries.sh` (option parsing, the PTY staging block, the archive extraction loop).
+
+## 2026-11-30 - Hotfix release mode in the release scripts (senpi#7839)
+
+### What changed
+
+- `scripts/release.mjs`, `scripts/release-cli-args.mjs`: `--hotfix-base <tag> --hotfix-picks <pr>=<sha>,...` builds the hotfix tree before stamping, skips main's branch, CI-evidence and platform checks, and pushes only `hotfix/v<version>` and the tag.
+- `scripts/release-preflight.mjs`: `--hotfix-prs`/`--hotfix-base` admit the hotfix (base published, each PR merged into main with its merge commit on main) and output `hotfix_base`/`hotfix_picks`.
+- `scripts/release-hotfix.mjs`, `scripts/release-hotfix-run.mjs`: admission, the base-tag-plus-picks tree with the release tooling taken from the dispatch commit, the gitleaks scan of the delta, the run record.
+- `scripts/hotfix-release.mjs`: the one command agents run; it checks locally and dispatches the workflow.
+
+### Why
+
+- See the `.github/changes.md` entry of senpi#7839.
+
+### Why an extension could not handle it
+
+- Release tooling, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: the evidence and push section of `release.mjs` `main()`; `runPreflight` in `release-preflight.mjs`.
+
+## 2026-11-29 - Packed and compiled checks for the global default extensions (senpi#7782)
+
+### What changed
+
+- `scripts/packed-global-default-extensions.test.ts`: packs the package as npm publishes it, installs it into a temp root and asserts under node and bun that the resource loader registers all four defaults.
+- `scripts/compiled-global-default-extensions.test.ts`: builds the host's release binary and asserts that it seeds all four default shims and lists the `/diff` and `/files` commands.
+
+### Why
+
+- senpi's own checks ran from a checkout, where the per-file builtins exist, so neither the npm package nor the compiled binary losing the defaults was visible.
+
+### Why an extension could not handle it
+
+- Release packaging is not reachable from an extension.
+
+### Expected merge conflict zones
+
+- LOW: new files only.
+
+## 2026-11-28 - The bundle build reads each export's module from its declaration; the senpi pack ships one copy (senpi#7659)
+
+### What changed
+
+- `scripts/bundle-entry-points.mjs`: `compiledModuleOf()` maps an export to the compiled module it is built from (its `types` declaration's `.js` sibling), since `import` now names the bundle's output. `exportEntryPoints()` uses it.
+- `scripts/check-entry-graphs.mjs`: an export served from the bundle is measured through the same declaration-to-module rule.
+- `scripts/senpi-publish-pack-checks.mjs`: the senpi tarball must ship no compiled per-file JavaScript outside `dist/bundle/` (the HTML export's text assets excepted), and every file its `exports` map names.
+- `scripts/coding-agent-consumer.mjs`: the install smoke runs the declared bin only; `dist/cli.js` is no longer shipped.
+- `scripts/prepare-senpi-bundled-workspaces-pack.test.mjs`, `scripts/coding-agent-consumer.test.mjs`: fixtures without `dist/cli.js`, plus the two new pack rules.
+
+### Why
+
+- Without these, the build would read its own output as input, and a packed tarball could again carry the per-file tree or point an export at a missing file.
+
+### Why an extension could not handle it
+
+- Release and packaging tooling.
+
+### Expected merge conflict zones
+
+- LOW: `exportEntryPoints()`; the target lookup in `check-entry-graphs.mjs`; the top of `assertSenpiPackedWorkspaceFiles`.
+
+## 2026-11-28 - readExtensionModules is module-private (senpi#7671)
+
+### What changed
+
+- `scripts/build-coding-agent-bundle.mjs`: `readExtensionModules()` is no longer exported; its only caller is `writeRuntimeManifest` in the same file.
+
+### Why
+
+- knip failed main's static checks with an unused export after senpi#7662 exported the function without an outside consumer.
+
+### Why an extension could not handle it
+
+- The function belongs to the bundle build script; nothing outside the script uses it.
+
+### Expected merge conflict zones
+
+- LOW: the `readExtensionModules` declaration line in `build-coding-agent-bundle.mjs`.
+
+## 2026-11-28 - runtime-manifest.json lists the extension loader's served modules (senpi#7662)
+
+### What changed
+
+- `scripts/build-coding-agent-bundle.mjs`: `readExtensionModules()` imports the compiled `dist/core/extensions/loader.js` and returns the sorted keys of its `VIRTUAL_MODULES`; `writeRuntimeManifest` writes them as `extensionModules` beside `buildId` and `externals`.
+- `scripts/build-coding-agent-bundle.test.mjs`: the built manifest's `extensionModules` must equal the compiled loader's table keys.
+
+### Why
+
+- oh-my-openagent parsed the installed `loader.js` for this set. That parse refuses the `...SENPI_SUBPATH_MODULES` spread added in senpi#7657, and the file goes away when the per-file tree stops shipping.
+
+### Why an extension could not handle it
+
+- The manifest is a build artifact.
+
+### Expected merge conflict zones
+
+- LOW: `writeRuntimeManifest` in `build-coding-agent-bundle.mjs`.
+
+## 2026-11-28 - The release bundle emits an entry for every exports subpath (senpi#7657)
+
+### What changed
+
+- `scripts/bundle-entry-points.mjs`: `exportEntryPoints()` reads the coding-agent manifest's `exports` and returns one entry per subpath whose `import` condition names a compiled module, named for it (`.` is `index`). The `runtime-manifest.json` data export has no entry. `bundleRequiredInputs()` lists them in place of the hand-written `index`, `rpc-entry` and `client` inputs.
+- `scripts/build-coding-agent-bundle.test.mjs`: the built bundle carries an entry for every exports subpath and the file each data export names.
+- `scripts/build-coding-agent-bundle.mjs`: the main split build takes `cli` plus every export entry, so each subpath shares the CLI's module instances. The plugin that empties `bun/runtime-modules` for Node no longer applies to that module's own entry, so `dist/bundle/bun-runtime.js` keeps its real contents.
+- `scripts/node-bundle-smoke.test.ts`: under Node and Bun, an extension importing every library subpath gets, export for export, the running bundle's own entry for it.
+
+### Why
+
+- First stage (S2a) of shipping one copy of the code: the bundle must serve every subpath before `exports` can point at it. `exports` and the per-file tree stay unchanged in this stage.
+
+### Why an extension could not handle it
+
+- The bundle layout is release build tooling.
+
+### Expected merge conflict zones
+
+- LOW: the main `build()` call's `entryPoints` and `bunRuntimeModulesPlugin` in `build-coding-agent-bundle.mjs`; `bundleRequiredInputs()`.
+
+## 2026-11-26 - One publisher per release tag; the draft cleanup keeps a draft another run published (senpi#7469)
+
+### What changed
+
+- `scripts/release.mjs`: after preparing a version, the closing line says the tag's Build Binaries run publishes it (it dispatches `publish-npm.yml` publish-only itself). It no longer prints a `gh workflow run publish-npm.yml ... -f publish-only=true` command for a person to run. If that publish-only run fails, it says to re-run it (`gh run rerun <its run id> --failed`, which keeps `build_run_id` so finalize runs again) and to dispatch publish-only by hand only when Build Binaries itself failed.
+- `scripts/release-draft-cleanup.sh`: before deleting a draft GitHub Release because npm lacks the version, it lists the `publish-npm.yml` dispatch runs. It keeps the draft (exit 1, with the recovery steps) while a run that really published the version succeeded: a dispatched run whose title has the version and `publish-only` and not `dry-run`. The stamp run and dry runs carry the version in their titles too and do not count. It also keeps the draft when the runs cannot be listed.
+
+### Why
+
+- For 2026.11.25 the printed hand dispatch and the tag's Build Binaries dispatch both published. The hand run published every package. Build Binaries' run met the registry's lag on the main package and failed, and its finalize deleted the draft even though npm had the release.
+
+### Why an extension could not handle it
+
+- This is release tooling, which runs in GitHub Actions; no extension runs there.
+
+### Expected merge conflict zones
+
+- LOW: the closing log line of `scripts/release.mjs`; the end of `scripts/release-draft-cleanup.sh`, before its final delete.
+
+## 2026-11-25 - The Windows zip is written without Info-ZIP when it is absent (senpi#7473)
+
+### What changed
+
+- `scripts/build-binaries.sh`: `zip_current_dir` writes `pi-windows-*.zip`. Where `zip` is installed (the release runners) it still runs `zip -r <archive> .`. Without `zip` it uses the bsdtar Windows ships as `%SystemRoot%\System32\tar.exe` (`tar -a -c -f`), naming the entries so they carry no `./` prefix, and it fails with a named error when neither is present.
+
+### Why
+
+- On a Windows runner, the only way to get `zip` was to install it from the Chocolatey community feed. On main at 58c99669b0 the feed answered with 504s after about 3.3 min per attempt, and the `Compiled extensions (Windows)` job hit its time limit and was cancelled. bsdtar writes the same archive for its consumers: the same entries, including directory entries and dotfiles, and the same sizes and CRCs.
+
+### Why an extension could not handle it
+
+- This is release and CI build tooling. Extensions do not run while binaries are archived.
+
+### Expected merge conflict zones
+
+- LOW: the "Create archives" block of `scripts/build-binaries.sh`.
+
+## 2026-11-21 - The release ships the committed model catalog and never regenerates it (senpi#2287)
+
+### What changed
+
+- `scripts/release.mjs`: the test-evidence step no longer regenerates the model catalog, re-checks the provider defaults or commits a release-only catalog commit; it waits for the release commit's green "Check and test" as before. `--tested-sha` is gone: `--sha <sha> --shard-results <dir>` releases the commit the forced-suite matrix jobs tested, which is now always the dispatched commit, and preflight requires HEAD reachable from origin/main with no catalog-child exception.
+- `scripts/local-release.mjs`: the local release smoke no longer regenerates the catalog or runs `check:provider-defaults` before its check; it builds and packs the committed catalog, as the release does.
+
+### Why
+
+- The regeneration was the single root cause of four release failure modes measured 2026-11-07..21: the refusal that asked for `force_tests` (runs 44873606382, 44755112301), the 25-28 min forced cuts it forced, the pinned merge-back conflict on `providers/data/.manifest.json` and `openrouter.json` (run 44870406986, senpi#6119), and models a test pins dropped by an untested regeneration (senpi#2287, senpi#4127). Catalog changes reach main through the refresh workflows' own PRs, whose CI tests them.
+
+### Why an extension could not handle it
+
+- This is release tooling. Extensions do not run in the release workflow.
+
+### Expected merge conflict zones
+
+- LOW: the module docblock, `preflight` and `main()` of `scripts/release.mjs`; the check/test block of `scripts/local-release.mjs`.
+
+## 2026-11-21 - Publish-only accepts a version already shipped by a concurrent run (senpi#1831)
+
+### What changed
+
+- `scripts/publish.mjs`: captures npm publish errors and uses the existing bounded registry retry to verify the exact `name@version` after a duplicate-version conflict. It continues only when the registry returns the requested version and never retries the publish.
+- `scripts/publish-command.mjs`: distinguishes duplicate-version conflicts from other failures and preserves the original publish error when registry verification cannot confirm the version.
+
+### Why
+
+- A pre-publish registry lookup can miss a concurrent publication. The next PUT then conflicts even though another run already shipped the version.
+
+### Why an extension could not handle it
+
+- The release workflow calls the repository's publish script directly; no extension runs on that path.
+
+### Expected merge conflict zones
+
+- LOW: the publish loop in `scripts/publish.mjs`.
+
+## 2026-11-16 - release-finalize.mjs joins the binary and npm halves of a release (senpi#6851)
+
+### What changed
+
+- `scripts/release-finalize.mjs` (new): reads the Build Binaries run's staging and smoke jobs and the publish run's `release` job, then does one of the following.
+  - If either half is still running, it does nothing (exit 0).
+  - Otherwise it publishes the draft (and does nothing more when the release is already public), or runs `release-smoke-failure-issue.mjs` when the smoke failed after npm, or runs `release-draft-cleanup.sh` when staging or npm failed. Each of these exits non-zero.
+- `scripts/release-draft-cleanup.sh`: a new `PUBLISH_RELEASE_RESULT` env carries the publish run's `release` job result. When it is set, it decides instead of the run status, because the run stays in progress while its finalize job runs.
+- `scripts/release-smoke-failure-issue.mjs`: opens no second issue when one with the same title exists.
+- `scripts/await-dispatched-run.sh` and its test: removed; nothing polls the publish run any more.
+- Tests:
+  - `scripts/release-finalize.test.mjs` (new) covers the state readers, the decision table and the script against fake `gh`/`npm`.
+  - `scripts/build-binaries-release-recovery.test.mjs`, `scripts/build-binaries-npm-dispatch.test.mjs`, `scripts/release-smoke-failure-issue.test.mjs` and `scripts/release-draft-cleanup.test.mjs` pin the new graph, the shared concurrency group and the new cases.
+
+### Why
+
+- A runner must not idle while the publish run works, and the release must still finish exactly as before.
+
+### Why an extension could not handle it
+
+- These are the repository's own release scripts.
+
+### Expected merge conflict zones
+
+- LOW: the publish-run branch of `scripts/release-draft-cleanup.sh`.
+
+## 2026-11-16 - A dry run with a CI-basis receipt previews the refusal of a red hosted run (senpi#6859 follow-up)
+
+### What changed
+
+- `scripts/release-ci-evidence.mjs`: with `--dry-run --ci-basis-receipt`, when the previewed hosted "Check and test" run concluded red, the dry run logs `the live run would refuse: CI failed on <sha>: ...; a ci_basis_receipt waives only the wait for hosted CI, not a red result` instead of `no CI wait (...)`. The live refusal and the preview share one message (`receiptRefusal`).
+
+### Why
+
+- Review of senpi#6867 (LOW L1): the dry run said the release would go ahead while the live run stops on that red run.
+
+### Why an extension could not handle it
+
+- The release CLI is repository tooling, not agent runtime.
+
+### Expected merge conflict zones
+
+- LOW: the dry-run branch and the receipt branch of `secureCiEvidence`.
+
 ## 2026-11-16 - A CI-basis receipt waives the hosted CI wait, not a red hosted run (senpi#6859 follow-up)
 
 ### What changed

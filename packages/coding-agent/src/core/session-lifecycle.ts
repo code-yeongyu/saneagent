@@ -14,6 +14,8 @@ import type {
 	LifecycleWaits,
 	SessionLifecycle,
 } from "./session-lifecycle-types.ts";
+import type { EntryIdSet } from "./session-entry-id-set.ts";
+import type { SessionEntry } from "./session-manager.ts";
 import type { TurnDeadlineKind } from "./turn-deadline.ts";
 import type { WorkCustodyRecord } from "./work-custody-record.ts";
 import { SessionWorkObligations } from "./work-obligations.ts";
@@ -27,6 +29,10 @@ export interface LifecycleRuntimeFacts {
 }
 
 export interface SessionLifecycleOptions extends LifecyclePersistence {
+	/** The restoration history; read by the constructor only, never kept (senpi#7603). */
+	readonly entries: readonly SessionEntry[];
+	/** The tickets whose custody the restoration history closed (senpi#7784); the registry keeps adding to them. */
+	readonly closedTickets?: EntryIdSet;
 	readRuntime(): LifecycleRuntimeFacts;
 	appendChild(report: ChildLifecycleReport): void;
 	appendCustody(record: WorkCustodyRecord): void;
@@ -37,9 +43,11 @@ export class SessionLifecycleController {
 	readonly ledger: LifecycleLedger;
 	readonly obligations: SessionWorkObligations;
 	readonly children: LifecycleChildren;
-	private readonly options: SessionLifecycleOptions;
+	private readonly options: Omit<SessionLifecycleOptions, "entries" | "closedTickets">;
 	private idleBoundaryPassed = false;
 	private pendingHuman = false;
+	/** A host restart continues the engine-started run it cut short (senpi#7020); cleared when that run starts. */
+	private restartContinues = false;
 	private admittingHuman = false;
 	private runAdmitted = false;
 	private goal: Goal | null = null;
@@ -54,15 +62,19 @@ export class SessionLifecycleController {
 	/** A run that ended before this process keeps exactly the stop its record carries; none is derived for it. */
 	private readonly restoredRunId: string | undefined;
 
-	constructor(options: SessionLifecycleOptions) {
+	// `entries` is destructured away so no closure below keeps the restoration history alive.
+	constructor({ entries, closedTickets, ...options }: SessionLifecycleOptions) {
 		this.options = options;
-		this.ledger = new LifecycleLedger({
-			...options,
-			append: (record) => {
-				this.obligations.flush();
-				options.append(record);
+		this.ledger = new LifecycleLedger(
+			{
+				...options,
+				append: (record) => {
+					this.obligations.flush();
+					options.append(record);
+				},
 			},
-		});
+			entries,
+		);
 		this.restoredRunId = this.ledger.runId;
 		if (this.ledger.lastTurnEnd)
 			this.liveness = {
@@ -76,21 +88,27 @@ export class SessionLifecycleController {
 				openWork: { kind: "none" },
 				expectations: [],
 			};
-		this.obligations = new SessionWorkObligations({
-			entries: options.entries,
-			append: (record) => options.appendCustody(record),
-			changed: () => this.recompute(),
-		});
-		this.children = new LifecycleChildren({
-			entries: options.entries,
-			append: (report) => options.appendChild(report),
-			changed: () => {
-				this.ownTask = this.children.reports.find(
-					(report) => report.childSessionId === options.sessionId && report.taskId === options.spawnedBy?.taskId,
-				);
-				this.recompute();
+		this.obligations = new SessionWorkObligations(
+			{
+				append: (record) => options.appendCustody(record),
+				changed: () => this.recompute(),
 			},
-		});
+			entries,
+			closedTickets,
+		);
+		this.children = new LifecycleChildren(
+			{
+				append: (report) => options.appendChild(report),
+				changed: () => {
+					this.ownTask = this.children.reports.find(
+						(report) =>
+							report.childSessionId === options.sessionId && report.taskId === options.spawnedBy?.taskId,
+					);
+					this.recompute();
+				},
+			},
+			entries,
+		);
 		for (const report of this.children.reports) {
 			if (report.childSessionId === options.sessionId && report.taskId === options.spawnedBy?.taskId)
 				this.ownTask = report;
@@ -112,11 +130,31 @@ export class SessionLifecycleController {
 	}
 
 	get requiresHumanContinuation(): boolean {
-		return this.ledger.interrupted && !this.pendingHuman;
+		return this.ledger.interrupted && !this.pendingHuman && !this.restartContinues;
 	}
 
 	get nextRunOrigin(): "human" | "automatic" {
 		return this.pendingHuman ? "human" : "automatic";
+	}
+
+	/**
+	 * The current run when this process started it, not the run the session file left current. `startRun` settles what the
+	 * previous run consumed, so this run's consumed custody is the only custody a run of this process holds.
+	 */
+	get runStartedHere(): string | undefined {
+		const runId = this.ledger.runId;
+		return runId === this.restoredRunId ? undefined : runId;
+	}
+
+	/** The host's clean stop cut the running run short: record it interrupted, as a kill leaves it (senpi#7020). */
+	cutByHostShutdown(): void {
+		this.ledger.interrupted = true;
+		this.ledger.checkpoint();
+	}
+
+	/** The interrupted run was the engine's and a host restart cut it: its continuation needs no person (senpi#7020). */
+	continueAfterRestart(): void {
+		this.restartContinues = true;
 	}
 
 	restoreComplete(): void {
@@ -161,6 +199,7 @@ export class SessionLifecycleController {
 		this.ledger.interrupted = false;
 		this.ledger.startRun(origin ?? (this.pendingHuman ? "human" : "automatic"));
 		this.pendingHuman = false;
+		this.restartContinues = false;
 		if (previousRun) this.obligations.settleRun(previousRun);
 		this.recompute();
 		this.ledger.publishUnwritten();

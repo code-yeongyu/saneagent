@@ -51,7 +51,7 @@ function appendSteps(harness: Harness, steps: number, resultChars: number, repor
 	}
 }
 
-function seed(harness: Harness, shape: Seed): void {
+async function seed(harness: Harness, shape: Seed): Promise<void> {
 	harness.sessionManager.appendMessage({
 		role: "user",
 		content: [{ type: "text", text: "do the task" }],
@@ -59,16 +59,16 @@ function seed(harness: Harness, shape: Seed): void {
 	});
 	if (shape.compactedPrefixSteps !== undefined) {
 		appendSteps(harness, shape.compactedPrefixSteps, 400, 90_000, "old");
-		const firstKept = harness.sessionManager.getBranch().at(-1);
+		const firstKept = (await harness.sessionManager.getBranch()).at(-1);
 		if (!firstKept) throw new Error("missing compaction boundary fixture");
 		harness.sessionManager.appendCompaction("earlier work summary", firstKept.id, 90_000);
 	}
 	appendSteps(harness, shape.steps, shape.resultChars, shape.reportedInput ?? 0, "new");
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
-function contextEstimate(harness: Harness): number {
-	return filterContextExcludedMessages(harness.sessionManager.buildSessionContext().messages).reduce(
+async function contextEstimate(harness: Harness): Promise<number> {
+	return filterContextExcludedMessages((await harness.sessionManager.buildSessionContext()).messages).reduce(
 		(total, message) => total + estimateTokens(message),
 		0,
 	);
@@ -79,24 +79,24 @@ function contextEstimate(harness: Harness): number {
 async function gapWindow(shape: Seed): Promise<number> {
 	const probe = await createHarness({ models: [{ id: "faux-roomy", contextWindow: 400_000, maxTokens: 32_000 }] });
 	try {
-		seed(probe, shape);
-		const project = (contextWindow: number) =>
+		await seed(probe, shape);
+		const project = async (contextWindow: number) =>
 			projectModelUsabilityBudget({
 				model: { ...probe.getModel(), contextWindow, maxTokens: reportMaxTokens },
 				systemPrompt: probe.session.agent.state.systemPrompt,
 				tools: probe.session.agent.state.tools,
-				liveContextTokens: contextEstimate(probe),
+				liveContextTokens: await contextEstimate(probe),
 				compaction: probe.settingsManager.getCompactionSettings(),
 				includeSpeculationLead: false,
 				admission: "switch",
 			});
 		let window = 1_000_000;
 		for (let round = 0; round < 6; round++) {
-			const projection = project(window);
+			const projection = await project(window);
 			const prefix = projection.systemPromptTokens + projection.activeToolSchemaTokens;
 			window = projection.requiredTokens - Math.floor(prefix / 2);
 		}
-		const atWindow = project(window);
+		const atWindow = await project(window);
 		if (atWindow.usable) throw new Error(`gap fixture: ${window} already fits ${atWindow.requiredTokens}`);
 		return window;
 	} finally {
@@ -141,11 +141,11 @@ describe("#3447 fallback fit charges one measure with and without reported usage
 		};
 		const first = await createHarness(options);
 		harnesses.push(first);
-		seed(first, row.shape);
+		await seed(first, row.shape);
 		if (!row.resumed) return first;
 		const resumed = await createHarness({ ...options, siblingOf: first, sessionManager: first.sessionManager });
 		harnesses.push(resumed);
-		resumed.session.agent.state.messages = resumed.sessionManager.buildSessionContext().messages;
+		resumed.session.agent.state.messages = (await resumed.sessionManager.buildSessionContext()).messages;
 		return resumed;
 	}
 
@@ -153,7 +153,7 @@ describe("#3447 fallback fit charges one measure with and without reported usage
 		"#given $name and a rung only a reduction fits #when fallback switches #then it reduces once and the rung answers",
 		async (row) => {
 			const harness = await sessionFor(row, await gapWindow(row.shape), reportMaxTokens);
-			const seededEstimate = contextEstimate(harness);
+			const seededEstimate = await contextEstimate(harness);
 			harness.setResponses([
 				fauxAssistantMessage("", { stopReason: "error", errorMessage: usageLimit }),
 				fauxAssistantMessage("answer from the rung"),
@@ -178,15 +178,15 @@ describe("#3447 fallback fit charges one measure with and without reported usage
 			await harness.session.prompt("continue");
 
 			const [rejected] = harness.eventsOfType("model_change_rejected");
-			expect(rejected?.liveContextTokens).toBe(contextEstimate(harness));
+			expect(rejected?.liveContextTokens).toBe(await contextEstimate(harness));
 		},
 	);
 
 	it("#given a reported figure implausibly above a large estimate #when fallback switches to a rung the estimate fits #then it switches without cutting the context", async () => {
 		const shape: Seed = { steps: 30, resultChars: 2_000, reportedInput: 600_000 };
 		const harness = await sessionFor({ name: "spike", shape }, 200_000, reportMaxTokens, 5_000_000);
-		expect(contextEstimate(harness) * 8).toBeLessThan(600_000);
-		expect(contextEstimate(harness)).toBeGreaterThanOrEqual(50_000);
+		expect((await contextEstimate(harness)) * 8).toBeLessThan(600_000);
+		expect(await contextEstimate(harness)).toBeGreaterThanOrEqual(50_000);
 		harness.setResponses([
 			fauxAssistantMessage("", { stopReason: "error", errorMessage: usageLimit }),
 			fauxAssistantMessage("answer from the rung"),

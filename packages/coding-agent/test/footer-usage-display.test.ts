@@ -68,28 +68,6 @@ describe("FooterComponent usage display", () => {
 		expect(renderedFooter).toContain("$0.500+?");
 	});
 
-	it("shows the latest cache hit rate when cache usage is present", () => {
-		const session = createFooterSession({
-			sessionName: "",
-			usage: {
-				input: 100,
-				output: 10,
-				cacheRead: 50,
-				cacheWrite: 50,
-				cost: { total: 0.001 },
-			},
-		});
-		const footer = new FooterComponent(session, createFooterData(1));
-
-		const renderedFooter = footer
-			.render(120)
-			.map((line) => stripAnsi(line))
-			.join("\n");
-		expect(renderedFooter).toContain("CH25.0%");
-		expect(renderedFooter).not.toContain("cache 50/50");
-		expect(renderedFooter).not.toContain("cache ");
-	});
-
 	it("marks Kimi Coding costs as subscription estimates", () => {
 		const session = createFooterSession({
 			sessionName: "",

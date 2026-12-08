@@ -1,6 +1,6 @@
 import os from "node:os";
 import type { PermissionConfig, PermissionPresetName, Rule, Ruleset } from "./types.ts";
-import { Wildcard } from "./wildcard.ts";
+import { rulePermissionMatches } from "./tool-name-aliases.ts";
 
 export const EDIT_TOOLS = ["edit", "write", "apply_patch", "multiedit"];
 export const DEFAULT_PERMISSION_PRESET: PermissionPresetName = "full-access";
@@ -99,7 +99,7 @@ export function disabled(tools: string[], ruleset: Ruleset): Set<string> {
 		const permission = EDIT_TOOLS.includes(tool) ? "edit" : tool;
 
 		const rule = ruleset.findLast((rule) => {
-			return Wildcard.match(permission, rule.permission);
+			return rulePermissionMatches(permission, rule.permission);
 		});
 
 		if (rule && rule.pattern === "*" && rule.action === "deny") {

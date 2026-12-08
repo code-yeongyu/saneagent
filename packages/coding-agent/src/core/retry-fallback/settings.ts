@@ -4,10 +4,18 @@ export interface ProviderRetrySettings {
 	timeoutMs?: number;
 	streamStartTimeoutMs?: number;
 	keepAliveTimeoutMs?: number; // how long keep-alive bytes alone (SSE pings, comment keep-alives) may hold a request without content; default: 900000, 0 disables
+	transportSilenceTimeoutMs?: number; // how long a request may receive no bytes at all on a route that sends keep-alives; default: 60000, 0 disables
 	streamRetryTimeoutMs?: number; // retry-continuation watchdog cap after a provider timeout; reconciled to max(cap, streamStartTimeoutMs) so a granted stream-start budget is never cut short; default: 30000, 0 disables
 	maxRetries?: number;
 	maxRetryDelayMs?: number;
 }
+
+/**
+ * When a fallback ends. `turn` (default): with its turn; the next turn starts on the chosen model (senpi#7989).
+ * `cooldown-expiry` and `never` opt into staying: until the primary's cooldown expires (billing pins hold), or until
+ * the user changes models.
+ */
+export type FallbackRevertPolicy = "turn" | "cooldown-expiry" | "never";
 
 export interface RetrySettings {
 	enabled?: boolean;
@@ -19,7 +27,7 @@ export interface RetrySettings {
 	providers?: Record<string, import("./profile-override.ts").RetryPolicyOverride>;
 	modelFallback?: boolean;
 	fallbackChains?: Record<string, string[]>;
-	fallbackRevertPolicy?: "cooldown-expiry" | "never";
+	fallbackRevertPolicy?: FallbackRevertPolicy;
 	abortServerSideFallback?: boolean;
 	hintedWaitCapMs?: number;
 	probeBackMaxMs?: number;
@@ -28,7 +36,7 @@ export interface RetrySettings {
 export interface ResolvedRetryFallbackSettings {
 	modelFallback: boolean;
 	chains: FallbackChains;
-	revertPolicy: "cooldown-expiry" | "never";
+	revertPolicy: FallbackRevertPolicy;
 }
 
 /**
@@ -112,7 +120,10 @@ export function resolveRetryFallbackSettings(
 	return {
 		modelFallback: typeof settings?.modelFallback === "boolean" ? settings.modelFallback : true,
 		chains: resolveFallbackChains(settings?.fallbackChains, options.sessionPolicy === true),
-		revertPolicy: settings?.fallbackRevertPolicy === "never" ? "never" : "cooldown-expiry",
+		revertPolicy:
+			settings?.fallbackRevertPolicy === "never" || settings?.fallbackRevertPolicy === "cooldown-expiry"
+				? settings.fallbackRevertPolicy
+				: "turn",
 	};
 }
 

@@ -36,7 +36,12 @@ export {
 	parseSkillBlock,
 	type SessionStats,
 } from "./core/agent-session.ts";
-export { type OAuthCredential, readStoredCredential } from "./core/auth-storage.ts";
+export { AuthStorage, type OAuthCredential, readStoredCredential } from "./core/auth-storage.ts";
+export {
+	type ConfigValueObservation,
+	type ConfigValueObserver,
+	resolveConfigValue,
+} from "./core/resolve-config-value.ts";
 export { REQUIRED_COMPACTION_ERROR_MESSAGE, RequiredCompactionError } from "./core/required-compaction-error.ts";
 // Compaction
 export {
@@ -94,6 +99,17 @@ export {
 	releaseKillGuardRuntime,
 } from "./core/kill-guard/runtime.ts";
 export { CREDENTIAL_PLACEHOLDER, withCredentialProxy } from "./core/credential-proxy/runtime.ts";
+export {
+	SECRET_RESOLVER_CODES,
+	SecretResolverConflictError,
+	type SecretFillRequest,
+	type SecretFillResolution,
+	type SecretResolutionCode,
+	type SecretResolverAnswer,
+	type SecretResolverCode,
+	type SecretResolverRegistration,
+	type SecretResolverRequest,
+} from "./core/secret-fill/resolvers.ts";
 // Job widgets: hosts register background jobs and their widget-author model route
 export * from "./core/extensions/builtin/job-widgets/public.ts";
 export {
@@ -237,6 +253,12 @@ export type {
 	SessionParkedEvent,
 	SessionResumedEvent,
 	SessionShutdownEvent,
+	SessionStopEvent,
+	SessionStopFailedItem,
+	SessionStopItem,
+	SessionStopOwnerReport,
+	SessionStopReport,
+	SessionStopResult,
 	SessionStartEvent,
 	SessionTreeEvent,
 	SlashCommandInfo,
@@ -247,6 +269,7 @@ export type {
 	ToolAnnotations,
 	ToolCallEvent,
 	ToolCallEventResult,
+	ToolCallReadyEvent,
 	ToolDefinition,
 	ToolExecutionEndEvent,
 	ToolExecutionMode,
@@ -287,6 +310,9 @@ export {
 	isReadToolResult,
 	isToolCallEventType,
 	isWriteToolResult,
+	UserFacingError,
+	type UserFacingErrorInfo,
+	userFacingErrorOf,
 	wrapRegisteredTool,
 	wrapRegisteredTools,
 } from "./core/extensions/index.ts";
@@ -297,6 +323,11 @@ export {
 	kernelToolsStorage,
 } from "./core/extensions/kernel-tools-context.ts";
 export { ReservedCustodyKey } from "./core/extensions/lifecycle-api.ts";
+export type {
+	ReportedToolResult,
+	ReportedToolResultFailure,
+	ReportedToolResultOutcome,
+} from "./core/extensions/reported-tool-result.ts";
 // Notice primitives
 export {
 	buildNoticeBox,
@@ -423,6 +454,7 @@ export {
 	type ProjectedSessionEntry,
 	parseSessionEntries,
 	type SessionContext,
+	SessionDisposedError,
 	type SessionEntry,
 	type SessionEntryBase,
 	type SessionHeader,
@@ -431,6 +463,8 @@ export {
 	SessionManager,
 	type SessionMessageEntry,
 	type SessionProjection,
+	SessionReadNotAwaitedError,
+	SessionTranscriptUnreadableError,
 	type SessionTreeNode,
 	sessionEntryToContextMessages,
 	type ThinkingLevelChangeEntry,
@@ -470,6 +504,7 @@ export type {
 export { DeviceMachineConflictError } from "./core/extensions/types.ts";
 export { DeviceUnavailableError } from "./core/tools/bash.ts";
 export { createToolMachine, type ToolMachine, type ToolPathPolicy } from "./core/tools/machine.ts";
+export { isEmptyOutputPlaceholder } from "./core/tools/model-only-text.ts";
 // Tools
 export {
 	type BashOperations,
@@ -520,6 +555,7 @@ export {
 	type WriteToolOptions,
 	withFileMutationQueue,
 } from "./core/tools/index.ts";
+export { resolveToCwd } from "./core/tools/path-utils.ts";
 export {
 	type CompactReadClassification,
 	classifyRead,
@@ -582,6 +618,7 @@ export {
 	HOST_EXIT_USAGE,
 	HOST_PROTOCOL_VERSION,
 	type HostAction,
+	type HostChildRow,
 	type HostDaemonPaths,
 	type HostDecision,
 	type HostDecisionClient,
@@ -636,6 +673,8 @@ export {
 	type RpcExtensionUIRequest,
 	type RpcExtensionUIResponse,
 	type RpcResponse,
+	type RpcSessionLifecycle,
+	type RpcSessionLifecycleEvent,
 	type RpcSessionState,
 	RpcTransportGoneError,
 	readAllHostStatus,
@@ -710,6 +749,8 @@ export {
 // Exact-pid collection of children whose owning thread is gone (#1962)
 export { collectOrphanedChildren } from "./modes/rpc/child-reaper.ts";
 // Shell utilities
+export { readSessionRetirement, retireSession, type SessionRetirement } from "./core/session-retirement.ts";
+export { agentChildEnvironmentOf, engineOnlyEnvActive } from "./core/engine-only-env.ts";
 export { childEnvironmentOf } from "./modes/rpc/host-identity-env.ts";
 export { withBundledBunCommands } from "./utils/bundled-bun.ts";
 // Clipboard utilities

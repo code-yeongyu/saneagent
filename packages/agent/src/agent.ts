@@ -17,15 +17,16 @@ import {
 	runAgentLoop,
 	runAgentLoopContinue,
 } from "./agent-loop.ts";
-import { ProviderRetryWatchdogAbortError } from "./assistant-terminal-state.ts";
+import { ownedAbortSource } from "./assistant-terminal-state.ts";
 import {
 	dispatchInternalAgent,
 	type InternalAgentChannel,
 	type InternalLoopConfig,
 	internalLoopSink,
 } from "./internal-events.ts";
-import { isLocalFailure, localFailurePort } from "./local-failure.ts";
+import { isLocalFailure, localFailurePort, markLocalFailure } from "./local-failure.ts";
 import { getDefaultStreamFn } from "./stream-fn.ts";
+import type { TransportSilenceStatus } from "./transport-silence.ts";
 import type {
 	AfterToolCallContext,
 	AfterToolCallResult,
@@ -164,7 +165,10 @@ export interface AgentOptions {
 	transport?: Transport;
 	timeoutMs?: number;
 	streamStartTimeoutMs?: number;
+	/** Maximum time to await each raw subscriber; defaults to 60 seconds. */
+	listenerTimeoutMs?: number;
 	streamKeepAliveTimeoutMs?: number;
+	transportSilenceTimeoutMs?: number;
 	maxRetryDelayMs?: number;
 	toolExecution?: ToolExecutionMode;
 	toolHost?: AgentLoopConfig["toolHost"];
@@ -255,6 +259,11 @@ class PendingMessageQueue {
 		return this.messages.slice(0, end);
 	}
 
+	/** Every queued message, whatever the drain mode. */
+	all(): AgentMessage[] {
+		return this.messages.slice();
+	}
+
 	drain(): AgentMessage[] {
 		const drained = this.peek();
 		this.messages = this.messages.slice(drained.length);
@@ -287,11 +296,16 @@ class PendingMessageQueue {
 	}
 }
 
+type AgentListener = (event: AgentEvent, signal: AbortSignal) => Promise<void> | void;
+
 type ActiveRun = {
 	promise: Promise<void>;
 	resolve: () => void;
 	abortController: AbortController;
 	suppressQueuedMessageDrain: boolean;
+	listenerWaits: Set<() => void>;
+	retiredListeners: Set<AgentListener>;
+	listenerFailure?: Error;
 };
 
 /**
@@ -303,9 +317,13 @@ type ActiveRun = {
 export class Agent {
 	readonly #internalChannel: InternalAgentChannel | undefined;
 	private _state: MutableAgentState;
-	private readonly listeners = new Set<(event: AgentEvent, signal: AbortSignal) => Promise<void> | void>();
+	private readonly listeners = new Set<AgentListener>();
+	private readonly listenerIds = new WeakMap<AgentListener, number>();
+	private nextListenerId = 0;
 	private readonly steeringQueue: PendingMessageQueue;
 	private readonly followUpQueue: PendingMessageQueue;
+	/** The last run ended in a provider error with follow-ups queued: the next run takes them at its first turn. */
+	private followUpsParked = false;
 
 	public convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
 	public transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
@@ -342,8 +360,13 @@ export class Agent {
 	public timeoutMs?: number;
 	/** Optional bound on the wait for the first provider stream event. */
 	public streamStartTimeoutMs?: number;
+	public readonly listenerTimeoutMs: number;
 	/** Optional bound on how long keep-alives alone may hold a provider request without content. */
 	public streamKeepAliveTimeoutMs?: number;
+	/** Optional bound on a provider request that receives no bytes at all, on routes that send keep-alives. */
+	public transportSilenceTimeoutMs?: number;
+	private readonly transportActivityListeners = new Set<() => void>();
+	private readonly transportSilenceListeners = new Set<(status: TransportSilenceStatus) => void>();
 	/** Optional cap for provider-requested retry delays. */
 	public maxRetryDelayMs?: number;
 	/** Tool execution strategy for assistant messages that contain multiple tool calls. */
@@ -355,6 +378,8 @@ export class Agent {
 	private readonly commitStep?: AgentLoopConfig["commitStep"];
 	public getExecutionScope?: () => NonNullable<AgentLoopConfig["executionScope"]>;
 	public onExecutionPipeline?: AgentLoopConfig["onExecutionPipeline"];
+	/** See `AgentLoopConfig.messageRecorded`; a session sets it to its durable transcript write. */
+	public messageRecorded?: AgentLoopConfig["messageRecorded"];
 	/** Migration guidance returned when a removed tool name is called. */
 	public removedToolHints: Record<string, string>;
 	/** Optional call-time resolver for tools absent from the request context. */
@@ -398,7 +423,12 @@ export class Agent {
 		this.transport = runtimeOptions.transport ?? "auto";
 		this.timeoutMs = runtimeOptions.timeoutMs;
 		this.streamStartTimeoutMs = runtimeOptions.streamStartTimeoutMs;
+		this.listenerTimeoutMs = runtimeOptions.listenerTimeoutMs ?? 60_000;
+		if (!Number.isFinite(this.listenerTimeoutMs) || this.listenerTimeoutMs <= 0) {
+			throw new RangeError("listenerTimeoutMs must be positive and finite");
+		}
 		this.streamKeepAliveTimeoutMs = runtimeOptions.streamKeepAliveTimeoutMs;
+		this.transportSilenceTimeoutMs = runtimeOptions.transportSilenceTimeoutMs;
 		this.maxRetryDelayMs = runtimeOptions.maxRetryDelayMs;
 		this.toolExecution = runtimeOptions.toolExecution ?? "parallel";
 		this.toolHost = runtimeOptions.toolHost;
@@ -416,14 +446,31 @@ export class Agent {
 	/**
 	 * Subscribe to agent lifecycle events.
 	 *
-	 * Listener promises are awaited in subscription order and are included in
-	 * the current run's settlement. Listeners also receive the active abort
-	 * signal for the current run.
+	 * Listener promises are awaited in subscription order, within listenerTimeoutMs,
+	 * and are included in settlement. Abort releases outstanding waits; listeners
+	 * receive the run's abort signal and must stop their own asynchronous work.
 	 *
 	 * `agent_end` is the final emitted event for a run, but the agent does not
 	 * become idle until all awaited listeners for that event have settled.
 	 */
+	/**
+	 * Bytes the provider reports for the active request (SSE pings, keep-alive comments), before or between assistant
+	 * events. A caller that bounds a request's wait (the session retry watchdog) reads these as liveness. Returns the
+	 * unsubscribe.
+	 */
+	onTransportActivity(listener: () => void): () => void {
+		this.transportActivityListeners.add(listener);
+		return () => this.transportActivityListeners.delete(listener);
+	}
+
+	/** The provider-wait status of the active request (senpi#4608). Returns the unsubscribe. */
+	onTransportSilence(listener: (status: TransportSilenceStatus) => void): () => void {
+		this.transportSilenceListeners.add(listener);
+		return () => this.transportSilenceListeners.delete(listener);
+	}
+
 	subscribe(listener: (event: AgentEvent, signal: AbortSignal) => Promise<void> | void): () => void {
+		if (!this.listenerIds.has(listener)) this.listenerIds.set(listener, ++this.nextListenerId);
 		this.listeners.add(listener);
 		return () => this.listeners.delete(listener);
 	}
@@ -455,18 +502,28 @@ export class Agent {
 		return this.followUpQueue.mode;
 	}
 
-	/** Queue a message to be injected after the current assistant turn finishes. */
-	steer(message: AgentMessage): void {
-		this.steeringQueue.enqueue(message);
+	/**
+	 * Queue a message to be injected after the current assistant turn finishes. `ahead` puts it before
+	 * the messages already queued (an answer the agent asked for, senpi#3785).
+	 */
+	steer(message: AgentMessage, options?: { readonly ahead?: boolean }): void {
+		if (options?.ahead) this.steeringQueue.prepend([message]);
+		else this.steeringQueue.enqueue(message);
 	}
 
-	/** Queue a message to run only after the agent would otherwise stop. */
-	followUp(message: AgentMessage): void {
-		this.followUpQueue.enqueue(message);
+	/** Queue a message to run only after the agent would otherwise stop; `ahead` as for `steer`. */
+	followUp(message: AgentMessage, options?: { readonly ahead?: boolean }): void {
+		if (options?.ahead) this.followUpQueue.prepend([message]);
+		else this.followUpQueue.enqueue(message);
 	}
 
-	/** Remove one queued steering or follow-up message by identity; false once it was drained into a turn. */
-	removeQueuedMessage(message: AgentMessage): boolean {
+	/**
+	 * Remove one queued steering or follow-up message by identity; false once it was drained into a turn.
+	 * Naming a queue removes only from that queue.
+	 */
+	removeQueuedMessage(message: AgentMessage, queue?: "steer" | "followUp"): boolean {
+		if (queue === "steer") return this.steeringQueue.remove(message);
+		if (queue === "followUp") return this.followUpQueue.remove(message);
 		return this.steeringQueue.remove(message) || this.followUpQueue.remove(message);
 	}
 
@@ -498,8 +555,9 @@ export class Agent {
 
 	/** Preview next-turn messages, or both queues with { all: true }, without consuming them. */
 	peekQueuedMessages(options?: { all?: boolean }): AgentMessage[] {
+		// `all` is every queued message: in `one-at-a-time` mode a queue's next drain is only its head (omo#14428).
+		if (options?.all) return [...this.steeringQueue.all(), ...this.followUpQueue.all()];
 		const steering = this.steeringQueue.peek();
-		if (options?.all) return [...steering, ...this.followUpQueue.peek()];
 		return steering.length > 0 ? steering : this.followUpQueue.peek();
 	}
 
@@ -511,6 +569,18 @@ export class Agent {
 	/** Abort the current run, if one is active. */
 	abort(reason?: unknown): void {
 		this.activeRun?.abortController.abort(reason);
+	}
+
+	/** Release observer waits owned by the current run without retiring their subscriptions. */
+	releaseHeldListeners(): number {
+		const waiting = [...(this.activeRun?.listenerWaits ?? [])];
+		for (const release of waiting) release();
+		return waiting.length;
+	}
+
+	/** An independent settlement guard must allow each ordered subscriber its own budget. */
+	get listenerSettlementTimeoutMs(): number {
+		return this.listenerTimeoutMs * Math.max(1, this.listeners.size);
 	}
 
 	/**
@@ -671,7 +741,9 @@ export class Agent {
 			await runAgentLoop(
 				messages,
 				this.createContextSnapshot(),
-				this.createLoopConfig(options),
+				// A run started from new input takes follow-ups an error-ended run parked; a retry or other continuation
+				// leaves them for that run (omo#14428).
+				this.createLoopConfig({ ...options, takeParkedFollowUps: true }),
 				(event) => this.processEvents(event),
 				signal,
 				this.streamFunction,
@@ -689,6 +761,8 @@ export class Agent {
 	): Promise<void> {
 		const pendingQueue = queue === "steering" ? this.steeringQueue : this.followUpQueue;
 		const port = this.queuedInputPort;
+		// This run starts from the queue itself, so it takes the parked input in the queue's own drain order.
+		this.followUpsParked = false;
 		if (!port) {
 			await this.runPromptMessages(pendingQueue.drain(), options);
 			return;
@@ -777,9 +851,12 @@ export class Agent {
 			skipInitialSteeringPoll?: boolean;
 			initialRequestTimeoutMs?: number;
 			initialRequestStreamStartTimeoutMs?: number;
+			takeParkedFollowUps?: boolean;
 		} = {},
 	): InternalLoopConfig {
 		let skipInitialSteeringPoll = options.skipInitialSteeringPoll === true;
+		const takeFollowUpsAtStart = options.takeParkedFollowUps === true && this.followUpsParked;
+		if (takeFollowUpsAtStart) this.followUpsParked = false;
 		let steeringQueueGeneration = this.steeringQueue.getClearGeneration();
 		let followUpQueueGeneration = this.followUpQueue.getClearGeneration();
 		const finishTurn = this.finishTurn;
@@ -801,6 +878,13 @@ export class Agent {
 			timeoutMs: this.timeoutMs,
 			streamStartTimeoutMs: this.streamStartTimeoutMs,
 			streamKeepAliveTimeoutMs: this.streamKeepAliveTimeoutMs,
+			onTransportActivity: () => {
+				for (const listener of this.transportActivityListeners) listener();
+			},
+			transportSilenceTimeoutMs: this.transportSilenceTimeoutMs,
+			onTransportSilence: (status) => {
+				for (const listener of this.transportSilenceListeners) listener(status);
+			},
 			initialRequestTimeoutMs: options.initialRequestTimeoutMs,
 			initialRequestStreamStartTimeoutMs: options.initialRequestStreamStartTimeoutMs,
 			maxRetryDelayMs: this.maxRetryDelayMs,
@@ -813,6 +897,7 @@ export class Agent {
 			executionScope: this.getExecutionScope?.() ?? this.executionScope,
 			...(this.commitStep ? { commitStep: this.commitStep } : {}),
 			onExecutionPipeline: this.onExecutionPipeline,
+			messageRecorded: this.messageRecorded,
 			removedToolHints: this.removedToolHints,
 			resolveUnknownToolCall: this.resolveUnknownToolCall,
 			beforeToolCall: this.beforeToolCall,
@@ -850,6 +935,7 @@ export class Agent {
 				};
 				return queuedInputPort ? queuedInputPort.claim("steering", drain) : drain();
 			},
+			takeFollowUpsAtStart,
 			getFollowUpMessages: async () => {
 				const drain = () => {
 					followUpQueueGeneration = this.followUpQueue.getClearGeneration();
@@ -877,7 +963,15 @@ export class Agent {
 		const promise = new Promise<void>((resolve) => {
 			resolvePromise = resolve;
 		});
-		this.activeRun = { promise, resolve: resolvePromise, abortController, suppressQueuedMessageDrain: false };
+		const run: ActiveRun = {
+			promise,
+			resolve: resolvePromise,
+			abortController,
+			suppressQueuedMessageDrain: false,
+			listenerWaits: new Set(),
+			retiredListeners: new Set(),
+		};
+		this.activeRun = run;
 
 		this._state.isStreaming = true;
 		this._state.streamingMessage = undefined;
@@ -897,11 +991,24 @@ export class Agent {
 			) {
 				await this.runQueuedMessagesAfterAgentEnd(abortController.signal);
 			}
+			// Follow-ups an error-ended run parked join the next run's first turn boundary, so their entries are
+			// written even when that run's provider request fails too (omo#14428). A suppressed drain only hands this
+			// run's post-run decision to its owner (a retry, a compaction, agent_before_settle); the mark affects only
+			// the next run, so it holds either way.
+			this.followUpsParked =
+				!abortController.signal.aborted &&
+				this.followUpQueue.hasItems() &&
+				this.lastAssistantStopReason() === "error";
 		} catch (error) {
-			await this.handleRunFailure(error, abortController.signal.aborted);
+			await this.handleRunFailure(error, abortController.signal.aborted && error !== run.listenerFailure);
 		} finally {
 			this.finishRun();
 		}
+	}
+
+	private lastAssistantStopReason(): string | undefined {
+		const lastMessage = this._state.messages.at(-1);
+		return lastMessage?.role === "assistant" ? lastMessage.stopReason : undefined;
 	}
 
 	private canDrainQueuedMessagesAfterRun(): boolean {
@@ -953,7 +1060,7 @@ export class Agent {
 			stopReason: aborted ? "aborted" : "error",
 			errorMessage: error instanceof Error ? error.message : String(error),
 			...(providerDiagnostic === undefined ? {} : { providerDiagnostic }),
-			...(error instanceof ProviderRetryWatchdogAbortError ? { abortSource: "provider" as const } : {}),
+			...ownedAbortSource(error),
 			...(!aborted && isLocalFailure(error) ? { failureSource: "local" as const } : {}),
 			timestamp: Date.now(),
 		} satisfies AgentMessage;
@@ -1021,14 +1128,52 @@ export class Agent {
 				break;
 		}
 
-		const signal = this.activeRun?.abortController.signal;
-		if (!signal) {
+		const run = this.activeRun;
+		if (!run) {
 			throw new Error("Agent listener invoked outside active run");
 		}
 		const internal = dispatchInternalAgent(this.#internalChannel, { event });
 		if (internal) await internal;
 		for (const listener of this.listeners) {
-			await listener(event, signal);
+			await this.awaitListener(listener, event, run);
+		}
+	}
+
+	private async awaitListener(listener: AgentListener, event: AgentEvent, run: ActiveRun): Promise<void> {
+		if (run.retiredListeners.has(listener)) return;
+		const signal = run.abortController.signal;
+		const result = listener(event, signal);
+		if (result === undefined) return;
+		const interrupted = Promise.withResolvers<"abort" | "timeout">();
+		const release = () => {
+			if (!run.listenerWaits.delete(release)) return;
+			run.retiredListeners.add(listener);
+			interrupted.resolve("abort");
+		};
+		run.listenerWaits.add(release);
+		signal.addEventListener("abort", release, { once: true });
+		const timer = setTimeout(() => interrupted.resolve("timeout"), this.listenerTimeoutMs);
+		if (signal.aborted) release();
+		try {
+			const outcome = await Promise.race([result.then(() => "done" as const), interrupted.promise]);
+			if (outcome !== "timeout") return;
+			run.retiredListeners.add(listener);
+			const name = listener.name || `subscriber #${this.listenerIds.get(listener)}`;
+			const error = markLocalFailure(
+				new Error(`Agent subscriber ${name} timed out during ${event.type} after ${this.listenerTimeoutMs}ms`),
+			);
+			console.warn("Agent subscriber timeout", {
+				listener: name,
+				event: event.type,
+				timeoutMs: this.listenerTimeoutMs,
+			});
+			run.listenerFailure = error;
+			run.abortController.abort(error);
+			throw error;
+		} finally {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", release);
+			run.listenerWaits.delete(release);
 		}
 	}
 

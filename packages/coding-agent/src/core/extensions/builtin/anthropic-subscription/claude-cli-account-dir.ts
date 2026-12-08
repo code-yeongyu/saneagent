@@ -38,42 +38,83 @@ export function accountDirFor(agentDir: string, dirId: string): string {
 }
 
 /**
- * The access token the claude CLI keeps for an account dir, as it stands: read only, never refreshed (senpi#4436).
- * Undefined when the credential file is missing, unreadable, malformed or already expired; the CLI renews it on
- * its next turn. Only the file store is read, which the CLI uses on Linux and Windows; on macOS the CLI keeps the
- * token in the Keychain, so a macOS account offers none. Like `removeAccountDir`, it follows no link: a linked
- * account dir or credential file (say, to the user's own `~/.claude`) offers none, including one swapped in after
- * the check.
+ * What reading a Claude CLI login gave. `missing`: no login stored. `unreadable`: something is stored but cannot be
+ * used as this account's login (a link, a refusal, a malformed value). `stale`: read, and its access token is past
+ * its expiry: only the claude CLI, run on the store's own config dir, can refresh it.
  */
-export async function readClaudeCliAccessToken(accountDir: string, now: number): Promise<string | undefined> {
+export type ClaudeCliLoginRead =
+	| { readonly kind: "token"; readonly accessToken: string }
+	| { readonly kind: "missing" }
+	| { readonly kind: "unreadable" }
+	| { readonly kind: "stale" };
+
+/** A real directory, never a link to one. */
+export async function isAccountDir(path: string): Promise<boolean> {
+	try {
+		return (await lstat(path)).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The login the claude CLI keeps for an account dir in its file store, as it stands: read only, never refreshed
+ * (senpi#4436). Only the file store is read, which the CLI uses on Linux and Windows; on macOS the CLI keeps the
+ * token in the Keychain, so a macOS account reads as `missing` here. Like `removeAccountDir`, it follows no link: a
+ * linked account dir or credential file (say, to the user's own `~/.claude`) is `unreadable`, including one swapped
+ * in after the check.
+ */
+export async function readClaudeCliLogin(accountDir: string, now: number): Promise<ClaudeCliLoginRead> {
 	const file = join(accountDir, ".credentials.json");
 	let parsed: unknown;
 	try {
 		const [dirStats, fileStats] = await Promise.all([lstat(accountDir), lstat(file)]);
-		if (!dirStats.isDirectory() || !fileStats.isFile()) return undefined;
-		// Checked, then read: a link swapped in between must not be followed. The open refuses a final link where the
-		// platform can (O_NOFOLLOW; Windows has none), and the opened handle must be the very file that was checked.
-		const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-		try {
-			const opened = await handle.stat();
-			if (!opened.isFile() || opened.ino !== fileStats.ino || opened.dev !== fileStats.dev) return undefined;
-			parsed = JSON.parse(await handle.readFile("utf8"));
-		} finally {
-			await handle.close();
-		}
+		if (!dirStats.isDirectory() || !fileStats.isFile()) return { kind: "unreadable" };
+		const text = await readFileAsChecked(file, fileStats);
+		if (text === undefined) return { kind: "unreadable" };
+		parsed = JSON.parse(text);
 		// The dir is not opened, so a dir swapped for a link during the read shows up as a changed dir afterwards.
 		const dirAfter = await lstat(accountDir);
-		if (!dirAfter.isDirectory() || dirAfter.ino !== dirStats.ino || dirAfter.dev !== dirStats.dev) return undefined;
-	} catch {
-		return undefined;
+		if (!dirAfter.isDirectory() || dirAfter.ino !== dirStats.ino || dirAfter.dev !== dirStats.dev)
+			return { kind: "unreadable" };
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "missing" } : { kind: "unreadable" };
 	}
+	return parseClaudeCliLogin(parsed, now);
+}
+
+/**
+ * The text of `file`, if it is still the very regular file `checked` describes; undefined otherwise. Checked, then
+ * read: a link swapped in between must not be followed. The open refuses a final link where the platform can
+ * (O_NOFOLLOW; Windows has none), and the opened handle must be the very file that was checked. O_NONBLOCK keeps a
+ * FIFO swapped in from blocking the open, so the handle check refuses it (senpi#5768).
+ */
+export async function readFileAsChecked(file: string, checked: Stats): Promise<string | undefined> {
+	const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+	try {
+		const opened = await handle.stat();
+		if (!opened.isFile() || opened.ino !== checked.ino || opened.dev !== checked.dev) return undefined;
+		return await handle.readFile("utf8");
+	} finally {
+		await handle.close();
+	}
+}
+
+/** The `claudeAiOauth` record both stores hold (the file, the Keychain item), told as a login read. */
+export function parseClaudeCliLogin(parsed: unknown, now: number): ClaudeCliLoginRead {
 	const oauth =
 		typeof parsed === "object" && parsed !== null ? (parsed as { claudeAiOauth?: unknown }).claudeAiOauth : undefined;
-	if (typeof oauth !== "object" || oauth === null) return undefined;
+	if (typeof oauth !== "object" || oauth === null) return { kind: "unreadable" };
 	const { accessToken, expiresAt } = oauth as { accessToken?: unknown; expiresAt?: unknown };
-	if (typeof accessToken !== "string" || accessToken === "") return undefined;
-	if (typeof expiresAt === "number" && expiresAt <= now) return undefined;
-	return accessToken;
+	if (typeof accessToken !== "string" || accessToken === "") return { kind: "unreadable" };
+	if (typeof expiresAt === "number" && expiresAt <= now) return { kind: "stale" };
+	return { kind: "token", accessToken };
+}
+
+/** The file store's current access token; undefined unless it holds a live one (the CLI renews it on its next turn). */
+export async function readClaudeCliAccessToken(accountDir: string, now: number): Promise<string | undefined> {
+	const login = await readClaudeCliLogin(accountDir, now);
+	return login.kind === "token" ? login.accessToken : undefined;
 }
 
 /** The root the accounts share: an inherited `CLAUDE_CONFIG_DIR`, else `~/.claude`. */

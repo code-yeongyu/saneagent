@@ -436,6 +436,23 @@ describe("OpenAI Responses terminal event handling", () => {
 		expect(output.errorMessage).toBe("Response incomplete: max_time_limit");
 	});
 
+	// senpi#5107: on SIWC an incomplete response is an error; a cut-off answer says how to recover.
+	it.each([
+		[
+			"max_output_tokens",
+			"Response incomplete: max_output_tokens. The answer was cut off at the output token limit; ask the model to continue, or raise the output token limit.",
+		],
+		["content_filter", "Response incomplete: content_filter"],
+	])("rejects an SIWC response incomplete for %s with its recovery", async (reason, message) => {
+		const model = createModel();
+		const output = createOutput(model);
+		const stream = new AssistantMessageEventStream();
+
+		await expect(
+			processResponsesStream(createIncompleteEvents(reason), output, stream, model, { siwc: true }),
+		).rejects.toThrow(message);
+	});
+
 	it("rejects failed terminal events with the provider error", async () => {
 		const model = createModel();
 		const output = createOutput(model);

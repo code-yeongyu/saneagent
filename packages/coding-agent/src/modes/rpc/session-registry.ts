@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import { assertSessionPathsOnThisMachine } from "./session-path-on-this-machine.ts";
 import { assertValidSessionId } from "../../core/session-manager.ts";
 import { createRegistryWarm, type HostWarm, waitForWarms } from "./host-warm.ts";
 import { refreshesSessionActivity } from "./session-command-activity.ts";
@@ -105,6 +106,9 @@ export class RpcSessionRegistry {
 	get size(): number {
 		return [...this.entries.values()].filter((entry) => !entry.speculative).length;
 	}
+	reserveHandle(): string {
+		return `rpc-${++this.nextHandle}`;
+	}
 
 	/** Commit the ledger's exclusive claim after its existing runtime has acquired a persistent file. */
 	async claimPark(handle: string, retainOnDisconnect: boolean): Promise<OpenRpcSession> {
@@ -151,7 +155,7 @@ export class RpcSessionRegistry {
 				teardownHost: this.teardownHost,
 				closeGraceMs: this.closeGraceMs,
 				now: this.now,
-				nextHandle: () => `rpc-${++this.nextHandle}`,
+				nextHandle: () => this.reserveHandle(),
 				validateProfile: (profile) => this.validateProfile(profile),
 				syncRuntimeMetadata: () => this.syncRuntimeMetadata(),
 			},
@@ -240,6 +244,7 @@ export class RpcSessionRegistry {
 		if (!isAbsolute(profile.cwd) || (profile.sessionPath !== undefined && !isAbsolute(profile.sessionPath))) {
 			throw new RpcSessionRegistryError("invalid_path");
 		}
+		assertSessionPathsOnThisMachine(profile);
 		if (profile.durableSessionId !== undefined) {
 			try {
 				assertValidSessionId(profile.durableSessionId);

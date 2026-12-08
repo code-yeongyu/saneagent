@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI, ExtensionContext } from "../../src/core/extensions/index.ts";
 import { COMPACTION_SUMMARY_PREFIX } from "../../src/core/messages.ts";
 import { createHarness, getUserTexts, type Harness } from "./harness.ts";
+import { createHarnessWithMinimalRequestPrefix } from "./minimal-request-prefix.ts";
 
 type Deferred = {
 	readonly promise: Promise<void>;
@@ -148,7 +149,7 @@ describe("AgentSession compaction race handling", () => {
 		const compactionStarted = createDeferred();
 		const releaseCompaction = createDeferred();
 		const initialPrompt = "initial prompt ".repeat(120);
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "tiny-context", contextWindow: 128, maxTokens: 64 }],
 			settings: { compaction: { enabled: true, reserveTokens: 64, keepRecentTokens: 1 } },
 			extensionFactories: [
@@ -249,7 +250,7 @@ describe("AgentSession compaction race handling", () => {
 		const compactionStarted = createDeferred();
 		const releaseCompaction = createDeferred();
 		const initialPrompt = "initial prompt ".repeat(120);
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "tiny-context", contextWindow: 128, maxTokens: 64 }],
 			settings: { compaction: { enabled: true, reserveTokens: 64, keepRecentTokens: 1 } },
 			extensionFactories: [
@@ -277,7 +278,7 @@ describe("AgentSession compaction race handling", () => {
 		expect(getUserTexts(harness)).toEqual(["after compaction prompt"]);
 	});
 
-	it("aborts an active run before manual compaction disconnects the agent-event subscription", async () => {
+	it("aborts an active run before manual compaction starts", async () => {
 		const eventOrder: string[] = [];
 		let resolveStreamingUpdate: (() => void) | undefined;
 		const streamingUpdate = new Promise<void>((resolve) => {
@@ -475,7 +476,9 @@ describe("AgentSession compaction race handling", () => {
 		expect(harness.eventsOfType("compaction_end")).toEqual([
 			expect.objectContaining({ reason: "threshold", accepted: true, aborted: false }),
 		]);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			1,
+		);
 	});
 
 	it("does not let an auto-compaction admitted before auth supersede a manual compaction", async () => {
@@ -531,6 +534,8 @@ describe("AgentSession compaction race handling", () => {
 			expect.objectContaining({ reason: "manual", accepted: true, aborted: false }),
 		]);
 		expect(harness.session.compactionState).toMatchObject({ status: "completed" });
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			1,
+		);
 	});
 });
