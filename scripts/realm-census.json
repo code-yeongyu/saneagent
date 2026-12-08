@@ -1310,7 +1310,7 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/ai/src/auth/oauth/openai-chatgpt.ts#REDIRECT_URI": {
+		"packages/ai/src/auth/oauth/openai-chatgpt-callback.ts#DEFAULT_REDIRECT_URI": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
