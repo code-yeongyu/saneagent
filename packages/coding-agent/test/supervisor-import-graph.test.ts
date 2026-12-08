@@ -15,6 +15,12 @@ import { assertWorkspaceBuildPrerequisite } from "./support/workspace-build-prer
 assertWorkspaceBuildPrerequisite(import.meta.url);
 
 const repoRoot = new URL("../../..", import.meta.url).pathname;
+const dist = `${repoRoot}/packages/coding-agent/dist`;
+
+// Probed while the file is collected: the assertions read the recorded graphs, never the probes' duration (senpi#4880).
+const lifecycleGraph = await probeImportGraph(repoRoot, `${dist}/modes/rpc/host-lifecycle.js`);
+const bundledSupervisorGraph = await probeImportGraph(repoRoot, `${dist}/bundle/host-supervisor.js`);
+const supervisorEntryGraph = await probeImportGraph(repoRoot, `${dist}/modes/rpc/host-supervisor-entry.js`);
 
 const SUPERVISOR_FORBIDDEN = [
 	{ what: "the CLI argument parser", reached: (url: string) => /\/dist\/cli\/args\.js$/u.test(url) },
@@ -182,9 +188,7 @@ function loadedModules(entries: readonly { phase: string; url: string }[]): stri
 
 describe("RPC host supervisor import graph", () => {
 	it("stays inside its module budget: no core module beyond the allowlist, no interactive or retired app-server module", () => {
-		const modules = loadedModules(
-			probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/modes/rpc/host-lifecycle.js`).entries,
-		);
+		const modules = loadedModules(lifecycleGraph.entries);
 		const internalHopLeaves = modules.filter((url) => INTERNAL_HOP_LEAVES.has(url)).length;
 		const publicAuthLeaves = modules.filter((url) => PUBLIC_AUTH_LEAVES.has(url)).length;
 		const privateFdLeaves = modules.filter((url) => PRIVATE_FD_LEAVES.has(url)).length;
@@ -221,21 +225,13 @@ describe("RPC host supervisor import graph", () => {
 	// senpi#3743: a bundled install starts its supervisor through `dist/bundle/host-supervisor.js`. Before it
 	// existed the supervisor booted through `cli.js`, whose main() graph cost ~60 MB in every supervisor.
 	it("gives the bundled supervisor its own program that loads no other bundle file", () => {
-		const entry = `${repoRoot}/packages/coding-agent/dist/bundle/host-supervisor.js`;
-		const modules = loadedModules(probeImportGraph(repoRoot, entry).entries);
+		const modules = loadedModules(bundledSupervisorGraph.entries);
 		expect(modules).toEqual(["packages/coding-agent/dist/bundle/host-supervisor.js"]);
 	});
 
 	it("keeps the supervisor program's own graph to the supervisor plus its preamble", () => {
-		const modules = loadedModules(
-			probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/modes/rpc/host-supervisor-entry.js`)
-				.entries,
-		);
-		const lifecycle = new Set(
-			loadedModules(
-				probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/modes/rpc/host-lifecycle.js`).entries,
-			),
-		);
+		const modules = loadedModules(supervisorEntryGraph.entries);
+		const lifecycle = new Set(loadedModules(lifecycleGraph.entries));
 		// The runtime-snapshot modules are the claim `cli.js` used to make for the supervisor (senpi#3743 review):
 		// node builtins only, no provider, CLI or TUI module.
 		expect(modules.filter((url) => !lifecycle.has(url)).sort()).toEqual([
@@ -251,15 +247,15 @@ describe("RPC host supervisor import graph", () => {
 	});
 
 	it("keeps the CLI argument parser and the provider catalog out of the supervisor", () => {
-		const result = probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/modes/rpc/host-lifecycle.js`);
-
 		// Guards the probe itself: an empty walk would make every absence below vacuous.
-		expect(result.entries.some((entry) => /\/dist\/modes\/rpc\/socket-transport\.js$/u.test(entry.url))).toBe(true);
+		expect(lifecycleGraph.entries.some((entry) => /\/dist\/modes\/rpc\/socket-transport\.js$/u.test(entry.url))).toBe(
+			true,
+		);
 
 		for (const { what, reached } of SUPERVISOR_FORBIDDEN) {
 			expect
 				.soft(
-					result.entries.filter((entry) => reached(entry.url)).map((entry) => entry.url),
+					lifecycleGraph.entries.filter((entry) => reached(entry.url)).map((entry) => entry.url),
 					`the supervisor graph statically reaches ${what}`,
 				)
 				.toEqual([]);
