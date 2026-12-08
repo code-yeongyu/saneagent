@@ -249,6 +249,7 @@ export class RpcClient {
 		this.compactions.clear();
 		this.stopping = false;
 		this.disconnectNotified = false;
+		this.requestExpired = false;
 		if (this.options.socketPath) {
 			await this.startSocket(this.options.socketPath);
 			return;
@@ -593,7 +594,11 @@ export class RpcClient {
 			? data.deferred.filter((id): id is string => typeof id === "string")
 			: [];
 		const reasons =
-			typeof data?.deferredReasons === "object" && data.deferredReasons !== null ? data.deferredReasons : {};
+			typeof data?.deferredReasons === "object" &&
+			data.deferredReasons !== null &&
+			!Array.isArray(data.deferredReasons)
+				? data.deferredReasons
+				: {};
 		const deferredReasons = Object.fromEntries(
 			Object.entries(reasons).filter(
 				(entry): entry is [string, RpcDetachDeferredReason] =>

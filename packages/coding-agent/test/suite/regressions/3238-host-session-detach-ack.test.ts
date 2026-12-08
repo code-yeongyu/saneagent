@@ -17,6 +17,8 @@ type FakeHostOptions = {
 	readonly capabilities: readonly string[];
 	readonly answerDetach: boolean;
 	readonly unanswered?: readonly string[];
+	/** What `detach_connection` answers with; absent: no data. */
+	readonly detachData?: unknown;
 };
 
 /**
@@ -113,7 +115,7 @@ class FakeHost {
 			case "detach_connection":
 				if (!this.options.answerDetach) return;
 				this.attachments.delete(socket);
-				return void reply();
+				return void reply(this.options.detachData);
 			default:
 				return void reply();
 		}
@@ -269,5 +271,60 @@ describe("a short-lived host session client releases its attachment before it re
 
 		// then
 		expect(reports).toEqual([]);
+	});
+});
+
+describe("RpcClient.detachConnection reads the host's answer (senpi#3283)", () => {
+	it.each([
+		[
+			"a host that names why each session defers",
+			{ deferred: ["rpc-1", "rpc-2"], deferredReasons: { "rpc-1": "turn_running", "rpc-2": "host_draining" } },
+			{ deferred: ["rpc-1", "rpc-2"], deferredReasons: { "rpc-1": "turn_running", "rpc-2": "host_draining" } },
+		],
+		["an older host that names no reasons", { deferred: ["rpc-1"] }, { deferred: ["rpc-1"], deferredReasons: {} }],
+		[
+			"a malformed array of reasons",
+			{ deferred: ["rpc-1"], deferredReasons: ["turn_running"] },
+			{ deferred: ["rpc-1"], deferredReasons: {} },
+		],
+	])(
+		"#given %s #when the client detaches #then it reads the deferred sessions and their reasons",
+		async (_case, detachData, expected) => {
+			const { host } = await fakeHost({
+				capabilities: [DETACH_CONNECTION_CAPABILITY],
+				answerDetach: true,
+				detachData,
+			});
+			const client = await connectedClient(host.socketPath);
+			try {
+				expect(await client.detachConnection()).toEqual(expected);
+			} finally {
+				await client.stop();
+			}
+		},
+	);
+});
+
+describe("RpcClient per-connection state (senpi#3283)", () => {
+	it("#given a request that passed its deadline #when the client stops and starts again #then the new connection has no expired request", async () => {
+		const { host } = await fakeHost({ capabilities: [], answerDetach: false, unanswered: ["get_state"] });
+		const client = new RpcClient({ socketPath: host.socketPath });
+		await client.start();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const stateSent = host.received("get_state");
+		const state = client.getState().catch((error: unknown) => error);
+		await stateSent;
+		await vi.advanceTimersByTimeAsync(REQUEST_DEADLINE_MS);
+		await state;
+		vi.useRealTimers();
+		expect(client.hasExpiredRequest).toBe(true);
+
+		await client.stop();
+		await client.start();
+		try {
+			expect(client.hasExpiredRequest).toBe(false);
+		} finally {
+			await client.stop();
+		}
 	});
 });
