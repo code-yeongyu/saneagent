@@ -113,8 +113,11 @@ export function buildBlock(block: JobWidgetBlockSpec, ctx: BuildContext): JobWid
 	}
 }
 
-/** A number in a meter's unit with the connector before it (`/`, `of`, `out of`) and the letter after it. */
-const RESTATED_NUMBER = /(?:\/|\b(?:out of|of)\b)?\s*(?<![\w.,])(\d[\d,]*(?:\.\d+)?)([A-Za-z]?)/gi;
+/**
+ * A number in a meter's unit with the connector before it (`/`, `of`, `out of`) and the letter after it. A number joined
+ * to the unit by a hyphen (`utf-8`, `256-bit`) is part of the unit token, never a restated whole.
+ */
+const RESTATED_NUMBER = /(?:\/|\b(?:out of|of)\b)?\s*(?<![\w.,-])(\d[\d,]*(?:\.\d+)?)([A-Za-z]?)(?!-)/gi;
 
 /**
  * A meter's unit without a restated whole. Authors copy a job's `step 24/60` into the unit (`/60`,

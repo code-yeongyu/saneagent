@@ -259,6 +259,27 @@ describeEachMatcher("job widget derivation", () => {
 		expect(line?.split("60").length).toBe("label" in meter ? 3 : 2);
 	});
 
+	// #4697: a number inside a hyphenated unit token is part of the unit, not a restated total.
+	it.each([
+		["a unit ending in the total after a hyphen", "utf-60", "24/60 utf-60"],
+		["a unit starting with the total before a hyphen", "60-bit keys", "24/60 60-bit keys"],
+	])("keeps %s", (_name, unit, text) => {
+		const spec = validSpec(
+			{
+				title: "training",
+				rules: [{ from: "out", match: String.raw`^step (?P<step>\d+)/(?P<steps>\d+)` }],
+				blocks: [{ kind: "meter", field: "step", agg: "last", label: "steps", total: 60, unit }],
+			},
+			[{ id: "out", lines: STEP_LINES }],
+			"python train.py --steps 60",
+		);
+		const out = new ScriptedSource("out");
+		const h = harness(spec, out);
+		out.append(`${STEP_LINES.join("\n")}\n`);
+		h.ingest();
+		expect(block(h.derive(), "meter")).toMatchObject({ value: 24 / 60, text });
+	});
+
 	it("draws a meter whose total is unknown as its value alone", () => {
 		const spec = validSpec({
 			title: "training",
