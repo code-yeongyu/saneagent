@@ -848,6 +848,8 @@ export class ExtensionRunner {
 	 */
 	bindSessionlessFacts(facts: {
 		readonly getAllTools: GetAllToolsHandler;
+		/** The runtime's own project trust decision: a runtime without a session never calls `bindCore` (senpi#8422). */
+		readonly isProjectTrusted: () => boolean;
 		/** Runs when an extension registers a tool after the runtime was built, so its registry takes the tool in. */
 		readonly refreshTools?: RefreshToolsHandler;
 		readonly getLoadedHookSources?: ExtensionContextActions["getLoadedHookSources"];
@@ -874,6 +876,7 @@ export class ExtensionRunner {
 		readonly inlineHtmlOf?: (toolCallId: string) => boolean | undefined;
 	}): void {
 		this.runtime.getAllTools = facts.getAllTools;
+		this.isProjectTrustedFn = facts.isProjectTrusted;
 		if (facts.refreshTools !== undefined) this.runtime.refreshTools = facts.refreshTools;
 		if (facts.isModelIssuedToolCall !== undefined) this.isModelIssuedToolCallFn = facts.isModelIssuedToolCall;
 		if (facts.promptSurfaceOf !== undefined) this.promptSurfaceOfFn = facts.promptSurfaceOf;
