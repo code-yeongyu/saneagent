@@ -2,9 +2,10 @@
 
 After the host approved a spawn or the engine's own bytecode write, the original implementation runs (subprocess,
 os.spawn*, pty, importlib's cache writer) and the operations it performs itself are not checked again. That bypass
-is honored only for those implementations: the nearest caller outside the permission layer must be one of their
-code objects, captured at install, so cell code that runs inside the region (a subclass method, an argument's
-callback) is checked like any other cell code. And because those implementations look their helpers up by name, every
+is honored only for those implementations: every frame between the guarded primitive and the region's entry, apart
+from the permission layer's own, must be one of their code objects, captured at install. Cell code that runs inside
+the region (a subclass method, an argument's callback) is checked like any other cell code, and so is everything it
+calls, even an implementation entry point such as subprocess.run: the cell frame stays on the stack below it. And because those implementations look their helpers up by name, every
 name their code reads is recorded at install and must still be bound to the same object whenever the bypass is
 honored; a rebound helper refuses the operation instead of running where the layer treats it as approved.
 """
@@ -55,12 +56,14 @@ def trusted_codes(roots):
     return frozenset(codes)
 
 
-def create_trusted_region(roots, trusted, layer_code, getframe, refuse):
+def create_trusted_region(roots, trusted, layer_code, entry_code, getframe, refuse):
     """
     `trusted` is `trusted_codes(roots)` from before install; `layer_code` the permission layer's own install code, whose
-    frames are skipped when looking for the caller. Taken after install, so the recorded bindings are the ones in
-    force (the layer's wrappers included). Returns `honors()`, true when the caller of the guarded primitive is trusted
-    code and nothing it reads was rebound (it refuses on a rebinding), and `verify()`, which refuses on a rebinding.
+    frames may sit between trusted frames; `entry_code` the layer function that enters the region and calls the
+    original. Taken after install, so the recorded bindings are the ones in force (the layer's wrappers included).
+    Returns `honors()`, true when every frame from the guarded primitive back to the region's entry is trusted or layer
+    code and nothing trusted code reads was rebound (it refuses on a rebinding), and `verify()`, which refuses on a
+    rebinding. A stack without the entry (another thread, a frame chain cut short) is never honored.
     """
     owners = list(roots)
     classes = _classes_of(roots)
@@ -100,6 +103,12 @@ def create_trusted_region(roots, trusted, layer_code, getframe, refuse):
             frame = frame.f_back
         if frame is None or frame.f_code not in trusted:
             return False
+        while frame.f_code is not entry_code:
+            if frame.f_code not in trusted and frame.f_code not in layer:
+                return False
+            frame = frame.f_back
+            if frame is None:
+                return False
         verify()
         return True
 

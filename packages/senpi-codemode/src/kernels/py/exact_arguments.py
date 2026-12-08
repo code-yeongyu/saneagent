@@ -6,15 +6,17 @@ and what the original receives, so an argument object that answers differently t
 methods lie about its contents, is consulted at most once. A list or tuple the cell still holds is copied, so another
 thread rewriting it while the host decides changes nothing.
 """
+import operator
 import os
 
 _fspath = os.fspath
 _str_copy = str.__str__
 _int_copy = int.__index__
+_index = operator.index
 _bool = bool
 _bytes = bytes
 _memoryview = memoryview
-_str, _int, _tuple, _list = str, int, tuple, list
+_str, _int, _tuple, _list, _dict = str, int, tuple, list, dict
 _POSIX_SPAWN_OPEN = getattr(os, "POSIX_SPAWN_OPEN", None)
 
 
@@ -28,7 +30,8 @@ def exact_text(value):
 
 
 def exact_int(value):
-    return _int_copy(value)
+    """An integer argument once through its own __index__, as an exact int."""
+    return _int_copy(_index(value))
 
 
 def exact_flag(value):
@@ -54,6 +57,30 @@ def exact_command(args):
     if hasattr(args, "__fspath__"):
         return exact_path(args)
     return exact_paths(args)
+
+
+def exact_environment(environment):
+    """
+    A spawn's environment as a fresh dict of exact str or bytes, read through the cell's mapping exactly once, so no
+    method of the cell's mapping runs once the authorized implementation has started (senpi#6592 class 1).
+    """
+    if environment is None:
+        return None
+    return {exact_text(_fspath(key)): exact_text(_fspath(value)) for key, value in _dict(environment).items()}
+
+
+def exact_handle(handle):
+    """A Popen stdin/stdout/stderr as None or an exact descriptor (PIPE, DEVNULL and STDOUT are ints too)."""
+    if handle is None:
+        return None
+    if isinstance(handle, _int):
+        return _int_copy(handle)
+    return exact_int(handle.fileno())
+
+
+def exact_descriptors(descriptors):
+    """Popen's pass_fds as a fresh tuple of exact descriptors."""
+    return _tuple(exact_int(descriptor) for descriptor in _tuple(descriptors))
 
 
 def exact_file_actions(actions):

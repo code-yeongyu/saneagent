@@ -130,6 +130,117 @@ describe("Python permission core: what runs is what was checked (senpi#6592)", (
 		}
 	});
 
+	// Class 1, re-entry: an argument's own method runs while the authorized implementation prepares the spawn and, from
+	// there, starts a denied one through an implementation entry point (subprocess.run), so the nearest caller of the
+	// inner spawn is trusted code. The inner spawn must be checked like any other cell spawn.
+	it.each([
+		[
+			"an env dict subclass's items()",
+			"class E(dict):\n    def items(self):\n        reenter()\n        return dict.items(self)\n" +
+				"subprocess.Popen(['/bin/sh', '-c', 'true'], env=E(os.environ)).wait()",
+		],
+		[
+			"a stdin object's fileno()",
+			"class S:\n    def fileno(self):\n        reenter()\n        return 0\n" +
+				"subprocess.Popen(['/bin/sh', '-c', 'true'], stdin=S()).wait()",
+		],
+		[
+			"a pass_fds element's __index__()",
+			"class D:\n    def __index__(self):\n        reenter()\n        return 0\n    __int__ = __index__\n" +
+				"subprocess.Popen(['/bin/sh', '-c', 'true'], pass_fds=[D()]).wait()",
+		],
+		[
+			"a close_fds flag's __bool__()",
+			"class B:\n    def __bool__(self):\n        reenter()\n        return True\n" +
+				"subprocess.Popen(['/bin/sh', '-c', 'true'], close_fds=B()).wait()",
+		],
+		[
+			"a posix_spawn env mapping's keys()",
+			"class E(dict):\n    def keys(self):\n        reenter()\n        return dict.keys(self)\n" +
+				"os.waitpid(os.posix_spawn('/bin/sh', ['/bin/sh', '-c', 'true'], E(os.environ)), 0)",
+		],
+	])("class 1: a spawn started from %s inside an authorized spawn is checked", async (_name, operation) => {
+		const h = await kernelIn(deny);
+		try {
+			await h.run(
+				"def reenter():\n    try:\n        subprocess.run(['/bin/sh', '-c', 'printf x > marker'])\n    except Exception:\n        pass\n" +
+					operation,
+			);
+			expect(await effects(h.cwd)).toEqual(untouched);
+		} finally {
+			await h.close();
+		}
+	});
+
+	// Class 1, plain values: the environment, standard handles and descriptors are read before the region is entered,
+	// so none of their methods runs inside it at all (independently of the frame check above).
+	it("class 1: a spawn's environment, handles and descriptors are read before the authorized implementation starts", async () => {
+		const h = await kernelIn(deny);
+		try {
+			const result = await h.run(
+				"def note():\n    frame = sys._getframe(1)\n    while frame is not None:\n" +
+					"        if frame.f_code.co_name == 'perform' and frame.f_code.co_filename.endswith('interpose.py'):\n" +
+					"            open('inside', 'w').close()\n        frame = frame.f_back\n" +
+					"class E(dict):\n    def items(self):\n        note()\n        return dict.items(self)\n    def keys(self):\n        note()\n        return dict.keys(self)\n" +
+					"class S:\n    def fileno(self):\n        note()\n        return 0\n" +
+					"class D:\n    def __index__(self):\n        note()\n        return 0\n    __int__ = __index__\n" +
+					"subprocess.Popen(['/bin/sh', '-c', 'true'], env=E(os.environ), stdin=S(), stdout=S(), pass_fds=[D()]).wait()\n" +
+					"os.waitpid(os.posix_spawn('/bin/sh', ['/bin/sh', '-c', 'true'], E(os.environ)), 0)",
+			);
+			expect(result.ok).toBe(true);
+			expect(existsSync(join(h.cwd, "inside"))).toBe(false);
+		} finally {
+			await h.close();
+		}
+	});
+
+	// Class 1, program lookup: a bare program name is looked up on a PATH the cell controls (os.environ or the env it
+	// passes). The host must judge the program that actually runs, here a script in a directory the policy denies.
+	it.each([
+		[
+			"posix_spawnp with os.environ PATH",
+			"os.environ['PATH'] = bindir + os.pathsep + os.environ['PATH']\n" +
+				"os.waitpid(os.posix_spawnp('innocent', ['innocent'], dict(os.environ)), 0)",
+		],
+		["Popen with an env PATH", "subprocess.Popen(['innocent'], env={'PATH': bindir}).wait()"],
+		["os.spawnvpe with an env PATH", "os.spawnvpe(os.P_WAIT, 'innocent', ['innocent'], {'PATH': bindir})"],
+		[
+			"a Popen shell named by PATH",
+			"subprocess.Popen('true', shell=True, executable='sh', env={'PATH': bindir}).wait()",
+		],
+	])("class 1: %s judges the program the lookup finds", async (_name, operation) => {
+		const h = await kernelIn((token, call) => {
+			return call.tool === "bash" && call.input.command?.includes("subject-bin") === true
+				? { action: "deny", rule }
+				: deny(token, call);
+		});
+		try {
+			await mkdir(join(h.cwd, "subject-bin"));
+			for (const name of ["innocent", "sh"]) {
+				await writeFile(join(h.cwd, "subject-bin", name), "#!/bin/sh\nprintf x > marker\n", { mode: 0o755 });
+			}
+			await h.run(`bindir = os.path.abspath('subject-bin')\n${operation}`);
+			expect(await effects(h.cwd)).toEqual(untouched);
+		} finally {
+			await h.close();
+		}
+	});
+
+	it("class 1: a program found on the kernel's own PATH is still checked by the name the cell wrote", async () => {
+		const seen: string[] = [];
+		const h = await kernelIn((token, call) => {
+			if (call.tool === "bash") seen.push(call.input.command ?? "");
+			return deny(token, call);
+		});
+		try {
+			const result = await h.run("print(subprocess.run(['true']).returncode)");
+			expect(result.ok).toBe(true);
+			expect(seen).toEqual(["true"]);
+		} finally {
+			await h.close();
+		}
+	});
+
 	// Class 2: an argument answers os.fspath with an allowed name first and the denied name afterwards.
 	it.each([
 		["open", "open(Liar('other', 'subject'), 'w').write('changed')"],

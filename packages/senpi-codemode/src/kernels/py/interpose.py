@@ -57,6 +57,7 @@ def _load_private(name):
 _exact = _load_private("exact_arguments.py")
 _region = _load_private("trusted_region.py")
 create_trusted_region, trusted_codes = _region["create_trusted_region"], _region["trusted_codes"]
+create_program_lookup = _load_private("program_path.py")["create_program_lookup"]
 
 
 def install(check, enforcing, refuse, runtime):
@@ -65,6 +66,8 @@ def install(check, enforcing, refuse, runtime):
         "exact_path", "exact_text", "exact_int", "exact_flag"))
     exact_command, exact_paths, exact_file_actions = (_exact[name] for name in (
         "exact_command", "exact_paths", "exact_file_actions"))
+    exact_environment, exact_handle, exact_descriptors = (_exact[name] for name in (
+        "exact_environment", "exact_handle", "exact_descriptors"))
     # senpi#6592 class 4: a relative path and a spawned program resolve against the working directory, so another
     # thread may not change it between the check and the run. os.chdir/fchdir take this lock; an enforced operation
     # holds it from the check until its original returns.
@@ -111,6 +114,9 @@ def install(check, enforcing, refuse, runtime):
     isabs = capture(isabs, os=path_os)
     quote = capture(quote)
     resolve_name = capture(resolve_name)
+    lookup_program = create_program_lookup(
+        os.get_exec_path, fsdecode, join_path, isabs, capture(os.path.isfile, os=types.SimpleNamespace(stat=os.stat)),
+        tuple(separator for separator in (os.sep, os.altsep) if separator), getcwd)
     grants = {}
     modules = sys.modules
     # The interpreter's own registries, never replaced: CPython's C-level import
@@ -468,6 +474,23 @@ def install(check, enforcing, refuse, runtime):
                 internal.reset(scope)
         return wrapped
 
+    def popen_program(bound):
+        # Pins the program a PATH lookup finds (program_path.py) and returns the executable the host is shown.
+        executable, args = bound["executable"], bound["args"]
+        if executable is not None:
+            program = executable
+        elif bound["shell"]:
+            return None
+        else:
+            program = args if isinstance(args, (str, bytes)) else args[0] if args else None
+            if program is None:
+                return None
+        found, checked = lookup_program(program, bound["env"], bound["cwd"])
+        if bound["shell"] and checked is not program:
+            refuse("unsupported shell")
+        bound["executable"] = found
+        return executable if checked is program else checked
+
     original_popen_init = subprocess.Popen.__init__
     bind_popen = _exact["popen_binder"](original_popen_init)
     def popen_init(self, *args, **kwargs):
@@ -481,9 +504,16 @@ def install(check, enforcing, refuse, runtime):
             for name in ("executable", "cwd"):
                 if bound[name] is not None:
                     bound[name] = exact_path(bound[name])
+            # Plain values before the region (senpi#6592 class 1): no method of the cell's environment, standard
+            # handles or descriptors runs once the original has started.
+            bound["env"] = exact_environment(bound["env"])
+            for name in ("stdin", "stdout", "stderr"):
+                bound[name] = exact_handle(bound[name])
+            bound["pass_fds"] = exact_descriptors(bound["pass_fds"])
             if bound["preexec_fn"] is not None:
                 bound["preexec_fn"] = user_callback(bound["preexec_fn"])
-            check("bash", {"command": shell_command(bound["args"], bound["shell"], bound["executable"])},
+            shown = popen_program(bound) if platform_name != "nt" else bound["executable"]
+            check("bash", {"command": shell_command(bound["args"], bound["shell"], shown)},
                   fsdecode(bound["cwd"]) if bound["cwd"] is not None else None)
             return perform(original_popen_init, (instance,), bound)
     subprocess.Popen.__init__ = popen_init
@@ -513,13 +543,23 @@ def install(check, enforcing, refuse, runtime):
                     return original(*args, **kwargs)
                 spawn = name.startswith("spawn")
                 offset = 1 if spawn else 0
-                vector = name.startswith("posix_spawn") or name[5 if spawn else 4] == "v"
-                environment_last = not name.startswith("posix_spawn") and name.endswith("e")
+                posix = name.startswith("posix_spawn")
+                vector = posix or name[5 if spawn else 4] == "v"
+                environment_last = not posix and name.endswith("e")
+                searches = "p" in name[len("posix_spawn"):] if posix else "p" in name[5 if spawn else 4:]
                 args = list(args)
                 with cwd_lock:
                     # Exact copies before the check: the program, every argv element and each file action
                     # (senpi#6592 classes 2 and 4); the original receives these copies.
                     executable = args[offset] = exact_path(args[offset])
+                    environment_index = 2 if posix else len(args) - 1 if environment_last else None
+                    if environment_index is not None and len(args) > environment_index:
+                        args[environment_index] = exact_environment(args[environment_index])
+                    shown = executable
+                    if searches:
+                        # posix_spawnp searches the kernel's own environment, exec*pe/spawn*pe the one passed.
+                        args[offset], shown = lookup_program(
+                            executable, args[environment_index] if environment_last else None)
                     if vector:
                         argv = args[offset + 1] = exact_paths(args[offset + 1])
                     else:
@@ -529,7 +569,7 @@ def install(check, enforcing, refuse, runtime):
                     opened = ()
                     if kwargs.get("file_actions") is not None:
                         kwargs["file_actions"], opened = exact_file_actions(kwargs["file_actions"])
-                    check("bash", {"command": shell_command(argv, executable=executable)})
+                    check("bash", {"command": shell_command(argv, executable=shown)})
                     for path, flags in opened:
                         for operation in required_modes(flags):
                             check_path(operation, path)
@@ -545,7 +585,12 @@ def install(check, enforcing, refuse, runtime):
             kwargs = {name: user_callback(callback, True) for name, callback in kwargs.items()}
             with cwd_lock:
                 argv = exact_command(argv)
-                check("bash", {"command": shell_command(argv)})
+                argv = [argv] if isinstance(argv, (str, bytes)) else argv
+                # pty.spawn runs os.execlp(argv[0], *argv): the program the lookup finds is pinned as argv[0].
+                shown = None
+                if argv:
+                    argv[0], shown = lookup_program(argv[0], None)
+                check("bash", {"command": shell_command(argv, executable=shown)})
                 return perform(original_pty_spawn, (argv, *args), kwargs)
         setattr(pty, "spawn", pty_spawn)
 
@@ -894,5 +939,5 @@ def install(check, enforcing, refuse, runtime):
     module_view, meta_view, path_view = ModuleView(), hook_view(meta_path), hook_view(path_hooks)
     setattr(sys, "__class__", Sys)
 
-    region["honors"], region["verify"] = create_trusted_region(region_roots, region_codes, install.__code__, getframe,
-                                                                refuse)
+    region["honors"], region["verify"] = create_trusted_region(region_roots, region_codes, install.__code__,
+                                                                perform.__code__, getframe, refuse)

@@ -107,10 +107,19 @@ the host is asked. `os.chdir`/`os.fchdir` take a lock that every enforced
 operation holds from its check until its original returns, so a relative path or
 a spawned program resolves against the directory that was asked about. An
 authorized implementation (Popen, `os.spawn*`, `pty.spawn`, the bytecode writer)
-runs its own operations unchecked only from its own code objects, captured before
-interposition, and only while every code-bearing name that code reads is still
-bound as recorded at install (`trusted_region.py`); cell code reached inside that
-region is checked as usual, and a rebound helper refuses the operation.
+runs its own operations unchecked only when every frame between the guarded
+primitive and the region's entry is one of its own code objects (captured before
+interposition) or the layer's, and only while every code-bearing name that code
+reads is still bound as recorded at install (`trusted_region.py`). Cell code
+reached inside that region, and everything it calls (an implementation entry
+point such as `subprocess.run` included), is checked as usual, and a rebound
+helper refuses the operation. A spawn's environment, standard handles and
+`pass_fds` are copied to plain values before the region is entered, so none of
+their methods runs inside it. A bare program name is looked up once on the PATH
+the primitive would use, and that absolute path runs (`program_path.py`); the
+host is shown the name the cell wrote while it finds the same file on the
+kernel's own PATH, and the found path otherwise. A shell Popen finds elsewhere
+on PATH is refused.
 
 This is API interposition, not a sandbox against deliberate introspection or
 already-loaded native code.
