@@ -8393,6 +8393,31 @@
 			"reason": "senpi#7472 (senpi#3600 diagnostics): the new live test drives the test-only stall watch (test/py-kernel/stall-diagnostics.ts) with a held interpreter past a 300 ms threshold and asserts exactly one bundle with the event history, the stdio record, the thread state and the py-spy attempt. It runs in the Windows kernel job, where the bundle is uploaded as the py-kernel-stall-diagnostics artifact. No product module and no prompt cell change.",
 			"changes": []
 		},
+		"senpi#8374": {
+			"additions": [
+				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for CI with budget undefined",
+				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for GITHUB_ACTIONS with budget undefined",
+				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for undefined with budget undefined",
+				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for CI with budget 8",
+				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for CI with budget 1",
+				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for undefined with budget 3"
+			],
+			"reason": "senpi#8374 (fixes #8011): the ci-worker-policy it.each title now names the heavy-run budget (\"uses the worker bound for $flag with budget $budget\"), so its three CI-provenance rows are renamed, and three rows pin that HEAVY_RUN_WORKERS only lowers the vitest maxWorkers bound. The old row names are no longer measured; the same assertions run under the new names. No prompt, schema or import changes.",
+			"changes": [
+				{
+					"key": "legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for CI",
+					"reason": "senpi#8374 (fixes #8011): the ci-worker-policy it.each title now names the heavy-run budget (\"uses the worker bound for $flag with budget $budget\"), so its three CI-provenance rows are renamed, and three rows pin that HEAVY_RUN_WORKERS only lowers the vitest maxWorkers bound. The old row names are no longer measured; the same assertions run under the new names. No prompt, schema or import changes."
+				},
+				{
+					"key": "legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for GITHUB_ACTIONS",
+					"reason": "senpi#8374 (fixes #8011): the ci-worker-policy it.each title now names the heavy-run budget (\"uses the worker bound for $flag with budget $budget\"), so its three CI-provenance rows are renamed, and three rows pin that HEAVY_RUN_WORKERS only lowers the vitest maxWorkers bound. The old row names are no longer measured; the same assertions run under the new names. No prompt, schema or import changes."
+				},
+				{
+					"key": "legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for undefined",
+					"reason": "senpi#8374 (fixes #8011): the ci-worker-policy it.each title now names the heavy-run budget (\"uses the worker bound for $flag with budget $budget\"), so its three CI-provenance rows are renamed, and three rows pin that HEAVY_RUN_WORKERS only lowers the vitest maxWorkers bound. The old row names are no longer measured; the same assertions run under the new names. No prompt, schema or import changes."
+				}
+			]
+		},
 		"senpi#8317": {
 			"additions": [
 				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 1: a rebound subprocess.Popen._execute_child never runs unchecked inside the authorized region",
