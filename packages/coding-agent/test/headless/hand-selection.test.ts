@@ -517,6 +517,8 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 			agent: { toolHost: undefined as ToolHost | undefined, subscribe: () => () => {} },
 			isStreaming: false,
 			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
 			sessionManager: { entries: entriesOf(entries), appendCustomEntry: () => "e" },
 		};
 		await selection.restore("s-returns", session);
@@ -531,6 +533,67 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 		// The session is on its hand now: choosing it again opens no second link.
 		expect(selection.select("s-returns", session, "dev-b")).toEqual({ ok: true });
 		expect(links).toBe(1);
+	});
+
+	function recordedHandSession() {
+		const entries: SessionEntry[] = [
+			{
+				type: "custom",
+				id: "e1",
+				parentId: null,
+				timestamp: "0",
+				customType: HAND_SELECTION_ENTRY,
+				data: { device: "dev-b" },
+			},
+		];
+		return {
+			agent: { toolHost: undefined as ToolHost | undefined, subscribe: () => () => {} },
+			isStreaming: false,
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
+			sessionManager: { entries: entriesOf(entries), appendCustomEntry: () => "e" },
+		};
+	}
+
+	// An extension can read ctx.deviceFiles before any tool batch runs; a returned hand serves it then too.
+	it("links a returned hand when its device files are read before the next tool batch", async () => {
+		const rows: HandRow[] = [{ ...ROW, reachable: false }];
+		const selection = createHandSelection(await handDirectory(rows));
+		const session = recordedHandSession();
+		await selection.restore("s-files", session);
+		const host = session.agent.toolHost;
+		if (host?.deviceFiles === undefined) throw new Error("the restored hand host reads no device files");
+
+		rows[0] = ROW;
+		host.deviceFiles({ id: "scope-files", root: "/" });
+
+		expect(links).toBe(1);
+		expect(selection.selected("s-files")).toBe("dev-b");
+		expect(await runProbe(session.agent.toolHost, "/")).toEqual(["hand 7"]);
+		expect(links).toBe(1);
+	});
+
+	// A hand listed reachable at reopen can still fail to link (a carrier mid-reconnect); the next batch links it.
+	it("relinks at the next batch when a hand listed reachable at reopen fails to link then", async () => {
+		const base = await handDirectory([ROW]);
+		let failNext = true;
+		const directory: HandDirectory = {
+			list: base.list,
+			link: (device) => {
+				if (failNext) {
+					failNext = false;
+					throw new Error("carrier reconnecting");
+				}
+				return base.link(device);
+			},
+		};
+		const selection = createHandSelection(directory);
+		const session = recordedHandSession();
+		await selection.restore("s-transient", session);
+
+		expect(await runProbe(session.agent.toolHost, "/")).toEqual(["hand 7"]);
+		expect([links, selection.selected("s-transient")]).toEqual([1, "dev-b"]);
 	});
 
 	// senpi#6026 item 2: a worker session has no runtime session here, so list_hands/select_hand could only answer

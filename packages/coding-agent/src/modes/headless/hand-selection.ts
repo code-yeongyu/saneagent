@@ -180,7 +180,8 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 			linked: false,
 			host: {
 				execute: (call, options) => current().execute(call, options),
-				deviceFiles: (scope) => (link ?? gone).deviceFiles(scope),
+				// File reads can come before any tool batch (an extension's ctx.deviceFiles): they link a returned hand too.
+				deviceFiles: (scope) => current().deviceFiles(scope),
 				close: () => {
 					closed = true;
 					gone.close();
@@ -247,11 +248,15 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 			// A persona session reopened on a file that recorded a hand never runs there: its calls fail visibly instead of
 			// running on a runtime without its tool policy, or silently moving to this machine (omo#13057).
 			if (personaBound === true) return install(durableSessionId, session, device, unreachable());
+			// A hand listed reachable can still fail to link now (a carrier mid-reconnect): it relinks at the next batch
+			// like a hand that was gone, never staying unreachable for the life of the session.
+			const linked = row?.reachable === true ? linkTo(device, session) : undefined;
+			if (linked !== undefined && !linked.linked) linked.host.close();
 			install(
 				durableSessionId,
 				session,
 				device,
-				row?.reachable === true ? linkTo(device, session) : relinkOnReturn(durableSessionId, device, session),
+				linked?.linked === true ? linked : relinkOnReturn(durableSessionId, device, session),
 			);
 		},
 		release: (durableSessionId) => {
