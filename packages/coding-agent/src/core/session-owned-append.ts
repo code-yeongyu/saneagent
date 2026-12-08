@@ -23,13 +23,15 @@ async function holdsAt(handle: FileHandle, bytes: Buffer, position: number): Pro
 
 /** The bytes one adoption appended through `handle`, which must be opened with O_APPEND. */
 export class OwnedAppend {
+	private readonly handle: FileHandle;
+	private readonly sessionFile: string;
+	private readonly start: number;
 	private end: number;
 
-	constructor(
-		private readonly handle: FileHandle,
-		private readonly sessionFile: string,
-		private readonly start: number,
-	) {
+	constructor(handle: FileHandle, sessionFile: string, start: number) {
+		this.handle = handle;
+		this.sessionFile = sessionFile;
+		this.start = start;
 		this.end = start;
 	}
 

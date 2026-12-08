@@ -1,5 +1,11 @@
 // senpi#3904 adoption against a second writer of the same file: the first write the adopting manager attempts is
 // intercepted, so another manager's append (or an injected failure) lands at exactly that point, with no timing.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { SessionManager } from "../../../src/core/session-manager.ts";
+
 const probe = vi.hoisted(
 	() =>
 		({ path: undefined, beforeWrite: undefined, fail: undefined, torn: false }) as {
@@ -51,12 +57,6 @@ const interceptedFsPromises = vi.hoisted(() => async (importOriginal: () => Prom
 });
 vi.mock("node:fs/promises", interceptedFsPromises);
 vi.mock("fs/promises", interceptedFsPromises);
-
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
-import { SessionManager } from "../../../src/core/session-manager.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
