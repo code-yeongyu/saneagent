@@ -452,7 +452,11 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 					noAnswerer: noAnswerer(),
 				});
 			if (ctx.hasUI && !refusedByOpener && !noAnswerer()) {
-				const shown = await showPermissionPrompt(ctx, request, signal);
+				// A "Deny" refuses every other pending request of the session too (PendingRequests.reply).
+				const otherPending = activeService
+					.list()
+					.filter((pending) => pending.sessionID === request.sessionID && pending.id !== request.id).length;
+				const shown = await showPermissionPrompt(ctx, request, signal, otherPending);
 				const reply = shown.reply === "reject" && shown.message === undefined && noAnswerer() ? noUI() : shown;
 				activeService.reply(reply);
 				if (reply.reply === "always") {

@@ -58,12 +58,13 @@ async function blockSlot(
 	name: string,
 	material: { key?: string; access?: string; refresh?: string },
 	reason: "rate_limit" | "auth_error" = "rate_limit",
+	blockedUntil = FAR_FUTURE,
 ): Promise<void> {
 	// A block belongs to the material that earned it: without the matching revision the
 	// listing discards it (omo#7084), so the seed would be a no-op.
 	const credentialRevision = await repository.storedCredentialRevision(PROVIDER, name, material);
 	await repository.mutateSlotState(PROVIDER, "stored", name, () => ({
-		blockedUntil: FAR_FUTURE,
+		blockedUntil,
 		blockReason: reason,
 		failureCount: 1,
 		credentialRevision,
@@ -146,7 +147,8 @@ describe("/gpt-account unblock lifts a stale usage block (#4600)", () => {
 describe("a 2xx on a blocked account clears that account's stale block only (#4600)", () => {
 	test("the served account recovers while another account keeps its block", async () => {
 		const clock = { now: NOW };
-		await blockSlot("default", { key: "key-default" });
+		// Due back within the hour, so the pool still sends this account the cooling probe (senpi#5963).
+		await blockSlot("default", { key: "key-default" }, "rate_limit", NOW + 60_000);
 		await blockSlot("work", { key: "key-work" });
 		const credential: PooledCredential = {
 			type: "api_key",
