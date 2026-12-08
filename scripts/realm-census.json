@@ -12322,6 +12322,22 @@
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
+		"packages/coding-agent/src/modes/hand/hand-device-auth.ts#TRANSCRIPT_TAG": {
+			"class": "constant",
+			"reason": "fixed domain-separation prefix of the carrier device proof; never written after load"
+		},
+		"packages/coding-agent/src/modes/hand/hand-device-auth.ts#ED25519_SPKI_PREFIX": {
+			"class": "constant",
+			"reason": "fixed DER prefix of an Ed25519 SPKI key; never written after load"
+		},
+		"packages/coding-agent/src/modes/hand/hand-device-auth.ts#PROOF_KEYS": {
+			"class": "constant",
+			"reason": "lookup data literal (the exact proof key set); never written after load"
+		},
+		"packages/coding-agent/src/modes/hand/socket-carrier.ts#sideLinks": {
+			"class": "per-copy-safe",
+			"reason": "WeakMap of the link id each carrier side this copy's attachSocketCarrier carries; a brain dials its hand through one copy, so a split only keeps separate tables for sides that never cross copies"
+		},
 		"packages/agent/src/execution/testing/dialog-cases.ts#PLACEMENTS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"

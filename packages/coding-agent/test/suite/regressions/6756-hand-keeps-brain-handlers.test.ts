@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
@@ -6,6 +7,9 @@ import { expect, it } from "vitest";
 import { handSocketPath } from "../../../src/modes/hand/hand-entry.ts";
 import { attachSocketCarrier } from "../../../src/modes/hand/socket-carrier.ts";
 import { scratch, spawnRpc, stopChild, waitForStderr } from "../../helpers/rpc-socket-host-support.ts";
+
+/** The device this test's carriers prove to the hand (senpi#5924). */
+const DEVICE_KEY = generateKeyPairSync("ed25519").privateKey;
 
 // senpi#6756: the real `--hand` is its extensions' home, so it loads them as "hosted-hand" and keeps a handler declared
 // `runs: "brain"`; the hosted loop's forwarded input hook reaches it on the hand's machine.
@@ -48,7 +52,7 @@ it("a spawned --hand loads its extensions as hosted-hand and runs a runs: brain 
 			socket?.once("connect", resolve);
 			socket?.once("error", reject);
 		});
-		attachSocketCarrier(socket, brain, () => {});
+		attachSocketCarrier(socket, brain, () => {}, DEVICE_KEY);
 		const host = createLoopHookHost({ transport: brain, lane: "loop-hooks" });
 		const reply = (await host.run("input", {
 			inputId: "i6756",
