@@ -1,12 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { appendLoginSlot, type CredentialSlot, listSlots, type PooledCredential, removeSlot } from "../src/auth/pool/slots.ts";
+import {
+	appendLoginSlot,
+	type CredentialSlot,
+	listSlots,
+	type PooledCredential,
+	removeSlot,
+} from "../src/auth/pool/slots.ts";
 import type { OAuthCredential } from "../src/auth/types.ts";
 
 // senpi#3841: re-authenticating a named account refreshes THAT account in place, for every pooled OAuth credential
 // shape, instead of saving another `login-N`; and a blocked account can always be removed.
 
 const EXPIRES = 4_000_000_000_000;
-const fresh: OAuthCredential = { type: "oauth", access: "fresh-access", refresh: "fresh-refresh", expires: EXPIRES + 1 };
+const fresh: OAuthCredential = {
+	type: "oauth",
+	access: "fresh-access",
+	refresh: "fresh-refresh",
+	expires: EXPIRES + 1,
+};
 const blocked = { blockReason: "auth_error", blockedUntil: EXPIRES } as const;
 
 function slot(name: string, extra: Record<string, unknown> = {}): CredentialSlot {
