@@ -144,6 +144,42 @@ describe("classic --mode rpc withdrawing question", () => {
 			).toEqual([expect.objectContaining({ outcome: "cancelled" })]);
 		});
 	}, 60_000);
+
+	// senpi#4012: a second withdraw finds nothing pending, so the question still settles exactly once.
+	it("a second withdraw does not cancel the question again", async () => {
+		await classicCli(async (client) => {
+			await client.request({ type: "set_client_info", width: 80, capabilities: ["question"] });
+			const dialog = nextDialog(client);
+			client.send({ type: "prompt", message: "/ask-question" });
+			const question = await dialog;
+			const settled = client.wait(
+				(record) => record.type === "extension_ui_request" && record.message === "QUESTION_STATUS=cancelled",
+			);
+
+			await client.request({ type: "set_client_info", width: 80, capabilities: [] });
+			await settled;
+			expect(await client.request({ type: "set_client_info", width: 80, capabilities: [] })).toMatchObject({
+				success: true,
+			});
+
+			expect(
+				client.records.filter((record) => record.type === "question_resolved" && record.id === question.id),
+			).toEqual([expect.objectContaining({ outcome: "cancelled" })]);
+		});
+	}, 60_000);
+
+	// senpi#4012: once `question` is withdrawn, a later question degrades to the plain select dialog.
+	it("a question asked after the withdraw degrades to select", async () => {
+		await classicCli(async (client) => {
+			await client.request({ type: "set_client_info", width: 80, capabilities: ["question"] });
+			await client.request({ type: "set_client_info", width: 80, capabilities: [] });
+
+			const dialog = nextDialog(client);
+			client.send({ type: "prompt", message: "/ask-question" });
+
+			expect((await dialog).method).toBe("select");
+		});
+	}, 60_000);
 });
 
 type RpcExtensionApi = ExtensionAPI & { readonly rpc?: { emit(name: string, data: unknown): void } };

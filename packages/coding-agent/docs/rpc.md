@@ -3070,7 +3070,9 @@ reaches the wire.
 In classic `--mode rpc` (one client over stdio), `SENPI_RPC_CLIENT_CAPABILITIES` is the initial set and a
 `set_client_info` that carries `capabilities` replaces it, after the `interactive_user` role check; one without
 `capabilities` keeps it. Withdrawing `question` settles each pending structured question once as `question_resolved` with
-outcome `cancelled`, and withdrawing or declaring `extension_events` stops or starts extension events.
+outcome `cancelled`; the withdraw passes no abort signal, so a question whose own extension signal aborts with `timed_out`
+in the same tick settles `timed_out` instead. A second withdraw finds nothing pending, and a question asked after the
+withdraw degrades to `select`. Withdrawing or declaring `extension_events` stops or starts extension events.
 
 ### Session kind and context (`open_session`)
 
