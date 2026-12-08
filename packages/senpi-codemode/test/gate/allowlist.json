@@ -8485,6 +8485,15 @@
 			],
 			"reason": "senpi#7274 (fixes #6134): a Worker a cell starts with a custom env on a Bun worker or inline kernel keeps the host's SENPI_KEEP_POWER_THROTTLING=1, so Windows EcoQoS stays as the user asked. The two contracts spawn a real Bun kernel (test/fixtures/worker-power-preference-driver.ts) with configured, inactive permission rules, the only Bun case that still routes cell Workers through the permission host after senpi#6574. No prompt, schema or import changes.",
 			"changes": []
+		},
+		"senpi#7323": {
+			"additions": [
+				"legacyContracts/test/js-kernel-builtin-namespace.test.ts/hands a Bun cell the owned export through import(), the same as through the CJS object (default isolation)",
+				"legacyContracts/test/js-kernel-builtin-namespace.test.ts/hands a Bun cell the owned export through import(), the same as through the CJS object (worker isolation)",
+				"legacyContracts/test/js-kernel-builtin-namespace.test.ts/hands a Bun cell the owned export through import(), the same as through the CJS object (process isolation)"
+			],
+			"reason": "senpi#7323 (senpi#4527): the kernel's own modules read worker_threads from the CJS object (process.getBuiltinModule) instead of an ESM import, so Bun's built-in namespace is not fixed before cell ownership patches Worker; the new contract spawns a Bun driver and checks import() and require() hand a cell the same owned export, once per isolation: the default this host resolves (process on a POSIX bun host, asserted), worker, and process. No prompt cell change.",
+			"changes": []
 		}
 	}
 }

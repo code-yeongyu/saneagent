@@ -481,6 +481,211 @@ describe("AgentSession compaction characterization", () => {
 		expect(compactionEntries).toHaveLength(0);
 	});
 
+	it("lets a compaction owner serve manual /compact when native preparation is empty (senpi#3354)", async () => {
+		// given
+		const requested: Array<{ reason: string; nativeOutcome: string; customInstructions?: string }> = [];
+		let beforeCompactCalls = 0;
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi: ExtensionAPI) => {
+					pi.on("session_before_compact", async () => {
+						beforeCompactCalls += 1;
+						return undefined;
+					});
+					pi.on("session_compact_requested", async (event) => {
+						requested.push({
+							reason: event.reason,
+							nativeOutcome: event.nativeOutcome,
+							customInstructions: event.customInstructions,
+						});
+						const firstKept = event.branchEntries[0];
+						if (!firstKept) throw new Error("expected branch entries");
+						return {
+							compaction: { summary: "owner summary", firstKeptEntryId: firstKept.id, tokensBefore: 42 },
+						};
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		await harness.session.prompt("hi");
+
+		// when
+		const result = await harness.session.compact("focus");
+
+		// then
+		expect(requested).toEqual([{ reason: "manual", nativeOutcome: "too-small", customInstructions: "focus" }]);
+		expect(beforeCompactCalls).toBe(0);
+		expect(result.summary).toBe("owner summary");
+		const compactionEntries = (await harness.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "compaction",
+		);
+		expect(compactionEntries).toHaveLength(1);
+	});
+
+	it("keeps the native refusal when no owner serves the empty-preparation request (senpi#3354)", async () => {
+		// given
+		let requestedCalls = 0;
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi: ExtensionAPI) => {
+					pi.on("session_compact_requested", async () => {
+						requestedCalls += 1;
+						return undefined;
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		await harness.session.prompt("hi");
+
+		// when / then
+		await expect(harness.session.compact()).rejects.toThrow("Nothing to compact (session too small)");
+		expect(requestedCalls).toBe(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			0,
+		);
+	});
+
+	it("asks the owner inside the lifecycle and reports an already-compacted branch (senpi#3354)", async () => {
+		// given
+		const outcomes: string[] = [];
+		let startedBeforeRequest = false;
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi: ExtensionAPI) => {
+					pi.on("session_compact_requested", async (event) => {
+						outcomes.push(event.nativeOutcome);
+						startedBeforeRequest = harness
+							.eventsOfType("compaction_start")
+							.some((start) => start.requestId === event.requestId);
+						const firstKept = event.branchEntries[0];
+						if (!firstKept) throw new Error("expected branch entries");
+						return { compaction: { summary: "owner summary", firstKeptEntryId: firstKept.id, tokensBefore: 42 } };
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		await harness.session.prompt("hi");
+
+		const firstKept = (await harness.sessionManager.getBranch())[0];
+		if (!firstKept) throw new Error("expected branch entries");
+		harness.sessionManager.appendCompaction("earlier summary", firstKept.id, 10);
+
+		// when
+		await harness.session.compact();
+
+		// then
+		expect(outcomes).toEqual(["already-compacted"]);
+		expect(startedBeforeRequest).toBe(true);
+	});
+
+	it("serves the request from the first owner that returns a compaction (senpi#3354)", async () => {
+		// given
+		const calls: string[] = [];
+		const owner =
+			(name: string, serves: boolean) =>
+			(pi: ExtensionAPI): void => {
+				pi.on("session_compact_requested", async (event) => {
+					calls.push(name);
+					const firstKept = event.branchEntries[0];
+					if (!serves || !firstKept) return undefined;
+					return { compaction: { summary: `${name} summary`, firstKeptEntryId: firstKept.id, tokensBefore: 1 } };
+				});
+			};
+		const harness = await createHarness({
+			extensionFactories: [owner("declines", false), owner("first", true), owner("second", true)],
+		});
+		harnesses.push(harness);
+		await harness.session.prompt("hi");
+
+		// when
+		const result = await harness.session.compact();
+
+		// then
+		expect(calls).toEqual(["declines", "first"]);
+		expect(result.summary).toBe("first summary");
+	});
+
+	it("treats an abort while the owner is pending as an abort, not a native refusal (senpi#3354)", async () => {
+		// given
+		const entered = Promise.withResolvers<void>();
+		let signalAborted = false;
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi: ExtensionAPI) => {
+					pi.on("session_compact_requested", async (event) => {
+						entered.resolve();
+						await new Promise<void>((resolve) => event.signal.addEventListener("abort", () => resolve()));
+						signalAborted = event.signal.aborted;
+						return undefined;
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		await harness.session.prompt("hi");
+
+		// when
+		const compaction = harness.session.compact();
+		compaction.catch(() => undefined);
+		await entered.promise;
+		harness.session.abortCompaction();
+
+		// then
+		await expect(compaction).rejects.not.toThrow(/Nothing to compact|Already compacted/);
+		expect(signalAborted).toBe(true);
+		expect(harness.eventsOfType("compaction_end").at(-1)).toMatchObject({ aborted: true });
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			0,
+		);
+	});
+
+	it("drops a superseded owner's late result without touching the compaction that superseded it (senpi#3354)", async () => {
+		// given
+		const firstEntered = Promise.withResolvers<void>();
+		const releaseFirst = Promise.withResolvers<void>();
+		let calls = 0;
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi: ExtensionAPI) => {
+					pi.on("session_compact_requested", async (event) => {
+						const call = ++calls;
+						const firstKept = event.branchEntries[0];
+						if (!firstKept) throw new Error("expected branch entries");
+						if (call === 1) {
+							firstEntered.resolve();
+							await releaseFirst.promise;
+						}
+						const summary = call === 1 ? "stale summary" : "current summary";
+						return { compaction: { summary, firstKeptEntryId: firstKept.id, tokensBefore: 1 } };
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		await harness.session.prompt("hi");
+
+		// when
+		const first = harness.session.compact();
+		first.catch(() => undefined);
+		await firstEntered.promise;
+		const second = await harness.session.compact();
+		releaseFirst.resolve();
+
+		// then
+		await expect(first).rejects.not.toThrow(/Nothing to compact|Already compacted/);
+		expect(second.summary).toBe("current summary");
+		const compactions = (await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction");
+		expect(compactions).toHaveLength(1);
+		expect(compactions[0]).toMatchObject({ summary: "current summary" });
+		const secondRequestId = harness.eventsOfType("compaction_start").at(-1)?.requestId;
+		const secondEnds = harness.eventsOfType("compaction_end").filter((end) => end.requestId === secondRequestId);
+		expect(secondEnds).toHaveLength(1);
+		expect(secondEnds[0]).not.toMatchObject({ aborted: true });
+	});
+
 	it("throws when compacting without configured auth", async () => {
 		const harness = await createHarness({
 			settings: { compaction: { keepRecentTokens: 1 } },

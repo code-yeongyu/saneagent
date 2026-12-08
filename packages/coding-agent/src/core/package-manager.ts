@@ -92,6 +92,7 @@ export interface ResolvedPaths {
 	skillRoots?: readonly SkillProvenance[];
 	/** SKILL.md files of auto-discovered skill folders that an ignore file hid (senpi#5060). */
 	ignoredSkills?: readonly string[];
+	ignoredSkillProvenance?: ReadonlyMap<string, SkillProvenance>;
 	/** Project skills an untrusted project may not load, each with why: they can run code or widen tools (senpi#8324). */
 	untrustedSkills?: readonly { readonly path: string; readonly reasons: readonly string[] }[];
 	extensions: ResolvedResource[];
@@ -191,7 +192,7 @@ interface ResourceAccumulator {
 	prompts: Map<string, { metadata: PathMetadata; enabled: boolean }>;
 	themes: Map<string, { metadata: PathMetadata; enabled: boolean }>;
 	hooks: Map<string, { metadata: PathMetadata; enabled: boolean }>;
-	ignoredSkills: Set<string>;
+	ignoredSkills: Map<string, SkillProvenance>;
 	untrustedSkills: Map<string, readonly string[]>;
 }
 
@@ -2431,7 +2432,9 @@ export class DefaultPackageManager implements PackageManager {
 			const selected = this.selectSkillRoot(root, metadata, "project-auto");
 			const entries = collectAutoSkillEntries(root, mode, {
 				provenance: selected.skillProvenance,
-				onIgnoredSkill: (skillFile) => accumulator.ignoredSkills.add(skillFile),
+				onIgnoredSkill: (skillFile) => {
+					if (selected.skillProvenance) accumulator.ignoredSkills.set(skillFile, selected.skillProvenance);
+				},
 			});
 			const allowed = metadata.scope === "project" ? withoutUntrustedSkills(entries) : entries;
 			addResources("skills", allowed, selected, overrides, base);
@@ -2661,7 +2664,7 @@ export class DefaultPackageManager implements PackageManager {
 			prompts: new Map(),
 			themes: new Map(),
 			hooks: new Map(),
-			ignoredSkills: new Set(),
+			ignoredSkills: new Map(),
 			untrustedSkills: new Map(),
 			unsupportedExtensionFiles: new Set(),
 		};
@@ -2706,7 +2709,8 @@ export class DefaultPackageManager implements PackageManager {
 			prompts: mapToResolved(accumulator.prompts),
 			themes: mapToResolved(accumulator.themes),
 			hooks: mapToResolved(accumulator.hooks),
-			ignoredSkills: [...accumulator.ignoredSkills].sort(),
+			ignoredSkills: [...accumulator.ignoredSkills.keys()].sort(),
+			ignoredSkillProvenance: accumulator.ignoredSkills,
 			...(accumulator.untrustedSkills.size
 				? {
 						untrustedSkills: [...accumulator.untrustedSkills]

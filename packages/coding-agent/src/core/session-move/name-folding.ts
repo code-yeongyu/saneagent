@@ -18,7 +18,17 @@ export interface NameFolding {
 }
 
 /** Every folding a file system can have: a list with no pair under this has none anywhere, and needs no probe. */
-const EVERY_FOLDING: NameFolding = { letterCase: true, unicodeForm: true };
+export const EVERY_FOLDING: NameFolding = { letterCase: true, unicodeForm: true };
+
+/**
+ * The one spelling a file system that folds names so holds `path` under. Lower case first, then one Unicode form: a
+ * capital with a combining mark can have no composed form while its lower case has one, so composing first would leave
+ * two spellings of what such a file system holds as one name.
+ */
+export function foldedName(path: string, folding: NameFolding): string {
+	const cased = folding.letterCase ? path.toLowerCase() : path;
+	return folding.unicodeForm ? cased.normalize("NFC") : cased;
+}
 
 const exists = (path: string): Promise<boolean> =>
 	access(path).then(
@@ -87,15 +97,9 @@ const segments = (path: string): string[] => path.split(/[\\/]/);
  * function's to refuse.
  */
 export function oneNameUnder(paths: readonly string[], folding: NameFolding): string | undefined {
-	// Lower case first, then one Unicode form: a capital with a combining mark can have no composed form while its
-	// lower case has one, so composing first would leave two spellings of what such a file system holds as one name.
-	const spelled = (path: string): string => {
-		const cased = folding.letterCase ? path.toLowerCase() : path;
-		return folding.unicodeForm ? cased.normalize("NFC") : cased;
-	};
 	const byName = new Map<string, string>();
 	for (const path of paths) {
-		const name = spelled(segments(path).join("/"));
+		const name = foldedName(segments(path).join("/"), folding);
 		const other = byName.get(name);
 		if (other !== undefined && other !== path) return `${shown(path)} and ${shown(other)} are one name`;
 		byName.set(name, path);
