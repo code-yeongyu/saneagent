@@ -8536,6 +8536,12 @@ channel to enroll the launch owner of a new host. The runtime-selecting CLI re-e
 supervisor and host child preserve that channel. The option alone enables enforcement,
 not a presenter; fd 4 alone does not enable enforcement.
 
+When a fresh `host ensure` starts a presenter exchange, its JSON result includes
+`presenterEnrollment`: `enrolled` for a confirmed enrollment, `unavailable` for an
+explicit refusal, or `closed` if the channel ended without either answer. A usable
+RPC host can therefore return exit code 0 with `presenterEnrollment: "closed"`.
+Reuse and launches without an exchange omit this field.
+
 An enforcing predecessor keeps enforcement in its successor, including when an older
 handoff caller omits the option. Conditional `handoff --when idle` carries the non-secret
 `mcp_presenter_enforcement` boolean in `begin_handover`, independently of the launch
