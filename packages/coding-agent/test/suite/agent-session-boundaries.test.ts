@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { estimateTokens } from "../../src/core/compaction/index.ts";
 import { createHarness, getMessageText, type Harness } from "./harness.ts";
+import { createHarnessWithMinimalRequestPrefix } from "./minimal-request-prefix.ts";
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
 	let resolve = () => {};
@@ -184,8 +185,8 @@ describe("AgentSession actionable boundaries", () => {
 		let handled = false;
 		const requests: string[] = [];
 		const instruction = "EXACT-UNSENT-INSTRUCTION ".repeat(100);
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 2_000, maxTokens: 100 }],
+		const harness = await createHarnessWithMinimalRequestPrefix({
+			models: [{ id: "faux-1", contextWindow: 1_000, maxTokens: 100 }],
 			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
 			extensionFactories: [
 				(pi) => {
@@ -797,7 +798,7 @@ describe("durable length recovery", () => {
 			parameters: Type.Object({}),
 			execute: async () => ({ content: [{ type: "text", text: "done" }], details: {} }),
 		};
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
 			settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
 			tools: [tool],
@@ -842,7 +843,7 @@ describe("durable length recovery", () => {
 
 	it("gives a distinct queued follow-up its own length-recovery budget", async () => {
 		let queued = false;
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
 			settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
 			extensionFactories: [
@@ -943,7 +944,7 @@ describe("durable length recovery", () => {
 	it("recovers an explicit overflow error after a retained boundary replacement", async () => {
 		let replaced = false;
 		let overflowId: string | undefined;
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "faux-1", contextWindow: 1_000, maxTokens: 100 }],
 			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
 			extensionFactories: [
@@ -987,6 +988,59 @@ describe("durable length recovery", () => {
 		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
 			1,
 		);
+		expect(harness.session.messages.some((message) => getMessageText(message) === "retained error")).toBe(false);
+	});
+
+	it("recovers an explicit overflow of an oversized turn when earlier history exists (senpi#8308)", async () => {
+		// Given: an earlier answered turn, then a turn whose own prompt is larger than the whole window.
+		let replaced = false;
+		const retries: number[] = [];
+		const harness = await createHarness({
+			models: [{ id: "faux-1", contextWindow: 1_000, maxTokens: 100 }],
+			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
+			extensionFactories: [
+				(pi) => {
+					pi.on("turn_end", (event) => {
+						if (replaced || event.outcome !== "error") return;
+						replaced = true;
+						return {
+							entries: [
+								{
+									type: "context_edit",
+									targetId: event.messageEntryId,
+									replacement: { content: [{ type: "text", text: "retained error" }] },
+								},
+							],
+						};
+					});
+					pi.on("session_before_compact", (event) => ({
+						compaction: {
+							summary: "recovered overflow",
+							firstKeptEntryId: event.preparation.firstKeptEntryId,
+							tokensBefore: event.preparation.tokensBefore,
+						},
+					}));
+				},
+			],
+		});
+		harnesses.push(harness);
+		harness.setResponses([
+			fauxAssistantMessage("earlier answer"),
+			fauxAssistantMessage("retained error", { stopReason: "error", errorMessage: "prompt is too long" }),
+			(context) => {
+				retries.push(context.messages.length);
+				return fauxAssistantMessage("recovered");
+			},
+		]);
+		await harness.session.prompt("earlier prompt");
+
+		// When: the oversized turn overflows.
+		await harness.session.prompt("x".repeat(5_000));
+
+		// Then: the overflow is compacted and retried once, exactly as it is without earlier history.
+		expect(retries).toHaveLength(1);
+		expect(harness.faux.state.callCount).toBe(3);
+		expect(harness.session.getLastAssistantText()).toBe("recovered");
 		expect(harness.session.messages.some((message) => getMessageText(message) === "retained error")).toBe(false);
 	});
 
@@ -1049,7 +1103,7 @@ describe("durable length recovery", () => {
 	});
 
 	it("keeps omissions and does not retry when recovery compaction fails", async () => {
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
 			settings: {
 				compaction: { keepRecentTokens: 1, reserveTokens: 0 },

@@ -2,7 +2,7 @@ import type { Settings, SettingsManager } from "../../../settings-manager.ts";
 import { PERMISSION_PRESET_NAMES, parsePermissionPresetName } from "./cli.ts";
 import { DEFAULT_PERMISSION_PRESET, fromConfig, merge, presetWithin, rulesForPreset } from "./config.ts";
 import { loadApproved } from "./storage.ts";
-import type { PermissionConfig, PermissionPresetName, Ruleset } from "./types.ts";
+import type { PermissionConfig, PermissionPresetLayer, PermissionPresetName, Ruleset } from "./types.ts";
 
 type PermissionSettings = {
 	permission?: PermissionConfig;
@@ -29,7 +29,13 @@ export function loadPermissionSettings(
 	agentDir?: string,
 	/** The session's trust decision for the project; defaults to the decision `settingsManager` holds (senpi#8324). */
 	projectTrusted = settingsManager.isProjectTrusted(),
-): { staticRuleset: Ruleset; approved: Ruleset; preset: PermissionPresetName; notice: string | undefined } {
+): {
+	staticRuleset: Ruleset;
+	approved: Ruleset;
+	preset: PermissionPresetName;
+	presetLayer: PermissionPresetLayer;
+	notice: string | undefined;
+} {
 	const globalSettings = settingsManager.getGlobalSettings() as Settings & PermissionSettings;
 	const globalPreset = parseSettingsPreset(globalSettings.permissionPreset, "global");
 	const globalPresetRuleset = globalPreset ? rulesForPreset(globalPreset) : [];
@@ -59,8 +65,8 @@ export function loadPermissionSettings(
 	);
 	const approved = agentDir === undefined ? [] : loadApproved(agentDir, projectDir);
 
-	const preset = pickPermissionPreset(cliPresetOverride, projectPreset, globalPreset);
-	return { staticRuleset, approved, preset, notice };
+	const { preset, layer } = pickPermissionPreset(cliPresetOverride, projectPreset, globalPreset);
+	return { staticRuleset, approved, preset, presetLayer: layer, notice };
 }
 
 /**
@@ -86,8 +92,11 @@ function pickPermissionPreset(
 	cliPreset: PermissionPresetName | undefined,
 	projectPreset: PermissionPresetName | undefined,
 	globalPreset: PermissionPresetName | undefined,
-): PermissionPresetName {
-	return cliPreset ?? projectPreset ?? globalPreset ?? DEFAULT_PERMISSION_PRESET;
+): { preset: PermissionPresetName; layer: PermissionPresetLayer } {
+	if (cliPreset) return { preset: cliPreset, layer: "cli" };
+	if (projectPreset) return { preset: projectPreset, layer: "project" };
+	if (globalPreset) return { preset: globalPreset, layer: "global" };
+	return { preset: DEFAULT_PERMISSION_PRESET, layer: "default" };
 }
 
 /** The preset `loadPermissionSettings` would enforce, without loading rules; throws on an invalid settings preset. */
@@ -103,7 +112,7 @@ export function resolvePermissionPreset(
 		cliPresetOverride,
 		honouredProjectPreset(settingsManager.isProjectTrusted(), projectPreset, globalPreset).preset,
 		globalPreset,
-	);
+	).preset;
 }
 
 function parseSettingsPreset(value: unknown, scope: "global" | "project"): PermissionPresetName | undefined {

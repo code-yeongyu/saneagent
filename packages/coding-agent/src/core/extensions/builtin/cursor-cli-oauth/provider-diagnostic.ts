@@ -1,4 +1,9 @@
-import { type ProviderDiagnostic, sanitizeProviderDiagnostic } from "@earendil-works/pi-ai";
+import {
+	type AccountPoolBlockedAccount,
+	accountPoolDetail,
+	type ProviderDiagnostic,
+	sanitizeProviderDiagnostic,
+} from "@earendil-works/pi-ai";
 import { AllCursorAccountsBlockedError } from "./affinity.ts";
 
 const CAUSE_DEPTH = 8;
@@ -21,11 +26,18 @@ function poolRefusal(error: unknown): AllCursorAccountsBlockedError | undefined 
 export function cursorCliDiagnostic(error: unknown): ProviderDiagnostic | undefined {
 	const pool = poolRefusal(error);
 	if (pool === undefined) return undefined;
+	const accounts: AccountPoolBlockedAccount[] = pool.accounts.map((account) =>
+		account.until === undefined
+			? { name: account.name, reason: account.reason }
+			: { name: account.name, reason: account.reason, blockedUntil: account.until },
+	);
+	const accountPool = accountPoolDetail(accounts, pool.soonestUnblockAt);
 	if (pool.soonestUnblockAt === undefined) {
 		return sanitizeProviderDiagnostic({
 			category: "auth",
 			code: "account_pool_auth_blocked",
 			evidence: "structured_code",
+			...accountPool,
 		});
 	}
 	return sanitizeProviderDiagnostic({
@@ -33,5 +45,6 @@ export function cursorCliDiagnostic(error: unknown): ProviderDiagnostic | undefi
 		code: "account_pool_blocked",
 		evidence: "structured_code",
 		resetsAt: pool.soonestUnblockAt,
+		...accountPool,
 	});
 }
