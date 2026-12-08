@@ -39,6 +39,7 @@ package.json + package-lock.json         Private dep island (node-pty only); sta
 - ESM `.mjs` with explicit `node:` imports; relative imports carry extensions.
 - Every executable ships `--self-test`/`--self-check`; a script is both tool and regression check.
 - Isolation via `lib/common.mjs`: `makeSandbox`, `scrubSandboxEnv`, `PI_OFFLINE=1`, `PI_TELEMETRY=0`, `guardRealAuth`.
+- The fused-equivalence entry scrubs inherited `OMO_*`/`SENPI_*`/`PI_*` from its own env first (`lib/equivalence-env-guard.mjs`).
 - Drive the CLI from source through `tsxEntry()`; never assume built `dist`.
 - Suffix taxonomy: `-qa` check, `-repro` bug reproduction, `-spike`/`-probe` gated exploration.
 - Evidence to `local-ignore/qa-evidence/<YYYYMMDD>-<slug>/` via `--evidence`/`evidenceDir()`.

@@ -12,6 +12,14 @@
 | `PI_TELEMETRY` | `0` disables install telemetry. QA always sets it. |
 | `PI_PACKAGE_DIR` | Override package asset dir (Nix/Guix). `makeSandbox()` scrubs every inherited `*_PACKAGE_DIR`, so a QA child always resolves its own package (senpi#6839). |
 
+The fused-equivalence harness (`scripts/scenarios/fused-equivalence-qa.mjs`, compare and record) goes further: before
+anything else it deletes every inherited `OMO_*`, `SENPI_*` and `PI_*` variable from its own environment and prints the
+names it removed as `eq-env-guard scrubbed=<names>` on stderr (`scripts/lib/equivalence-env-guard.mjs`). Only the CI
+temp-guard plumbing (`SENPI_TEST_TEMP_GUARD`, `SENPI_TEST_TEMP_REGISTRY`) passes through; every variable a child needs,
+the harness sets on the child itself. An agent shell's variables (agent dirs, brand, runtime, session and timing knobs)
+once reached the CLI children and produced hundreds of false O6 event-order diffs, so an EQ run no longer depends on the
+caller starting it under `env -i`.
+
 Names derive from `piConfig.name` ("senpi") in
 `packages/coding-agent/package.json`:
 `ENV_AGENT_DIR = SENPI_CODING_AGENT_DIR`,
