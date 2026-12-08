@@ -253,7 +253,7 @@ export function createHostCore(
 			router.setInheritedHandover(undefined);
 			process.stderr.write(`senpi rpc successor reopen parked set failed: ${String(cause)}\n`);
 		});
-	const gate = new HostCoreGate(registry, (command) => router.handle(command), {
+	const gate = new HostCoreGate((command) => router.handle(command), {
 		...hooks,
 		machineWork: machineOps,
 		conditionalDrain: (instanceId) => {
@@ -450,7 +450,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 	}
 	const canHandOver = runtimeBuildId !== undefined && process.platform !== "win32";
 	const trim = createZeroSessionTrim(writer, () => router.sessionCount);
-	const { router, handle, handover, handoverAnswered, warm, machineOps } = createHostCore(
+	const { router, handle, handoverAnswered, warm, machineOps } = createHostCore(
 		options,
 		writer,
 		[
@@ -707,7 +707,6 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 		shuttingDown = true;
 		const startedAt = Date.now();
 		observers.stop();
-		handover?.dispose();
 		presenterControl?.dispose();
 		if (presenterDir) await rm(presenterDir, { recursive: true, force: true });
 		stopChildReaper();
