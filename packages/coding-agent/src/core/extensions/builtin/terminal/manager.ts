@@ -11,6 +11,8 @@ export interface TerminalManagerOptions {
 	readonly scrollback?: number;
 	/** Scopes this manager's session ids (`bash_<scope>_N`); a tool child's manager sets it so its ids never match the host's. */
 	readonly idScope?: string;
+	/** Reads the boot instant each spawned session is stamped with; defaults to {@link processBootAtMs}. */
+	readonly readBootAtMs?: () => Promise<number>;
 }
 
 export interface CreatedTerminalSession {
@@ -32,6 +34,7 @@ export class TerminalManager {
 	private readonly scrollback?: number;
 	private readonly idScope?: string;
 	private readonly maxSessions: number;
+	private readonly readBootAtMs: () => Promise<number>;
 	private readonly exited = new Set<string>();
 	private reservations = 0;
 	/** Spawns in flight: a teardown joins them, so one that registers during it is stopped with the rest. */
@@ -44,6 +47,7 @@ export class TerminalManager {
 	constructor(options: TerminalManagerOptions = {}) {
 		this.maxSessions = options.maxSessions ?? DEFAULT_MAX_SESSIONS;
 		this.scrollback = options.scrollback;
+		this.readBootAtMs = options.readBootAtMs ?? (() => processBootAtMs());
 		if (options.idScope !== undefined) this.idScope = options.idScope;
 	}
 
@@ -81,7 +85,7 @@ export class TerminalManager {
 	}
 
 	private async spawn(command: string, options: TerminalRuntimeOptions): Promise<CreatedTerminalSession> {
-		const bootAtMs = await processBootAtMs();
+		const bootAtMs = await this.readBootAtMs();
 		const pty = await loadPty();
 		this.refuseWhileClosing();
 		const release = this.reserve();

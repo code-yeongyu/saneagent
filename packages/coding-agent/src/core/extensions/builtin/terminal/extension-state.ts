@@ -12,6 +12,7 @@ import {
 } from "../monitor-state-event.ts";
 import { withTerminalContext } from "./context-lifetime.ts";
 import { tapBackgroundSession, untapBackgroundSession } from "./job-widget-tap.ts";
+import type { TerminalManagerOptions } from "./manager.ts";
 import type { MonitorNotifier } from "./monitor-notify.ts";
 import type { MonitorSnapshotEntry } from "./monitor-registry.ts";
 import { removeMonitorStateDir, terminalStateDir } from "./monitor-state-dir.ts";
@@ -232,14 +233,16 @@ export function buildToolContext(pi: ExtensionAPI, state: TerminalExtensionState
 
 /**
  * Terminal bundles per execution scope (senpi brain/hand S16a), sized by this extension's settings: `maxSessions`
- * applies per scope. `sinks` routes each scope's events. Inert until the multi-scope runtime wires it.
+ * applies per scope. `sinks` routes each scope's events; `manager` overrides how each scope's manager spawns. Inert
+ * until the multi-scope runtime wires it.
  */
 export function createScopedBundles(
 	state: Pick<TerminalExtensionState, "settings" | "parked">,
 	sinks: (scopeId: string) => TerminalEventSinks,
+	manager: Pick<TerminalManagerOptions, "readBootAtMs"> = {},
 ): ScopedTerminalBundles {
 	return new ScopedTerminalBundles(
-		{ maxSessions: state.settings.maxSessions, scrollback: state.settings.scrollback },
+		{ ...manager, maxSessions: state.settings.maxSessions, scrollback: state.settings.scrollback },
 		(scopeId, bundle) => {
 			bundle.monitors.setParked(state.parked);
 			bundle.monitors.setRunawayGuard(state.settings.monitorRunaway);

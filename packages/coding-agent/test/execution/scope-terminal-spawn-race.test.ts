@@ -1,55 +1,48 @@
 // senpi#8297 review: releasing or disposing a scope while a terminal spawn of that scope is still starting must not
 // leave the spawned process running in the discarded manager. The spawn is held at its first await (the boot-instant
-// read) through a gate, so the teardown always overlaps it, whatever the machine's speed.
+// read, injected through the manager's `readBootAtMs`) through a gate, so the teardown always overlaps it, whatever the
+// machine's speed.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	buildScopeToolContext,
 	createScopedBundles,
 } from "../../src/core/extensions/builtin/terminal/extension-state.ts";
 import type { TerminalManager } from "../../src/core/extensions/builtin/terminal/manager.ts";
+import { processBootAtMs } from "../../src/core/extensions/builtin/terminal/process-identity.ts";
 import type { TerminalEventSinks } from "../../src/core/extensions/builtin/terminal/session-bundle.ts";
 import { TERMINAL_SETTINGS_DEFAULTS } from "../../src/core/extensions/builtin/terminal/settings.ts";
 import { createPtyBashTool } from "../../src/core/extensions/builtin/terminal/tools/bash.ts";
 
-const gate = vi.hoisted(() => {
-	let armed: { reached: () => void; opened: Promise<void> } | undefined;
-	return {
-		arm(): { reached: Promise<void>; open: () => void } {
-			let reached!: () => void;
-			let open!: () => void;
-			const reachedPromise = new Promise<void>((resolve) => {
-				reached = resolve;
-			});
-			const opened = new Promise<void>((resolve) => {
-				open = resolve;
-			});
-			armed = { reached, opened };
-			return { reached: reachedPromise, open };
-		},
-		async pass(): Promise<void> {
-			const held = armed;
-			armed = undefined;
-			if (held === undefined) return;
-			held.reached();
-			await held.opened;
-		},
-	};
-});
+/** A one-shot signal: `promise` settles when `fire` is called. */
+function signal(): { readonly promise: Promise<void>; readonly fire: () => void } {
+	let fire: () => void = () => {};
+	const promise = new Promise<void>((resolve) => {
+		fire = resolve;
+	});
+	return { promise, fire };
+}
 
-vi.mock("../../src/core/extensions/builtin/terminal/process-identity.ts", async (importOriginal) => {
-	const original =
-		await importOriginal<typeof import("../../src/core/extensions/builtin/terminal/process-identity.ts")>();
+/** Holds the next boot-instant read until opened, and reports when a spawn reaches it. */
+function bootGate() {
+	const reached = signal();
+	const opened = signal();
+	let held = false;
 	return {
-		...original,
-		processBootAtMs: async (...args: Parameters<typeof original.processBootAtMs>) => {
-			await gate.pass();
-			return original.processBootAtMs(...args);
+		reached: reached.promise,
+		open: opened.fire,
+		async readBootAtMs(): Promise<number> {
+			if (!held) {
+				held = true;
+				reached.fire();
+				await opened.promise;
+			}
+			return processBootAtMs();
 		},
 	};
-});
+}
 
 type ToolState = Parameters<typeof buildScopeToolContext>[0] & Parameters<typeof createScopedBundles>[0];
 
@@ -79,7 +72,7 @@ const silentSinks = (): TerminalEventSinks => ({
 	onBackgroundAge: () => {},
 });
 
-function scopeA() {
+function scopeA(readBootAtMs: () => Promise<number>) {
 	const state: ToolState = {
 		settings: TERMINAL_SETTINGS_DEFAULTS,
 		parked: false,
@@ -88,7 +81,7 @@ function scopeA() {
 		monitorNotifier: null,
 		ensurePersistence: null,
 	};
-	const owner = createScopedBundles(state, silentSinks);
+	const owner = createScopedBundles(state, silentSinks, { readBootAtMs });
 	disposeOwner = () => owner.dispose();
 	const ctx = buildScopeToolContext(state, owner, { id: "A", root });
 	return { owner, ctx, bash: createPtyBashTool(ctx) };
@@ -97,9 +90,9 @@ function scopeA() {
 const live = (manager: TerminalManager) => manager.list().filter((entry) => !entry.runtime.exited);
 
 async function spawnOverlapping(close: (owner: ReturnType<typeof scopeA>["owner"]) => Promise<void>) {
-	const { owner, ctx, bash } = scopeA();
+	const held = bootGate();
+	const { owner, ctx, bash } = scopeA(() => held.readBootAtMs());
 	const manager = ctx.manager;
-	const held = gate.arm();
 	const call = bash.execute("call-race", { command: "cat", run_in_background: true }, undefined);
 	const settled = call.then(
 		() => undefined,
