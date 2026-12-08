@@ -185,6 +185,7 @@ describe("InteractiveMode tool execution update wiring", () => {
 				renderCurrentSessionState(this: Record<string, unknown>): void;
 			}
 		).renderCurrentSessionState;
+		const updatePendingMessagesDisplay = vi.fn();
 		renderCurrentSessionState.call({
 			...fixture,
 			loadedResourcesContainer: { clear: vi.fn() },
@@ -192,10 +193,13 @@ describe("InteractiveMode tool execution update wiring", () => {
 			pendingMessagesContainer: { clear: vi.fn() },
 			compactionTransferAbortControllers: new Map(),
 			renderInitialMessages: vi.fn(),
+			updatePendingMessagesDisplay,
 		});
 		await vi.advanceTimersByTimeAsync(1_000);
 
 		expect(updateResult).toHaveBeenCalledOnce();
+		// The queued repaint ran to its end, so a missing fake member cannot fail it unobserved.
+		expect(updatePendingMessagesDisplay).toHaveBeenCalledOnce();
 	});
 
 	test("applies partial tool results directly when smooth streaming is disabled", async () => {

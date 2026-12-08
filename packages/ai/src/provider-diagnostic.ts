@@ -1,3 +1,8 @@
+import {
+	type AccountPoolDiagnostic,
+	isAccountPoolCode,
+	parseAccountPoolDiagnostic,
+} from "./provider-diagnostic-account-pool.ts";
 import { peekProviderDiagnostic } from "./utils/provider-diagnostic-carrier.ts";
 import {
 	buildProviderDiagnostic,
@@ -47,13 +52,32 @@ export interface ProviderDiagnostic {
 	route?: "siwc";
 	/** When a `quota` or `rate_limit` failure resets (epoch ms), when the provider named it. */
 	resetsAt?: number;
+	/**
+	 * Only on a local account-pool refusal (`account_pool_*` codes): every account with its block reason and until
+	 * when, plus the typed next step (senpi#8286). Bounded on its own; the flat fields keep their byte budget.
+	 */
+	accountPool?: AccountPoolDiagnostic;
 }
 
+export {
+	type AccountPoolBlockedAccount,
+	type AccountPoolDiagnostic,
+	type AccountPoolNextStep,
+	accountPoolDetail,
+} from "./provider-diagnostic-account-pool.ts";
 export { isTlsChainVerificationCode, PROVIDER_DIAGNOSTIC_MAX_BYTES };
+
+/** `diagnostic` with the pool detail `raw` carries, or undefined when a pool code's detail is present but invalid. */
+function withAccountPool(diagnostic: ProviderDiagnostic | undefined, raw: unknown): ProviderDiagnostic | undefined {
+	if (diagnostic === undefined || raw === undefined) return diagnostic;
+	if (diagnostic.code === undefined || !isAccountPoolCode(diagnostic.code)) return undefined;
+	const accountPool = parseAccountPoolDiagnostic(raw);
+	return accountPool === undefined ? undefined : { ...diagnostic, accountPool };
+}
 
 function readField(
 	value: object,
-	key: "category" | "evidence" | "httpStatus" | "code" | "resetsAt" | "route",
+	key: "category" | "evidence" | "httpStatus" | "code" | "resetsAt" | "route" | "accountPool",
 ): unknown {
 	return Reflect.get(value, key);
 }
@@ -95,14 +119,17 @@ export function sanitizeProviderDiagnostic(value: unknown): ProviderDiagnostic |
 		}
 		if (categoryForProviderCode(code) !== category) return undefined;
 		if (httpStatus !== undefined && !isProviderCodeStatusCompatible(code, httpStatus)) return undefined;
-		return buildProviderDiagnostic({
-			category,
-			...(httpStatus === undefined ? {} : { httpStatus }),
-			code,
-			evidence,
-			...reset,
-			...routed,
-		});
+		return withAccountPool(
+			buildProviderDiagnostic({
+				category,
+				...(httpStatus === undefined ? {} : { httpStatus }),
+				code,
+				evidence,
+				...reset,
+				...routed,
+			}),
+			readField(value, "accountPool"),
+		);
 	} catch {
 		return undefined;
 	}

@@ -46,9 +46,8 @@ describe("OpenGateway provider", () => {
 	});
 
 	it("enriches catalog entries with reasoning and cost metadata", () => {
-		const o3 = getModel("opengateway", "openai/o3");
-		expect(o3.reasoning).toBe(true);
 		const gpt5 = getModel("opengateway", "openai/gpt-5");
+		expect(gpt5.reasoning).toBe(true);
 		expect(gpt5.cost.input).toBeGreaterThan(0);
 		expect(gpt5.contextWindow).toBeGreaterThan(0);
 	});

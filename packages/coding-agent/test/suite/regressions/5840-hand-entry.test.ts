@@ -2,6 +2,7 @@
 // socket with the reference transport, runs a model-issued tool call end to end on the hand's loopless runtime, and
 // after its connection drops mid-call and re-attaches, every frame still arrives once: the hand runs the call once and
 // the session sees one result.
+import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
@@ -11,6 +12,9 @@ import { handSocketPath } from "../../../src/modes/hand/hand-entry.ts";
 import { attachSocketCarrier, type CarrierSide } from "../../../src/modes/hand/socket-carrier.ts";
 import { remoteHost, runTurn, toolCall, toolResultTexts } from "../../hand/remote-hand-fixture.ts";
 import { scratch, spawnRpc, stopChild, waitForStderr } from "../../helpers/rpc-socket-host-support.ts";
+
+/** The device this test's carriers prove to the hand (senpi#5924). */
+const DEVICE_KEY = generateKeyPairSync("ed25519").privateKey;
 
 const PROBE_EXTENSION = `import { appendFileSync } from "node:fs";
 import { join } from "node:path";
@@ -54,7 +58,8 @@ async function dial(path: string): Promise<Socket> {
 
 /**
  * The first connection swallows every ACK and the first scope frame the hand sends, then drops: the brain must resend
- * its invoke on the next connection (the hand sees it twice on the wire) and the hand must resend its reply.
+ * its invoke on the next connection (the hand sees it twice on the wire) and the hand must resend its reply. The same
+ * side carries the next connection, so it proves the same link (senpi#5924) and passes every message on from then.
  */
 function lossyFirstConnection(brain: TransportSide, onDrop: () => void): CarrierSide {
 	let dropped = false;
@@ -63,7 +68,7 @@ function lossyFirstConnection(brain: TransportSide, onDrop: () => void): Carrier
 		writable: () => brain.writable(),
 		detached: () => brain.detached(),
 		message: (message) => {
-			if (dropped) return;
+			if (dropped) return brain.message(message);
 			const kind: unknown = Reflect.get(Object(message), "kind");
 			if (kind === "ack") return;
 			if (kind === "data" && Reflect.get(Object(message), "lane") !== HAND_CONTROL_LANE) {
@@ -94,19 +99,16 @@ it("--hand runs a tool call end to end over its socket and survives a re-attach 
 		const first = await dial(endpoint);
 		sockets.push(first);
 		let detachFirst = (): void => {};
-		detachFirst = attachSocketCarrier(
-			first,
-			lossyFirstConnection(brain, () => {
-				detachFirst();
-				first.destroy();
-				void dial(endpoint).then((second) => {
-					sockets.push(second);
-					attachSocketCarrier(second, brain, () => {});
-					reattached.resolve();
-				}, reattached.reject);
-			}),
-			() => {},
-		);
+		const side = lossyFirstConnection(brain, () => {
+			detachFirst();
+			first.destroy();
+			void dial(endpoint).then((second) => {
+				sockets.push(second);
+				attachSocketCarrier(second, side, () => {}, DEVICE_KEY);
+				reattached.resolve();
+			}, reattached.reject);
+		});
+		detachFirst = attachSocketCarrier(first, side, () => {}, DEVICE_KEY);
 
 		const { agent, events } = await runTurn({
 			calls: [toolCall("call-1", "count", {})],

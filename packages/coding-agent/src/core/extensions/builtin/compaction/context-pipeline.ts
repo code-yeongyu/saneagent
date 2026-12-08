@@ -8,7 +8,7 @@ import { type ContextReductionState, createContextReductionState } from "./conte
 import { markOpenAiRemoteReplayBoundary } from "./openai-remote.ts";
 import { isOpenAiRemoteCompactionModel } from "./openai-remote-model.ts";
 import { admitContextToolResults } from "./orchestration.ts";
-import { estimateTotalTokens } from "./overflow-retry.ts";
+import { estimateTotalTokens } from "../../../compaction/overflow-retry.ts";
 import { type EmergencyPruneLatch, hardLimitEmergencyPrune } from "./speculative.ts";
 
 export { createContextReductionState, readContextReductionState } from "./context-reduction-state.ts";

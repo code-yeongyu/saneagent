@@ -1,96 +1,22 @@
 import type { AgentSession } from "../../core/agent-session.ts";
 import { ABORT_DEFAULT_GRACE_MS, ABORT_MAX_GRACE_MS, isAbortGraceInRange } from "./abort-grace.ts";
 import { ClientAdmissions } from "./client-admissions.ts";
-import { type EffectBegin, EffectLedger } from "./effect-ledger.ts";
+import { EffectLedger } from "./effect-ledger.ts";
 import { EFFECT_OUTCOMES, unsupportedThinkingLevelOutcome } from "./effect-outcome-copy.ts";
-import { type EffectActor, type EffectCommandKind, EffectIdConflict, type EffectStatus } from "./effect-record.ts";
+import type { EffectStatus } from "./effect-record.ts";
 import { lookupEffectInTranscript, TranscriptUnreadable } from "./effect-transcript-lookup.ts";
 import type { RpcStopKept } from "./rpc-effect-answer-types.ts";
 import {
-	RPC_ERROR_EFFECT_ID_CONFLICT,
 	RPC_ERROR_INVALID_ARGUMENT,
 	RPC_ERROR_TRANSCRIPT_UNREADABLE,
 	type RpcCommand,
-	type RpcEffectAnswer,
 	type RpcResponse,
 } from "./rpc-types.ts";
 import { unsupportedThinkingLevel } from "./session-control-actions-data.ts";
 
 type Command<T extends RpcCommand["type"]> = Extract<RpcCommand, { type: T }>;
 
-export interface EffectCommandContext {
-	readonly session: AgentSession;
-	readonly by: EffectActor;
-	/** The routing handle this session is answered on, absent on a classic connection. */
-	readonly sessionId?: string;
-}
-
-type EffectResponse = Extract<
-	RpcResponse,
-	{
-		success: true;
-		command:
-			| "abort"
-			| "set_model"
-			| "set_thinking_level"
-			| "get_effect_status"
-			| "dequeue_message"
-			| "edit_queued_message";
-	}
->;
-type ResponsePayload<T> = T extends EffectResponse ? Omit<T, "id" | "type" | "success"> : never;
-
-export function respond(id: string | undefined, response: ResponsePayload<EffectResponse>): RpcResponse {
-	return { ...response, id, type: "response", success: true };
-}
-
-export function refuse(
-	id: string | undefined,
-	command: string,
-	message: string,
-	errorCode: string | undefined,
-	errorData: unknown,
-): RpcResponse {
-	return {
-		id,
-		type: "response",
-		command,
-		success: false,
-		error: message,
-		...(errorCode === undefined ? {} : { errorCode }),
-		...(errorData === undefined ? {} : { errorData }),
-	};
-}
-
-export function effectAnswer(status: EffectStatus, sessionId: string | undefined, replayed = false): RpcEffectAnswer {
-	const effect = sessionId === undefined ? status : { ...status, sessionId };
-	return { effectId: status.effectId, state: status.state, effect, ...(replayed ? { replayed: true } : {}) };
-}
-
-export async function beginEffect(
-	ctx: EffectCommandContext,
-	kind: EffectCommandKind,
-	command: { readonly id?: string; readonly type: string; readonly effectId: string },
-): Promise<EffectBegin | RpcResponse> {
-	try {
-		return await EffectLedger.forSession(ctx.session).begin(kind, command.effectId, command, ctx.by);
-	} catch (cause) {
-		if (!(cause instanceof EffectIdConflict)) throw cause;
-		return refuse(command.id, command.type, cause.message, RPC_ERROR_EFFECT_ID_CONFLICT, {
-			effectId: cause.effectId,
-			reason: cause.reason,
-			action: cause.action,
-		});
-	}
-}
-
-function isResponse(value: EffectBegin | RpcResponse): value is RpcResponse {
-	return "type" in value;
-}
-
-export function isEffectBegin(value: EffectBegin | RpcResponse): value is EffectBegin {
-	return !isResponse(value);
-}
+import { beginEffect, type EffectCommandContext, effectAnswer, isResponse, refuse, respond } from "./effect-answers.ts";
 
 function invalidGrace(command: Command<"abort">): RpcResponse | undefined {
 	const { graceMs } = command;
