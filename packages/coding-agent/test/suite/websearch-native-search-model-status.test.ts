@@ -94,12 +94,17 @@ describe("websearch nativeModel config and status (senpi#2340)", () => {
 		const ui = { notify: vi.fn(), setStatus: vi.fn(), setWidget: vi.fn() };
 		await sessionStart(
 			{ type: "session_start" },
-			{ cwd, model: sessionOpus, modelRegistry: registry, hasUI: false, ui },
+			{ cwd, model: sessionOpus, modelRegistry: registry, hasUI: false, ui, isProjectTrusted: () => true },
 		);
 		const notify = vi.fn();
 
 		// when
-		await status("status", { ui: { notify }, model: sessionOpus, modelRegistry: registry });
+		await status("status", {
+			ui: { notify },
+			model: sessionOpus,
+			modelRegistry: registry,
+			isProjectTrusted: () => true,
+		});
 
 		// then
 		expect(notify).toHaveBeenCalledTimes(1);
@@ -119,7 +124,7 @@ describe("websearch nativeModel config and status (senpi#2340)", () => {
 		const ui = { notify: vi.fn(), setStatus: vi.fn(), setWidget: vi.fn() };
 		await sessionStart(
 			{ type: "session_start" },
-			{ cwd, model: sessionOpus, modelRegistry: registry, hasUI: false, ui },
+			{ cwd, model: sessionOpus, modelRegistry: registry, hasUI: false, ui, isProjectTrusted: () => true },
 		);
 		await tool.execute(
 			"status-search",
@@ -131,7 +136,12 @@ describe("websearch nativeModel config and status (senpi#2340)", () => {
 		const notify = vi.fn();
 
 		// when
-		await status("status", { ui: { notify }, model: sessionOpus, modelRegistry: registry });
+		await status("status", {
+			ui: { notify },
+			model: sessionOpus,
+			modelRegistry: registry,
+			isProjectTrusted: () => true,
+		});
 
 		// then
 		expect(requests.map((request) => request.model)).toEqual(["claude-haiku-4-5"]);

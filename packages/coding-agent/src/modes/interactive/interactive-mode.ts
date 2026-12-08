@@ -1017,7 +1017,6 @@ export interface InteractiveModeOptions {
 	authNotices?: { readonly messages: readonly string[]; readonly markSeen: () => readonly string[] };
 	/** Warning message if session model couldn't be restored */
 	modelFallbackMessage?: string;
-	/** Cwd to trust after reload if it gained a .pi directory during this implicitly trusted session. */
 	/** Initial message to send on startup (can include @file content) */
 	initialMessage?: string;
 	/** Images to attach to the initial message */

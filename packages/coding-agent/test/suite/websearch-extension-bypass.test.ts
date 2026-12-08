@@ -49,7 +49,7 @@ function createHarness(cwd: string): Harness {
 	if (!tool) throw new Error("websearch extension did not register a tool");
 
 	function contextFor(model: unknown): ExtensionContext {
-		return { model, cwd, hasUI: false, sessionManager } as unknown as ExtensionContext;
+		return { model, cwd, hasUI: false, sessionManager, isProjectTrusted: () => true } as unknown as ExtensionContext;
 	}
 
 	return {
