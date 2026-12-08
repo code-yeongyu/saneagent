@@ -13,7 +13,7 @@ import { recordAttachment, releaseDisconnectAttachment, releaseOwnerAttachment }
 import { claimClose, finalizeClose } from "./session-router-close.ts";
 import type { RouterContext } from "./session-router-context.ts";
 import { code, detail, error } from "./session-router-errors.ts";
-import { connectionLeft } from "./session-router-relocation.ts";
+import { connectionLeft, liveIncarnation } from "./session-router-relocation.ts";
 import {
 	declareTelemetry,
 	RPC_ERROR_INVALID_TELEMETRY_CONSENT,
@@ -216,7 +216,7 @@ export async function reclaimSession(
 	const claim = claimClose(host, row.sessionId, { drainAttachments: true });
 	host.sessionsByConnection.get(owner)?.delete(row.sessionId);
 	if (host.sessionsByConnection.get(owner)?.size === 0) host.sessionsByConnection.delete(owner);
-	connectionLeft(host, row.sessionId, owner);
+	connectionLeft(host, row.sessionId, owner, liveIncarnation(host, owner));
 	if (host.handoverParkedDir !== undefined) await clearRetainedRecord(host, entry);
 	if (claim.finalizer) {
 		const binding = host.bindings.get(row.sessionId);
