@@ -643,6 +643,8 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			if (detached) return;
 			detached = true;
 			detachReader();
+			// The incarnation that left, read before its registration goes (senpi#4788).
+			const incarnation = writer.connectionContext.transportOf(id)?.ownerId;
 			writer.unregisterConnection(id);
 			connections.delete(id);
 			occupancy.release(socket);
@@ -651,7 +653,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			// and path reservations. Release them on the command chain so this runs after any
 			// in-flight command for this connection settles, otherwise the path stays pinned
 			// by a runtime whose client is gone and later resumes attach to that orphan.
-			void router.releaseConnection(id).catch((cause) => {
+			void router.releaseConnection(id, incarnation).catch((cause) => {
 				process.stderr.write(`senpi rpc connection ${id} release failed: ${errorMessage(cause)}\n`);
 			});
 		};

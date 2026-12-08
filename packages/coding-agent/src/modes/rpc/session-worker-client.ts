@@ -268,7 +268,8 @@ export class SessionWorkerClient {
 			},
 			cancelPendingExtensionUiRequests: () => this.post({ type: "cancel_ui" }),
 			setAnswererPresence: (present) => this.post({ type: "answerer_presence", present }),
-			connectionDetached: (connection) => this.postRetired(this.owners.detach(writer.connectionContext, connection)),
+			connectionDetached: (connection, incarnation) =>
+				this.postRetired(this.owners.detach(writer.connectionContext, connection, incarnation)),
 			dispose: async () => {
 				this.postRetired(this.owners.retireAll());
 				this.post({ type: "cancel_ui" });
