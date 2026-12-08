@@ -325,6 +325,32 @@ describe("attached interactive TUI", () => {
 		await until((text) => text.includes("Allow operation?") && !text.includes("Requested from"));
 	});
 
+	// senpi#5638: a dialog another device answered leaves this view and says which device answered it.
+	it("dismisses a dialog answered on another device and names that device", async () => {
+		const { host, until, screen } = await attached();
+		expect(host.commands.find((record) => record.type === "subscribe_sessions")).toMatchObject({ dialogs: true });
+		host.send(permissionRequest);
+		await until((text) => text.includes("Allow operation?"));
+		host.send({
+			type: "ui_request_settled",
+			sessionId: "live",
+			uiRequestId: "permission",
+			disposition: "answered",
+			answeredBy: { deviceId: "dev-1", deviceName: "Work laptop" },
+		});
+		await until((text) => !text.includes("Allow operation?"));
+		expect(screen()).toContain("Answered on Work laptop");
+	});
+
+	it("dismisses a dialog settled without an answering device and names none", async () => {
+		const { host, until, screen } = await attached();
+		host.send(permissionRequest);
+		await until((text) => text.includes("Allow operation?"));
+		host.send({ type: "ui_request_settled", sessionId: "live", uiRequestId: "permission", disposition: "cancelled" });
+		await until((text) => !text.includes("Allow operation?"));
+		expect(screen()).not.toContain("Answered on");
+	});
+
 	it("keeps typed text when the endpoint refuses a prompt", async () => {
 		const { view, until, screen } = await attached({ refuse: { prompt: "session_busy" } });
 		for (const key of "Keep this text") view.handleInput(key);

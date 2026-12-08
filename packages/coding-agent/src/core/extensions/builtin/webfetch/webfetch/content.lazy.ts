@@ -23,8 +23,12 @@ export async function htmlToText(html: string, url: string): Promise<string> {
 	return (await loadContentModule()).htmlToText(html, url);
 }
 
-export async function looksLikeAppShell(html: string, url: string): Promise<boolean> {
-	return (await loadContentModule()).looksLikeAppShell(html, url);
+export async function convertHtml(
+	html: string,
+	url: string,
+	format: "markdown" | "text",
+): Promise<{ readonly text: string; readonly appShell: boolean }> {
+	return (await loadContentModule()).convertHtml(html, url, format);
 }
 
 export async function stripScripts(html: string, url: string): Promise<string> {

@@ -155,7 +155,7 @@ describe("HIGH 1: the approvals store moves out of the workspace and resists for
 			[{ permission: "*", pattern: "*", action: "ask" }],
 			[],
 			createLocalEventEmitter(),
-			"ask",
+			{ name: "ask", layer: "cli" },
 			projectDir,
 			agentDir,
 		);
@@ -171,7 +171,14 @@ describe("HIGH 1: the approvals store moves out of the workspace and resists for
 		// given a full-access service whose store path and its two parent directories do not exist yet
 		const store = approvedStorePath(agentDir, projectDir);
 		expect(fs.existsSync(path.dirname(path.dirname(store)))).toBe(false);
-		const service = new PermissionService([], [], createLocalEventEmitter(), "full-access", projectDir, agentDir);
+		const service = new PermissionService(
+			[],
+			[],
+			createLocalEventEmitter(),
+			{ name: "full-access", layer: "cli" },
+			projectDir,
+			agentDir,
+		);
 
 		// when the agent asks to write the store before any answer created it
 		const decision = await withFetchedFacts(() => service.dispatchDecision("edit", store));

@@ -113,5 +113,8 @@ export async function callMcpTool(
 function formatProgress(label: string, progress: Progress): string {
 	const total = progress.total === undefined ? "" : `/${progress.total}`;
 	const message = progress.message === undefined ? "" : ` ${progress.message}`;
-	return `${label} progress ${progress.progress}${total}${message}`.trim();
+	// A status-only update (an MCP task's status line, senpi#4376) carries no counter worth showing.
+	const statusOnly = progress.progress === 0 && progress.total === undefined && progress.message !== undefined;
+	const counter = statusOnly ? "" : ` progress ${progress.progress}${total}`;
+	return `${label}${counter}${message}`.trim();
 }

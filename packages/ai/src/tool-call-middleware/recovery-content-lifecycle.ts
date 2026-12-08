@@ -27,6 +27,15 @@ export class RecoveryContentLifecycle {
 		return this.active?.innerIndex === innerIndex && this.active.kind === kind;
 	}
 
+	/** The validator's state, for the diagnostic of an event it refused. */
+	snapshot(): { activeIndex: number | null; activeKind: RecoveryContentKind | null; lastStartedIndex: number } {
+		return {
+			activeIndex: this.active?.innerIndex ?? null,
+			activeKind: this.active?.kind ?? null,
+			lastStartedIndex: this.lastStartedInnerIndex,
+		};
+	}
+
 	end(innerIndex: number, kind: RecoveryContentKind): boolean {
 		if (!this.isActive(innerIndex, kind)) return false;
 		if (kind === "toolCall") this.activeToolCalls.delete(innerIndex);

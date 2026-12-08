@@ -9,16 +9,20 @@ import { ExtensionSelectorComponent } from "./components/extension-selector.ts";
 import { theme } from "./theme/theme.ts";
 
 /**
- * "Requested from <device>" for a dialog raised by a remote device's turn (senpi#5480), read from the
- * frame's `remoteOrigin`. Absent or malformed means a local turn: no label. The name is wire data, so
- * control characters are dropped before it reaches the terminal.
+ * The device a remote origin names: "Requested from <device>" for a dialog raised by a remote device's turn
+ * (senpi#5480, the frame's `remoteOrigin`), "Answered on <device>" for one another device answered (senpi#5638,
+ * the settle's `answeredBy`). Absent or malformed means local: no label. The name is wire data, so control
+ * characters are dropped before it reaches the terminal.
  */
-function remoteOriginLabel(request: object): string | undefined {
-	const origin = "remoteOrigin" in request ? request.remoteOrigin : undefined;
+function originDevice(origin: unknown): string | undefined {
 	if (typeof origin !== "object" || origin === null || !("deviceId" in origin)) return undefined;
 	const name = "deviceName" in origin && typeof origin.deviceName === "string" ? clean(origin.deviceName) : "";
 	const id = typeof origin.deviceId === "string" ? clean(origin.deviceId) : "";
-	const device = name || id;
+	return name || id || undefined;
+}
+
+function remoteOriginLabel(request: object): string | undefined {
+	const device = originDevice("remoteOrigin" in request ? request.remoteOrigin : undefined);
 	return device ? `Requested from ${device}` : undefined;
 }
 
@@ -64,12 +68,18 @@ export class AttachDialogs extends Container {
 		this.showNext();
 	}
 
-	/** The endpoint settled the request (another client answered it): it never comes back. */
-	resolve(id: string): void {
+	/**
+	 * The endpoint settled the request (another client answered it): it never comes back. A request still waiting
+	 * here that a device with a declared origin answered says which device did.
+	 */
+	resolve(id: string, answeredBy?: unknown): void {
 		this.settled.add(id);
 		const index = this.queue.findIndex((request) => request.id === id);
+		const waiting = index >= 0 || this.current?.request.id === id;
 		if (index >= 0) this.queue.splice(index, 1);
 		if (this.current?.request.id === id) this.dismiss();
+		const device = waiting ? originDevice(answeredBy) : undefined;
+		if (device) this.report(`Answered on ${device}`);
 	}
 
 	handleInput(data: string): void {

@@ -21,6 +21,7 @@ import { loadMcpConfig, mergeExtensionMcpServers, visitSpawnableMcpServers } fro
 import { mcpConnectionIdentity, resolveWantedMcpGenerations } from "./config-generation.ts";
 import type { McpServerDeclaredConfig, ResolvedMcpConfig, ResolvedMcpServer } from "./config-schema.ts";
 import type { ServerConnection } from "./connection.ts";
+import type { ServerConnectionStateChangedEvent } from "./connection-types.ts";
 import { type McpLegacyToolName, mapMcpLegacyToolNames } from "./expose/register.ts";
 import type { McpSessionRegistration } from "./expose/session.ts";
 import type { McpServerExposureStatus } from "./expose/status.ts";
@@ -119,6 +120,7 @@ export class McpService {
 	readonly #pendingAuth = new Map<string, import("./auth/oauth-provider.ts").McpOAuthProvider>();
 	readonly #interactiveAuthServers = new Set<string>();
 	readonly #registrationListeners = new Set<() => void>();
+	readonly #serverStateListeners = new Set<(event: ServerConnectionStateChangedEvent) => void>();
 	readonly #wireStatusListeners = new Set<McpWireStatusListener>();
 	#wireStatusRefreshQueue: Promise<void> = Promise.resolve();
 	readonly #startupWindows = new McpStartupWindows();
@@ -654,6 +656,16 @@ export class McpService {
 		return this.#deferredAttach.wait(Math.max(0, timeoutMs - (Date.now() - startedAt)));
 	}
 
+	/**
+	 * Subscribe to every server connection's state transitions. A connection's first transition is reported: the
+	 * listener is wired when the connection is registered, before its first connect starts. Read `getConnection(name)`
+	 * in the same tick as subscribing to observe a connection with no transition still to come.
+	 */
+	onServerStateChanged(listener: (event: ServerConnectionStateChangedEvent) => void): () => void {
+		this.#serverStateListeners.add(listener);
+		return () => this.#serverStateListeners.delete(listener);
+	}
+
 	/** Subscribe to live MCP inventory transitions for session-scoped hosts. */
 	onWireStatusChanged(listener: McpWireStatusListener): () => void {
 		this.#wireStatusListeners.add(listener);
@@ -1094,7 +1106,8 @@ export class McpService {
 				connection.markToolsChanged();
 			},
 		});
-		const unsubscribeState = entry.connection.onStateChange(() => {
+		const unsubscribeState = entry.connection.onStateChange((event) => {
+			for (const listener of this.#serverStateListeners) listener(event);
 			const ctx = this.#sessionContext;
 			if (ctx?.mode !== "rpc") return;
 			void this.refreshWireStatusSnapshot(ctx.sessionManager?.getSessionId?.()).catch((error: unknown) => {
