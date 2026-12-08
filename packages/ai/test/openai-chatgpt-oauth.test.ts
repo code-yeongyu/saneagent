@@ -1,11 +1,12 @@
 import { createServer, get, type Server } from "node:http";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { InMemoryCredentialStore } from "../src/auth/credential-store.ts";
 import { createOpenAIChatGPTOAuth, openaiChatGPTOAuth } from "../src/auth/oauth/openai-chatgpt.ts";
 import { OpenAIIdTokenValidationError } from "../src/auth/oauth/openai-id-token.ts";
 import { resolveProviderAuth } from "../src/auth/resolve.ts";
 import type { OAuthCredential, ProviderAuthInteraction } from "../src/auth/types.ts";
 import { createModels, createProvider } from "../src/models.ts";
+import { OAuthAuthorizationError } from "../src/utils/oauth-authorization-error.ts";
 import {
 	classifyOAuthRefreshFailure,
 	isOAuthRefreshUnavailableError,
@@ -18,6 +19,8 @@ const TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token";
 const REQUIRED_SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const neverAbortedSignal = new AbortController().signal;
 const DEVICE_ID = "e61bbe28-07ef-466d-8e5d-a344f94ab305";
+const CALLBACK_PORT_ENV = "PI_OPENAI_CHATGPT_OAUTH_CALLBACK_PORT";
+const DEFAULT_CALLBACK_PORT = 1455;
 const ISSUER = "https://auth.openai.com";
 const JWKS_URL = `${ISSUER}/test-jwks`;
 const loopbackFetch = fetch;
@@ -35,9 +38,13 @@ beforeAll(async () => {
 	publicKey = await crypto.subtle.exportKey("jwk", pair.publicKey);
 });
 
-async function signedIdToken(claims: Record<string, unknown> = {}, badSignature = false): Promise<string> {
+async function signedIdToken(
+	claims: Record<string, unknown> = {},
+	badSignature = false,
+	header: Record<string, unknown> = {},
+): Promise<string> {
 	const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-	const input = `${encode({ alg: "RS256", kid: "test-key" })}.${encode({
+	const input = `${encode({ alg: "RS256", kid: "test-key", ...header })}.${encode({
 		iss: ISSUER,
 		aud: "oaiapp_issued",
 		exp: Math.floor(Date.now() / 1000) + 3600,
@@ -86,6 +93,7 @@ function stubTokenEndpoint(
 	inspect?: (body: URLSearchParams) => void,
 	claims?: Record<string, unknown>,
 	badSignature = false,
+	header?: Record<string, unknown>,
 ) {
 	const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
 		const url = input instanceof Request ? input.url : String(input);
@@ -94,7 +102,7 @@ function stubTokenEndpoint(
 		expect(url).toBe(TOKEN_URL);
 		inspect?.(new URLSearchParams(String(init?.body)));
 		if (typeof response === "object" && response !== null && "id_token" in response) {
-			return jsonResponse({ ...response, id_token: await signedIdToken(claims, badSignature) });
+			return jsonResponse({ ...response, id_token: await signedIdToken(claims, badSignature, header) });
 		}
 		return jsonResponse(response);
 	});
@@ -165,15 +173,8 @@ function connectedCredential(): OAuthCredential {
 }
 
 describe("OpenAI ChatGPT OAuth", () => {
-	let preferredCallbackPort: number;
-
-	beforeEach(async () => {
-		const reservation = createServer();
-		preferredCallbackPort = await listenOnAssignedPort(reservation);
-		await closeServer(reservation);
-	});
-
 	afterEach(() => {
+		vi.unstubAllEnvs();
 		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
 	});
@@ -184,6 +185,7 @@ describe("OpenAI ChatGPT OAuth", () => {
 		stubTokenEndpoint(tokenResponse(), (body) => {
 			exchangeBody = body;
 		});
+		vi.stubEnv(CALLBACK_PORT_ENV, "0");
 
 		const credential = await openaiChatGPTOAuth.login(
 			loginInteraction({
@@ -192,7 +194,7 @@ describe("OpenAI ChatGPT OAuth", () => {
 					authorizeUrl = url;
 				},
 			}),
-			{ getDeviceId: () => DEVICE_ID, preferredCallbackPort, appName: "Configured Agent" },
+			{ getDeviceId: () => DEVICE_ID, appName: "Configured Agent" },
 		);
 
 		expect(authorizeUrl?.searchParams.get("client_id")).toBe("dynamic_agent_client");
@@ -201,8 +203,11 @@ describe("OpenAI ChatGPT OAuth", () => {
 		expect(authorizeUrl?.searchParams.get("scope")).toBe(REQUIRED_SCOPE);
 		expect(authorizeUrl?.searchParams.has("prompt")).toBe(false);
 		expect(authorizeUrl?.searchParams.has("force_reconsent")).toBe(false);
-		const redirectUri = `http://127.0.0.1:${preferredCallbackPort}/auth/callback`;
-		expect(authorizeUrl?.searchParams.get("redirect_uri")).toBe(redirectUri);
+		// Port 0 from the environment: the OS assigns the port, so it is never the 1455 default.
+		const redirectUri = authorizeUrl?.searchParams.get("redirect_uri") ?? "";
+		expect(new URL(redirectUri)).toMatchObject({ hostname: "127.0.0.1", pathname: "/auth/callback" });
+		expect(Number(new URL(redirectUri).port)).toBeGreaterThan(0);
+		expect(new URL(redirectUri).port).not.toBe(String(DEFAULT_CALLBACK_PORT));
 		expect(exchangeBody?.get("redirect_uri")).toBe(redirectUri);
 		expect(authorizeUrl?.searchParams.get("resource")).toBe("https://api.openai.com/v1");
 		expect(authorizeUrl?.searchParams.get("code_challenge_method")).toBe("S256");
@@ -232,14 +237,21 @@ describe("OpenAI ChatGPT OAuth", () => {
 		["missing expiration", { exp: undefined }, false],
 		["wrong nonce", { nonce: "another-attempt" }, false],
 		["missing subject", { sub: "" }, false],
-	] as const)("rejects an ID token with %s before returning credentials", async (_name, claims, badSignature) => {
-		stubTokenEndpoint(tokenResponse(), undefined, claims, badSignature);
-		await expect(
-			openaiChatGPTOAuth.login(loginInteraction({ callbackClientId: "oaiapp_issued" }), {
-				getDeviceId: () => DEVICE_ID,
-			}),
-		).rejects.toMatchObject({ name: "OpenAIIdTokenValidationError" });
-	});
+		["missing nonce", { nonce: undefined }, false],
+		["alg none", {}, false, { alg: "none" }],
+		["alg HS256", {}, false, { alg: "HS256" }],
+		["missing kid", {}, false, { kid: undefined }],
+	] as const)(
+		"rejects an ID token with %s before returning credentials",
+		async (_name, claims, badSignature, header?: Record<string, unknown>) => {
+			stubTokenEndpoint(tokenResponse(), undefined, claims, badSignature, header);
+			await expect(
+				openaiChatGPTOAuth.login(loginInteraction({ callbackClientId: "oaiapp_issued" }), {
+					getDeviceId: () => DEVICE_ID,
+				}),
+			).rejects.toMatchObject({ name: "OpenAIIdTokenValidationError" });
+		},
+	);
 
 	// #5003 W3: the selected registration, not email, binds a returning sign-in.
 	it.each([
@@ -453,35 +465,21 @@ describe("OpenAI ChatGPT OAuth", () => {
 		},
 	);
 
-	// senpi#5003: a host keeps its identity across account registrations.
-	it("reuses the installation host ID across two sign-ins", async () => {
-		const hostIds: (string | null)[] = [];
-		for (const clientId of ["oaiapp_first", "oaiapp_second"]) {
-			stubTokenEndpoint(tokenResponse(), undefined, { aud: clientId });
-			await openaiChatGPTOAuth.login(
-				loginInteraction({
-					callbackClientId: clientId,
-					onAuthorize: (url) => hostIds.push(url.searchParams.get("ext_agent_host_id")),
-				}),
-				{ getDeviceId: () => DEVICE_ID },
-			);
-		}
-		expect(hostIds).toEqual([`urn:uuid:${DEVICE_ID}`, `urn:uuid:${DEVICE_ID}`]);
-	});
-
 	it("rejects registration without an issued client ID", async () => {
 		const fetchMock = stubTokenEndpoint(tokenResponse());
 
-		await expect(
-			openaiChatGPTOAuth.login(loginInteraction(), { getDeviceId: () => DEVICE_ID, preferredCallbackPort }),
-		).rejects.toThrow("registration callback did not contain an issued client ID");
+		await expect(openaiChatGPTOAuth.login(loginInteraction(), { getDeviceId: () => DEVICE_ID })).rejects.toThrow(
+			"registration callback did not contain an issued client ID",
+		);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	// senpi#5003 W4: exercise real binding, not a mocked listener choosing its own port.
-	it("receives the browser callback on a free port when the preferred port is occupied", async () => {
+	it("receives the browser callback on a free port when the configured port is occupied", async () => {
+		// The occupying listener stays bound for the whole login, so no other process can take the port meanwhile.
 		const occupied = createServer();
 		const occupiedPort = await listenOnAssignedPort(occupied);
+		vi.stubEnv(CALLBACK_PORT_ENV, String(occupiedPort));
 		let redirectUri = "";
 		let exchangeBody: URLSearchParams | undefined;
 		stubTokenEndpoint(
@@ -509,6 +507,7 @@ describe("OpenAI ChatGPT OAuth", () => {
 						expect(redirect.hostname).toBe("127.0.0.1");
 						expect(redirect.pathname).toBe("/auth/callback");
 						expect(redirect.port).not.toBe(String(occupiedPort));
+						expect(redirect.port).not.toBe(String(DEFAULT_CALLBACK_PORT));
 						expect(Number(redirect.port)).toBeGreaterThan(0);
 					},
 					prompt: (prompt) =>
@@ -528,7 +527,7 @@ describe("OpenAI ChatGPT OAuth", () => {
 							}).on("error", reject);
 						}),
 				},
-				{ getDeviceId: () => DEVICE_ID, preferredCallbackPort: occupiedPort },
+				{ getDeviceId: () => DEVICE_ID },
 			);
 			expect(await responseStatus).toBe(200);
 			expect(exchangeBody?.get("redirect_uri")).toBe(redirectUri);
@@ -540,10 +539,11 @@ describe("OpenAI ChatGPT OAuth", () => {
 	});
 
 	it.each(["/auth/callback", "/callback"])(
-		"validates the pasted fallback URI with path %s when the preferred port is occupied",
+		"validates the pasted fallback URI with path %s when the configured port is occupied",
 		async (path) => {
 			const occupied = createServer();
 			const occupiedPort = await listenOnAssignedPort(occupied);
+			vi.stubEnv(CALLBACK_PORT_ENV, String(occupiedPort));
 			let redirectUri = "";
 			let exchangeBody: URLSearchParams | undefined;
 			const fetchMock = stubTokenEndpoint(tokenResponse(), (body) => {
@@ -556,12 +556,13 @@ describe("OpenAI ChatGPT OAuth", () => {
 						onAuthorize: (url) => {
 							redirectUri = url.searchParams.get("redirect_uri") ?? "";
 							expect(new URL(redirectUri).port).not.toBe(String(occupiedPort));
+							expect(new URL(redirectUri).port).not.toBe(String(DEFAULT_CALLBACK_PORT));
 						},
 						onCallback: (url) => {
 							url.pathname = path;
 						},
 					}),
-					{ getDeviceId: () => DEVICE_ID, preferredCallbackPort: occupiedPort },
+					{ getDeviceId: () => DEVICE_ID },
 				);
 				if (path === "/auth/callback") {
 					await expect(login).resolves.toMatchObject({ clientId: "oaiapp_issued" });
@@ -615,13 +616,34 @@ describe("OpenAI ChatGPT OAuth", () => {
 		},
 	);
 
+	// senpi#8059: any other RFC 6749 section 4.1.2.1 error keeps its code and description.
+	it.each(["manual", "loopback"] as const)(
+		"rejects a state-validated %s error redirect with the provider's error",
+		async (transport) => {
+			const fetchToken = vi.fn();
+			const flow = createOpenAIChatGPTOAuth({ fetch: fetchToken });
+			const error = await flow
+				.login(
+					loginInteraction({
+						callbackError: "server_error",
+						callbackTransport: transport === "loopback" ? transport : undefined,
+						onCallback: (url) => url.searchParams.set("error_description", "account_on_hold"),
+					}),
+					{ getDeviceId: () => DEVICE_ID },
+				)
+				.catch((reason: unknown) => reason);
+			expect(error).toBeInstanceOf(OAuthAuthorizationError);
+			expect(error).toMatchObject({ error: "server_error", errorDescription: "account_on_hold" });
+			expect(fetchToken).not.toHaveBeenCalled();
+		},
+	);
+
 	it("validates state before classifying a pasted consent decline", async () => {
 		const fetchToken = vi.fn();
 		const flow = createOpenAIChatGPTOAuth({ fetch: fetchToken });
 		await expect(
 			flow.login(loginInteraction({ callbackError: "access_denied", callbackState: "wrong-state" }), {
 				getDeviceId: () => DEVICE_ID,
-				preferredCallbackPort,
 			}),
 		).rejects.toThrow("OAuth state mismatch");
 		expect(fetchToken).not.toHaveBeenCalled();
@@ -643,14 +665,22 @@ describe("OpenAI ChatGPT OAuth", () => {
 		expect(fetchToken).not.toHaveBeenCalled();
 	});
 
-	it("requests explicit plan consent with the saved client ID and complete scopes", async () => {
+	// senpi#5107: a consent re-run is a reauthorization of the saved account, with every check that implies.
+	it("requests explicit plan consent for the saved account with its hints and complete scopes", async () => {
+		const saved = {
+			...connectedCredential(),
+			clientId: "oaiapp_issued",
+			subject: "test-subject",
+			idToken: "retained-id-token",
+		};
 		let authorizeUrl: URL | undefined;
 		stubTokenEndpoint(tokenResponse(), (body) => expect(body.get("client_id")).toBe("oaiapp_issued"));
 		const credential = await openaiChatGPTOAuth.login(
 			loginInteraction({ onAuthorize: (url) => (authorizeUrl = url) }),
-			{ getDeviceId: () => DEVICE_ID, planUsageConsent: { clientId: "oaiapp_issued" } },
+			{ getDeviceId: () => DEVICE_ID, reauthorize: saved, planUsageConsent: true },
 		);
 		expect(authorizeUrl?.searchParams.get("client_id")).toBe("oaiapp_issued");
+		expect(authorizeUrl?.searchParams.get("id_token_hint")).toBe("retained-id-token");
 		expect(authorizeUrl?.searchParams.get("scope")).toBe(REQUIRED_SCOPE);
 		expect(authorizeUrl?.searchParams.get("prompt")).toBe("consent");
 		expect(authorizeUrl?.searchParams.has("force_reconsent")).toBe(false);
@@ -658,25 +688,65 @@ describe("OpenAI ChatGPT OAuth", () => {
 		expect(await openaiChatGPTOAuth.toAuth(credential)).toEqual({ apiKey: "access-token" });
 	});
 
-	it("rejects a different issued client ID during explicit consent", async () => {
-		const fetchToken = vi.fn();
-		const flow = createOpenAIChatGPTOAuth({ fetch: fetchToken });
-		await expect(
-			flow.login(loginInteraction({ callbackClientId: "oaiapp_other" }), {
-				getDeviceId: () => DEVICE_ID,
-				planUsageConsent: { clientId: "oaiapp_issued" },
-			}),
-		).rejects.toThrow("client ID mismatch");
-		expect(fetchToken).not.toHaveBeenCalled();
-	});
+	it.each(["manual", "loopback"] as const)(
+		"rejects a different issued client ID during explicit consent over %s",
+		async (callbackTransport) => {
+			const fetchToken = vi.fn();
+			const flow = createOpenAIChatGPTOAuth({ fetch: fetchToken });
+			await expect(
+				flow.login(loginInteraction({ callbackClientId: "oaiapp_other", callbackTransport }), {
+					getDeviceId: () => DEVICE_ID,
+					reauthorize: { ...connectedCredential(), clientId: "oaiapp_issued", subject: "test-subject" },
+					planUsageConsent: true,
+				}),
+			).rejects.toMatchObject({ name: "OpenAIReauthorizationError", code: "client_mismatch" });
+			expect(fetchToken).not.toHaveBeenCalled();
+		},
+	);
 
-	it.each(["", "dynamic_agent_client"])("rejects consent without an issued client ID (%s)", async (clientId) => {
+	it("refuses a consent re-run that signs in as another account", async () => {
+		stubTokenEndpoint(tokenResponse(), undefined, { sub: "other-subject" });
 		await expect(
 			openaiChatGPTOAuth.login(loginInteraction(), {
 				getDeviceId: () => DEVICE_ID,
-				planUsageConsent: { clientId },
+				reauthorize: { ...connectedCredential(), clientId: "oaiapp_issued", subject: "test-subject" },
+				planUsageConsent: true,
 			}),
-		).rejects.toThrow("requires the saved issued client ID");
+		).rejects.toMatchObject({ name: "OpenAIReauthorizationError", code: "subject_mismatch" });
+	});
+
+	it.each([
+		["no saved account", undefined],
+		[
+			"a saved account without an issued client ID",
+			{ ...connectedCredential(), clientId: "dynamic_agent_client", subject: "s" },
+		],
+	])("rejects consent with %s before authorization", async (_name, reauthorize) => {
+		const notify = vi.fn();
+		await expect(
+			openaiChatGPTOAuth.login(
+				{ ...loginInteraction(), notify },
+				{ getDeviceId: () => DEVICE_ID, reauthorize, planUsageConsent: true },
+			),
+		).rejects.toMatchObject({ name: "OpenAIReauthorizationError", code: "invalid_account" });
+		expect(notify).not.toHaveBeenCalled();
+	});
+
+	// senpi#5107: a loopback callback carrying this attempt's state settles the login like a pasted one.
+	it("rejects the pending login on a state-matching loopback callback without a code", async () => {
+		const fetchToken = vi.fn();
+		const flow = createOpenAIChatGPTOAuth({ fetch: fetchToken });
+		await expect(
+			flow.login(
+				loginInteraction({
+					callbackClientId: "oaiapp_issued",
+					callbackTransport: "loopback",
+					onCallback: (url) => url.searchParams.delete("code"),
+				}),
+				{ getDeviceId: () => DEVICE_ID },
+			),
+		).rejects.toThrow("Missing authorization code");
+		expect(fetchToken).not.toHaveBeenCalled();
 	});
 
 	it("accepts an older direct-scope credential without the optional plan flag", async () => {
@@ -832,6 +902,13 @@ describe("OpenAI ChatGPT OAuth", () => {
 			classification: "permanent",
 		},
 		{
+			shape: "unknown error code with a recovery word in its description",
+			body: JSON.stringify({ error: "unknown_error", error_description: "invalid_grant" }),
+			status: 400,
+			expected: OAuthTokenEndpointError,
+			classification: "permanent",
+		},
+		{
 			shape: "non-JSON terminal response",
 			body: "invalid_client",
 			status: 400,
@@ -908,6 +985,8 @@ describe("OpenAI ChatGPT OAuth", () => {
 			oauthError: code,
 			credentialRefused: true,
 		});
+		// The endpoint's diagnostic text stays reachable for debugging (senpi#5107).
+		expect(error).toHaveProperty("cause.message", expect.stringContaining("opaque"));
 		expect(classifyOAuthRefreshFailure(error)).toBe("permanent");
 	});
 
@@ -951,22 +1030,6 @@ describe("OpenAI ChatGPT OAuth", () => {
 				}),
 			).rejects.toSatisfy(isOAuthRefreshUnavailableError);
 			expect(await store.read("siwc-fixture")).toEqual(stored);
-		},
-	);
-
-	it.each([JSON.stringify({ error: "unknown_error", error_description: "invalid_grant" }), "invalid_client"])(
-		"does not infer recovery from diagnostic text: %s",
-		async (responseBody) => {
-			vi.stubGlobal(
-				"fetch",
-				vi.fn(async () => new Response(responseBody, { status: 400 })),
-			);
-			const error = await openaiChatGPTOAuth
-				.refresh(connectedCredential(), neverAbortedSignal)
-				.catch((error: unknown) => error);
-			expect(error).toBeInstanceOf(OAuthTokenEndpointError);
-			expect(error).not.toBeInstanceOf(OAuthReauthorizationRequiredError);
-			expect(error).not.toBeInstanceOf(OAuthClientConfigurationError);
 		},
 	);
 

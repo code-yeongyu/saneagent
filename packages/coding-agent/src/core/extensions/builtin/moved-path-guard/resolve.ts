@@ -1,11 +1,27 @@
 import { accessSync, existsSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { automountTriggerPathSync } from "@code-yeongyu/senpi-machine-ops";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { type MovedPath, readJsonFileSync } from "./breadcrumb-trust.ts";
 import { currentPathPlatform, type PathPlatform } from "./path-match.ts";
 import { failedReply, movedPathWalk, type ResolverStep } from "./walk.ts";
 
-export { type MovedPath, movedPathReason } from "./breadcrumb-trust.ts";
+export { type MovedPath } from "./breadcrumb-trust.ts";
+
+/**
+ * A Windows network root (`\\host\share`, `//host/share`, `\\?\UNC\host`): any probe of it opens SMB to that host
+ * and can block for minutes (senpi#3404), so such a path is judged by its text alone. Device paths (`\\?\C:\`,
+ * `\\.\pipe`) are local.
+ */
+export function networkRoot(path: string, platform: PathPlatform): boolean {
+	return platform === "win32" && /^(?:\\\\\?\\UNC\\|[\\/]{2}(?![?.][\\/]))/i.test(path);
+}
+
+/** The path a step would probe names no file here: a network root, or a path under an unmounted automount trigger. */
+export function offThisMachine(step: ResolverStep, platform: PathPlatform = currentPathPlatform()): boolean {
+	const probed = step.op === "json" ? step.file : step.op === "home" ? undefined : step.path;
+	return probed !== undefined && (networkRoot(probed, platform) || automountTriggerPathSync(probed) !== undefined);
+}
 
 /** Realpath of the deepest existing ancestor plus the missing tail, so every spelling of a path compares equal. */
 function canonicalPath(path: string): string {
@@ -34,7 +50,9 @@ function pathExistsSync(path: string): boolean | undefined {
 	}
 }
 
-function answer(step: ResolverStep): unknown {
+function answer(step: ResolverStep, platform: PathPlatform): unknown {
+	// A path under an unmounted automount names nothing on this machine; any probe of it would park this thread (senpi#4565).
+	if (offThisMachine(step, platform)) return failedReply(step);
 	try {
 		if (step.op === "canonical") return canonicalPath(step.path);
 		if (step.op === "json") return readJsonFileSync(step.file);
@@ -58,7 +76,7 @@ function answer(step: ResolverStep): unknown {
 export function findMovedPath(path: string, platform: PathPlatform = currentPathPlatform()): MovedPath | undefined {
 	const walk = movedPathWalk(path, platform);
 	let step = walk.next();
-	while (!step.done) step = walk.next(answer(step.value));
+	while (!step.done) step = walk.next(answer(step.value, platform));
 	return step.value;
 }
 

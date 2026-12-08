@@ -19,6 +19,7 @@ import {
 	createCustomMessage,
 	isContextExcludedCustomMessage,
 } from "../messages.ts";
+import { refusedTurnIndexes } from "../policy-refusal-exchange.ts";
 import type { ReadonlySessionManager, SessionEntry } from "../session-manager.ts";
 import type { CompactionPreparation } from "./compaction.ts";
 import { completeSummarization, estimateTokens, getSummarizationFailure } from "./compaction.ts";
@@ -119,19 +120,19 @@ export interface GenerateBranchSummaryOptions {
  * @param targetId - Target position (where we're navigating to)
  * @returns Entries to summarize and the common ancestor
  */
-export function collectEntriesForBranchSummary(
+export async function collectEntriesForBranchSummary(
 	session: ReadonlySessionManager,
 	oldLeafId: string | null,
 	targetId: string,
-): CollectEntriesResult {
+): Promise<CollectEntriesResult> {
 	// If no old position, nothing to summarize
 	if (!oldLeafId) {
 		return { entries: [], commonAncestorId: null };
 	}
 
 	// Find common ancestor (deepest node that's on both paths)
-	const oldPath = new Set(session.getBranch(oldLeafId).map((e) => e.id));
-	const targetPath = session.getBranch(targetId);
+	const oldPath = new Set((await session.getBranch(oldLeafId)).map((e) => e.id));
+	const targetPath = await session.getBranch(targetId);
 
 	// targetPath is root-first, so iterate backwards to find deepest common ancestor
 	let commonAncestorId: string | null = null;
@@ -147,7 +148,7 @@ export function collectEntriesForBranchSummary(
 	let current: string | null = oldLeafId;
 
 	while (current && current !== commonAncestorId) {
-		const entry = session.getEntry(current);
+		const entry = await session.getEntry(current);
 		if (!entry) break;
 		entries.push(entry);
 		current = entry.parentId;
@@ -233,9 +234,15 @@ export function prepareBranchEntries(entries: SessionEntry[], tokenBudget: numbe
 		}
 	}
 
+	// A policy-refused turn is never summarized: the summary would replay what was refused (senpi#7989).
+	const entryMessages = entries.flatMap((entry) => (entry.type === "message" ? [entry] : []));
+	const refusedIndexes = refusedTurnIndexes(entryMessages.map((entry) => entry.message));
+	const refusedEntries = new Set(entryMessages.filter((_, index) => refusedIndexes.has(index)));
+
 	// Second pass: walk from newest to oldest, adding messages until token budget
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
+		if (entry.type === "message" && refusedEntries.has(entry)) continue;
 		const message = getMessageFromEntry(entry);
 		if (!message) continue;
 

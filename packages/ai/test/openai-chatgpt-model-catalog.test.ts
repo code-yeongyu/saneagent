@@ -175,8 +175,42 @@ describe("SIWC account model catalog", () => {
 		const pending = catalog.refresh(accountA, signal);
 		await catalog.refresh(accountA, signal);
 		finishOlder(response([listed("older")]));
-		await pending;
+		// senpi#5107: the older refresh's caller gets the newer catalog, not the stale list it fetched.
+		expect((await pending).map((model) => model.id)).toEqual(["newer"]);
 		expect(catalog.getModels().map((model) => model.id)).toEqual(["newer"]);
+	});
+
+	it("publishes an older refresh that finishes before the newer one", async () => {
+		let finishNewer!: (value: Response) => void;
+		const newer = new Promise<Response>((resolve) => {
+			finishNewer = resolve;
+		});
+		vi.spyOn(globalThis, "fetch").mockImplementation(
+			vi
+				.fn()
+				.mockResolvedValueOnce(response([listed("older")]))
+				.mockReturnValueOnce(newer),
+		);
+		const catalog = new OpenAIChatGptModelCatalog();
+		const first = catalog.refresh(accountA, signal);
+		const second = catalog.refresh(accountA, signal);
+		expect((await first).map((model) => model.id)).toEqual(["older"]);
+		expect(catalog.getModels(accountA).map((model) => model.id)).toEqual(["older"]);
+		finishNewer(response([listed("newer")]));
+		expect((await second).map((model) => model.id)).toEqual(["newer"]);
+		expect(catalog.getModels(accountA).map((model) => model.id)).toEqual(["newer"]);
+	});
+
+	// senpi#5107: a fetch that never got an answer is still a catalog failure, with the network error as cause.
+	it("surfaces a network failure as a typed catalog error that keeps its cause", async () => {
+		const network = new TypeError("fetch failed", {
+			cause: Object.assign(new Error("getaddrinfo"), { code: "ENOTFOUND" }),
+		});
+		vi.spyOn(globalThis, "fetch").mockRejectedValue(network);
+		const catalog = new OpenAIChatGptModelCatalog();
+		const error = await catalog.refresh(accountA, signal).catch((reason: unknown) => reason);
+		expect(error).toBeInstanceOf(OpenAIChatGptModelCatalogError);
+		expect(error).toMatchObject({ code: "model_source", cause: network });
 	});
 
 	it("does not publish an aborted refresh even if the endpoint completes", async () => {

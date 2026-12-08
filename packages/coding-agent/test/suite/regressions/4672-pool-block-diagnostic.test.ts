@@ -101,11 +101,14 @@ describe("a refused account pool is a classified failure (senpi#4672)", () => {
 		const billing = refusalOf([account("a", 0, SOONEST, "billing"), account("b", 1, SOONEST, "billing")], 0);
 		const unknown = new AllAccountsBlockedError(SOONEST);
 
-		for (const refusal of [billing, unknown]) {
-			const failure = await failedTurn(refusal);
-			expect(failure?.code).toBeUndefined();
-			expect(failure?.category ?? "unknown").toBe("unknown");
-		}
+		// senpi#8286: a billing pool names its accounts under `account_pool_unavailable`, still `unknown` with no reset,
+		// so a goal never parks on it; a refusal naming no account still carries no code.
+		const billed = await failedTurn(billing);
+		expect(billed).toMatchObject({ category: "unknown", code: "account_pool_unavailable" });
+		expect(billed?.resetsAt).toBeUndefined();
+		const unnamed = await failedTurn(unknown);
+		expect(unnamed?.code).toBeUndefined();
+		expect(unnamed?.category ?? "unknown").toBe("unknown");
 	});
 
 	it("parks a pool of one rate-limited and one billing account only until the limited one resets (senpi#3975)", async () => {

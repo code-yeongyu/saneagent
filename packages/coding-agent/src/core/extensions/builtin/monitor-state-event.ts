@@ -67,6 +67,11 @@ export interface WakeSourceStateEvent {
 	readonly activeCount: number;
 	readonly kind?: "children" | "background";
 	readonly items?: readonly WakeSourceStateItem[];
+	/**
+	 * How many of the `activeCount` items the publisher persists and re-arms when the session is reopened (persistent
+	 * terminal monitors): a host may unload the session past them. Absent means none.
+	 */
+	readonly restorableCount?: number;
 }
 
 export interface ContinuationHoldStateEvent {

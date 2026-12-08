@@ -82,7 +82,7 @@ describe("SessionManager.newSession with custom id", () => {
 		expect(existsSync(sessionFile)).toBe(false);
 	});
 
-	it("generates a UUIDv7 id when creating a branched session", () => {
+	it("generates a UUIDv7 id when creating a branched session", async () => {
 		const session = SessionManager.inMemory();
 		const firstId = session.appendMessage({
 			role: "user",
@@ -90,7 +90,7 @@ describe("SessionManager.newSession with custom id", () => {
 			timestamp: Date.now(),
 		});
 
-		session.createBranchedSession(firstId);
+		await session.createBranchedSession(firstId);
 
 		expect(session.getSessionId()).toMatch(UUID_V7_RE);
 		expect(session.getHeader()!.id).toBe(session.getSessionId());
@@ -165,5 +165,24 @@ describe("SessionManager.newSession with custom id", () => {
 		const sessionFile = forked.getSessionFile()!;
 		expect(sessionFile).toContain("forked-session-id");
 		expect(basename(sessionFile)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_forked-session-id\.jsonl$/);
+	});
+
+	it("rejects a fork id ending in a separator before creating the session folder (senpi#5930)", () => {
+		const tempDir = mkdtempSync(join(tmpdir(), "pi-session-manager-"));
+		const sourcePath = join(tempDir, "source.jsonl");
+		writeFileSync(
+			sourcePath,
+			`${JSON.stringify({
+				type: "session",
+				version: 3,
+				id: "source-session-id",
+				timestamp: new Date().toISOString(),
+				cwd: tempDir,
+			})}\n`,
+		);
+		const targetDir = join(tempDir, "not-yet-created");
+
+		expect(() => SessionManager.forkFrom(sourcePath, tempDir, targetDir, { id: "copy-" })).toThrow();
+		expect(existsSync(targetDir)).toBe(false);
 	});
 });

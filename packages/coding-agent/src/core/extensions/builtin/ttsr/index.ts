@@ -1,26 +1,30 @@
 import { getKeybindings } from "@earendil-works/pi-tui";
 
-import { enginePauseSinceLastTurn } from "../../../engine-paused.ts";
+import { enginePauseHistory } from "../../../engine-paused.ts";
 import { createSessionLogger } from "../../../session-log.ts";
 import type { AgentEndEvent, ExtensionAPI, ExtensionContext, MessageUpdateEvent } from "../../types.ts";
-import { appendRuleActivation, registerRuleActivationRenderer } from "../rule-activation/index.ts";
-import { parseRuleActivationDetails, RULE_ACTIVATION_ENTRY_TYPE } from "../rule-activation/types.ts";
+import {
+	appendRuleActivation,
+	registerRuleActivationRenderer,
+	type TtsrActivationDetails,
+} from "../rule-activation/index.ts";
 import { BUILTIN_TTSR_RULES } from "./builtin-rules.ts";
 import { registerTtsrCommands, type TtsrPublicState } from "./commands.ts";
 import { claimAbort, createGenerationState, markUserCancelled } from "./coordinator.ts";
 import { REPETITIVE_TURNS_RULE_NAME } from "./detectors/repetitive-turns.ts";
 import { discoverTtsrRulesSync } from "./discovery.ts";
 import {
-	ruleAlreadyCorrected,
+	correctedRules,
 	TTSR_LOOP_STOPPED_ENTRY_TYPE,
 	TTSR_LOOP_STOPPED_EVENT,
 	ttsrLoopStoppedNotice,
 } from "./follow-up-limit.ts";
+import { injectedTtsrRules } from "./injected-history.ts";
 import { TtsrManager } from "./manager.ts";
 import { getTtsrStreamDelta } from "./message-update.ts";
 import { REPETITIVE_TURNS_RULE_CONTENT } from "./prompts.ts";
 import { buildNudgeMessage, type TtsrNudgeMessage } from "./remediation.ts";
-import { collectAssistantText, RepetitiveTurnsLane, readPersistedAssistantTexts } from "./repetitive-turns-lane.ts";
+import { collectAssistantText, persistedAssistantTexts, RepetitiveTurnsLane } from "./repetitive-turns-lane.ts";
 import { compileRuleCondition } from "./rule-condition.ts";
 import { buildStreamRemediation } from "./stream-remediation.ts";
 import {
@@ -103,44 +107,55 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		watcher?.reset();
 	}
 
-	function recordInjection(owner: string, observed: readonly string[], retryMode: "nudge" | "provider-error"): void {
+	function recordInjection(
+		owner: string,
+		observed: readonly string[],
+		retryMode: "nudge" | "provider-error",
+		hit?: Pick<TtsrActivationDetails, "stream" | "reason" | "detail">,
+	): void {
 		appendRuleActivation(pi, {
 			kind: "ttsr",
 			owner,
 			rules: observed,
 			remediation: retryMode,
+			...hit,
 		});
 	}
 
-	function ensureInitialized(ctx: ExtensionContext): void {
-		if (manager !== null) return;
+	let initialization: Promise<void> | null = null;
+
+	function ensureInitialized(ctx: ExtensionContext): Promise<void> {
+		initialization ??= initialize(ctx).catch((error: unknown) => {
+			initialization = null;
+			throw error;
+		});
+		return initialization;
+	}
+
+	async function initialize(ctx: ExtensionContext): Promise<void> {
+		const [injectedRules, assistantTexts] = await Promise.all([
+			ctx.sessionManager.reduceHistory(injectedTtsrRules),
+			ctx.sessionManager.reduceHistory(persistedAssistantTexts),
+		]);
 		disabled = pi.getFlag("ttsr-disabled") === true;
 		const disabledRules = parseDisabledRules(pi.getFlag("ttsr-rules-disabled"));
 		repetitiveTurns.configure(new Set(disabledRules));
 		const settings = { ...DEFAULT_TTSR_SETTINGS, enabled: !disabled, disabledRules };
 		manager = new TtsrManager(settings, (pattern) => compileRuleCondition(pattern).regex);
-		const injectedNames = ctx.sessionManager.getEntries().flatMap((entry) => {
-			if (entry.type !== "custom") return [];
-			if (entry.customType === RULE_ACTIVATION_ENTRY_TYPE) {
-				const details = parseRuleActivationDetails(entry.data);
-				return details?.kind === "ttsr" ? [...details.rules] : [];
-			}
-			if (entry.customType !== TTSR_INJECTION_CUSTOM_TYPE) return [];
-			const data = entry.data;
-			if (typeof data !== "object" || data === null || !("rules" in data)) return [];
-			const rules = (data as { rules?: unknown }).rules;
-			return Array.isArray(rules) ? rules.filter((rule): rule is string => typeof rule === "string") : [];
-		});
-		manager.restoreInjected(injectedNames);
+		manager.restoreInjected(injectedRules);
 		for (const rule of BUILTIN_TTSR_RULES) {
 			manager.addRule(rule);
 		}
-		const discovered = discoverTtsrRulesSync(ctx.cwd);
-		for (const rule of discovered.rules) {
-			manager.addRule(rule);
+		// A session whose grants omit "context.files" keeps the built-in rules and reads no rule file (senpi#7944).
+		const grants = ctx.session?.grants;
+		if (grants === undefined || grants.has("context.files")) {
+			const discovered = discoverTtsrRulesSync(ctx.cwd, ctx.instructionScope?.homeDir, ctx.instructionScope);
+			for (const rule of discovered.rules) {
+				manager.addRule(rule);
+			}
 		}
 		watcher = new StreamWatcher(manager, disabledRules);
-		repetitiveTurns.restoreFromHistory(readPersistedAssistantTexts(ctx));
+		repetitiveTurns.restoreFromHistory(assistantTexts);
 		if (ctx.mode === "tui") {
 			try {
 				ctx.ui.onTerminalInput((data) => {
@@ -162,8 +177,8 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 
 	registerTtsrCommands(pi, publicState);
 
-	pi.on("session_start", (_event, ctx) => {
-		ensureInitialized(ctx);
+	pi.on("session_start", async (_event, ctx) => {
+		await ensureInitialized(ctx);
 	});
 
 	pi.on("session_abort", () => {
@@ -183,8 +198,8 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		if (event.willRetry === true) resetGenerationState();
 	});
 
-	pi.on("turn_start", (_event, ctx) => {
-		ensureInitialized(ctx);
+	pi.on("turn_start", async (_event, ctx) => {
+		await ensureInitialized(ctx);
 		resetGenerationState();
 	});
 
@@ -192,8 +207,8 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		manager?.incrementMessageCount();
 	});
 
-	pi.on("message_update", (event: MessageUpdateEvent, ctx) => {
-		ensureInitialized(ctx);
+	pi.on("message_update", async (event: MessageUpdateEvent, ctx) => {
+		if (manager === null) await ensureInitialized(ctx);
 		if (disabled || manager === null || watcher === null) return;
 		const streamDelta = getTtsrStreamDelta(event);
 		if (streamDelta === null) return;
@@ -201,6 +216,18 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		const outcome = watcher.handleDelta(source, streamKey, delta, generation, toolName);
 		if (outcome.resolution !== null && claimAbort(genState, outcome.resolution)) {
 			pendingRemediation = { resolution: outcome.resolution, streamKind: source };
+			ctx.abort("system");
+			return;
+		}
+		// Explicit interrupting stream rules (e.g. fabricated-unavailable-tool-call) take precedence over
+		// the generic cross-turn repetitive-turns heuristic when both match on the same delta (senpi#8255).
+		const interrupting = outcome.ruleMatches.filter((rule) => rule.interruptMode === "always");
+		const rule = interrupting[0];
+		if (rule !== undefined && pendingRuleNudge === null && !genState.abortClaimed) {
+			genState.abortClaimed = true;
+			genState.abortOwner = "collapse-repetition";
+			genState.selfAbortAt = Date.now();
+			pendingRuleNudge = { rule };
 			ctx.abort("system");
 			return;
 		}
@@ -213,15 +240,6 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 				ctx.abort("system");
 				return;
 			}
-		}
-		const interrupting = outcome.ruleMatches.filter((rule) => rule.interruptMode === "always");
-		const rule = interrupting[0];
-		if (rule !== undefined && pendingRuleNudge === null && !genState.abortClaimed) {
-			genState.abortClaimed = true;
-			genState.abortOwner = "collapse-repetition";
-			genState.selfAbortAt = Date.now();
-			pendingRuleNudge = { rule };
-			ctx.abort("system");
 		}
 	});
 
@@ -254,7 +272,11 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 			pendingRemediation = null;
 			try {
 				const outcome = buildStreamRemediation(pending, event.message);
-				recordInjection(outcome.owner, outcome.observedRules, outcome.retryMode);
+				recordInjection(outcome.owner, outcome.observedRules, outcome.retryMode, {
+					stream: pending.streamKind,
+					reason: pending.resolution.match.reason,
+					detail: pending.resolution.match.detail,
+				});
 				if (outcome.nudge !== null) {
 					pendingNudge = outcome.nudge;
 				}
@@ -272,7 +294,7 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		return undefined;
 	});
 
-	pi.on("agent_settled", (_event, ctx) => {
+	pi.on("agent_settled", async (_event, ctx) => {
 		if (pendingNudge === null || genState.userCancelled || settlingAgentEnd?.abortSource === "user") {
 			pendingNudge = null;
 			settlingAgentEnd = null;
@@ -281,13 +303,13 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		const nudge = pendingNudge;
 		pendingNudge = null;
 		const [rule] = nudge.details.rules;
-		if (rule !== undefined && ruleAlreadyCorrected(ctx.sessionManager.getEntries(), rule)) {
+		if (rule !== undefined && (await ctx.sessionManager.reduceHistory(correctedRules)).has(rule)) {
 			const logger = createSessionLogger(ctx.agentDir);
 			pi.appendEntry(TTSR_LOOP_STOPPED_ENTRY_TYPE, { rules: nudge.details.rules, at: Date.now() });
 			pi.events.emit(TTSR_LOOP_STOPPED_EVENT, { rules: nudge.details.rules });
 			ctx.ui.notify(ttsrLoopStoppedNotice(rule), "warning");
 			try {
-				if (!enginePauseSinceLastTurn(ctx.sessionManager.getEntries())) {
+				if (!(await ctx.sessionManager.reduceHistory(enginePauseHistory))) {
 					pi.appendEntry("engine-paused", {
 						reason: "repetition",
 						rule,

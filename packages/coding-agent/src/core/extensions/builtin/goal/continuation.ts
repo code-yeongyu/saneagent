@@ -208,13 +208,23 @@ function todoStateOfSignature(signature: string): string {
  */
 export const GOAL_TOOL_EFFECT_WINDOW = 256;
 
-// Run-to-run noise in a result: ISO timestamps, clock times, durations, pids, long numbers and long hex ids.
-// Small counters ("12/200 modules", "3 failed") stay visible, so a poll whose state really advances is progress.
+// Run-to-run noise in a result, masked so a re-run with the same outcome is not progress. Every rule is narrowed so a
+// value that really advances stays visible (senpi#3580); each trade-off names what it still masks:
+// - ISO timestamps.
+// - Clock times, only standing alone: not glued to `:`, `.` or a word, so `file.ts:12:30` (line:col) stays visible.
+// - Durations, only with the unit attached (`250ms`, `1.2s`, `5m`): a spaced `3 m remaining` stays visible.
+// - `pid N`.
+// - Numbers of 10+ digits (epoch seconds and milliseconds): byte and row counters below that stay visible.
+// - Hex ids of 8+ characters mixing digits and a-f: a word of a-f letters alone, or a plain number, stays visible.
+// Small counters ("12/200 modules", "3 failed") were never masked.
 const VOLATILE_RESULT_TOKEN =
-	/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?|\b\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?\b|\b\d+(?:\.\d+)?\s?(?:ns|µs|us|ms|s|m|h)\b|\bpid[ =:]?\d+|\b\d{6,}\b|\b[0-9a-f]{8,}\b/gi;
+	/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?|(?<![\w:.])\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?![\w:])|\b\d+(?:\.\d+)?(?:ns|µs|us|ms|s|m|h)\b|\bpid[ =:]?\d+|\b\d{10,}\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}\b/gi;
 // Any number or long hex id in a non-mutating call's arguments: a counter or timestamp argument is not a new action.
 const VOLATILE_ARGUMENT_TOKEN = /\b[0-9a-f]{8,}\b|\d+/gi;
-// Tools whose arguments are the change itself; masking their numbers would merge distinct edits.
+// Tools whose arguments are the change itself; masking their numbers would merge distinct edits. Decided by tool kind,
+// not by what one call does: `eval`, `bash`, `powershell`, `schedule_prompt` and `generate_image` can also write, and
+// two of their writes that differ only in digits look the same. They stay out because their numbers are far more often
+// a counter, a timestamp or a sleep than the change itself, and a loop of them must not read as progress (senpi#3580).
 const MUTATING_TOOL_NAMES: ReadonlySet<string> = new Set(["edit", "write", "apply_patch", "todo"]);
 
 function callArguments(name: string, args: unknown): string {

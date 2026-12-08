@@ -3,9 +3,9 @@ import { type JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol
 import { deriveModernHeaders, MODERN_PROTOCOL_VERSION, type ModernClientInfo, modernizeRequest } from "./wire.ts";
 import { AuthError } from "../errors.ts";
 import type { McpLogger } from "../log.ts";
-import { sanitizeModernMessage } from "./diagnostics.ts";
+import { boundServerText, type ModernPrivacy, SERVER_ERROR_TEXT_LIMIT, sanitizeModernMessage } from "./diagnostics.ts";
 import { McpMrtrError } from "./errors.ts";
-import { getModernDispatchGuard, modernDispatchGuard } from "./request.ts";
+import { getModernDispatchGuard, getModernPrivacy, type ModernDispatchGuard, modernDispatchGuard } from "./request.ts";
 import {
 	clearMcpParameterHeaders,
 	ModernParameterHeaders,
@@ -20,6 +20,8 @@ export type ModernHttpTransportOptions = {
 	readonly protocolVersion?: string;
 	readonly headers?: RequestInit["headers"];
 	readonly logger?: Pick<McpLogger, "warn">;
+	/** Requested server log level carried in every request's `_meta`; undefined when the server has no `logging`. */
+	readonly logLevel?: string;
 };
 
 export class ModernTransportError extends Error {
@@ -27,6 +29,20 @@ export class ModernTransportError extends Error {
 		super(message);
 		this.name = "ModernTransportError";
 	}
+}
+
+/** An HTTP failure without a JSON-RPC body: its status always, a short text body only for an open operation. */
+async function httpFailure(
+	response: Response,
+	mediaType: string | undefined,
+	privacy: ModernPrivacy,
+): Promise<McpMrtrError> {
+	const text = privacy === "open" && mediaType?.startsWith("text/") ? await response.text() : undefined;
+	if (text === undefined) await response.body?.cancel();
+	return new McpMrtrError("MCP_MRTR_TRANSPORT_FAILED", undefined, undefined, {
+		httpStatus: response.status,
+		remoteMessage: text === undefined ? undefined : boundServerText(text, SERVER_ERROR_TEXT_LIMIT),
+	});
 }
 
 /** Stateless POST transport; discovery and era selection belong to the connection factory. */
@@ -70,6 +86,7 @@ export class ModernHttpTransport implements Transport {
 		if (id !== undefined && "method" in message && message.method === "tools/list") {
 			this.#toolLists.set(id, message.params?.cursor === undefined);
 		}
+		const privacy = "method" in message ? getModernPrivacy(message.params) : "open";
 		const controller = new AbortController();
 		if (id !== undefined) this.#attempts.set(id, controller);
 		const signal = AbortSignal.any([this.#abort.signal, controller.signal]);
@@ -90,6 +107,7 @@ export class ModernHttpTransport implements Transport {
 					this.#options.clientCapabilities,
 					version,
 					message.params,
+					"id" in message ? this.#options.logLevel : undefined,
 				);
 				for (const [name, value] of Object.entries(deriveModernHeaders(request))) headers.set(name, value);
 				if (request.method === "tools/call") {
@@ -107,7 +125,7 @@ export class ModernHttpTransport implements Transport {
 			}
 			const guard = "method" in message ? getModernDispatchGuard(message.params) : undefined;
 			guard?.();
-			const init: RequestInit & { [modernDispatchGuard]?: (credential?: string) => void } = {
+			const init: RequestInit & { [modernDispatchGuard]?: ModernDispatchGuard } = {
 				method: "POST",
 				headers,
 				body: JSON.stringify(body),
@@ -116,29 +134,24 @@ export class ModernHttpTransport implements Transport {
 			};
 			const response = await this.#options.fetch(this.#options.url, init);
 			signal.throwIfAborted();
-			if (response.status === 401 || response.status === 403) {
-				await response.body?.cancel();
-				throw new AuthError("MCP server needs authentication; use /mcp auth-start.", {
-					phase: "auth",
-					retriable: false,
-				});
-			}
+			// OAuth challenges were answered by the fetch; a 401/403 left here (no OAuth provider, or a 403 that is not an
+			// OAuth challenge) is an ordinary HTTP failure with its status.
 			if (response.status === 202 || response.status === 204) return;
 			const mediaType = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
 			if (mediaType === "application/json") {
 				const incoming = JSONRPCMessageSchema.parse(await response.json());
 				// Protocol errors (including modern negotiation errors on HTTP 400) stay on the RPC channel.
 				if (!response.ok && !("error" in incoming)) {
-					throw new ModernTransportError(`Modern MCP POST failed with HTTP ${response.status}`);
+					throw new McpMrtrError("MCP_MRTR_TRANSPORT_FAILED", undefined, undefined, {
+						httpStatus: response.status,
+					});
 				}
 				signal.throwIfAborted();
-				this.#deliver(incoming, id);
+				this.#deliver(incoming, id, privacy);
 			} else if (response.ok && mediaType === "text/event-stream" && response.body) {
-				await this.#consumeSse(response.body, id, signal);
+				await this.#consumeSse(response.body, id, signal, privacy);
 			} else {
-				throw new ModernTransportError(
-					`Modern MCP POST failed with HTTP ${response.status} (${mediaType ?? "no content type"})`,
-				);
+				throw await httpFailure(response, mediaType, privacy);
 			}
 		} catch (error) {
 			if (error instanceof ParameterHeaderValidationError) throw error;
@@ -154,7 +167,7 @@ export class ModernHttpTransport implements Transport {
 		}
 	}
 
-	#deliver(incoming: JSONRPCMessage, expected: string | number | undefined): void {
+	#deliver(incoming: JSONRPCMessage, expected: string | number | undefined, privacy: ModernPrivacy): void {
 		if ("id" in incoming && (expected === undefined || incoming.id !== expected))
 			throw new McpMrtrError("MCP_MRTR_INVALID_RESULT");
 		if ("id" in incoming && "result" in incoming && this.#toolLists.has(incoming.id)) {
@@ -173,7 +186,7 @@ export class ModernHttpTransport implements Transport {
 				};
 			}
 		}
-		const safe = sanitizeModernMessage(incoming);
+		const safe = sanitizeModernMessage(incoming, privacy);
 		if (safe) this.onmessage?.(safe);
 	}
 
@@ -181,6 +194,7 @@ export class ModernHttpTransport implements Transport {
 		stream: ReadableStream<Uint8Array>,
 		requestId: string | number | undefined,
 		signal: AbortSignal,
+		privacy: ModernPrivacy,
 	): Promise<void> {
 		const reader = stream.getReader();
 		const decoder = new TextDecoder();
@@ -207,7 +221,7 @@ export class ModernHttpTransport implements Transport {
 					if (line === "") {
 						if (data.length > 0 && (event === "" || event === "message")) {
 							const incoming = JSONRPCMessageSchema.parse(JSON.parse(data.join("\n")));
-							this.#deliver(incoming, requestId);
+							this.#deliver(incoming, requestId, privacy);
 							if ("id" in incoming && !("method" in incoming) && incoming.id === requestId) return;
 						}
 						data = [];

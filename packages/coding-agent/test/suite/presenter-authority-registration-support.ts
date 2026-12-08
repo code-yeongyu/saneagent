@@ -8,9 +8,14 @@ import { Peer } from "./rpc-public-auth-harness.ts";
 
 const src = resolve(import.meta.dirname, "..", "..", "src");
 export const slotModule = pathToFileURL(join(src, "presenter-authority-slot.ts")).href;
+/** The public package entry `@code-yeongyu/senpi/presenter-authority`: what a distribution or an extension can import. */
+export const publicModule = pathToFileURL(join(src, "presenter-authority.ts")).href;
 const cliModule = pathToFileURL(join(src, "cli.ts")).href;
 
-/** An authority that refuses every attestation: discovery never verifies, and nothing here may admit a presenter. */
+/**
+ * An authority that refuses every attestation: discovery never verifies, and nothing here may admit a presenter. The
+ * design named a real ES256 test issuer here; one would prove nothing more, because no case reaches `verify` (senpi#5901).
+ */
 const REFUSING_AUTHORITY = `{
 	hostAccount: () => "account-under-test",
 	verify: async () => ({ ok: false, reason: "attestation_signature" }),
@@ -20,7 +25,7 @@ const REFUSING_AUTHORITY = `{
 /** An extension that tries to fill the slot from inside main() and records what happened. */
 export function registeringExtension(outcomeFile: string): string {
 	return `import { writeFileSync } from "node:fs";
-import { registerPresenterAccountAuthority } from ${JSON.stringify(slotModule)};
+import { registerPresenterAccountAuthority } from ${JSON.stringify(publicModule)};
 export default function () {
 	let outcome = "registered";
 	try {
