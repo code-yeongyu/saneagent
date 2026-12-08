@@ -1,86 +1,4 @@
-/** Keywords after which an expression starts, so a following `/` opens a regex rather than dividing. */
-const EXPRESSION_KEYWORDS = new Set([
-	"return",
-	"typeof",
-	"instanceof",
-	"in",
-	"of",
-	"new",
-	"delete",
-	"void",
-	"throw",
-	"case",
-	"do",
-	"else",
-	"yield",
-	"await",
-]);
-
-/**
- * Whether a `/` following `before` opens a regular expression, judged by the previous token as a tokenizer
- * would: an operand (identifier, number, closing bracket, postfix `++`/`--`) is followed by a division.
- */
-function regexCanStart(before: string): boolean {
-	const code = before.trimEnd();
-	const last = code.at(-1);
-	if (last === undefined) return true;
-	if (last === "+" || last === "-") return !code.endsWith(last + last);
-	if (last === ")" || last === "]" || last === "}") return false;
-	if (/[\w$]/.test(last)) return EXPRESSION_KEYWORDS.has(code.match(/[\w$]+$/)?.[0] ?? "");
-	return true;
-}
-
-/** The end index (exclusive) of the regular expression literal that opens at `start`, flags included. */
-function regexLiteralEnd(source: string, start: number): number {
-	let i = start + 1;
-	let inClass = false;
-	while (i < source.length && source[i] !== "\n") {
-		const char = source[i];
-		if (char === "\\") i += 2;
-		else {
-			if (char === "[") inClass = true;
-			else if (char === "]") inClass = false;
-			else if (char === "/" && !inClass) break;
-			i++;
-		}
-	}
-	i++;
-	while (i < source.length && /[a-z]/i.test(source[i] ?? "")) i++;
-	return i;
-}
-
-/**
- * Blanks comments while keeping string and regular-expression contents, so a module name inside a string
- * is still seen and a `/*` inside a regex is not mistaken for a comment.
- */
-export function withoutComments(source: string): string {
-	let out = "";
-	let i = 0;
-	while (i < source.length) {
-		const char = source[i];
-		const next = source[i + 1];
-		if (char === "/" && next !== "/" && next !== "*" && regexCanStart(out)) {
-			const end = regexLiteralEnd(source, i);
-			out += source.slice(i, end);
-			i = end;
-		} else if (char === "/" && next === "/") {
-			while (i < source.length && source[i] !== "\n") i++;
-		} else if (char === "/" && next === "*") {
-			const end = source.indexOf("*/", i + 2);
-			const skipped = source.slice(i, end === -1 ? source.length : end + 2);
-			out += skipped.replace(/[^\n]/g, " ");
-			i += skipped.length;
-		} else if (char === '"' || char === "'" || char === "`") {
-			const start = i++;
-			while (i < source.length && source[i] !== char) i += source[i] === "\\" ? 2 : 1;
-			out += source.slice(start, ++i);
-		} else {
-			out += char;
-			i++;
-		}
-	}
-	return out;
-}
+import { codeOnly, withoutComments } from "./js-literal-tokenizer.ts";
 
 const SYNC_ONLY_IMPORT = /^\s*import\s+(\w+)\s+from\s+["']proper-lockfile["'];?\s*$/m;
 
@@ -249,9 +167,12 @@ const OWN_ON_COMPROMISED =
 	/\bonCompromised\s*:\s*(?!(?:undefined|null|void)\b)(?:\(|async\b|function\b|[A-Za-z_$][\w$]*\s*[,}\n])/;
 const DEFAULT_LOCKFILE_IMPORT = /^\s*import\s+(\w+)\s+from\s+["']proper-lockfile["'];?\s*$/m;
 
-/** A spread after `onCompromised` can replace it (later keys win); one before it, or `...` inside a string, cannot. */
+/**
+ * A spread after `onCompromised` can replace it (later keys win); one before it, or `...` inside a string, cannot.
+ * Strings and regex literals are emptied by the tokenizer, so a quote inside a regex opens no fake string.
+ */
 function spreadsAfterOnCompromised(args: string): boolean {
-	const code = args.replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""');
+	const code = codeOnly(args);
 	const handler = code.search(/\bonCompromised\s*:/);
 	return handler !== -1 && code.slice(handler).includes("...");
 }
