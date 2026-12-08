@@ -2126,6 +2126,11 @@ export class AgentSession {
 			sessionManager: this.sessionManager,
 			nextQueuedId: () => this._mintQueuedId(),
 			onChange: (update) => this._emit({ type: "pending_input_update", ...update }),
+			// Input a move put back is in the journal only; the session queues it like any restored follow-up (senpi#6481).
+			restoreRequeued: (inputs) => {
+				for (const { clientMessageId, text, mode, queuedId } of inputs)
+					this._enqueuePreparedInput({ clientMessageId, text, mode, queuedId });
+			},
 		});
 		const queuedInputPort = this._pendingInputs.queuedInputPort();
 		this.agent.queuedInputPort = {
