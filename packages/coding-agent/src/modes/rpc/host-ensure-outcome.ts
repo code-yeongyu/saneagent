@@ -92,6 +92,7 @@ export async function ensureOutcome(
 			...unit,
 			clientRuntimeBuildId: clientBuildId,
 			reused: ensured.reused,
+			...(ensured.presenterEnrollment !== undefined && { presenterEnrollment: ensured.presenterEnrollment }),
 			startup: { steps_ms: timer.stepsMs, phases },
 		},
 	};

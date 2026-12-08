@@ -104,11 +104,15 @@ async function handshake<T>(
 	}
 }
 
-/** `timeoutMs` bounds the whole client handshake on a monotonic timer; omitted, there is no deadline. */
+/**
+ * `timeoutMs` bounds the whole client handshake on a monotonic timer; omitted, there is no deadline. `clientConnectedAt`
+ * (epoch ms) is when the public client this hop carries connected to the supervisor: the host judges by it whether that
+ * client arrived before a drain, since the hop itself can land after the drain began (senpi#5188).
+ */
 export function connectInternalConnection(
 	socket: Socket,
 	key: Buffer,
-	options: { readonly timeoutMs?: number } = {},
+	options: { readonly timeoutMs?: number; readonly clientConnectedAt?: number } = {},
 ): Promise<Duplex> {
 	return handshake(socket, { maxBytes: MAX_RPC_LINE_CHARACTERS, timeoutMs: options.timeoutMs }, async (read, send) => {
 		const clientNonce = randomBytes(32).toString("hex");
@@ -139,6 +143,7 @@ export function connectInternalConnection(
 				id: "internal-auth",
 				type: "authenticate",
 				client_proof: proof(key, "client", serverNonce, clientNonce),
+				...(options.clientConnectedAt === undefined ? {} : { client_connected_at: options.clientConnectedAt }),
 			}),
 		]);
 		if (result.id !== "internal-auth" || result.command !== "authenticate" || result.success !== true)
@@ -153,7 +158,16 @@ export function connectInternalConnection(
 	});
 }
 
-export function acceptInternalConnection(socket: Socket, key: Buffer, protocol: Frame = {}): Promise<Duplex> {
+/**
+ * `observe.clientConnectedAt` receives the public connect time an authenticated supervisor sent with the hop; a
+ * supervisor that sends none (an older one, a probe, a spare hop taken later) leaves it unset.
+ */
+export function acceptInternalConnection(
+	socket: Socket,
+	key: Buffer,
+	protocol: Frame = {},
+	observe: { readonly clientConnectedAt?: (at: number) => void } = {},
+): Promise<Duplex> {
 	return handshake(socket, HOST_PRE_AUTH_BUDGET, async (read, send) => {
 		// Wire contract frame 5: any other first frame, a first frame without a valid nonce, or a command before
 		// authenticate is answered auth_required naming that command, then the connection closes.
@@ -202,6 +216,9 @@ export function acceptInternalConnection(socket: Socket, key: Buffer, protocol: 
 			...(valid ? {} : { error: "auth_failed", errorCode: "auth_failed" }),
 		});
 		if (!valid) throw new Error("auth_failed");
+		const connectedAt = frame.client_connected_at;
+		if (typeof connectedAt === "number" && Number.isFinite(connectedAt) && connectedAt > 0)
+			observe.clientConnectedAt?.(connectedAt);
 		return createInternalRecordStream(
 			socket,
 			key,

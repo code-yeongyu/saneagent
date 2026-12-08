@@ -1,7 +1,7 @@
-import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AccountSlot, ClaudeCliAccountSlot } from "./accounts.ts";
-import { accountDirFor, isValidAccountDirId } from "./claude-cli-account-dir.ts";
+import { accountDirFor, isAccountDir, isValidAccountDirId } from "./claude-cli-account-dir.ts";
 
 /**
  * The record a signed-in account dir keeps of the account that owns it (senpi#5594): the slot name and when it signed
@@ -60,14 +60,6 @@ export async function renameAccountLink(agentDir: string, slot: AccountSlot | un
 	if (link === undefined || link.name !== slot.name) return;
 	const { displayName: _previous, ...rest } = link;
 	await writeAccountLink(agentDir, slot.displayName === undefined ? rest : { ...rest, displayName: slot.displayName });
-}
-
-async function isAccountDir(path: string): Promise<boolean> {
-	try {
-		return (await lstat(path)).isDirectory();
-	} catch {
-		return false;
-	}
 }
 
 /**

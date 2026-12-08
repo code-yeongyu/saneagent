@@ -222,6 +222,10 @@ async function executeCell(
 	const written = options.writtenFiles?.open(invocation.ctx, { mayWrite });
 	try {
 		const kernel = await execution.wait(options.kernelManager.getKernel(invocation.input.language, onMessage));
+		if (invocation.input.isolate !== true) {
+			const resolvedRuntime = options.runtimes?.[invocation.input.language];
+			if (resolvedRuntime !== undefined) state.runtime = resolvedRuntime;
+		}
 		// Computed before the handler so its construction-time snapshot captures this cell's capability.
 		// Worker messages later restore that snapshot before calling host tools (#1754, #2512).
 		const kernelTools = kernelToolsFor(kernel);
@@ -324,6 +328,7 @@ async function executeCell(
 					cellId: invocation.cellId,
 					code: invocation.input.code,
 					...(resolveAtStart === undefined ? {} : { resolveAtStart }),
+					...(magic.kind === "load" && !isolatedLoad ? { loadedPath: magic.target } : {}),
 					...(magic.kind === "host" ? { host: magic.executor } : {}),
 					...(isolated === undefined ? {} : { host: isolated }),
 					...(envRoot === undefined ? {} : { envRoot }),

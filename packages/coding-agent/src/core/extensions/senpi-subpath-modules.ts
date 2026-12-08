@@ -17,7 +17,7 @@ import * as modelCoverage from "../../model-coverage.ts";
 import * as hostProbe from "../../modes/rpc/host-probe.ts";
 import * as sessionWorkerData from "../../modes/rpc/session-worker-data.ts";
 import * as supervisorRoute from "../../modes/rpc/supervisor-route.ts";
-import * as presenterAuthority from "../../presenter-authority-slot.ts";
+import * as presenterAuthority from "../../presenter-authority.ts";
 import * as privateFds from "../../private-fds.ts";
 import * as subscriptionEgress from "../../subscription-egress/index.ts";
 import * as toolsCore from "../../tools-core.ts";

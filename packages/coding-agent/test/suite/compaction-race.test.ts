@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI, ExtensionContext } from "../../src/core/extensions/index.ts";
 import { COMPACTION_SUMMARY_PREFIX } from "../../src/core/messages.ts";
 import { createHarness, getUserTexts, type Harness } from "./harness.ts";
+import { createHarnessWithMinimalRequestPrefix } from "./minimal-request-prefix.ts";
 
 type Deferred = {
 	readonly promise: Promise<void>;
@@ -148,7 +149,7 @@ describe("AgentSession compaction race handling", () => {
 		const compactionStarted = createDeferred();
 		const releaseCompaction = createDeferred();
 		const initialPrompt = "initial prompt ".repeat(120);
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "tiny-context", contextWindow: 128, maxTokens: 64 }],
 			settings: { compaction: { enabled: true, reserveTokens: 64, keepRecentTokens: 1 } },
 			extensionFactories: [
@@ -249,7 +250,7 @@ describe("AgentSession compaction race handling", () => {
 		const compactionStarted = createDeferred();
 		const releaseCompaction = createDeferred();
 		const initialPrompt = "initial prompt ".repeat(120);
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "tiny-context", contextWindow: 128, maxTokens: 64 }],
 			settings: { compaction: { enabled: true, reserveTokens: 64, keepRecentTokens: 1 } },
 			extensionFactories: [

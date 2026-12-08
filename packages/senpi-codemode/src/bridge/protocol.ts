@@ -179,7 +179,7 @@ const kernelToHostMessageSchema = Type.Union([
 		lostGlobals: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 50 })),
 	}),
 	Type.Object({ type: Type.Literal("closed") }),
-	/** JS only: the answer to `retire-offer` when something is still alive in the kernel; it stays, state intact. */
+	/** JS/Python: the answer to `retire-offer` when globals or live work remain in the kernel; it stays, state intact. */
 	Type.Object({ type: Type.Literal("retire-declined") }),
 	Type.Object({ type: Type.Literal("webview-connect"), requestId: Type.String({ minLength: 1 }) }),
 	...kernelToolKernelToHostSchemas,
