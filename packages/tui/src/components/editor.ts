@@ -966,6 +966,10 @@ export class Editor implements Component, Focusable {
 			return;
 		}
 
+		if (kb.matches(data, "tui.select.confirm") && this.autocompleteState === "regular" && this.isCursorPastAnyToken()) {
+			this.cancelAutocomplete();
+		}
+
 		// Handle autocomplete mode
 		if (this.autocompleteState && this.autocompleteList) {
 			if (kb.matches(data, "tui.select.cancel")) {
@@ -2724,7 +2728,9 @@ export class Editor implements Component, Focusable {
 
 		this.autocompleteAbort = undefined;
 
-		if (!suggestions || !Array.isArray(suggestions.items) || suggestions.items.length === 0) {
+		const unaskedListing =
+			!options.force && !options.explicitTab && suggestions?.prefix === "" && this.isCursorPastAnyToken();
+		if (!suggestions || !Array.isArray(suggestions.items) || suggestions.items.length === 0 || unaskedListing) {
 			this.cancelAutocomplete();
 			this.tui.requestRender();
 			return;
@@ -2854,6 +2860,16 @@ export class Editor implements Component, Focusable {
 
 	public isShowingAutocomplete(): boolean {
 		return this.autocompleteState !== null;
+	}
+
+	/**
+	 * True when the text before the cursor ends in whitespace outside a slash command: no token is left to complete. A
+	 * list typing opened (an `@`, `#` or `$` trigger) is then refreshed into an empty-prefix working-directory listing
+	 * nobody asked for, and Enter there means send, never pick (senpi#5249). Tab-opened lists are `force` and keep it.
+	 */
+	private isCursorPastAnyToken(): boolean {
+		const before = (this.state.lines[this.state.cursorLine] || "").slice(0, this.state.cursorCol);
+		return /\s$/u.test(before) && !this.isInSlashCommandContext(before);
 	}
 
 	private updateAutocomplete(): void {
