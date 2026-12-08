@@ -8463,6 +8463,13 @@
 			],
 			"reason": "senpi#8317 (Fixes #6592): the Python permission core's check-then-run classes are closed; adds the synthetic contract file test/py-kernel-permission-check-run.test.ts (a rebinding sweep over the helpers an authorized spawn reaches, a lying-argument row per wrapped entry and argument position, mode subclasses, and two cell-thread races). No prompt, schema or import changes.",
 			"changes": []
+		},
+		"senpi#7323": {
+			"additions": [
+				"legacyContracts/test/js-kernel-builtin-namespace.test.ts/hands a Bun cell the owned export through import(), the same as through the CJS object"
+			],
+			"reason": "senpi#7323 (senpi#4527): the kernel's own modules read worker_threads from the CJS object (process.getBuiltinModule) instead of an ESM import, so Bun's built-in namespace is not fixed before cell ownership patches Worker; the new contract spawns a Bun driver and checks import() and require() hand a cell the same owned export. No prompt cell change.",
+			"changes": []
 		}
 	}
 }

@@ -18,7 +18,8 @@ it("hands a Bun cell the owned export through import(), the same as through the 
 		child.once("error", reject);
 		child.once("close", resolve);
 	});
-	const timer = setTimeout(() => child.kill(), 40_000);
+	// Inside the default test timeout, so a hung driver fails this test instead of masking it.
+	const timer = setTimeout(() => child.kill(), 25_000);
 	try {
 		expect(await exited, `${stdout}\n${stderr}`).toBe(0);
 		expect(JSON.parse(stdout.trim())).toEqual({ ok: true, differ: [] });
@@ -26,4 +27,4 @@ it("hands a Bun cell the owned export through import(), the same as through the 
 		clearTimeout(timer);
 		child.kill();
 	}
-}, 45_000);
+});
