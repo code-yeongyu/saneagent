@@ -2,8 +2,11 @@ import type { AccountLoginReceipt } from "@earendil-works/pi-ai";
 import { accountLabel } from "@earendil-works/pi-ai/auth/pool/slots";
 import { describeCredentialAccount } from "../../../core/credential-account-status.ts";
 import { unblockPooledAccount } from "../../../core/credential-account-unblock.ts";
+import { usageLiftsPoolBlock } from "../../credential-pool/usage-lift.ts";
+import { refreshSubscriptionUsage } from "../../subscription-limits/usage-poller.ts";
 import { accountLimitsFor, describeAccountLimits } from "../../subscription-limits/limit-summary.ts";
 import {
+	credentialPoolRepository,
 	getCredentialAccounts,
 	pinCredentialAccount,
 	removeCredentialAccount,
@@ -17,7 +20,7 @@ import { createExtensionLoginInteraction, LOGIN_CANCELLED_MESSAGE } from "./oaut
 const CHATGPT_SUBSCRIPTION_PROVIDER_ID = "chatgpt-subscription";
 const CHATGPT_SUBSCRIPTION_PROVIDER_LABEL = "ChatGPT Subscription OAuth";
 const USAGE_ACTIONS =
-	"[add | reauthorize <id> | signout <id> | remove <id> | pin <id> | unpin | unblock <id> | rename <id> <display name...> | clear-name <id>]";
+	"[add | reauthorize <id> | signout <id> | remove <id> | pin <id> | unpin | unblock <id> | try <id> | rename <id> <display name...> | clear-name <id>]";
 
 export interface GptAccountExtensionDeps {
 	/** Browser launcher for the browser login method; tests inject a recorder. */
@@ -183,6 +186,39 @@ async function unblockAccount(ctx: ExtensionCommandContext, name: string | undef
 	ctx.ui.notify(`Unblocked ChatGPT Subscription OAuth account '${name}'. The next turn may use it.`, "info");
 }
 
+/**
+ * "Try now" for a blocked account (senpi#3803): re-reads the provider's usage (at most once a minute per account, as
+ * the turn-boundary refresh does) and clears the stored block only when that reading, newer than the block, shows the
+ * account under every limit. A reading still at a limit, an error, or none at all keeps the block.
+ */
+async function tryAccount(ctx: ExtensionCommandContext, name: string | undefined): Promise<void> {
+	if (!name) {
+		ctx.ui.notify("Usage: /gpt-account try <id>", "error");
+		return;
+	}
+	const storage = ctx.modelRegistry.authStorage;
+	const accounts = await getCredentialAccounts(storage, CHATGPT_SUBSCRIPTION_PROVIDER_ID);
+	if (!accounts.some((candidate) => candidate.name === name)) {
+		ctx.ui.notify(`ChatGPT Subscription OAuth account '${name}' does not exist.`, "error");
+		return;
+	}
+	const stored = (await credentialPoolRepository(storage).listSlots(CHATGPT_SUBSCRIPTION_PROVIDER_ID, "stored"))[name];
+	if (stored?.blockReason !== "rate_limit" || stored.blockedUntil === undefined || stored.blockedUntil <= Date.now()) {
+		ctx.ui.notify(`ChatGPT Subscription OAuth account '${name}' has no usage block to re-check.`, "info");
+		return;
+	}
+	await refreshSubscriptionUsage(CHATGPT_SUBSCRIPTION_PROVIDER_ID);
+	if (!usageLiftsPoolBlock(CHATGPT_SUBSCRIPTION_PROVIDER_ID, name, stored, Date.now())) {
+		ctx.ui.notify(
+			`ChatGPT Subscription OAuth account '${name}' is still at its limit (no usage reading since the block shows capacity); it stays blocked until ${new Date(stored.blockedUntil).toLocaleString()}.`,
+			"warning",
+		);
+		return;
+	}
+	await unblockPooledAccount(storage, CHATGPT_SUBSCRIPTION_PROVIDER_ID, name);
+	ctx.ui.notify(`ChatGPT Subscription OAuth account '${name}' can serve again; the next turn may use it.`, "info");
+}
+
 export default function gptAccountExtension(pi: ExtensionAPI, deps: GptAccountExtensionDeps = {}): void {
 	pi.registerCommand("gpt-account", {
 		description: "List and manage ChatGPT Subscription OAuth accounts.",
@@ -215,6 +251,10 @@ export default function gptAccountExtension(pi: ExtensionAPI, deps: GptAccountEx
 				}
 				if (action === "unblock") {
 					await unblockAccount(ctx, args[1]);
+					return;
+				}
+				if (action === "try") {
+					await tryAccount(ctx, args[1]);
 					return;
 				}
 				if (action === "pin" && args[1] !== "unpin") {

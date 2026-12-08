@@ -49,6 +49,7 @@ function withoutAccountBlock(state: CredentialSlotState): Omit<CredentialSlotSta
 		stateVersion: _version,
 		blockedUntil: _until,
 		blockReason: _reason,
+		blockedAt: _at,
 		failureCount: _failures,
 		...rest
 	} = state;
