@@ -19,7 +19,6 @@ describe("an MCP task result is checked against the tool's outputSchema on the r
 			const seen: Array<{ method: string; params: Record<string, unknown>; headers: Headers }> = [];
 			const updates: string[] = [];
 			const caller = new AbortController();
-			const mode = "complete" as const;
 			const task = {
 				taskId: id,
 				status: "working",
