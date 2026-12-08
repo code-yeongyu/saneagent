@@ -56,6 +56,8 @@ async function resumeKilledGoalSession(
 			siblingOf: h,
 			extensionFactories: [goalExtension],
 			sessionManager,
+			// Production builds the switched session through createAgentSession, which restores its context.
+			restoreSessionContext: true,
 			sessionStartEvent: { type: "session_start", reason: "resume", ...sessionStartEvent },
 		});
 		const stream = fresh.session.agent.streamFunction;
@@ -114,6 +116,7 @@ async function resumeKilledGoalSession(
 			siblingOf: h,
 			extensionFactories: [goalExtension],
 			sessionManager: SessionManager.open(file),
+			restoreSessionContext: true,
 			sessionStartEvent: { type: "session_start", reason: "startup" },
 		});
 		cleanups.push(launched.cleanup);

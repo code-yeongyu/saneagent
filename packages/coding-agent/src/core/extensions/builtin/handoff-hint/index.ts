@@ -1,5 +1,7 @@
 import { type AnyModel, resolvePromptCacheTtlSeconds } from "@earendil-works/pi-ai";
 import type { SessionEntry } from "../../../session-manager.ts";
+import { SessionDisposedError } from "../../../session-read-errors.ts";
+import { StaleExtensionContextError } from "../../stale-context-error.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ExtensionFactory } from "../../types.ts";
 import { CACHE_WARM_PING_EVENT } from "../cache-keepalive/index.ts";
 import { baseThresholdRatioForWindow } from "../compaction/policy.ts";
@@ -14,11 +16,11 @@ export const HANDOFF_HINT_ENTRY_TYPE = "handoff-hint";
 export const HANDOFF_BRIEF_MESSAGE_TYPE = "handoff-brief";
 export const HANDOFF_HINT_EVENT = "handoff_hint";
 export const HANDOFF_HINT_WIDGET_KEY = "handoff-hint";
-export const HANDOFF_COMMAND = "handoff";
+const HANDOFF_COMMAND = "handoff";
 export const START_FRESH_LABEL = "Start fresh with a handoff";
 export const KEEP_GOING_LABEL = "Keep going";
 
-export const DEFAULT_HANDOFF_HINT_SETTINGS = { enabled: true, minContextTokens: 200_000, minSavingUsd: 1 };
+const DEFAULT_HANDOFF_HINT_SETTINGS = { enabled: true, minContextTokens: 200_000, minSavingUsd: 1 };
 
 export type HandoffHintAction = "shown" | "accepted" | "dismissed";
 
@@ -168,7 +170,7 @@ export function createHandoffHintExtension(
 				return undefined;
 			const goal = await goalOf(current);
 			if (goal?.status === "active") return undefined;
-			const fresh = promptTokensOfFirstReply(current.sessionManager.getFullBranch()) ?? tokens;
+			const fresh = promptTokensOfFirstReply(await current.sessionManager.getFullBranch()) ?? tokens;
 			const estimate = estimateHandoff(model, tokens, fresh, now());
 			if (estimate === undefined || estimate.savingUsd < settings.minSavingUsd) return undefined;
 			return estimate;
@@ -194,7 +196,15 @@ export function createHandoffHintExtension(
 			const ttlSeconds = resolvePromptCacheTtlSeconds(model);
 			if (ttlSeconds === undefined) return;
 			const delayMs = Math.max(0, lastRequestAtMs + ttlSeconds * 1000 - now());
-			timer = setTimeout(() => void showIfDue(), delayMs);
+			timer = setTimeout(
+				() =>
+					void showIfDue().catch((error: unknown) => {
+						// The session may close, or its generation retire, while the hint reads its history; neither shows a hint.
+						if (!(error instanceof SessionDisposedError || error instanceof StaleExtensionContextError))
+							throw error;
+					}),
+				delayMs,
+			);
 		}
 
 		async function startFresh(current: ExtensionCommandContext): Promise<void> {
@@ -202,7 +212,7 @@ export function createHandoffHintExtension(
 			const usage = current.getContextUsage();
 			const goal = await goalOf(current);
 			const brief = buildHandoffBrief({
-				entries: current.sessionManager.getFullBranch(),
+				entries: await current.sessionManager.getFullBranch(),
 				goal,
 				cwd: current.cwd,
 				modelLabel: current.model ? `${current.model.provider}/${current.model.id}` : undefined,
@@ -253,14 +263,14 @@ export function createHandoffHintExtension(
 			},
 		});
 
-		pi.on("session_start", (event, next) => {
+		pi.on("session_start", async (event, next) => {
 			ctx = next;
 			const accepted = event.reason === "new" ? acceptances.take(event.previousSessionFile) : undefined;
 			if (accepted !== undefined) pi.events?.emit(HANDOFF_HINT_EVENT, accepted);
 			disarm();
 			visible = undefined;
 			shownThisCrossing = false;
-			const branch = next.sessionManager.getFullBranch();
+			const branch = await next.sessionManager.getFullBranch();
 			dismissed = wasDismissed(branch);
 			// A session opened with history (a resume, `--continue`, a reload) belongs to whoever opened it, and its
 			// cache aged from the last reply. Arm from there, so reopening a big session the next day warns before
@@ -271,6 +281,7 @@ export function createHandoffHintExtension(
 			arm();
 		});
 		pi.on("input", (event) => {
+			if (event.source === "session_control") return { action: "continue" };
 			humanStartedTurn = event.source !== "extension";
 			disarm();
 			hide(ctx);

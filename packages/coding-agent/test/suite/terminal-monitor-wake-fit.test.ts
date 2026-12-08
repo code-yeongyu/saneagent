@@ -25,34 +25,34 @@ class CountingScheduler implements MonitorNotificationScheduler {
 }
 
 function notifier(options: {
+	maxChars?: number;
 	paced?: Record<string, number>;
 	wakeBudget?: number;
 	spill?: (id: string, lines: readonly string[]) => MonitorSpillResult | undefined;
 }) {
 	const scheduler = new CountingScheduler();
 	const sent: string[] = [];
-	const paused: string[] = [];
+	const details: unknown[] = [];
 	const instance = new MonitorNotifier({
-		sendMessage: (message) => sent.push(message.content),
+		sendMessage: (message) => {
+			sent.push(message.content);
+			details.push(message.details);
+		},
 		getContext: () => ({ mode: "tui", model: { id: "mock", api: "openai-completions" } }) as never,
 		getMode: () => "wake",
 		getSettings: () => ({
 			coalesceWindowMs: 2000,
 			rateLimitMs: 5000,
 			maxLinesPerInjection: 50,
-			maxCharsPerInjection: MAX_CHARS,
+			maxCharsPerInjection: options.maxChars ?? MAX_CHARS,
 			wakeBudget: options.wakeBudget ?? 5,
 			wakesPerHour: 12,
 		}),
-		pauseMonitors: (ids) => {
-			paused.push(...ids);
-			return ids;
-		},
 		wakesPerHour: (id) => options.paced?.[id],
 		...(options.spill === undefined ? {} : { spillOverflow: options.spill }),
 		scheduler,
 	});
-	return { instance, scheduler, sent, paused };
+	return { instance, scheduler, sent, details };
 }
 
 /** A line of about 70 characters that is still unique and easy to find in a wake. */
@@ -65,6 +65,34 @@ function delivered(sent: readonly string[], tag: string): string[] {
 }
 
 describe("one wake never exceeds its size and never clips a line", () => {
+	// senpi#3955: the first pending item cannot be deferred to a smaller wake.
+	it("keeps both complete rotated paths when the notice alone exceeds the cap", () => {
+		const path = `/state/${"deep/".repeat(80)}watch.log`;
+		const { instance, scheduler, sent, details } = notifier({
+			maxChars: 512,
+			wakeBudget: 1,
+			spill: () => ({ path, rotated: true }),
+		});
+		instance.notifyEvent(line("bash_long", "long", "spilled"));
+		scheduler.inner.advanceBy(60_000);
+		expect(sent).toHaveLength(1);
+		expect(sent[0]?.length).toBeLessThanOrEqual(512);
+		expect(sent[0]).toContain("details.fullWakeText");
+		expect(sent[0]).toContain("Monitor updates are paced");
+		expect(details[0]).toMatchObject({ fullWakeText: `[1 more lines in ${path}; earlier ones in ${path}.1]` });
+	});
+
+	it("keeps a complete oversized summary in the indicated session message details", () => {
+		const summary = "z".repeat(3000);
+		const { instance, scheduler, sent, details } = notifier({ maxChars: 1024 });
+		instance.notifyEvent({ type: "summary", id: "bash_done", description: "done", summary });
+		scheduler.inner.advanceBy(60_000);
+		expect(sent).toHaveLength(1);
+		expect(sent[0]?.length).toBeLessThanOrEqual(1024);
+		expect(sent[0]).toContain("details.fullWakeText");
+		expect(details[0]).toMatchObject({ fullWakeText: `Monitor event(done): ${summary}` });
+	});
+
 	it("delivers or explicitly counts every line of two unpaced monitors that share a wake, within the size cap", () => {
 		const { instance, scheduler, sent } = notifier({});
 		for (let index = 0; index < 40; index += 1) {
@@ -122,7 +150,7 @@ describe("monitors that finish together never clip each other", () => {
 		}
 	});
 
-	it("keeps a first monitor with the full wrapper (long rotated notice + pause notice) inside the cap, deferring its tail", () => {
+	it("keeps a first monitor with the full wrapper (long rotated notice + pacing notice) inside the cap, deferring its tail", () => {
 		const longPath = `/state/${"deep/".repeat(150)}overflow/mon_long.log`;
 		const spilled: string[] = [];
 		const { instance, scheduler, sent } = notifier({
@@ -133,7 +161,7 @@ describe("monitors that finish together never clip each other", () => {
 			},
 		});
 		for (let index = 0; index < 400; index += 1) instance.notifyEvent(line("bash_long", "long", wide("l", index)));
-		scheduler.inner.advanceBy(120_000);
+		scheduler.inner.advanceBy(60 * 60 * 1000);
 
 		for (const content of sent) {
 			expect(content.length).toBeLessThanOrEqual(MAX_CHARS);
@@ -146,10 +174,10 @@ describe("monitors that finish together never clip each other", () => {
 	});
 });
 
-describe("a session wake-budget pause keeps other monitors' held lines", () => {
-	it("still delivers a paced monitor's queued and overflow lines after another monitor trips the budget", () => {
+describe("the session's paced wake streak keeps every monitor's held lines", () => {
+	it("still delivers a paced monitor's queued and overflow lines after another monitor runs the streak past the budget", () => {
 		const spilled: string[] = [];
-		const { instance, scheduler, sent, paused } = notifier({
+		const { instance, scheduler, sent } = notifier({
 			paced: { bash_slow: 1 },
 			wakeBudget: 5,
 			spill: (_id, lines) => {
@@ -161,13 +189,11 @@ describe("a session wake-budget pause keeps other monitors' held lines", () => {
 		instance.notifyEvent(line("bash_slow", "slow", "s-first"));
 		scheduler.inner.advanceBy(2_000);
 		for (let index = 0; index < 80; index += 1) instance.notifyEvent(line("bash_slow", "slow", `s-${index}`));
-		// An unpaced monitor wakes until the session-global budget pauses it.
+		// An unpaced monitor wakes past the session-global budget.
 		for (let wake = 0; wake < 6; wake += 1) {
 			instance.notifyEvent(line("bash_fast", "fast", `f-${wake}`));
 			scheduler.inner.advanceBy(5_000);
 		}
-		expect(paused).toContain("bash_fast");
-		expect(paused).not.toContain("bash_slow");
 
 		scheduler.inner.advanceBy(60 * 60 * 1000);
 		const slow = [...delivered(sent, "s"), ...spilled.filter((value) => /^s-\d+$/.test(value))];

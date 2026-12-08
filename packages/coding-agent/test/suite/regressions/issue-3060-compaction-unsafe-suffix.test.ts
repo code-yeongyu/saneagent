@@ -17,6 +17,7 @@ import { hasUnsafeRetainedContent } from "../../../src/core/extensions/builtin/c
 import { convertToLlm } from "../../../src/core/messages.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import { createHarness, type Harness } from "../harness.ts";
+import { createHarnessWithMinimalRequestPrefix } from "../minimal-request-prefix.ts";
 
 const settings = {
 	...DEFAULT_COMPACTION_SETTINGS,
@@ -56,8 +57,8 @@ function seedLongSession(manager: SessionManager, malformed = false, epoch = 0):
 	return boundary;
 }
 
-function recover(manager: SessionManager, boundary: string) {
-	const branch = manager.getBranch();
+async function recover(manager: SessionManager, boundary: string) {
+	const branch = await manager.getBranch();
 	const preparation = prepareCompaction(branch, settings, true);
 	if (!preparation) throw new Error("Expected a compactable transcript");
 	const diagnostics: DeterministicFallbackDiagnostic = {};
@@ -88,13 +89,13 @@ describe("issue #3060: unsafe newest retained message", () => {
 		const file = manager.getSessionFile();
 		if (!file) throw new Error("Expected a persisted fixture");
 		const original = readFileSync(file, "utf8");
-		expect(manager.getBranch()).toHaveLength(246);
-		const newest = manager.getBranch().at(-1);
+		expect(await manager.getBranch()).toHaveLength(246);
+		const newest = (await manager.getBranch()).at(-1);
 		expect(Buffer.byteLength(JSON.stringify(newest))).toBeGreaterThan(4_500);
 		expect(Buffer.byteLength(JSON.stringify(newest))).toBeLessThan(5_500);
 
 		// When: required summarization cannot produce a summary.
-		const { result, diagnostics } = recover(manager, boundary);
+		const { result, diagnostics } = await recover(manager, boundary);
 		expect(
 			result,
 			JSON.stringify({
@@ -109,7 +110,10 @@ describe("issue #3060: unsafe newest retained message", () => {
 		manager.appendCompaction("Later summary", result.firstKeptEntryId, 1_000);
 
 		// Then: both the live projection and a reopened session have a replay-safe pair.
-		for (const context of [manager.buildSessionContext(), SessionManager.open(file).buildSessionContext()]) {
+		for (const context of [
+			await manager.buildSessionContext(),
+			await SessionManager.open(file).buildSessionContext(),
+		]) {
 			const messages = convertToLlm(context.messages);
 			expect(hasUnsafeRetainedContent(messages)).toBe(false);
 			const call = messages.find((message) => message.role === "assistant");
@@ -119,7 +123,9 @@ describe("issue #3060: unsafe newest retained message", () => {
 			expect(output).not.toHaveProperty("details");
 		}
 		expect(readFileSync(file, "utf8").startsWith(original)).toBe(true);
-		expect(JSON.stringify(manager.getBranch().find((entry) => entry.id === newest?.id))).toBe(JSON.stringify(newest));
+		expect(JSON.stringify((await manager.getBranch()).find((entry) => entry.id === newest?.id))).toBe(
+			JSON.stringify(newest),
+		);
 		manager.appendMessage({
 			role: "toolResult",
 			toolCallId: "new-result",
@@ -128,7 +134,10 @@ describe("issue #3060: unsafe newest retained message", () => {
 			isError: false,
 			timestamp: 247,
 		});
-		expect(manager.buildSessionContext().messages.at(-1)).toMatchObject({ toolCallId: "new-result", isError: false });
+		expect((await manager.buildSessionContext()).messages.at(-1)).toMatchObject({
+			toolCallId: "new-result",
+			isError: false,
+		});
 	});
 
 	it.each([
@@ -149,11 +158,11 @@ describe("issue #3060: unsafe newest retained message", () => {
 				},
 			}),
 		],
-	])("classifies live %s details identically to the persisted JSON", (_name, makeDetails) => {
+	])("classifies live %s details identically to the persisted JSON", async (_name, makeDetails) => {
 		// Given: persistence normalizes these live tool values, rather than rejecting them.
 		const manager = SessionManager.inMemory();
 		const boundary = seedLongSession(manager);
-		const branch = manager.getBranch();
+		const branch = await manager.getBranch();
 		const newest = branch.at(-1);
 		if (newest?.type !== "message" || newest.message.role !== "toolResult") throw new Error("Expected eval result");
 		Reflect.set(newest.message, "details", makeDetails());
@@ -196,7 +205,7 @@ describe("issue #3060: unsafe newest retained message", () => {
 		harness.sessionManager.appendCompaction("Earlier checkpoint", previousBoundary, 1_000);
 		seedLongSession(harness.sessionManager, false, Date.now() + 1);
 		harness.sessionManager.appendMessage({ role: "user", content: "huge input ".repeat(170_000), timestamp: 247 });
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		// #3061: the provider succeeds; only the retained context is impossible.
 		harness.setResponses(Array.from({ length: 8 }, () => fauxAssistantMessage("A usable summary.")));
 		await harness.session.bindExtensions({});
@@ -218,7 +227,7 @@ describe("issue #3060: unsafe newest retained message", () => {
 		await reopened.session.bindExtensions({});
 		expect(
 			isAutomaticCompactionBlocked(
-				reopened.sessionManager.getBranch(),
+				await reopened.sessionManager.getBranch(),
 				reopened.getModel(),
 				reopened.settingsManager.getCompactionSettings(),
 			),
@@ -232,7 +241,7 @@ describe("issue #3060: unsafe newest retained message", () => {
 		const notices = events.filter((event) => event.type === "compaction_end" && event.errorMessage);
 		expect(notices).toHaveLength(1);
 		expect(harness.faux.state.callCount).toBe(1);
-		expect(harness.sessionManager.getBranch().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		expect((await harness.sessionManager.getBranch()).filter((entry) => entry.type === "compaction")).toHaveLength(1);
 
 		// Explicit retry remains available, and a new transcript entry releases the latch.
 		await expect(reopened.session.compact()).rejects.toThrow(/compaction/i);
@@ -242,17 +251,19 @@ describe("issue #3060: unsafe newest retained message", () => {
 			content: "new oversized input ".repeat(90_000),
 			timestamp: 248,
 		});
-		reopened.session.agent.state.messages = reopened.sessionManager.buildSessionContext().messages;
+		reopened.session.agent.state.messages = (await reopened.sessionManager.buildSessionContext()).messages;
 		reopened.setResponses([fauxAssistantMessage("A usable summary.")]);
 		await expect(reopened.session.prompt("continue")).rejects.toThrow(/compaction/i);
 		await reopened.session.waitForSettledSessionWork();
 		expect(reopened.eventsOfType("compaction_start")).toHaveLength(2);
-		expect(reopened.sessionManager.getBranch().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		expect((await reopened.sessionManager.getBranch()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			1,
+		);
 	});
 
 	it("retries automatic compaction after a transient summary failure and rejected fallback", async () => {
 		// #3061 Given: a short real summary fits, but the deterministic marker does not.
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "faux-3061", contextWindow: 400_000, maxTokens: 1_000 }],
 			settings: { compaction: settings, retry: { enabled: false } },
 			extensionFactories: [compactionExtension],
@@ -265,10 +276,10 @@ describe("issue #3060: unsafe newest retained message", () => {
 			content: "input ".repeat(255_933),
 			timestamp: 247,
 		});
-		const fallback = recover(harness.sessionManager, boundary);
+		const fallback = await recover(harness.sessionManager, boundary);
 		expect(fallback.result, JSON.stringify(fallback.diagnostics)).toBeUndefined();
 		expect(fallback.diagnostics.rejectionReason).toBe("retained-token-budget-exceeded");
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([
 			fauxAssistantMessage("", {
 				stopReason: "error",
@@ -288,11 +299,11 @@ describe("issue #3060: unsafe newest retained message", () => {
 
 		// Then: the recovered provider is reached and a real checkpoint is accepted.
 		expect(harness.eventsOfType("compaction_end").filter((event) => event.accepted)).toHaveLength(1);
-		expect(harness.sessionManager.getBranch().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		expect((await harness.sessionManager.getBranch()).filter((entry) => entry.type === "compaction")).toHaveLength(1);
 		expect(
-			harness.sessionManager
-				.getBranch()
-				.filter((entry) => entry.type === "custom" && entry.customType === REJECTED_RECOVERY_ENTRY),
+			(await harness.sessionManager.getBranch()).filter(
+				(entry) => entry.type === "custom" && entry.customType === REJECTED_RECOVERY_ENTRY,
+			),
 		).toHaveLength(0);
 	});
 
@@ -307,16 +318,16 @@ describe("issue #3060: unsafe newest retained message", () => {
 		harnesses.push(harness);
 		seedLongSession(harness.sessionManager);
 		harness.sessionManager.appendMessage({ role: "user", content: "huge input ".repeat(170_000), timestamp: 247 });
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("A usable summary.")]);
 		await harness.session.bindExtensions({});
 		await expect(harness.session.prompt("continue")).rejects.toThrow(/compaction/i);
 		await harness.session.waitForSettledSessionWork();
-		const rejections = () =>
-			harness.sessionManager
-				.getBranch()
-				.filter((entry) => entry.type === "custom" && entry.customType === REJECTED_RECOVERY_ENTRY);
-		const terminalRecords = rejections();
+		const rejections = async () =>
+			(await harness.sessionManager.getBranch()).filter(
+				(entry) => entry.type === "custom" && entry.customType === REJECTED_RECOVERY_ENTRY,
+			);
+		const terminalRecords = await rejections();
 		expect(terminalRecords).toHaveLength(1);
 		expect(terminalRecords[0]).toMatchObject({ data: { failureKind: "unsafe-retained-content" } });
 
@@ -331,10 +342,10 @@ describe("issue #3060: unsafe newest retained message", () => {
 		await harness.session.waitForSettledSessionWork();
 
 		// Then: a different failure neither overwrites nor clears the context latch.
-		expect(rejections()).toEqual(terminalRecords);
+		expect(await rejections()).toEqual(terminalRecords);
 		expect(
 			isAutomaticCompactionBlocked(
-				harness.sessionManager.getBranch(),
+				await harness.sessionManager.getBranch(),
 				harness.getModel(),
 				harness.settingsManager.getCompactionSettings(),
 			),

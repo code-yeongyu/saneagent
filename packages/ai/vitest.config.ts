@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { vitestMaxWorkers } from "../../scripts/heavy-run-workers.mjs";
 
 const telemetrySrcIndex = fileURLToPath(new URL("../telemetry/src/index.ts", import.meta.url));
 
@@ -18,8 +19,8 @@ export default defineConfig({
 		// child processes. Keep CI fork concurrency bounded so a small runner cannot
 		// oversubscribe the process table and strand a worker during pool teardown.
 		...(process.env.CI || process.env.GITHUB_ACTIONS
-			? { pool: "forks" as const, maxWorkers: 2, teardownTimeout: 20000 }
-			: {}),
+			? { pool: "forks" as const, maxWorkers: vitestMaxWorkers(2), teardownTimeout: 20000 }
+			: { maxWorkers: vitestMaxWorkers() }),
 	},
 	resolve: {
 		alias: [

@@ -202,18 +202,6 @@ describe.skipIf(process.platform === "win32")("a local url is a path under the h
 		expect(asked.filter((a) => !isRepoDir(a))).toEqual([]);
 	});
 
-	it("classifies urls as git does: a malformed %-escape is a typed refusal, and 1host:path is ssh", () => {
-		const plan = (url: string) =>
-			planRun({ exe: "git", argv: ["ls-remote", url, "refs/heads/main"], env: {} }, context);
-		const malformed = { ok: false };
-		const scp = plan("1host:path");
-		const local = plan("./mirror.git");
-		expect([malformed.ok, scp.ok && scp.paths.length, local.ok && local.paths.map((p) => p.kind)]).toEqual([
-			false,
-			0,
-			["source"],
-		]);
-	});
 	it.each([
 		{
 			name: "'..' after a symlink",

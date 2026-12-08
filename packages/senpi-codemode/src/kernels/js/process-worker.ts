@@ -26,7 +26,7 @@ export function resolveJsProcessEntryUrl(options: JavaScriptProcessEntryUrlOptio
 	return pathToFileURL(requireCodemodeRuntimeAsset(localPath, join("kernels", "js", "process-entry.js"), options));
 }
 
-export class JavaScriptProcessRuntimeUnavailableError extends Error {
+class JavaScriptProcessRuntimeUnavailableError extends Error {
 	readonly name = "JavaScriptProcessRuntimeUnavailableError";
 	readonly runtime: string;
 	readonly searchPath: string;

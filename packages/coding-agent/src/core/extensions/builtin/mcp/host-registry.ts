@@ -3,6 +3,7 @@ import { legacyMcpFormEligible } from "./elicitation.ts";
 import { observe } from "./env-grants-store.ts";
 import { effectiveGrantNames, type ProjectMcpAuthority } from "./project-skill-policy.ts";
 import { SharedMcpConnection, type SharedMcpOptions } from "./shared-connection.ts";
+import type { McpShutdownMode } from "./transport.ts";
 import { sharedMcpKey } from "./sharing-policy.ts";
 
 export { shareable } from "./sharing-policy.ts";
@@ -113,7 +114,7 @@ export class HostMcpRegistry {
 		await Promise.all(pending);
 	}
 
-	async detach(key: string, owner: object): Promise<void> {
+	async detach(key: string, owner: object, mode: McpShutdownMode = "graceful"): Promise<void> {
 		for (const shared of this.#shared.values()) {
 			const lease = [...shared.leases].find((item) => item.key === key && item.owner === owner);
 			if (lease === undefined) continue;
@@ -133,7 +134,7 @@ export class HostMcpRegistry {
 			if (entry.owners.size > 0) return;
 			entries.delete(entry);
 			if (entries.size === 0) this.#entries.delete(key);
-			await entry.connection.dispose();
+			await entry.connection.dispose(mode);
 			return;
 		}
 		throw new HostMcpRegistryError(key);

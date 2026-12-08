@@ -45,7 +45,7 @@ export class MoveRecordLocks {
 }
 
 /** Takes a move record's cross-process lock, retrying with backoff for up to `LOCK_WAIT_MS`. */
-export async function acquireMoveRecordLock(file: string): Promise<HeldFileLock> {
+async function acquireMoveRecordLock(file: string): Promise<HeldFileLock> {
 	const startedAt = Date.now();
 	for (let attempt = 0; ; attempt += 1) {
 		try {

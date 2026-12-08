@@ -18,13 +18,16 @@ const model: Model<"google-generative-ai"> = {
 	maxTokens: 8192,
 };
 
-function assistant(content: AssistantMessage["content"]): AssistantMessage {
+function assistant(
+	content: AssistantMessage["content"],
+	assistantModel: Model<"google-generative-ai"> = model,
+): AssistantMessage {
 	return {
 		role: "assistant",
 		content,
-		api: model.api,
-		provider: model.provider,
-		model: model.id,
+		api: assistantModel.api,
+		provider: assistantModel.provider,
+		model: assistantModel.id,
 		usage: {
 			input: 0,
 			output: 0,
@@ -68,11 +71,27 @@ describe("google-shared role alternation (#2114)", () => {
 		]);
 	});
 
-	it("folds a user prompt that follows tool results into the function-response turn", () => {
+	it.each([
+		{ id: "gemini-4-neon", expectedOrder: ["text", "functionResponse"] },
+		{ id: "gemini-2.5-pro", expectedOrder: ["functionResponse", "text"] },
+	])("orders a user prompt that follows tool results for $id", ({ id, expectedOrder }) => {
+		// senpi#3633: Gemini 3+ rejects functionResponse parts followed by text; Gemini 2 keeps legacy order.
+		const targetModel = { ...model, id };
 		const context: Context = {
 			messages: [
 				{ role: "user", content: "Read the file", timestamp: Date.now() },
-				assistant([{ type: "toolCall", id: "call_a", name: "read", arguments: { path: "a.txt" } }]),
+				assistant(
+					[
+						{
+							type: "toolCall",
+							id: "call_a",
+							name: "read",
+							arguments: { path: "a.txt" },
+							thoughtSignature: "AAAAAAAAAAAAAAAAAAAAAA==",
+						},
+					],
+					targetModel,
+				),
 				{
 					role: "toolResult",
 					toolCallId: "call_a",
@@ -85,13 +104,14 @@ describe("google-shared role alternation (#2114)", () => {
 			],
 		};
 
-		const contents = convertMessages(model, normalizeContext(context));
+		const contents = convertMessages(targetModel, normalizeContext(context));
 
 		expect(contents.map((content) => content.role)).toEqual(["user", "model", "user"]);
 		const parts = contents[2].parts ?? [];
 		expect(parts).toHaveLength(2);
-		expect(parts[0]?.functionResponse?.response).toEqual({ output: "alpha" });
-		expect(parts[1]).toEqual({ text: "Now summarize it" });
+		expect(parts.map((part) => (part.functionResponse ? "functionResponse" : "text"))).toEqual(expectedOrder);
+		expect(parts[expectedOrder.indexOf("text")]).toEqual({ text: "Now summarize it" });
+		expect(parts[expectedOrder.indexOf("functionResponse")]?.functionResponse?.response).toEqual({ output: "alpha" });
 	});
 
 	it("leaves an already alternating conversation unchanged", () => {

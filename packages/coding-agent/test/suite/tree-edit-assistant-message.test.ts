@@ -10,8 +10,8 @@ function isAssistantEntry(entry: { type: string; message?: { role: string } }): 
 	return entry.type === "message" && entry.message?.role === "assistant";
 }
 
-function assistantEntries(harness: Harness): SessionMessageEntry[] {
-	return harness.sessionManager.getEntries().filter(isAssistantEntry);
+async function assistantEntries(harness: Harness): Promise<SessionMessageEntry[]> {
+	return (await harness.sessionManager.getEntries()).filter(isAssistantEntry);
 }
 
 function assistantMessageOf(entry: SessionMessageEntry): AssistantMessage {
@@ -62,10 +62,10 @@ describe("AgentSession.editAssistantMessage", () => {
 
 	it("appends an edited copy under the original parent and makes it the leaf", async () => {
 		const harness = await createConversation();
-		const [a1] = assistantEntries(harness);
+		const [a1] = await assistantEntries(harness);
 		if (!a1) throw new Error("expected an assistant entry");
 		const original = assistantMessageOf(a1);
-		const entryCountBefore = harness.sessionManager.getEntries().length;
+		const entryCountBefore = (await harness.sessionManager.getEntries()).length;
 		const leafBefore = harness.sessionManager.getLeafId();
 
 		const result = await harness.session.editAssistantMessage(a1.id, "The answer is 42.", { summarize: false });
@@ -73,7 +73,7 @@ describe("AgentSession.editAssistantMessage", () => {
 		expect(result.cancelled).toBe(false);
 		expect(result.unchanged).toBeUndefined();
 		if (!result.entryId) throw new Error("expected the edited entry id");
-		const edited = harness.sessionManager.getEntry(result.entryId);
+		const edited = await harness.sessionManager.getEntry(result.entryId);
 		if (!edited || !isAssistantEntry(edited)) throw new Error("expected the edited assistant entry");
 		const editedMessage = assistantMessageOf(edited);
 		expect(edited.parentId).toBe(a1.parentId);
@@ -85,8 +85,8 @@ describe("AgentSession.editAssistantMessage", () => {
 		expect(editedMessage.api).toBe(original.api);
 		expect(editedMessage.usage).toEqual(original.usage);
 		expect(getMessageText(assistantMessageOf(a1))).toBe("The answer is 41.");
-		expect(harness.sessionManager.getEntries().length).toBe(entryCountBefore + 1);
-		const contextMessages = harness.sessionManager.buildSessionContext().messages;
+		expect((await harness.sessionManager.getEntries()).length).toBe(entryCountBefore + 1);
+		const contextMessages = (await harness.sessionManager.buildSessionContext()).messages;
 		const lastMessage = contextMessages[contextMessages.length - 1];
 		expect(lastMessage?.role).toBe("assistant");
 		expect(lastMessage && getMessageText(lastMessage)).toBe("The answer is 42.");
@@ -101,7 +101,7 @@ describe("AgentSession.editAssistantMessage", () => {
 
 	it("keeps only the edited text when the original carried thinking and tool calls", async () => {
 		const harness = await createConversation();
-		const [a1] = assistantEntries(harness);
+		const [a1] = await assistantEntries(harness);
 		if (!a1) throw new Error("expected an assistant entry");
 		harness.sessionManager.branch(a1.id);
 		const withTools = fauxAssistantMessage(
@@ -127,35 +127,35 @@ describe("AgentSession.editAssistantMessage", () => {
 		});
 
 		if (!result.entryId) throw new Error("expected the edited entry id");
-		const edited = harness.sessionManager.getEntry(result.entryId);
+		const edited = await harness.sessionManager.getEntry(result.entryId);
 		if (!edited || !isAssistantEntry(edited)) throw new Error("expected the edited assistant entry");
 		const editedMessage = assistantMessageOf(edited);
 		expect(edited.parentId).toBe(a1.id);
 		expect(editedMessage.content).toEqual([{ type: "text", text: "Here is the answer." }]);
 		expect(editedMessage.stopReason).toBe("stop");
-		const contextMessages = harness.sessionManager.buildSessionContext().messages;
+		const contextMessages = (await harness.sessionManager.buildSessionContext()).messages;
 		expect(contextMessages.some((message) => message.role === "toolResult")).toBe(false);
 		expect(contextMessages[contextMessages.length - 1]?.role).toBe("assistant");
 	});
 
 	it("leaves the session untouched when the text did not change", async () => {
 		const harness = await createConversation();
-		const [a1] = assistantEntries(harness);
+		const [a1] = await assistantEntries(harness);
 		if (!a1) throw new Error("expected an assistant entry");
 		const leafBefore = harness.sessionManager.getLeafId();
-		const entryCountBefore = harness.sessionManager.getEntries().length;
+		const entryCountBefore = (await harness.sessionManager.getEntries()).length;
 
 		const result = await harness.session.editAssistantMessage(a1.id, "  The answer is 41.\n", { summarize: false });
 
 		expect(result.unchanged).toBe(true);
 		expect(result.entryId).toBeUndefined();
 		expect(harness.sessionManager.getLeafId()).toBe(leafBefore);
-		expect(harness.sessionManager.getEntries().length).toBe(entryCountBefore);
+		expect((await harness.sessionManager.getEntries()).length).toBe(entryCountBefore);
 	});
 
 	it("rejects targets that are not assistant messages and empty replacements", async () => {
 		const harness = await createConversation();
-		const [a1] = assistantEntries(harness);
+		const [a1] = await assistantEntries(harness);
 		if (!a1?.parentId) throw new Error("expected a parented assistant entry");
 		const leafBefore = harness.sessionManager.getLeafId();
 
@@ -174,20 +174,20 @@ describe("AgentSession.editAssistantMessage", () => {
 		const toolOnlyId = harness.sessionManager.appendMessage(
 			fauxAssistantMessage([fauxToolCall("read", { path: "x" }, { id: "call-2" })], { stopReason: "toolUse" }),
 		);
-		const entryCountBefore = harness.sessionManager.getEntries().length;
+		const entryCountBefore = (await harness.sessionManager.getEntries()).length;
 
 		await expect(harness.session.editAssistantMessage(toolOnlyId, "  ", { summarize: false })).rejects.toThrow(
 			/empty/,
 		);
-		expect(harness.sessionManager.getEntries().length).toBe(entryCountBefore);
+		expect((await harness.sessionManager.getEntries()).length).toBe(entryCountBefore);
 	});
 
 	it("refuses a stale edit before comparing the replacement text", async () => {
 		const harness = await createConversation();
-		const [a1] = assistantEntries(harness);
+		const [a1] = await assistantEntries(harness);
 		if (!a1) throw new Error("expected an assistant entry");
 		const leafBefore = harness.sessionManager.getLeafId();
-		const entryCountBefore = harness.sessionManager.getEntries().length;
+		const entryCountBefore = (await harness.sessionManager.getEntries()).length;
 
 		const changed = await rejectionOf(
 			harness.session.editAssistantMessage(a1.id, "The answer is 42.", {
@@ -208,14 +208,14 @@ describe("AgentSession.editAssistantMessage", () => {
 			expect((error as AssistantEditError).code).toBe("stale_leaf");
 		}
 		expect(harness.sessionManager.getLeafId()).toBe(leafBefore);
-		expect(harness.sessionManager.getEntries().length).toBe(entryCountBefore);
+		expect((await harness.sessionManager.getEntries()).length).toBe(entryCountBefore);
 		expect(beforeTreeEvents).toHaveLength(0);
 		expect(treeEvents).toHaveLength(0);
 	});
 
 	it("edits when the expected leaf matches and burns the token for the next edit", async () => {
 		const harness = await createConversation();
-		const [a1] = assistantEntries(harness);
+		const [a1] = await assistantEntries(harness);
 		const expectedLeafId = harness.sessionManager.getLeafId();
 		if (!a1) throw new Error("expected an assistant entry");
 		if (!expectedLeafId) throw new Error("expected a session leaf");
@@ -229,7 +229,7 @@ describe("AgentSession.editAssistantMessage", () => {
 		if (!result.entryId) throw new Error("expected the edited entry id");
 		expect(harness.sessionManager.getLeafId()).toBe(result.entryId);
 
-		const entryCountAfterEdit = harness.sessionManager.getEntries().length;
+		const entryCountAfterEdit = (await harness.sessionManager.getEntries()).length;
 		const retry = await rejectionOf(
 			harness.session.editAssistantMessage(a1.id, "The answer is 43.", { summarize: false, expectedLeafId }),
 		);
@@ -237,14 +237,14 @@ describe("AgentSession.editAssistantMessage", () => {
 		expect(retry).toBeInstanceOf(AssistantEditError);
 		expect((retry as AssistantEditError).reason).toBe("stale-leaf");
 		expect(harness.sessionManager.getLeafId()).toBe(result.entryId);
-		expect(harness.sessionManager.getEntries().length).toBe(entryCountAfterEdit);
+		expect((await harness.sessionManager.getEntries()).length).toBe(entryCountAfterEdit);
 	});
 
 	it("rejects a stale navigateTree even when the target is already the leaf", async () => {
 		const harness = await createConversation();
 		const leafBefore = harness.sessionManager.getLeafId();
 		if (!leafBefore) throw new Error("expected a session leaf");
-		const entryCountBefore = harness.sessionManager.getEntries().length;
+		const entryCountBefore = (await harness.sessionManager.getEntries()).length;
 
 		const error = await rejectionOf(
 			harness.session.navigateTree(leafBefore, { summarize: false, expectedLeafId: "entry-from-another-window" }),
@@ -254,14 +254,14 @@ describe("AgentSession.editAssistantMessage", () => {
 		expect((error as AssistantEditError).reason).toBe("stale-leaf");
 		expect((error as AssistantEditError).code).toBe("stale_leaf");
 		expect(harness.sessionManager.getLeafId()).toBe(leafBefore);
-		expect(harness.sessionManager.getEntries().length).toBe(entryCountBefore);
+		expect((await harness.sessionManager.getEntries()).length).toBe(entryCountBefore);
 		expect(beforeTreeEvents).toHaveLength(0);
 		expect(treeEvents).toHaveLength(0);
 	});
 
 	it("refuses to edit while a response is streaming and keeps the leaf", async () => {
 		const harness = await createConversation();
-		const [a1] = assistantEntries(harness);
+		const [a1] = await assistantEntries(harness);
 		if (!a1) throw new Error("expected an assistant entry");
 		let editResult: unknown;
 		let unchangedEditResult: unknown;
@@ -298,7 +298,9 @@ describe("AgentSession.editAssistantMessage", () => {
 		}
 		expect(leafDuringEdit).not.toBe(a1.parentId);
 		expect(
-			assistantEntries(harness).some((entry) => getMessageText(assistantMessageOf(entry)) === "edited mid-stream"),
+			(await assistantEntries(harness)).some(
+				(entry) => getMessageText(assistantMessageOf(entry)) === "edited mid-stream",
+			),
 		).toBe(false);
 	});
 });
