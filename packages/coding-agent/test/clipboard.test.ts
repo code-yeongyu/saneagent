@@ -1,9 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
-import type * as FsModule from "node:fs";
 import type * as OsModule from "node:os";
 import type { NativeClipboard } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { copyToClipboard, readClipboardText } from "../src/utils/clipboard.ts";
+
+const { writeClipboardOsc52 } =
+	await vi.importActual<typeof import("@earendil-works/pi-tui")>("@earendil-works/pi-tui");
+const noControllingTty = (): never => {
+	throw new Error("no controlling tty");
+};
 
 const mocks = vi.hoisted(() => ({
 	clipboard: {
@@ -21,18 +26,12 @@ const mocks = vi.hoisted(() => ({
 			) => Promise<Buffer | undefined>
 		>(),
 	platform: vi.fn<() => NodeJS.Platform>(),
-	openTty: vi.fn(),
-	writeTty: vi.fn(),
-	closeTty: vi.fn(),
+	writeOsc52: vi.fn<(text: string) => void>(),
 }));
-vi.mock("node:fs", async () => {
-	const actual = await vi.importActual<typeof FsModule>("node:fs");
-	const injected = { ...actual, openSync: mocks.openTty, writeSync: mocks.writeTty, closeSync: mocks.closeTty };
-	return { ...injected, default: injected };
-});
 vi.mock("@earendil-works/pi-tui", async () => ({
 	...(await vi.importActual<typeof import("@earendil-works/pi-tui")>("@earendil-works/pi-tui")),
 	getNativeClipboard: mocks.getNativeClipboard,
+	writeClipboardOsc52: mocks.writeOsc52,
 }));
 vi.mock("../src/utils/clipboard-command.ts", () => ({ runClipboardCommand: mocks.command }));
 vi.mock("node:os", async () => ({
@@ -48,9 +47,9 @@ function setStdoutIsTTY(value: boolean): void {
 }
 beforeEach(() => {
 	vi.resetAllMocks();
-	mocks.openTty.mockImplementation(() => {
-		throw new Error("no controlling tty");
-	});
+	// The shared transport itself (tty, tmux, fallback) is owned by pi-tui's clipboard test; here it runs for real with no
+	// controlling terminal, so its stdout fallback is what these cases observe (senpi#4263).
+	mocks.writeOsc52.mockImplementation((text) => writeClipboardOsc52(text, { openTty: noControllingTty }));
 	for (const name of [
 		"SSH_CONNECTION",
 		"TMUX",
@@ -76,7 +75,10 @@ beforeEach(() => {
 	originalWrite = process.stdout.write.bind(process.stdout);
 	process.stdout.write = ((...args: Parameters<typeof process.stdout.write>) => {
 		const [chunk] = args;
-		if (typeof chunk === "string" && chunk.startsWith("\x1b]52;c;")) {
+		if (
+			typeof chunk === "string" &&
+			(chunk.startsWith("\x1b]52;c;") || chunk.startsWith("\x1bPtmux;\x1b\x1b]52;c;"))
+		) {
 			osc52Writes.push(chunk);
 			return true;
 		}
@@ -136,30 +138,22 @@ describe("readClipboardText", () => {
 });
 
 describe("copyToClipboard", () => {
-	// #4263: ipmaru traced clipboard escapes disappearing into redirected stdout.
-	test("sends remote OSC 52 to the controlling tty instead of redirected stdout", async () => {
+	// #4263: ipmaru traced clipboard escapes disappearing into redirected stdout and tmux.
+	test("sends remote OSC 52 through the shared controlling-terminal transport", async () => {
 		vi.stubEnv("SSH_CONNECTION", "client server");
-		mocks.openTty.mockReturnValue(42);
 		await copyToClipboard("hello");
-		expect(mocks.openTty).toHaveBeenCalledWith("/dev/tty", "w");
-		expect(mocks.writeTty).toHaveBeenCalledWith(42, "\x1b]52;c;aGVsbG8=\x07");
-		expect(mocks.closeTty).toHaveBeenCalledExactlyOnceWith(42);
-		expect(osc52Writes).toEqual([]);
+		expect(mocks.writeOsc52).toHaveBeenCalledExactlyOnceWith("hello");
 	});
 	test("wraps remote OSC 52 for tmux and doubles its escape", async () => {
 		vi.stubEnv("SSH_CONNECTION", "client server");
 		vi.stubEnv("TMUX", "/tmux,1,0");
-		mocks.openTty.mockReturnValue(42);
 		await copyToClipboard("hello");
-		expect(mocks.writeTty).toHaveBeenCalledWith(42, "\x1bPtmux;\x1b\x1b]52;c;aGVsbG8=\x07\x1b\\");
-		expect(osc52Writes).toEqual([]);
+		expect(osc52Writes).toEqual(["\x1bPtmux;\x1b\x1b]52;c;aGVsbG8=\x07\x1b\\"]);
 	});
 	test("falls back to plain stdout without a controlling tty or tmux", async () => {
 		vi.stubEnv("SSH_CONNECTION", "client server");
 		await copyToClipboard("hello");
 		expect(osc52Writes).toEqual(["\x1b]52;c;aGVsbG8=\x07"]);
-		expect(mocks.writeTty).not.toHaveBeenCalled();
-		expect(mocks.closeTty).not.toHaveBeenCalled();
 	});
 	test("native success without a terminal on stdout skips OSC 52 and commands", async () => {
 		await copyToClipboard("hello");
