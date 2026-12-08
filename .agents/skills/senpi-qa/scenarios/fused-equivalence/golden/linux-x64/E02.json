@@ -3062,11 +3062,11 @@
      {
       "type": "message_update",
       "usage": {
-       "input": 1,
-       "output": 1,
+       "input": 0,
+       "output": 0,
        "cacheRead": 0,
        "cacheWrite": 0,
-       "totalTokens": 2,
+       "totalTokens": 0,
        "cost": {
         "input": 0,
         "output": 0,
@@ -3094,11 +3094,11 @@
      {
       "type": "message_update",
       "usage": {
-       "input": 1,
-       "output": 1,
+       "input": 0,
+       "output": 0,
        "cacheRead": 0,
        "cacheWrite": 0,
-       "totalTokens": 2,
+       "totalTokens": 0,
        "cost": {
         "input": 0,
         "output": 0,
@@ -3118,11 +3118,11 @@
      {
       "type": "message_update",
       "usage": {
-       "input": 1,
-       "output": 1,
+       "input": 0,
+       "output": 0,
        "cacheRead": 0,
        "cacheWrite": 0,
-       "totalTokens": 2,
+       "totalTokens": 0,
        "cost": {
         "input": 0,
         "output": 0,
@@ -3140,11 +3140,11 @@
      {
       "type": "message_update",
       "usage": {
-       "input": 1,
-       "output": 1,
+       "input": 0,
+       "output": 0,
        "cacheRead": 0,
        "cacheWrite": 0,
-       "totalTokens": 2,
+       "totalTokens": 0,
        "cost": {
         "input": 0,
         "output": 0,
@@ -3172,11 +3172,11 @@
      {
       "type": "message_update",
       "usage": {
-       "input": 1,
-       "output": 1,
+       "input": 0,
+       "output": 0,
        "cacheRead": 0,
        "cacheWrite": 0,
-       "totalTokens": 2,
+       "totalTokens": 0,
        "cost": {
         "input": 0,
         "output": 0,
@@ -3196,11 +3196,11 @@
      {
       "type": "message_update",
       "usage": {
-       "input": 1,
-       "output": 1,
+       "input": 0,
+       "output": 0,
        "cacheRead": 0,
        "cacheWrite": 0,
-       "totalTokens": 2,
+       "totalTokens": 0,
        "cost": {
         "input": 0,
         "output": 0,
@@ -3338,7 +3338,8 @@
         "requestedAt": "<ts:timing.requestedAt:1>",
         "firstTokenAt": "<ts:timing.firstTokenAt:1>",
         "lastTokenAt": "<ts:timing.lastTokenAt:1>",
-        "endedAt": "<ts:timing.endedAt:1>"
+        "endedAt": "<ts:timing.endedAt:1>",
+        "generationMs": "<duration>"
        }
       }
      },
@@ -3409,7 +3410,8 @@
          "requestedAt": "<ts:timing.requestedAt:2>",
          "firstTokenAt": "<ts:timing.firstTokenAt:2>",
          "lastTokenAt": "<ts:timing.lastTokenAt:2>",
-         "endedAt": "<ts:timing.endedAt:2>"
+         "endedAt": "<ts:timing.endedAt:2>",
+         "generationMs": "<duration>"
         }
        }
       }
@@ -4651,7 +4653,8 @@
         "requestedAt": "<ts:timing.requestedAt:3>",
         "firstTokenAt": "<ts:timing.firstTokenAt:3>",
         "lastTokenAt": "<ts:timing.lastTokenAt:3>",
-        "endedAt": "<ts:timing.endedAt:3>"
+        "endedAt": "<ts:timing.endedAt:3>",
+        "generationMs": "<duration>"
        }
       },
       "toolResults": [
@@ -4787,11 +4790,11 @@
      {
       "type": "message_update",
       "usage": {
-       "input": 1,
-       "output": 1,
+       "input": 0,
+       "output": 0,
        "cacheRead": 0,
        "cacheWrite": 0,
-       "totalTokens": 2,
+       "totalTokens": 0,
        "cost": {
         "input": 0,
         "output": 0,
@@ -5096,7 +5099,8 @@
          "requestedAt": "<ts:timing.requestedAt:7>",
          "firstTokenAt": "<ts:timing.firstTokenAt:7>",
          "lastTokenAt": "<ts:timing.lastTokenAt:7>",
-         "endedAt": "<ts:timing.endedAt:7>"
+         "endedAt": "<ts:timing.endedAt:7>",
+         "generationMs": "<duration>"
         }
        },
        {
@@ -5340,6 +5344,7 @@
     {
      "type": "session",
      "version": 3,
+     "engineVersion": "<engine-version>",
      "id": "<uuid:1>",
      "timestamp": "<ts:entries.timestamp:1>",
      "cwd": "<sandbox>/work"
@@ -5514,7 +5519,8 @@
        "requestedAt": "<ts:timing.requestedAt:1>",
        "firstTokenAt": "<ts:timing.firstTokenAt:1>",
        "lastTokenAt": "<ts:timing.lastTokenAt:1>",
-       "endedAt": "<ts:timing.endedAt:1>"
+       "endedAt": "<ts:timing.endedAt:1>",
+       "generationMs": "<duration>"
       }
      }
     },

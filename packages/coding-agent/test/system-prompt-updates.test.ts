@@ -10,9 +10,9 @@ import {
 	getSystemMessageText,
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { Type } from "typebox";
 import { describe, expect, test } from "vitest";
+import { catalogModel } from "../../ai/test/catalog-model.ts";
 import { createAgentSession } from "../src/core/sdk.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
@@ -68,7 +68,7 @@ describe("system prompt updates", () => {
 			const created = await createAgentSession({
 				cwd: tempDir,
 				agentDir: join(tempDir, "agent"),
-				model: getModel("anthropic", "claude-sonnet-4-5")!,
+				model: catalogModel("anthropic", "anthropic-messages"),
 				settingsManager: SettingsManager.inMemory(),
 				sessionManager,
 				noTools: "all",

@@ -1,5 +1,5 @@
 import { KernelGlobalsLedger } from "../../extension/kernel-globals-ledger.ts";
-import { lostGlobalNames, replacedKernelNotice, restartNotice } from "../shared/kernel-death.ts";
+import { hasLostState, lostGlobalNames, replacedKernelNotice, restartNotice } from "../shared/kernel-death.ts";
 import type { ResultMessage } from "./kernel-contract.ts";
 
 interface PendingRestartNotice {
@@ -26,7 +26,7 @@ export class JsGlobalsLifecycle {
 
 	onWorkerLost(reason: string, options: { readonly announceIfEmpty?: boolean } = {}): void {
 		const lost = this.#ledger.takeLost();
-		if (lost.count === 0 && options.announceIfEmpty !== true) return;
+		if (!hasLostState(lost) && options.announceIfEmpty !== true) return;
 		this.#pending = {
 			notice: restartNotice("js", reason, lost),
 			lostGlobals: lostGlobalNames(lost),
@@ -38,8 +38,8 @@ export class JsGlobalsLifecycle {
 		this.#pending = null;
 	}
 
-	annotateSettled(result: ResultMessage, observed: ResultMessage = result): ResultMessage {
-		this.#ledger.observe(observed);
+	annotateSettled(result: ResultMessage, observed: ResultMessage = result, loadedPath?: string): ResultMessage {
+		this.#ledger.observe(observed, result.ok ? loadedPath : undefined);
 		const inherited = this.#ledger.takeInherited();
 		if (this.#pending !== null) {
 			const { notice, lostGlobals } = this.#pending;
@@ -51,7 +51,7 @@ export class JsGlobalsLifecycle {
 				...(lostGlobals.length > 0 ? { lostGlobals: [...lostGlobals] } : {}),
 			};
 		}
-		if (inherited.count > 0) {
+		if (hasLostState(inherited)) {
 			const lostGlobals = lostGlobalNames(inherited);
 			return {
 				...result,

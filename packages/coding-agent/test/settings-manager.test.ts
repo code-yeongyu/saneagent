@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -52,15 +52,16 @@ describe("SettingsManager", () => {
 		}
 	});
 
-	const testDir = join(tmpdir(), `senpi-settings-${process.pid}`);
-	const agentDir = join(testDir, "agent");
-	const projectDir = join(testDir, "project");
+	// A fresh mkdtemp root per test (senpi#6246): a fixed, predictable path let a stale or shared root decide where
+	// project settings were written.
+	let testDir = "";
+	let agentDir = "";
+	let projectDir = "";
 
 	beforeEach(() => {
-		// Clean up and create fresh directories
-		if (existsSync(testDir)) {
-			rmSync(testDir, { recursive: true });
-		}
+		testDir = mkdtempSync(join(tmpdir(), "senpi-settings-"));
+		agentDir = join(testDir, "agent");
+		projectDir = join(testDir, "project");
 		mkdirSync(agentDir, { recursive: true });
 		mkdirSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
 	});
@@ -250,6 +251,23 @@ describe("SettingsManager", () => {
 			expect(SettingsManager.create(projectDir, agentDir).getOrCreateDeviceId()).toBe(deviceId);
 			expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual({ theme: "dark", deviceId });
 		});
+
+		// senpi#5107: Sign in with ChatGPT needs a v4 UUID; a hand-edited or corrupt id is replaced, not kept.
+		it.each(["not-a-uuid", "00000000-0000-1000-8000-000000000000", ""])(
+			"replaces a stored device ID %j that is not a v4 UUID",
+			async (stored) => {
+				const settingsPath = join(agentDir, "settings.json");
+				writeFileSync(settingsPath, JSON.stringify({ deviceId: stored }));
+				const manager = SettingsManager.create(projectDir, agentDir);
+
+				const deviceId = manager.getOrCreateDeviceId();
+				await manager.flush();
+
+				expect(deviceId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+				expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual({ deviceId });
+				expect(SettingsManager.create(projectDir, agentDir).getOrCreateDeviceId()).toBe(deviceId);
+			},
+		);
 	});
 
 	describe("packages migration", () => {
@@ -522,6 +540,21 @@ describe("SettingsManager", () => {
 			const whenManager = SettingsManager.create(projectDir, agentDir);
 
 			expect(whenManager.getAgentStreamKeepAliveTimeoutMs()).toBe(expected);
+		});
+
+		it.each([
+			[undefined, 60_000],
+			[30_000, 30_000],
+			[0, undefined],
+		])("should read retry.provider.transportSilenceTimeoutMs %s as a bound of %s", (configured, expected) => {
+			writeFileSync(
+				join(agentDir, "settings.json"),
+				JSON.stringify({ retry: { provider: { transportSilenceTimeoutMs: configured } } }),
+			);
+
+			const whenManager = SettingsManager.create(projectDir, agentDir);
+
+			expect(whenManager.getAgentTransportSilenceTimeoutMs()).toBe(expected);
 		});
 
 		it("should prefer retry.provider.streamStartTimeoutMs for the agent stream start timeout", () => {
@@ -1428,16 +1461,19 @@ describe("SettingsManager", () => {
 });
 
 describe("routine settings keys", () => {
-	const testDir = join(tmpdir(), `senpi-routine-settings-${process.pid}`);
-	const agentDir = join(testDir, "agent");
-	const projectDir = join(testDir, "project");
-	const settingsPath = join(agentDir, "settings.json");
+	let testDir = "";
+	let agentDir = "";
+	let projectDir = "";
+	let settingsPath = "";
 	const logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} } as unknown as Parameters<
 		typeof excludeRoutineOnlySettingsChanges
 	>[4];
 
 	beforeEach(() => {
-		if (existsSync(testDir)) rmSync(testDir, { recursive: true });
+		testDir = mkdtempSync(join(tmpdir(), "senpi-routine-settings-"));
+		agentDir = join(testDir, "agent");
+		projectDir = join(testDir, "project");
+		settingsPath = join(agentDir, "settings.json");
 		mkdirSync(agentDir, { recursive: true });
 		mkdirSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
 	});
@@ -1479,7 +1515,7 @@ describe("SettingsManager self-write tracking", () => {
 	});
 
 	it("records file-backed writes process-wide by their resolved settings path", async () => {
-		const testDir = join(process.cwd(), "test-settings-self-write-tmp");
+		const testDir = mkdtempSync(join(tmpdir(), "senpi-settings-self-write-"));
 		const agentDir = join(testDir, "agent");
 		const projectDir = join(testDir, "project");
 		mkdirSync(agentDir, { recursive: true });
@@ -1499,7 +1535,7 @@ describe("SettingsManager self-write tracking", () => {
 	});
 
 	it("does not identify externally written content as a self-write", () => {
-		const testDir = join(process.cwd(), "test-settings-self-write-external-tmp");
+		const testDir = mkdtempSync(join(tmpdir(), "senpi-settings-self-write-external-"));
 		const agentDir = join(testDir, "agent");
 		const projectDir = join(testDir, "project");
 		const settingsPath = getSettingsPath(projectDir, agentDir, "global");
@@ -1524,7 +1560,7 @@ describe("SettingsManager self-write tracking", () => {
 	});
 
 	it("retains hashes for rapid consecutive writes", async () => {
-		const testDir = join(process.cwd(), "test-settings-self-write-rapid-tmp");
+		const testDir = mkdtempSync(join(tmpdir(), "senpi-settings-self-write-rapid-"));
 		const agentDir = join(testDir, "agent");
 		const projectDir = join(testDir, "project");
 		mkdirSync(agentDir, { recursive: true });
