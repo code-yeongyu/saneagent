@@ -1,21 +1,21 @@
 /**
  * Compare-and-append on a session file that another manager may append to at the same time (senpi#3904).
  *
- * Session writers share no lock: a flushed manager appends synchronously through O_APPEND. An adopting manager
- * therefore appends only while the file still ends where it last left it, and owns exactly the bytes it finds at that
- * position afterwards. Removing them (a failed or torn adoption) happens only while nothing follows them, so another
- * writer's committed entry is never cut. A check and the write it guards are separate syscalls, so a writer in another
- * process can still land between them; that write is detected afterwards and the adoption fails, leaving its bytes.
+ * Session writers share no lock: a flushed manager appends synchronously through O_APPEND, from this process or
+ * another. Nothing can therefore give an adoption exclusive ownership of the file's tail, and a cut made after any
+ * check could remove an entry another writer committed in between. So an adoption never cuts the file: it appends
+ * only while the file still ends where it last left it, and when it fails part-way its bytes stay where they are.
+ * A write that stopped part-way is completed, or, when the rest is refused, its line is ended, so the next writer's
+ * entry starts on a line of its own; the loader skips the unparsable fragment.
  */
 import type { FileHandle } from "fs/promises";
 import { basename } from "path";
 
-function sessionAppendError(code: string, message: string): Error {
-	return Object.assign(new Error(`${code}: ${message}`), { code });
+function sessionAppendError(code: string, message: string, cause?: unknown): Error {
+	return Object.assign(new Error(`${code}: ${message}`, { cause }), { code });
 }
 
 async function holdsAt(handle: FileHandle, bytes: Buffer, position: number): Promise<boolean> {
-	if (position < 0) return false;
 	const found = Buffer.alloc(bytes.length);
 	const { bytesRead } = await handle.read(found, 0, bytes.length, position);
 	return bytesRead === bytes.length && found.equals(bytes);
@@ -25,45 +25,47 @@ async function holdsAt(handle: FileHandle, bytes: Buffer, position: number): Pro
 export class OwnedAppend {
 	private readonly handle: FileHandle;
 	private readonly sessionFile: string;
-	private readonly start: number;
 	private end: number;
 
 	constructor(handle: FileHandle, sessionFile: string, start: number) {
 		this.handle = handle;
 		this.sessionFile = sessionFile;
-		this.start = start;
 		this.end = start;
 	}
 
+	/** Appends `bytes` (whole lines) after this adoption's last byte, or throws; it never removes a byte. */
 	async append(bytes: Buffer): Promise<void> {
 		if ((await this.handle.stat()).size !== this.end) throw this.advanced();
-		const { bytesWritten } = await this.handle.write(bytes, 0, bytes.length, null);
-		const mine = bytes.subarray(0, bytesWritten);
-		if (!(await holdsAt(this.handle, mine, this.end))) {
-			// Another writer's bytes landed between the check and the write, so these follow them.
-			const { size } = await this.handle.stat();
-			if (await holdsAt(this.handle, mine, size - bytesWritten)) await this.handle.truncate(size - bytesWritten);
-			throw this.advanced();
+		let written = 0;
+		while (written < bytes.length) {
+			let taken: number;
+			try {
+				({ bytesWritten: taken } = await this.handle.write(bytes, written, bytes.length - written, null));
+			} catch (error) {
+				if (written === 0) throw error;
+				throw await this.torn(written, bytes.length, error);
+			}
+			if (taken === 0) throw await this.torn(written, bytes.length, undefined);
+			written += taken;
 		}
-		this.end += bytesWritten;
-		if (bytesWritten < bytes.length) {
-			throw sessionAppendError(
-				"session_adoption_torn",
-				`${basename(this.sessionFile)} took ${bytesWritten} of ${bytes.length} bytes`,
-			);
-		}
+		// Another writer's bytes landed before or inside this write: the entries stay where they landed.
+		if (!(await holdsAt(this.handle, bytes, this.end))) throw this.advanced();
+		this.end += bytes.length;
 	}
 
-	async rollBack(): Promise<void> {
-		if (this.end === this.start) return;
-		if ((await this.handle.stat()).size !== this.end) {
-			throw sessionAppendError(
-				"session_adoption_failed",
-				`another writer appended after this session's entries in ${basename(this.sessionFile)}; they stay in place`,
-			);
+	/** Ends the line a write left part-way, so whoever appends next starts a line of its own. */
+	private async torn(written: number, total: number, cause: unknown): Promise<Error> {
+		let ended = cause;
+		try {
+			await this.handle.write(Buffer.from("\n"), 0, 1, null);
+		} catch (error) {
+			ended = new AggregateError([cause, error].filter(Boolean), "the torn line could not be ended");
 		}
-		await this.handle.truncate(this.start);
-		this.end = this.start;
+		return sessionAppendError(
+			"session_adoption_torn",
+			`${basename(this.sessionFile)} took ${written} of ${total} bytes; they stay in place`,
+			ended,
+		);
 	}
 
 	private advanced(): Error {

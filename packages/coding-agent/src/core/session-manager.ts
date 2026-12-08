@@ -2094,11 +2094,11 @@ export class SessionManager {
 
 	/**
 	 * The first flush found the minted file holding this session's header, written by a second manager that opened the
-	 * path first (senpi#3904). Appends every buffered entry after that header, all or nothing: a file holding anything
-	 * beyond the one header line is never touched. That manager may append at any time, so every append is a
-	 * compare-and-append (OwnedAppend), and a failed one removes only the bytes this adoption wrote, only while nothing
-	 * follows them; the next conversation entry then retries. Never rejects: a failure stays readable through
-	 * transcriptCommitted().
+	 * path first (senpi#3904). Appends every buffered entry after that header; a file holding anything beyond the one
+	 * header line is never touched. That manager may append at any time and no lock excludes it, so every append is a
+	 * compare-and-append (OwnedAppend) and nothing is ever cut: a failure before the first byte lets the next
+	 * conversation entry retry, a failure after it leaves the bytes in place and later adoptions refuse the file. Never
+	 * rejects: a failure stays readable through transcriptCommitted().
 	 */
 	private async _adoptHeaderAsync(sessionFile: string, adopted: SessionHeader, collision: unknown): Promise<void> {
 		this.writeFence.assertOwned(sessionFile);
@@ -2106,7 +2106,6 @@ export class SessionManager {
 		const serialize = (batch: readonly FileEntry[]): Buffer =>
 			Buffer.from(batch.map((e) => `${this._transcriptEntryBytes(e)}\n`).join(""));
 		let handle: FileHandle | undefined;
-		let appended: OwnedAppend | undefined;
 		let failure: unknown;
 		try {
 			handle = await open(sessionFile, constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW);
@@ -2120,7 +2119,7 @@ export class SessionManager {
 				this._captureTranscriptBase(captureFileIdentity(handle.fd, sessionFile));
 				await this.transcriptFile.ready;
 			}
-			appended = new OwnedAppend(handle, sessionFile, size);
+			const appended = new OwnedAppend(handle, sessionFile, size);
 			// entries[0] is this manager's own header; the file keeps the one it found. Entries persisted while an append
 			// runs are picked up by the next pass, until a pass finds nothing new.
 			let written = 1;
@@ -2131,12 +2130,6 @@ export class SessionManager {
 			}
 		} catch (error) {
 			failure = error;
-			try {
-				await appended?.rollBack();
-			} catch (restore) {
-				// The file now holds more than the header, so every later adoption refuses it rather than appending again.
-				failure = new AggregateError([error, restore], "session_adoption_failed: appended entries not removed");
-			}
 		}
 		try {
 			await handle?.close();
