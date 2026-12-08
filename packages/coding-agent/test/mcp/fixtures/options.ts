@@ -27,6 +27,8 @@ export interface FixtureOptions {
 	alwaysExpireToolCalls: boolean;
 	bearerToken: string | undefined;
 	spawnGrandchild: boolean;
+	/** stdio only: hold the server's start (so its initialize reply) until this file exists; logged to `<path>.requests`. */
+	startGate: string | undefined;
 	/** Hold every tools/list reply until this file exists; each request is logged to `<path>.requests`. */
 	listToolsGate: string | undefined;
 	/** Append each request's Authorization header (`-` when absent) to this file, one line per request. */
@@ -105,6 +107,7 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 		alwaysExpireToolCalls: argv.includes("--always-expire-tool-calls"),
 		bearerToken: readStringFlag(argv, "--bearer"),
 		spawnGrandchild: argv.includes("--spawn-grandchild"),
+		startGate: readStringFlag(argv, "--start-gate"),
 		listToolsGate: readStringFlag(argv, "--list-tools-gate"),
 		authLog: readStringFlag(argv, "--auth-log"),
 		nullNextCursor: argv.includes("--null-next-cursor"),
@@ -223,6 +226,7 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--instructions",
 		"--port",
 		"--bearer",
+		"--start-gate",
 		"--list-tools-gate",
 		"--auth-log",
 		"--resource-template",
