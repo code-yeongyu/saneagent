@@ -2021,6 +2021,15 @@ class _KernelMemory:
             self.notice_ref = 0
         return live
 
+    def trim_idle(self) -> None:
+        if not self._resolved:
+            self._resolved = True
+            self._reader = _footprint_reader()
+            self._trim = _malloc_trim()
+        gc.collect()
+        if self._trim is not None:
+            self._trim()
+
     def _footprint(self) -> tuple[int, bool] | None:
         if not self._resolved:
             self._resolved = True
@@ -2436,6 +2445,14 @@ def _handle_message(message: dict[str, Any]) -> bool:
             env_root if isinstance(env_root, str) else None,
         )
         return True
+    if message_type == "retire-offer":
+        if not _can_retire_idle():
+            KERNEL_MEMORY.trim_idle()
+            emit({"type": "retire-declined"})
+            return True
+        KERNEL_TOOL_RUNNER.close()
+        emit({"type": "closed"})
+        return False
     if message_type == "close":
         KERNEL_TOOL_RUNNER.close()
         emit({"type": "closed"})
@@ -2523,9 +2540,21 @@ def _start_parent_watch() -> None:
         ).start()
 
 
-def _read_control(commands: queue.SimpleQueue[tuple[str, Any]]) -> None:
+def _control_channel() -> typing.TextIO:
+    # The control pipe is the kernel's alone (senpi#2980): the host spawns the interpreter with stdin on the null device
+    # and hands frames on their own descriptor, named here once and removed from the environment cells and their
+    # children see. Non-inheritable, so no child can hold it (Windows hang, CPython gh-78961) or steal frames (POSIX).
+    named = os.environ.pop("SENPI_PY_CONTROL_FD", None)
+    if named is None:
+        return sys.stdin  # an in-process stand-in drives the kernel through stdin
+    control_fd = int(named)
+    os.set_inheritable(control_fd, False)
+    return os.fdopen(control_fd, "r", encoding="utf-8")
+
+
+def _read_control(commands: queue.SimpleQueue[tuple[str, Any]], control: typing.TextIO) -> None:
     # Kernel-tool frames are served here, so a callback can be admitted while the main thread is inside a cell.
-    for raw in sys.stdin:
+    for raw in control:
         try:
             message = json.loads(raw)
         except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — malformed input is reported by the main loop, in order.
@@ -2542,19 +2571,70 @@ def _read_control(commands: queue.SimpleQueue[tuple[str, Any]]) -> None:
 # those dropped handles: a handle a cell still holds, and a child from os.fork, os.spawn* or pty.fork, keeps its exit
 # status for its owner. The main thread runs it between messages, never while a cell is executing.
 _DISCARDED_CHILD_REAP_SECONDS = 1.0
+_BASELINE_THREAD_IDENTS: frozenset[int] = frozenset()
 
 
 def _reap_discarded_children() -> None:
     subprocess._cleanup()
 
 
+def _has_live_children() -> bool:
+    _reap_discarded_children()
+    if getattr(subprocess, "_active", None):
+        return True
+    if sys.platform.startswith("linux"):
+        try:
+            for task in os.scandir("/proc/self/task"):
+                try:
+                    with open(os.path.join(task.path, "children"), encoding="ascii") as handle:
+                        if handle.read().strip():
+                            return True
+                except OSError:
+                    continue
+        except OSError:
+            pass
+    return False
+
+
+def _has_live_asyncio_work() -> bool:
+    if LOOP.is_closed():
+        return False
+    if asyncio.all_tasks(LOOP):
+        return True
+    if getattr(LOOP, "_scheduled", None) or getattr(LOOP, "_ready", None):
+        return True
+    selector = getattr(LOOP, "_selector", None)
+    if selector is not None:
+        with contextlib.suppress(Exception):
+            ssock = getattr(LOOP, "_ssock", None)
+            ssock_fd = ssock.fileno() if ssock is not None else None
+            if any(fd != ssock_fd for fd in selector.get_map()):
+                return True
+    return False
+
+
+def _can_retire_idle() -> bool:
+    if _user_global_names():
+        return False
+    if KERNEL_TOOL_REGISTRY.defined():
+        return False
+    for thread in threading.enumerate():
+        if thread.is_alive() and thread.ident not in _BASELINE_THREAD_IDENTS:
+            return False
+    return not (_has_live_asyncio_work() or _has_live_children())
+
+
 def main() -> None:
+    global _BASELINE_THREAD_IDENTS
+    # First, so the control descriptor is non-inheritable before any start-up step could start a child.
+    control = _control_channel()
     emit_status("kernel-startup", force=True, stage="host-init")
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     _start_parent_watch()
     sys.stdout, sys.stderr = KERNEL_TOOL_STREAMS
     commands: queue.SimpleQueue[tuple[str, Any]] = queue.SimpleQueue()
-    threading.Thread(target=_read_control, args=(commands,), name="senpi-control-reader", daemon=True).start()
+    threading.Thread(target=_read_control, args=(commands, control), name="senpi-control-reader", daemon=True).start()
+    _BASELINE_THREAD_IDENTS = frozenset(t.ident for t in threading.enumerate() if t.ident is not None)
     host_closed = False
     while True:
         try:

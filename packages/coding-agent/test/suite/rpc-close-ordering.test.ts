@@ -64,6 +64,7 @@ async function closeFixture() {
 			case "cancel_grant":
 			case "cancel_secret":
 			case "subscription_limits":
+			case "usage_refreshed":
 			case "owners_retired":
 				break;
 			case "mcp_form_bound":

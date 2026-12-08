@@ -12,6 +12,30 @@
 
 ### Removed
 
+## [2026.12.6] - 2026-12-06
+
+### Breaking Changes
+
+### Added
+
+- Nested call records expose stage durations and their slowest hooks ([#8073](https://github.com/code-yeongyu/senpi/pull/8073)).
+
+### Changed
+
+- The bundled model catalog is refreshed from models.dev and the providers' model listings (`alibaba-token-plan`, `amazon-bedrock`, `anthropic`, `azure-openai-responses`, `baseten`, `fireworks`, `github-copilot`, `google`, `google-vertex`, `groq`, `huggingface`, `mistral`, `nvidia`, `openai`, `opencode`, `opencode-go`, `openrouter`, `qwen-token-plan`, `qwen-token-plan-cn`, `radius`, `together`, `venice`, `vercel-ai-gateway`, `zai`, `zai-coding-cn`).
+- The OpenGateway model catalog now matches the gateway: it adds `qwen/qwen4-35b-a3b`; updates limits, prices, or capabilities for 2 models.
+- The OpenGateway model catalog now matches the gateway: it removes `openai/gpt-4`, `openai/o3`.
+- The bundled model catalog is refreshed from models.dev and the providers' model listings (`openrouter`).
+
+### Fixed
+
+- Devin's Anthropic-family models no longer reject every request with `invalid_argument`: tool schemas sent to Cascade carry no root `anyOf`/`oneOf`/`allOf` (root object unions are merged, nested combinators kept), the normalization Bedrock Converse already uses ([#5539](https://github.com/code-yeongyu/senpi/pull/5539))
+- Classified `Prompt is too long` and fixed-overhead overflows in `describeProviderFailureForUser`, exported `isNonRecoverableFixedOverheadOverflow`, and counted tool schema tokens in pre-usage `estimateContextTokens` ([#8093](https://github.com/code-yeongyu/senpi/pull/8093))
+- Bedrock and Devin tool schemas no longer keep a root `anyOf`/`oneOf`/`allOf` when a root branch is not an object (nullable roots, boolean or scalar branches) or the combiner is empty ([#8104](https://github.com/code-yeongyu/senpi/pull/8104))
+- Google and Vertex streams now report the open text or thinking block's index on `text_delta`, `text_end`, `thinking_delta` and `thinking_end` when provider-native parts interleave ([#8142](https://github.com/code-yeongyu/senpi/pull/8142))
+
+### Removed
+
 ## [2026.12.5] - 2026-12-05
 
 ### Breaking Changes

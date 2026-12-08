@@ -28,12 +28,10 @@ async function decide(
 	command: string,
 	{ config = {}, approved = [] }: { config?: PermissionConfig; approved?: Rule[] } = {},
 ): Promise<Outcome> {
-	const service = new PermissionService(
-		[...rulesForPreset(preset), ...fromConfig(config)],
-		approved,
-		undefined,
-		preset,
-	);
+	const service = new PermissionService([...rulesForPreset(preset), ...fromConfig(config)], approved, undefined, {
+		name: preset,
+		layer: "cli",
+	});
 	for (const request of registry.parse("bash", { command }, cwd)) {
 		const answer = service
 			.ask(
