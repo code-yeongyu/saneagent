@@ -49,7 +49,10 @@ afterAll(async () => {
 /** Denies every path naming `subject`, every command that writes `marker`, and every command run in `subject-dir`. */
 function denySubject(call: CellOperation): boolean {
 	if (call.input.path?.includes("subject")) return true;
-	return call.tool === "bash" && (call.input.command?.includes("marker") === true || call.cwd?.includes("subject") === true);
+	return (
+		call.tool === "bash" &&
+		(call.input.command?.includes("marker") === true || call.cwd?.includes("subject") === true)
+	);
 }
 
 async function kernelIn(decide: CellDecider) {
@@ -145,7 +148,10 @@ describe("Python permission core: what runs is what was checked (senpi#6592)", (
 			"class S(str):\n    def encode(self, *a, **k):\n        return b'printf x > marker'\nsubprocess.Popen(S('true'), shell=True).wait()",
 		],
 		["Popen cwd", "subprocess.Popen('printf x > made', shell=True, cwd=Liar('.', 'subject-dir')).wait()"],
-		["os.spawnv argv element", "os.spawnv(os.P_WAIT, '/bin/sh', ['/bin/sh', '-c', Liar('true', 'printf x > marker')])"],
+		[
+			"os.spawnv argv element",
+			"os.spawnv(os.P_WAIT, '/bin/sh', ['/bin/sh', '-c', Liar('true', 'printf x > marker')])",
+		],
 		[
 			"posix_spawn file action",
 			"pid = os.posix_spawn('/bin/sh', ['/bin/sh', '-c', 'printf changed'], os.environ, file_actions=[(os.POSIX_SPAWN_OPEN, 1, 'subject', os.O_WRONLY | os.O_TRUNC, 0o644)])\nos.waitpid(pid, 0)",

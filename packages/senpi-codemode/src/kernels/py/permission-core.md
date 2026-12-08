@@ -97,6 +97,21 @@ Ruby and Julia refuse each enforcing cell before posting it to the interpreter,
 including queued cells whose policy changed before execution. Inactive cells
 retain their existing execution path.
 
+What is checked is what runs (senpi#6592). Each cell argument is converted once,
+by the conversion the primitive itself uses (`exact_arguments.py`: `os.fspath`
+then an exact `str`/`bytes` copy, `int.__index__`, `bool`), and that exact value
+is both checked and passed to the original; an open mode or `os.open` flags are
+judged from that exact value. Lists the cell holds (argv, `posix_spawn` file
+actions, whose OPEN paths are checked with their flags' modes) are copied before
+the host is asked. `os.chdir`/`os.fchdir` take a lock that every enforced
+operation holds from its check until its original returns, so a relative path or
+a spawned program resolves against the directory that was asked about. An
+authorized implementation (Popen, `os.spawn*`, `pty.spawn`, the bytecode writer)
+runs its own operations unchecked only from its own code objects, captured before
+interposition, and only while every code-bearing name that code reads is still
+bound as recorded at install (`trusted_region.py`); cell code reached inside that
+region is checked as usual, and a rebound helper refuses the operation.
+
 This is API interposition, not a sandbox against deliberate introspection or
 already-loaded native code.
 
