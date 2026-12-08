@@ -183,6 +183,8 @@ async function refreshAccessToken(
 	signal: AbortSignal,
 	deps: OpenAIIdTokenDependencies,
 ): Promise<OAuthCredential> {
+	// The refresh token of a refused grant is cleared from storage (senpi#5033): only a new sign-in renews it.
+	if (!credential.refresh) throw new OAuthReauthorizationRequiredError("invalid_grant", 400);
 	const clientId = credential.clientId;
 	if (typeof clientId !== "string" || clientId.trim().length === 0) {
 		throw new Error("Stored OpenAI OAuth credential does not contain an issued client ID; reconnect ChatGPT");
