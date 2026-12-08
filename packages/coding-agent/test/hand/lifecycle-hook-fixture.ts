@@ -6,7 +6,7 @@ import { createHookTrustEntry, hookTrustId } from "../../src/core/extensions/bui
 import type { HookSourceMetadata, HookTrustEntry } from "../../src/core/extensions/builtin/hooks/types.ts";
 import type { InlineExtension } from "../../src/core/extensions/types.ts";
 import { createLooplessHand } from "../../src/modes/rpc/remote-executor-scope.ts";
-import { handConfiguration, handDirs } from "./remote-hand-fixture.ts";
+import { handConfiguration, handDirs, trustHandProject } from "./remote-hand-fixture.ts";
 
 export type LifecycleHookEvent = "SessionStart" | "Stop" | "PreCompact" | "PostCompact";
 
@@ -56,6 +56,7 @@ export interface UserMachineOptions {
 /** The user's machine: a hand that is its extensions' home, and the loop session a call names. */
 export async function userMachine(options: UserMachineOptions) {
 	const dirs = await handDirs("k5-lifecycle");
+	await trustHandProject(dirs);
 	if (options.hook !== undefined) writeLifecycleHook(dirs.cwd, options.hook, options.stdout);
 	if (options.settings !== undefined) {
 		mkdirSync(dirs.agentDir, { recursive: true });
