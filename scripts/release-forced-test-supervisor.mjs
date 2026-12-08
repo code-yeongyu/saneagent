@@ -12,6 +12,7 @@
  * Usage: node release-forced-test-supervisor.mjs <timeoutMs> <bin> [args...]
  */
 import { execFileSync, spawn } from "node:child_process";
+import { stopStepTree } from "./release-forced-test-tree.mjs";
 
 const SUPERVISOR_TIMEOUT_EXIT = 124;
 /** How long the supervisor waits for the processes it killed to be gone before it exits anyway. */
@@ -62,23 +63,19 @@ function signal(target, name) {
 const child = spawn(bin, args, { stdio: "inherit", detached: true });
 
 function killStepTree() {
-	const groups = new Set([child.pid]);
-	const pids = new Set([child.pid]);
-	signal(-child.pid, "SIGSTOP");
-	for (let fresh = descendants(child.pid); fresh.length > 0; ) {
-		for (const row of fresh) {
-			pids.add(row.pid);
-			if (!groups.has(row.pgid)) {
-				groups.add(row.pgid);
-				signal(-row.pgid, "SIGSTOP");
-			}
-		}
-		fresh = descendants(child.pid).filter((row) => !pids.has(row.pid));
-	}
+	const { pids, groups } = stopStepTree(
+		child.pid,
+		() => descendants(child.pid),
+		(pgid) => signal(-pgid, "SIGSTOP"),
+	);
 	for (const group of groups) signal(-group, "SIGKILL");
 	const deadline = Date.now() + KILL_SETTLE_MS;
 	const sleeper = new Int32Array(new SharedArrayBuffer(4));
-	while (Date.now() < deadline && processTable().some((row) => pids.has(row.pid) && !row.zombie)) {
+	// A killed group's members count too: one whose parent exited before the walk is not a listed descendant.
+	while (
+		Date.now() < deadline &&
+		processTable().some((row) => (pids.has(row.pid) || groups.has(row.pgid)) && !row.zombie)
+	) {
 		Atomics.wait(sleeper, 0, 0, KILL_SETTLE_POLL_MS);
 	}
 }

@@ -29,7 +29,9 @@ function running(pid) {
 	try {
 		const state = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim();
 		return state !== "" && !state.startsWith("Z");
-	} catch {
+	} catch (err) {
+		// A missing `ps` is a broken test environment, not a dead process; never pass vacuously on it.
+		if (err?.code === "ENOENT") throw err;
 		return false;
 	}
 }
