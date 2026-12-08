@@ -124,4 +124,31 @@ describe("interactive model catalog refresh", () => {
 		expect(two).toContain("openai: timeout");
 		expect(two).toContain("ollama: 401 Unauthorized");
 	});
+
+	it("names the command that reopens the picker in the retry hint", () => {
+		const errors = new Map([["ollama", new Error("401 Unauthorized")]]);
+		expect(describeModelRefreshErrors(errors)).toMatch(/reopen \/model to retry\.$/);
+		expect(describeModelRefreshErrors(errors, "/scoped-models")).toMatch(/reopen \/scoped-models to retry\.$/);
+	});
+
+	it("does not join an explicit refresh onto an in-flight offline startup refresh", async () => {
+		const startup = createDeferred<ModelsRefreshResult>();
+		const explicit = createDeferred<ModelsRefreshResult>();
+		const runtime = {
+			refresh: vi.fn((options?: ModelsRefreshOptions) =>
+				options?.allowNetwork ? explicit.promise : startup.promise,
+			),
+		};
+
+		const offline = refreshModelCatalogs(runtime, new AbortController().signal);
+		const requested = refreshModelCatalogsOnRequest(runtime, new AbortController().signal, {});
+
+		expect(runtime.refresh).toHaveBeenCalledTimes(2);
+		expect(runtime.refresh.mock.calls[0]?.[0]?.allowNetwork).toBeUndefined();
+		expect(runtime.refresh.mock.calls[1]?.[0]).toMatchObject({ allowNetwork: true });
+		explicit.resolve(successfulRefresh());
+		startup.resolve(successfulRefresh());
+		await expect(requested).resolves.toEqual(successfulRefresh());
+		await expect(offline).resolves.toEqual(successfulRefresh());
+	});
 });

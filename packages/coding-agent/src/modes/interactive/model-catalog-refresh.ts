@@ -78,13 +78,19 @@ export function refreshModelCatalogsOnRequest(
 	return coordinator.refresh(modelRuntime, signal);
 }
 
-/** Name each provider that failed to refresh together with its last error, so the cause is visible. */
-export function describeModelRefreshErrors(errors: ReadonlyMap<string, Error>): string | undefined {
+/**
+ * Name each provider that failed to refresh together with its last error, so the cause is visible. `reopenCommand`
+ * is the command that opens the picker showing the message, which is how the user retries.
+ */
+export function describeModelRefreshErrors(
+	errors: ReadonlyMap<string, Error>,
+	reopenCommand = "/model",
+): string | undefined {
 	if (errors.size === 0) return undefined;
 	const lines = [...errors].map(([providerId, error]) => `${providerId}: ${error.message}`);
 	const head =
 		errors.size === 1
 			? `Could not refresh ${lines[0]}`
 			: `Could not refresh ${errors.size} model catalogs:\n${lines.map((line) => `  ${line}`).join("\n")}`;
-	return `${head}\nShowing cached models; reopen /model to retry.`;
+	return `${head}\nShowing cached models; reopen ${reopenCommand} to retry.`;
 }
