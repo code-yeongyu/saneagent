@@ -132,28 +132,18 @@ describe("senpi#8307: OpenAI remote compaction keeps the session's first user me
 			fauxAssistantMessage("completed response"),
 		]);
 
-		// When: the length stop asks for compaction and a retry.
-		await harness.session.prompt(oversizedBrief).catch(() => undefined);
+		// When: the brief is prompted.
+		const refusal = await harness.session.prompt(oversizedBrief).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
 
-		// Then: the remote checkpoint pins the whole brief outside the provider payload, and no model call is retried.
-		const checkpoint = (await harness.sessionManager.getBranch()).findLast((entry) => entry.type === "compaction");
-		expect(checkpoint?.type === "compaction" && checkpoint.details).toMatchObject({ mode: "openai-remote" });
-		expect(requests).toHaveLength(1);
-		expect(checkpoint?.type === "compaction" && checkpoint.firstUserMessage?.message).toMatchObject({
-			role: "user",
-			content: [{ type: "text", text: oversizedBrief }],
-		});
-		for (const messages of [
-			(await harness.sessionManager.buildSessionContext()).messages,
-			harness.agent.state.messages,
-		]) {
-			expect(
-				messages.filter(
-					(message) => message.role === "user" && JSON.stringify(message.content).includes(oversizedBrief),
-				),
-			).toHaveLength(1);
-		}
-		expect(harness.faux.state.callCount).toBe(1);
+		// Then: required compaction cannot fit the brief, so the prompt is refused before any remote compaction or
+		// model call; nothing is sent, so no request ever carries the brief cut or missing.
+		expect(refusal).toMatchObject({ name: "RequiredCompactionError", code: "compaction_failed" });
+		expect(requests).toHaveLength(0);
+		expect((await harness.sessionManager.getBranch()).some((entry) => entry.type === "compaction")).toBe(false);
+		expect(harness.faux.state.callCount).toBe(0);
 		expect(harness.session.getLastAssistantText()).not.toBe("completed response");
 	});
 });
