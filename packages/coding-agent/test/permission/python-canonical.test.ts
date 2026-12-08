@@ -33,7 +33,15 @@ it("enforces a path deny on a Python symlink read while the resolver is unavaila
 		writeFileSync(join(root, "real", "public"), "PUBLIC");
 		symlinkSync(join(root, "real"), join(root, "link"), process.platform === "win32" ? "junction" : "dir");
 		const rule = { permission: "read", pattern: `${root}/real/secret`, action: "deny" as const };
-		service = new PermissionService([rule], [], undefined, "full-access", root, undefined, resolver);
+		service = new PermissionService(
+			[rule],
+			[],
+			undefined,
+			{ name: "full-access", layer: "cli" },
+			root,
+			undefined,
+			resolver,
+		);
 		await service.identitySettled();
 		expect(resolver.unavailable).toBeDefined();
 		const decide = createCellDecision(

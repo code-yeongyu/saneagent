@@ -3,29 +3,26 @@
  *
  * `senpi host handoff --when idle` names the generation it means (`ifInstanceId`, `ifGeneration`),
  * the runtime it wants serving (`targetRuntimeBuildId`) and one `operationId`. The host owns the
- * operation from then on, because only it can see its own turns and only it outlives the CLI call:
+ * operation from then on, because only it outlives the CLI call:
  *
  *   1. it checks, synchronously and before anything else, that it IS the named generation, and
  *      refuses `stale_generation` otherwise;
- *   2. it stops admitting new input (`admits`): prompts, steering, follow-ups, user bash,
- *      compaction, edits and wake deliveries are answered with a `handover_pending` error, while
- *      every turn already running keeps running and keeps its control traffic;
- *   3. it waits for its next safe idle point - no open session busy, no request in flight. An idle
- *      session that is merely retained is not work. A long turn delays the handover, it is never
- *      aborted for it; but the wait is bounded (`IDLE_HANDOVER_WAIT_LIMIT_MS`, senpi#7427): a host
- *      that is not idle by then abandons the operation as `handover_blocked { reason:
- *      "idle_wait_expired" }` and admits input again, so work that never stops cannot keep the host
- *      refusing everything;
- *   4. it starts the successor through the ordinary generation handoff (successor proven on the
- *      public socket, then this generation drains and parks its idle sessions for the successor to
- *      reopen by path). A successor that does not come up leaves this generation serving and admits
- *      input again (`handover_blocked { reason }`).
+ *   2. it starts the successor at once (`handover_switching`) through the ordinary generation
+ *      handoff, whatever its sessions are doing (senpi#8345, oh-my-openagent#10091): the successor is
+ *      proven on the public socket first, so every new connection, and with it all new work, lands on
+ *      the successor from then on. Nothing is refused for the handover: a session this generation
+ *      still runs keeps its prompts, steering and queued input here until it settles. A successor
+ *      that does not come up leaves this generation serving (`handover_blocked { reason }`);
+ *   3. once the successor serves (`handover_completed`) this generation drains exactly like any
+ *      generation handoff: each session parks as its turn settles, for its client (or, retained, for
+ *      the successor) to reopen by path, so a session runs on one generation at a time. The drain's
+ *      bound is the handoff grace (`SENPI_RPC_HANDOFF_GRACE_MS`): it is recorded and ends no turn.
  *
  * A repeated `operationId` with the same terms answers with the operation that already exists,
  * whatever its state, so a caller that lost a reply can ask again without starting a second one; the
  * same id with other terms is refused (`operation_conflict`). Another id for the same target joins
- * the pending operation and is answered with ITS id; another target is refused
- * (`handover_in_progress`) until the pending operation ends.
+ * the operation and is answered with ITS id; another target is refused (`handover_in_progress`)
+ * unless the operation is blocked.
  */
 import { type EngineBuildIdentity, olderEngineDetail } from "../../core/engine-build-identity.ts";
 import { installGoneReplaces } from "./host-install-rule.ts";
@@ -37,7 +34,7 @@ import type { HostLifecyclePolicyInput } from "./host-lifecycle.ts";
  */
 export const EXPECTED_RUNTIME_BUILD_ID_ENV = "SENPI_RPC_HOST_EXPECTED_RUNTIME_BUILD_ID";
 
-export type HandoverState = "handover_pending" | "handover_switching" | "handover_completed" | "handover_blocked";
+export type HandoverState = "handover_switching" | "handover_completed" | "handover_blocked";
 
 export interface HandoverLaunch {
 	readonly command: string;
@@ -105,42 +102,16 @@ export interface HostIdentityView {
 
 export interface HostIdleHandoverOptions {
 	readonly identity: () => HostIdentityView;
-	readonly isIdle: () => boolean;
 	readonly perform: (request: IdleHandoverRequest) => Promise<HandoverOutcome>;
 	/**
-	 * Called in the same synchronous step as the idle check that starts the switch, before anything is awaited, so work
-	 * the idle check does not see (machine ops, senpi#6752) cannot start between that check and the end of this host;
-	 * `releaseNewWork` reopens it when the handover is blocked and this host keeps serving.
+	 * Called in the step that starts the switch, before anything is awaited, so work the drain does not park (machine
+	 * ops, senpi#6752) cannot start on a host that is ending; `releaseNewWork` reopens it when the handover is blocked
+	 * and this host keeps serving.
 	 */
 	readonly holdNewWork?: () => void;
 	readonly releaseNewWork?: () => void;
-	/** How often a pending operation re-checks for idle between request settlements. */
-	readonly pollMs?: number;
-	/** How long a pending operation waits for idle before it is abandoned; `IDLE_HANDOVER_WAIT_LIMIT_MS` when absent. */
-	readonly waitLimitMs?: number;
 	readonly log?: (line: string) => void;
 }
-
-/** Commands that would start, extend or queue model work. Everything else stays admitted. */
-const NEW_WORK_COMMANDS: ReadonlySet<string> = new Set([
-	"prompt",
-	"steer",
-	"follow_up",
-	"send_custom_message",
-	"continue_from_leaf",
-	"resume_session",
-	"append_user_message",
-	"bash",
-	"compact",
-	"wake",
-	"admit_external_message",
-	"edit_assistant_message",
-	"edit_user_message",
-]);
-
-const DEFAULT_POLL_MS = 200;
-/** senpi#7427: a pending handover that has not found an idle point by then is abandoned and admits work again. */
-export const IDLE_HANDOVER_WAIT_LIMIT_MS = 10 * 60_000;
 
 interface Operation {
 	readonly request: IdleHandoverRequest;
@@ -150,8 +121,6 @@ interface Operation {
 export class HostIdleHandover {
 	private readonly options: HostIdleHandoverOptions;
 	private operation: Operation | undefined;
-	private timer: ReturnType<typeof setInterval> | undefined;
-	private deadline: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(options: HostIdleHandoverOptions) {
 		this.options = options;
@@ -160,12 +129,6 @@ export class HostIdleHandover {
 	/** The operation this host holds, for `get_protocol_info` and therefore `host status`. */
 	view(): HandoverView | undefined {
 		return this.operation?.view;
-	}
-
-	/** False while a handover holds new work back; a blocked one admits again. */
-	admits(commandType: string): boolean {
-		const state = this.operation?.view.state;
-		return state === undefined || state === "handover_blocked" || !NEW_WORK_COMMANDS.has(commandType);
 	}
 
 	async begin(request: IdleHandoverRequest): Promise<HandoverAnswer> {
@@ -198,50 +161,15 @@ export class HostIdleHandover {
 			request,
 			view: {
 				operationId: request.operationId,
-				state: "handover_pending",
+				state: "handover_switching",
 				targetRuntimeBuildId: request.targetRuntimeBuildId,
 			},
 		};
 		this.operation = operation;
-		this.options.log?.(`handover ${request.operationId} pending: no new work is admitted`);
-		if (this.idleNow()) {
-			await this.switchOver(operation);
-			return answer(operation);
-		}
-		this.timer = setInterval(() => this.observe(), this.options.pollMs ?? DEFAULT_POLL_MS);
-		this.timer.unref?.();
-		const limit = this.options.waitLimitMs ?? IDLE_HANDOVER_WAIT_LIMIT_MS;
-		this.deadline = setTimeout(() => this.abandon(operation, limit), limit);
-		this.deadline.unref?.();
-		return answer(operation);
-	}
-
-	/** Re-checks a pending operation; the host calls it whenever a request settles. */
-	observe(): void {
-		const operation = this.operation;
-		if (operation?.view.state === "handover_pending" && this.idleNow()) void this.switchOver(operation);
-	}
-
-	dispose(): void {
-		this.stopTimer();
-	}
-
-	private idleNow(): boolean {
-		try {
-			return this.options.isIdle();
-		} catch (cause) {
-			this.options.log?.(`handover idle check failed, waiting: ${String(cause)}`);
-			return false;
-		}
-	}
-
-	private async switchOver(operation: Operation): Promise<void> {
-		if (operation.view.state !== "handover_pending") return;
-		this.stopTimer();
-		operation.view = { ...operation.view, state: "handover_switching" };
 		this.options.holdNewWork?.();
+		this.options.log?.(`handover ${request.operationId} switching: starting the successor while this host serves`);
 		const outcome = await this.options
-			.perform(operation.request)
+			.perform(request)
 			.catch(
 				(cause: unknown): HandoverOutcome => ({ ok: false, reason: `successor_unavailable: ${String(cause)}` }),
 			);
@@ -249,26 +177,8 @@ export class HostIdleHandover {
 			? { ...operation.view, state: "handover_completed", successor: outcome.successor }
 			: { ...operation.view, state: "handover_blocked", reason: outcome.reason };
 		if (!outcome.ok) this.options.releaseNewWork?.();
-		this.options.log?.(`handover ${operation.view.operationId} ${operation.view.state}`);
-	}
-
-	/** Nothing was handed over and nothing was held by the switch, so the host only admits work again. */
-	private abandon(operation: Operation, limitMs: number): void {
-		if (operation.view.state !== "handover_pending") return;
-		this.stopTimer();
-		operation.view = {
-			...operation.view,
-			state: "handover_blocked",
-			reason: `idle_wait_expired: the host found no idle point within ${limitMs} ms; it keeps serving and admits new work`,
-		};
-		this.options.log?.(`handover ${operation.view.operationId} ${operation.view.state}: idle_wait_expired`);
-	}
-
-	private stopTimer(): void {
-		if (this.timer !== undefined) clearInterval(this.timer);
-		if (this.deadline !== undefined) clearTimeout(this.deadline);
-		this.timer = undefined;
-		this.deadline = undefined;
+		this.options.log?.(`handover ${request.operationId} ${operation.view.state}`);
+		return answer(operation);
 	}
 }
 

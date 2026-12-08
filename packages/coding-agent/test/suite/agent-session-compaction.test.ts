@@ -16,6 +16,7 @@ import { estimateContextTokens, estimateTokens, generateSummary } from "../../sr
 import { formatCompactionFailure } from "../../src/core/compaction-failure-text.ts";
 import type { ExtensionAPI } from "../../src/core/extensions/index.ts";
 import { createHarness, getUserTexts, type Harness } from "./harness.ts";
+import { createHarnessWithMinimalRequestPrefix } from "./minimal-request-prefix.ts";
 
 type SessionWithCompactionInternals = {
 	_checkCompaction: (assistantMessage: AssistantMessage, skipAbortedCheck?: boolean) => Promise<boolean>;
@@ -1087,11 +1088,11 @@ describe("AgentSession compaction characterization", () => {
 		const contextWindow = 5_000;
 		const reserveTokens = 1_000;
 		const threshold = contextWindow - reserveTokens;
-		const largeToolResult = "terminating tool output ".repeat(300);
+		const largeToolResult = "terminating tool output ".repeat(450);
 		const compactionSummary = "terminating tool result summary";
 		let call2Context = "";
 		let compactionEndsAtCall2 = 0;
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			settings: {
 				compaction: { enabled: true, keepRecentTokens: 1, reserveTokens },
 			},
@@ -1768,7 +1769,7 @@ describe("AgentSession compaction characterization", () => {
 	});
 
 	it("compacts and resumes after a length stop below the desired output limit", async () => {
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
 			settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
 			extensionFactories: [
@@ -2280,11 +2281,11 @@ describe("AgentSession compaction characterization", () => {
 	});
 
 	it("compacts successful overflow responses without retrying", async () => {
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			settings: {
 				compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 },
 			},
-			models: [{ id: "faux-1", contextWindow: 1, maxTokens: 100 }],
+			models: [{ id: "faux-1", contextWindow: 8, maxTokens: 100 }],
 			extensionFactories: [
 				(pi) => {
 					pi.on("session_before_compact", async (event) => ({

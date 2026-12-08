@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
 import {
+	BindingGeneration,
 	carriesExtensionOwner,
 	ExtensionOwner,
 	type ExtensionOwnerIdentity,
 	type ExtensionOwnerWire,
+	leftWithIncarnation,
 } from "./extension-owner.ts";
 import type { SessionConnectionContext } from "./session-connection-context.ts";
 
@@ -15,7 +16,8 @@ const identityKey = (identity: ExtensionOwnerIdentity): string =>
  * command's first await, and retired atomically before the isolate hears about it.
  */
 export class WorkerOwnerGates {
-	private generation = randomUUID();
+	/** Each connection's current generation; forgotten when the connection leaves (senpi#4788). */
+	private readonly generations = new Map<string, BindingGeneration>();
 	private readonly issued = new Map<string, Set<ExtensionOwner>>();
 
 	capture(
@@ -25,11 +27,11 @@ export class WorkerOwnerGates {
 	): ExtensionOwnerWire | undefined {
 		const transport = context.transport;
 		if (connection === undefined || transport === undefined || !carriesExtensionOwner(command)) return undefined;
-		let owner = transport.capture(this.generation);
+		let owner = transport.capture(this.generationOf(connection));
 		// The isolate retires a generation by replacing its session; the next request opens a new one.
 		if (owner.retired) {
-			this.generation = randomUUID();
-			owner = transport.capture(this.generation);
+			this.forget(connection);
+			owner = transport.capture(this.generationOf(connection));
 		}
 		const owners = this.issued.get(connection) ?? new Set<ExtensionOwner>();
 		owners.add(owner);
@@ -38,24 +40,30 @@ export class WorkerOwnerGates {
 	}
 
 	/**
-	 * `connection` left this session. Only the incarnation that left is retired: a gate for a transport now
-	 * registered under the same routing string with a different owner was already retired with its transport.
+	 * `connection` left this session as transport `incarnation` (#4788). Only that incarnation's gates are retired, so
+	 * a late notice for a routing string since reused never reaches its successor. A retired gate is forgotten by its
+	 * transport, so the connection's generation goes with it: its identity is never issued again.
 	 */
-	detach(context: SessionConnectionContext, connection: string): ExtensionOwnerIdentity[] {
+	detach(
+		context: SessionConnectionContext,
+		connection: string,
+		incarnation: string | undefined,
+	): ExtensionOwnerIdentity[] {
 		const owners = this.issued.get(connection);
 		if (!owners) return [];
 		this.issued.delete(connection);
-		const current = context.transportOf(connection);
+		const registered = context.transportOf(connection);
 		const kept = new Set<ExtensionOwner>();
 		const retired: ExtensionOwnerIdentity[] = [];
 		for (const owner of owners) {
-			if (current !== undefined && current.ownerId !== owner.wire.ownerId && !owner.retired) kept.add(owner);
+			if (!owner.retired && !leftWithIncarnation(owner, incarnation, registered)) kept.add(owner);
 			else {
 				owner.retire();
 				retired.push({ ownerId: owner.wire.ownerId, bindingGeneration: owner.wire.bindingGeneration });
 			}
 		}
 		if (kept.size > 0) this.issued.set(connection, kept);
+		if (retired.length > 0) this.forget(connection);
 		return retired;
 	}
 
@@ -67,8 +75,20 @@ export class WorkerOwnerGates {
 				retired.push({ ownerId: owner.wire.ownerId, bindingGeneration: owner.wire.bindingGeneration });
 			}
 		this.issued.clear();
-		this.generation = randomUUID();
+		for (const generation of this.generations.values()) generation.retire();
+		this.generations.clear();
 		return retired;
+	}
+
+	private generationOf(connection: string): BindingGeneration {
+		const current = this.generations.get(connection) ?? new BindingGeneration();
+		this.generations.set(connection, current);
+		return current;
+	}
+
+	private forget(connection: string): void {
+		this.generations.get(connection)?.retire();
+		this.generations.delete(connection);
 	}
 }
 

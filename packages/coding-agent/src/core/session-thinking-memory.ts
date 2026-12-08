@@ -33,7 +33,7 @@ function isThinkingLevel(value: unknown): value is ThinkingLevel {
 	return typeof value === "string" && THINKING_LEVELS.has(value);
 }
 
-function modelThinkingKey(model: { readonly provider: string; readonly id: string }): string {
+export function modelThinkingKey(model: { readonly provider: string; readonly id: string }): string {
 	return `${model.provider}/${model.id}`;
 }
 
@@ -42,7 +42,7 @@ function modelThinkingKey(model: { readonly provider: string; readonly id: strin
  * senpi#3819 carry no model and are skipped: attributing them by position would misfile the level a
  * switch writes just before its `model_change`.
  */
-function deriveSessionModelThinkingLevels(path: readonly SessionEntry[]): Record<string, ThinkingLevel> {
+export function deriveSessionModelThinkingLevels(path: readonly SessionEntry[]): Record<string, ThinkingLevel> {
 	const levels: Record<string, ThinkingLevel> = {};
 	for (const entry of path) {
 		if (entry.type !== "thinking_level_change") continue;

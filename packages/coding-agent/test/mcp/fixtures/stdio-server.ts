@@ -25,6 +25,7 @@ async function main(): Promise<void> {
 	if (maybeWedge(options)) return;
 	recordShutdown(options);
 	await delaySlowStart(options);
+	if (options.startGate !== undefined) await passGate(options.startGate, "start");
 	if (options.spawnGrandchild) {
 		const child = spawn(process.execPath, ["-e", "setInterval(() => undefined, 60000);"], { stdio: "ignore" });
 		process.stderr.write(`stdio fixture grandchild pid=${child.pid ?? "unknown"}\n`);
