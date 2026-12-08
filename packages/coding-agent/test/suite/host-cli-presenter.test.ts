@@ -86,6 +86,15 @@ async function busy(qa: Awaited<ReturnType<typeof hostCliSandbox>>) {
 	return { peer, sessionId };
 }
 
+it("reports a closed presenter channel separately from a usable RPC host (#4532)", async () => {
+	const qa = await hostCliSandbox("pc");
+	const result = await runHostCli(qa, ["ensure", ...enforcement], {}, async (socket) => {
+		socket.end();
+	});
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(onlyJsonLine(result)).toMatchObject({ action: "start", reused: false, presenterEnrollment: "closed" });
+});
+
 // #4247: all launches enter the PUBLIC source CLI, not a bootstrap-only relay fixture.
 describe.skipIf(process.platform === "win32")("public host presenter deployment option", () => {
 	it.each(["node", "bun"])(
@@ -93,7 +102,7 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 		async (runtime) => {
 			const qa = await hostCliSandbox("pe");
 			const { payload } = await launched(qa, ["ensure", ...enforcement], { runtime });
-			expect(payload).toMatchObject({ action: "start", reused: false });
+			expect(payload).toMatchObject({ action: "start", reused: false, presenterEnrollment: "enrolled" });
 			expect(payload.capabilities).toContain("mcp_form_presenter_v1");
 			const paths = createHostDaemonPaths({ agentDir: qa.agentDir, socket: qa.socket });
 			expect(await readFile(paths.settingsFile, "utf8")).not.toContain("presenter");
@@ -293,6 +302,7 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 		const firstResult = await runHostCli(qa, ["ensure"]);
 		expect(firstResult.exitCode, `${firstResult.stdout}${firstResult.stderr}`).toBe(0);
 		const first = onlyJsonLine(firstResult);
+		expect(first).not.toHaveProperty("presenterEnrollment");
 		expect(first.capabilities).not.toContain("mcp_form_presenter_v1");
 		const { peer } = await busy(qa);
 		const received: string[] = [];
@@ -309,6 +319,7 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 			instanceId: first.instanceId,
 		});
 		expect(onlyJsonLine(reused).capabilities).not.toContain("mcp_form_presenter_v1");
+		expect(onlyJsonLine(reused)).not.toHaveProperty("presenterEnrollment");
 		expect(received).toEqual([]);
 		const ended = peerRecord(peer, (record) => record.type === "agent_end", "agent_end", signal);
 		model.release();
