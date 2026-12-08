@@ -1837,6 +1837,8 @@ export class AgentSession {
 	private readonly _backgroundSetListeners = new Set<(set: BackgroundSet) => void>();
 	private _backgroundSetSignature = JSON.stringify(projectBackgroundSet(() => undefined));
 	private _overflowRecoveryRungs = 0;
+	/** Why the newest compaction attempt was rejected; read by overflow recovery to climb a rung (senpi#8308). */
+	private _lastCompactionRejectionCause: CompactionRejectionCause | undefined;
 	private _autoCompactionSessionOverride: boolean | undefined;
 	private _compactionSkippedTooSmall = false;
 	private _requiredCompactionAdmissionError: RequiredCompactionError | undefined;
@@ -12132,6 +12134,7 @@ export class AgentSession {
 		aborted: boolean,
 		extensionReason?: string,
 	): Promise<CompactionExecutionResult> {
+		this._lastCompactionRejectionCause = rejectionCause;
 		// Per plan Section 1: rejection must never be silent. The compaction_end event
 		// carries a non-empty human-readable errorMessage (unless the user aborted, where
 		// the aborted branch already renders "Compaction cancelled"). session_compact is
@@ -12569,18 +12572,24 @@ export class AgentSession {
 				removedOverflowAssistant = true;
 				this._incrementMessageRevision();
 			}
-			const compacted = inlineReason
-				? await this._runPrePromptCompaction(
-						assistantMessage,
-						skipAbortedCheck,
-						"overflow",
-						willRetry,
-						false,
-						keepRecentTokensOverride,
-					)
-				: keepRecentTokensOverride === undefined
-					? await this._runAutoCompaction("overflow", willRetry)
-					: await this._runAutoCompaction("overflow", willRetry, { keepRecentTokensOverride });
+			const runRung = (override: number | undefined): Promise<boolean> =>
+				inlineReason
+					? this._runPrePromptCompaction(assistantMessage, skipAbortedCheck, "overflow", willRetry, false, override)
+					: override === undefined
+						? this._runAutoCompaction("overflow", willRetry)
+						: this._runAutoCompaction("overflow", willRetry, { keepRecentTokensOverride: override });
+			this._lastCompactionRejectionCause = undefined;
+			let compacted = await runRung(keepRecentTokensOverride);
+			// A first rung whose kept tail would itself still overflow is the case the second rung exists for:
+			// climb to it now instead of failing the turn, within the same rung bound (senpi#8308).
+			if (
+				!compacted &&
+				keepRecentTokensOverride === undefined &&
+				this._lastCompactionRejectionCause === "would-overflow"
+			) {
+				this._overflowRecoveryRungs = OVERFLOW_RECOVERY_RUNGS;
+				compacted = await runRung(0);
+			}
 			if (!compacted && removedOverflowAssistant) {
 				await this._restoreAgentMessagesFromSession();
 				this._incrementMessageRevision();
