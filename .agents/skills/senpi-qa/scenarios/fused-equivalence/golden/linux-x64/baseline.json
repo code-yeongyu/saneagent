@@ -1,6 +1,6 @@
 {
  "repo": {
-  "head": "aa66027ba7e2ee2556b18f412216c3b0a0eeeef3",
+  "head": "e82d466a037098121151616ca778e6df3ac328f4",
   "dirty": false
  },
  "platform": "linux-x64",
@@ -9,13 +9,13 @@
   "child": "bun@1.4.4"
  },
  "hashes": {
-  "harness": "sha256:947a817048d1cabc20d9d0bfa4928e585394eeb976d0aaa172b8cddcfada863e",
-  "normalizer": "sha256:3c365c104c69395f6564f92874b6d14abb5dce11fc304b99983c9442ac221bf6",
+  "harness": "sha256:4864d8cf9495b4cd0ff45254bca91b4c9b58801b96f7e355d897cc5c3afe412c",
+  "normalizer": "sha256:81de2df65276604995c6129469b52edfac1c8c04173efa18f8dd84ae9768758f",
   "fakeModelServer": "sha256:cab5b6866b7854287218de51d1fafcc242a8602b2c83fb85572abe332f9f6560",
-  "cases": "sha256:1a9515856ec144f990c83b498734d46fa9ba4dbcfce1a97ebbafa51b550b1934",
+  "cases": "sha256:ca0959e3b554bb3ec180a7cf391f016253e914746febef60629b376a72c774a8",
   "fixtures": "sha256:406b03cc838ea251953667f945a0bc821242c6d378bfb290fbbf76402890fc7e"
  },
- "command": "node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --record --placement fused --cases E12 --leave-unrecorded E01,E02,E03,E04,E05,E06,E07,E08,E09,E10,E11,E13,E14,E15,E16,E17,E18,E19,E20,E26,E27,E29,E30 --evidence eqgold-linux-record",
+ "command": "node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --record --placement fused --cases E12 --leave-unrecorded rest --evidence eqgold-8305-mainmerge",
  "hostPin": {
   "cpuModel": "EQ-Synthetic CPU",
   "cores": 997,

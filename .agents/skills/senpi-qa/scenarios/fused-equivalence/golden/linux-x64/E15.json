@@ -4401,6 +4401,7 @@
     {
      "type": "session",
      "version": 3,
+     "engineVersion": "<engine-version>",
      "id": "<uuid:1>",
      "timestamp": "<ts:entries.timestamp:1>",
      "cwd": "<sandbox>/work"
@@ -4693,6 +4694,7 @@
        "operations": {},
        "attempt": {
         "ownerId": "<id:15>",
+        "writerGeneration": "<duration>",
         "lifetimeId": "<uuid:5>",
         "attemptId": "<uuid:5>:1",
         "clientMessageId": "host:<uuid:1>:<uuid:4>"

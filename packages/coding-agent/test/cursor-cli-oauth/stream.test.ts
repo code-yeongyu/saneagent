@@ -500,6 +500,13 @@ describe("cursor-cli-oauth stream mapping", () => {
 			code: "account_pool_blocked",
 			evidence: "structured_code",
 			resetsAt: soon,
+			accountPool: {
+				accounts: [
+					{ name: "alpha", reason: "rate_limit", blockedUntil: soon },
+					{ name: "bravo", reason: "auth_error" },
+				],
+				nextStep: { kind: "wait", resetsAt: soon },
+			},
 		});
 
 		const loggedOut = await makeStore([
@@ -513,6 +520,13 @@ describe("cursor-cli-oauth stream mapping", () => {
 			category: "auth",
 			code: "account_pool_auth_blocked",
 			evidence: "structured_code",
+			accountPool: {
+				accounts: [
+					{ name: "alpha", reason: "auth_error" },
+					{ name: "bravo", reason: "auth_error" },
+				],
+				nextStep: { kind: "relogin", accounts: ["alpha", "bravo"] },
+			},
 		});
 		expect(existsSync(fixture.dump)).toBe(false);
 	});

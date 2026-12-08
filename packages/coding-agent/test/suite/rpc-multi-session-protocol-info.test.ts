@@ -80,6 +80,8 @@ describe("multi-session RPC protocol info", () => {
 					"unload_session",
 					"unload_refuse_deliveries", // senpi#7004: an unload can refuse to drop a busy session's unwritten deliveries.
 					"unload_graceful", // oh-my-openagent#14313: unload_session { graceful, waitMs } drains the turn.
+					"unload_session_dry_run",
+					"client_identity",
 					"move_session",
 					"move_session_revoke",
 					"move_session_copy",
@@ -90,6 +92,7 @@ describe("multi-session RPC protocol info", () => {
 					"move_session_inline_max_bytes:1048576",
 					"move_session_identity", // senpi#6435: a session's recorded repository, read without a release.
 					"move_session_prepare_repository", // senpi#6435: prepare checks the folder's repository.
+					"move_session_prepare_occupied", // senpi#6471: prepare refuses a landing file that is already taken.
 					"move_session_status_landed_path", // senpi#6436: where an accepted move landed.
 					"move_session_status_writable", // senpi#6473: whether the landed copy can still be written.
 					"move_session_status_landing",

@@ -146,19 +146,16 @@ describe("oh-my-openagent#9570: compaction keeps the session's first user messag
 			fauxAssistantMessage("completed response"),
 		]);
 
-		// When: the length stop asks for compaction and a retry.
-		await harness.session.prompt(oversizedBrief).catch(() => undefined);
+		// When: the brief is prompted.
+		const refusal = await harness.session.prompt(oversizedBrief).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
 
-		// Then: the brief is never dropped, and no request is retried with the brief missing.
-		const contexts = [(await harness.sessionManager.buildSessionContext()).messages, harness.agent.state.messages];
-		for (const messages of contexts) {
-			expect(
-				messages.filter(
-					(message) => message.role === "user" && JSON.stringify(message.content).includes(oversizedBrief),
-				),
-			).toHaveLength(1);
-		}
-		expect(harness.faux.state.callCount).toBe(1);
+		// Then: required compaction cannot fit the brief, so the prompt is refused before any request; nothing is sent,
+		// so no request is ever retried with the brief cut or missing.
+		expect(refusal).toMatchObject({ name: "RequiredCompactionError", code: "compaction_failed" });
+		expect(harness.faux.state.callCount).toBe(0);
 		expect(harness.session.getLastAssistantText()).not.toBe("completed response");
 	});
 });

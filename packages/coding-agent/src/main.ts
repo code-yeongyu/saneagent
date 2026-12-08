@@ -151,24 +151,32 @@ export async function collectAuthDiagnostics(
 	options: { persistSeen: boolean },
 ): Promise<AgentSessionRuntimeDiagnostic[]> {
 	await authStorage.settleLoad();
-	return [
-		...authStorage.drainErrors().map((error) => error.message),
-		...authStorage.takePendingNotices(options).map((notice) => notice.message),
-	].map((message) => ({ type: "warning", message: `(${context}, auth storage) ${message}` }));
+	// Notices first: recording them as seen can fail, and that failure is an auth error to drain here (senpi#3499).
+	const notices = authStorage.takePendingNotices(options).map((notice) => notice.message);
+	return [...authStorage.drainErrors().map((error) => error.message), ...notices].map((message) => ({
+		type: "warning",
+		message: `(${context}, auth storage) ${message}`,
+	}));
 }
 
-/** The TUI shows auth problems at startup; credential notices are marked seen once shown (senpi#3486). */
+/** The TUI shows auth problems at startup; credential notices are marked seen once painted (senpi#3486, #3499). */
 export async function interactiveAuthNotices(
 	authStorage: AuthStorage,
-): Promise<{ messages: string[]; markSeen: () => void }> {
+): Promise<{ messages: string[]; markSeen: () => readonly string[] }> {
 	await authStorage.settleLoad();
 	const pending = authStorage.takePendingNotices({ persistSeen: false });
+	// Nothing to paint: drop stale seen ids now, since markSeen only runs after a notice is painted (senpi#3499).
+	if (pending.length === 0) authStorage.markNoticesSeen([]);
 	return {
 		messages: [
 			...authStorage.drainErrors().map((error) => error.message),
 			...pending.map((notice) => notice.message),
 		],
-		markSeen: () => authStorage.markNoticesSeen(pending.map((notice) => notice.id)),
+		// A failed seen-file write is recorded as an auth error; it goes back to the TUI to show (senpi#3499).
+		markSeen: () => {
+			authStorage.markNoticesSeen(pending.map((notice) => notice.id));
+			return authStorage.drainErrors().map((error) => error.message);
+		},
 	};
 }
 

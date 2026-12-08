@@ -159,16 +159,42 @@ function describeFailure(error: unknown, interval: number): { error: string; wai
 	return { error: /abort|timeout|timed out/i.test(message) ? "timed out" : "unreachable", waitMs: 2 * interval };
 }
 
+/**
+ * What a forced re-read did: `refreshed` once a pass ran (a failed fetch keeps the last reading, and the store says
+ * so), `unavailable` where nothing can read usage (print mode, `--offline`, a provider without a usage endpoint).
+ */
+export type UsageRefreshOutcome = "refreshed" | "unavailable";
+
+export type UsageRefresher = (provider: UsageProvider) => Promise<UsageRefreshOutcome>;
+
 let running: { stop(): void; refresh(provider: UsageProvider): Promise<void> } | undefined;
+/** Serves a refresh where this process runs no poller: a session isolate forwards it to its host (senpi#3803). */
+let served: UsageRefresher | undefined;
+
+/**
+ * Serves `refreshSubscriptionUsage` while this process runs no poller of its own. A session isolate installs a
+ * forwarder to its host, whose poller feeds the host store that the isolate mirrors (senpi#3695), so the isolate's
+ * re-read lands in its own store before the forwarded call resolves. Returns the uninstaller.
+ */
+export function serveSubscriptionUsageRefresh(refresher: UsageRefresher): () => void {
+	served = refresher;
+	return () => {
+		if (served === refresher) served = undefined;
+	};
+}
 
 /**
  * Re-reads `provider`'s account usage now instead of at the next interval, so a limit the provider lifted early
- * shows on the next turn a person starts (senpi#6536). A no-op where nothing polls (print mode, `--offline`, a
- * session isolate); a failure keeps the last reading and never fails the turn.
+ * shows on the next turn a person starts (senpi#6536). This process's poller does the read; without one, the
+ * installed refresher does (a session isolate's host). A failure keeps the last reading and never fails the turn.
  */
-export async function refreshSubscriptionUsage(provider: string): Promise<void> {
-	if (running === undefined || (provider !== "anthropic-subscription" && provider !== "chatgpt-subscription")) return;
-	await running.refresh(provider);
+export async function refreshSubscriptionUsage(provider: string): Promise<UsageRefreshOutcome> {
+	if (provider !== "anthropic-subscription" && provider !== "chatgpt-subscription") return "unavailable";
+	if (running !== undefined) {
+		await running.refresh(provider);
+		return "refreshed";
+	}
+	return served === undefined ? "unavailable" : served(provider);
 }
 
 /**
