@@ -1271,6 +1271,8 @@ export class InteractiveMode {
 	private extensionInput: ExtensionInputComponent | undefined = undefined;
 	private secretInputCleanup: (() => void) | undefined;
 	private extensionEditor: ExtensionEditorComponent | undefined = undefined;
+	/** Settles the shown extension dialog (selector, input or editor) as dismissed; see `dismissExtensionDialog`. */
+	private extensionDialogDismiss: (() => void) | undefined;
 	private askUserQuestion: AskUserQuestionComponent | undefined = undefined;
 	private pendingQuestions = new Map<string, AsyncQuestionState>();
 	private pendingOrder: string[] = [];
@@ -4081,10 +4083,19 @@ export class InteractiveMode {
 				return;
 			}
 
-			const onAbort = () => {
-				this.hideExtensionSelector();
+			// A dialog this one replaces settles as dismissed, so its herdr:blocked closes (senpi#6470).
+			this.closeExtensionDialogs();
+			const dismiss = () => {
+				opts?.signal?.removeEventListener("abort", onAbort);
 				resolve(undefined);
 			};
+			const settle = (option: string | undefined) => {
+				if (this.extensionDialogDismiss === dismiss) this.extensionDialogDismiss = undefined;
+				opts?.signal?.removeEventListener("abort", onAbort);
+				this.hideExtensionSelector();
+				resolve(option);
+			};
+			const onAbort = () => settle(undefined);
 			opts?.signal?.addEventListener("abort", onAbort, { once: true });
 
 			this.extensionSelector = new ExtensionSelectorComponent(
@@ -4092,21 +4103,16 @@ export class InteractiveMode {
 				options,
 				(option) => {
 					if (!opts?.ephemeral || !this.options?.mcpPresenterEnforcement) this.session.admitHumanAnswer();
-					opts?.signal?.removeEventListener("abort", onAbort);
-					this.hideExtensionSelector();
-					resolve(option);
+					settle(option);
 				},
-				() => {
-					opts?.signal?.removeEventListener("abort", onAbort);
-					this.hideExtensionSelector();
-					resolve(undefined);
-				},
+				() => settle(undefined),
 				{
 					tui: this.ui,
 					timeout: opts?.timeout,
 					onToggleToolsExpanded: () => this.toggleToolOutputExpansion(),
 				},
 			);
+			this.extensionDialogDismiss = dismiss;
 
 			this.disposeActiveSelector();
 			this.editorContainer.clear();
@@ -4129,6 +4135,26 @@ export class InteractiveMode {
 		this.extensionSelector = undefined;
 		this.ui.setFocus(this.editor);
 		this.ui.requestRender();
+		this.dismissExtensionDialog();
+	}
+
+	/**
+	 * Settle the shown extension dialog as dismissed. A dialog's promise settles only through its own callbacks, so a
+	 * dialog removed any other way (replaced by another dialog or selector, or hidden by `resetExtensionUI`) left
+	 * `withBlockedHostDialog` waiting forever and its `herdr:blocked` active: the pane stayed `blocked` (senpi#6470).
+	 */
+	private dismissExtensionDialog(): void {
+		const dismiss = this.extensionDialogDismiss;
+		this.extensionDialogDismiss = undefined;
+		dismiss?.();
+	}
+
+	/** Remove the shown extension dialog, settling it as dismissed, before something else takes the editor's place. */
+	private closeExtensionDialogs(): void {
+		if (this.extensionSelector) this.hideExtensionSelector();
+		if (this.extensionInput) this.hideExtensionInput();
+		if (this.extensionEditor) this.hideExtensionEditor();
+		this.dismissExtensionDialog();
 	}
 
 	/**
@@ -4167,11 +4193,20 @@ export class InteractiveMode {
 				return;
 			}
 
-			const onAbort = () => {
-				this.secretInputCleanup = undefined;
-				this.hideExtensionInput();
+			// A dialog this one replaces settles as dismissed, so its herdr:blocked closes (senpi#6470).
+			this.closeExtensionDialogs();
+			const dismiss = () => {
+				opts?.signal?.removeEventListener("abort", onAbort);
 				resolve(undefined);
 			};
+			const settle = (value: string | undefined) => {
+				if (this.extensionDialogDismiss === dismiss) this.extensionDialogDismiss = undefined;
+				opts?.signal?.removeEventListener("abort", onAbort);
+				this.secretInputCleanup = undefined;
+				this.hideExtensionInput();
+				resolve(value);
+			};
+			const onAbort = () => settle(undefined);
 			opts?.signal?.addEventListener("abort", onAbort, { once: true });
 
 			this.extensionInput = new ExtensionInputComponent(
@@ -4179,19 +4214,12 @@ export class InteractiveMode {
 				placeholder,
 				(value) => {
 					if (!opts?.ephemeral || !this.options?.mcpPresenterEnforcement) this.session.admitHumanAnswer();
-					opts?.signal?.removeEventListener("abort", onAbort);
-					this.secretInputCleanup = undefined;
-					this.hideExtensionInput();
-					resolve(value);
+					settle(value);
 				},
-				() => {
-					opts?.signal?.removeEventListener("abort", onAbort);
-					this.secretInputCleanup = undefined;
-					this.hideExtensionInput();
-					resolve(undefined);
-				},
+				() => settle(undefined),
 				{ tui: this.ui, timeout, secret: opts?.secret },
 			);
+			this.extensionDialogDismiss = dismiss;
 
 			this.disposeActiveSelector();
 			if (opts?.secret)
@@ -4219,6 +4247,7 @@ export class InteractiveMode {
 		this.extensionInput = undefined;
 		this.ui.setFocus(this.editor);
 		this.ui.requestRender();
+		this.dismissExtensionDialog();
 	}
 
 	/**
@@ -4226,6 +4255,14 @@ export class InteractiveMode {
 	 */
 	private showExtensionEditor(title: string, prefill?: string): Promise<string | undefined> {
 		return new Promise((resolve) => {
+			// A dialog this one replaces settles as dismissed, so its herdr:blocked closes (senpi#6470).
+			this.closeExtensionDialogs();
+			const dismiss = () => resolve(undefined);
+			const settle = (value: string | undefined) => {
+				if (this.extensionDialogDismiss === dismiss) this.extensionDialogDismiss = undefined;
+				this.hideExtensionEditor();
+				resolve(value);
+			};
 			this.extensionEditor = new ExtensionEditorComponent(
 				this.ui,
 				this.keybindings,
@@ -4233,16 +4270,13 @@ export class InteractiveMode {
 				prefill,
 				(value) => {
 					this.session.admitHumanAnswer();
-					this.hideExtensionEditor();
-					resolve(value);
+					settle(value);
 				},
-				() => {
-					this.hideExtensionEditor();
-					resolve(undefined);
-				},
+				() => settle(undefined),
 				undefined,
 				this.settingsManager.getExternalEditorCommand(),
 			);
+			this.extensionDialogDismiss = dismiss;
 
 			this.disposeActiveSelector();
 			this.editorContainer.clear();
@@ -4261,6 +4295,7 @@ export class InteractiveMode {
 		this.extensionEditor = undefined;
 		this.ui.setFocus(this.editor);
 		this.ui.requestRender();
+		this.dismissExtensionDialog();
 	}
 
 	/**
@@ -8192,6 +8227,7 @@ export class InteractiveMode {
 		};
 		const created = create(done);
 		dispose = created.dispose;
+		this.closeExtensionDialogs();
 		this.disposeActiveSelector();
 		// A selector is usually taller than the editor and can push the last status row above the screen. The
 		// status its choice reports ("Model: ...") must then append a row: rewriting that row in place changes a
