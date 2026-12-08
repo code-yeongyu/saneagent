@@ -1,0 +1,38 @@
+name: CI checkpoint
+
+# Every 30 minutes, dispatch ci.yml on main when the main head has no CI run that is queued, running or finished
+# without being cancelled (senpi#7914, senpi#8348). scripts/ci-checkpoint.mjs decides; the dispatched run lands in
+# ci.yml's main-checkpoint group, which main pushes never replace.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-checkpoint
+  cancel-in-progress: false
+
+jobs:
+  checkpoint:
+    name: Dispatch CI when the main head has no run
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      # Reads ci.yml's runs and dispatches it.
+      actions: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci-checkpoint.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Decide and dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-checkpoint.mjs

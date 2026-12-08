@@ -121,7 +121,7 @@ describe("CI concurrency (senpi#2960)", () => {
 	});
 
 	it("runs on a pull request only when ci-pr.yml calls it, which keeps the required check name (senpi#7969)", () => {
-		assert.deepEqual(Object.keys(workflow.on).sort(), ["push", "schedule", "workflow_call", "workflow_dispatch"]);
+		assert.deepEqual(Object.keys(workflow.on).sort(), ["push", "workflow_call", "workflow_dispatch"]);
 	});
 
 	it("keeps one group per pull request, so a newer push or restack still cancels the superseded run", () => {
@@ -130,22 +130,22 @@ describe("CI concurrency (senpi#2960)", () => {
 		assert.equal(evaluate(cancel, pullRequest("p1")), true);
 	});
 
-	// senpi#7914: a main push never replaces the scheduled or dispatched checkpoint run, and checkpoints queue behind
-	// each other instead of cancelling a started one.
+	// senpi#7914: a main push never replaces the checkpoint run (a dispatch on main, from ci-checkpoint.yml since
+	// senpi#8348), and checkpoints queue behind each other instead of cancelling a started one.
 	it("keeps the checkpoint run in its own group that main pushes never replace", () => {
 		const { group, "cancel-in-progress": cancel } = workflow.concurrency;
-		const checkpoint = (event, sha) => ({ event, ref: "refs/heads/main", sha });
-		assert.deepEqual(workflow.on.schedule, [{ cron: "*/30 * * * *" }]);
-		assert.equal(evaluate(group, checkpoint("schedule", "c1")), evaluate(group, checkpoint("workflow_dispatch", "c2")));
-		assert.notEqual(evaluate(group, checkpoint("schedule", "c1")), evaluate(group, mainPush("c1")));
-		assert.equal(evaluate(cancel, checkpoint("schedule", "c1")), false);
+		const checkpoint = (sha) => ({ event: "workflow_dispatch", ref: "refs/heads/main", sha });
+		assert.deepEqual(readWorkflow("ci-checkpoint.yml").on.schedule, [{ cron: "*/30 * * * *" }]);
+		assert.equal(evaluate(group, checkpoint("c1")), evaluate(group, checkpoint("c2")));
+		assert.notEqual(evaluate(group, checkpoint("c1")), evaluate(group, mainPush("c1")));
+		assert.equal(evaluate(cancel, checkpoint("c1")), false);
 	});
 
 	// senpi#8047: a branch diagnostic dispatch and the checkpoint replaced each other's queued run.
 	it("gives a dispatch on another branch its own group, apart from the checkpoint and that branch's pushes", () => {
 		const { group } = workflow.concurrency;
 		const branchDispatch = { event: "workflow_dispatch", ref: "refs/heads/fix/x", sha: "b1" };
-		const checkpoint = { event: "schedule", ref: "refs/heads/main", sha: "c1" };
+		const checkpoint = { event: "workflow_dispatch", ref: "refs/heads/main", sha: "c1" };
 		assert.notEqual(evaluate(group, branchDispatch), evaluate(group, checkpoint));
 		assert.notEqual(evaluate(group, branchDispatch), evaluate(group, { event: "workflow_dispatch", ref: "refs/heads/fix/y", sha: "b2" }));
 		assert.notEqual(evaluate(group, branchDispatch), evaluate(group, { event: "push", ref: "refs/heads/fix/x", sha: "b1" }));
@@ -164,7 +164,6 @@ describe("CI concurrency (senpi#2960)", () => {
 		assert.equal(evaluate(group, branchDispatch("b1")), evaluate(group, branchDispatch("b2")));
 		assert.equal(evaluate(cancel, branchDispatch("b1")), true);
 		assert.equal(evaluate(cancel, { event: "workflow_dispatch", ref: "refs/heads/main", sha: "c1" }), false);
-		assert.equal(evaluate(cancel, { event: "schedule", ref: "refs/heads/main", sha: "c1" }), false);
 	});
 });
 
