@@ -1,4 +1,4 @@
-import type { AssistantMessage, AssistantMessageEvent } from "../types.ts";
+import type { AssistantMessage, AssistantMessageEvent, Usage } from "../types.ts";
 import {
 	type AssistantProgress,
 	type CaptureHint,
@@ -8,6 +8,7 @@ import {
 	setAssistantProgressWriter,
 	setAssistantReader,
 } from "./assistant-capture.ts";
+import { frozenUsage, sameValue } from "./assistant-capture-record.ts";
 import { sanitizeProviderErrorMessage } from "./provider-error.ts";
 
 type OrderedEntry<T> = { event: T } | { progress: AssistantProgress };
@@ -193,6 +194,20 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 	}
 }
 
+const pushedUsage = new WeakMap<object, Usage>();
+
+/**
+ * The partial's usage as it stood when the provider pushed this event. Providers keep writing the one shared partial
+ * while consumers are still handling earlier events, so `event.partial.usage` read later can belong to a later chunk
+ * (senpi#8230).
+ */
+export function usageAtPush(event: object): Usage | undefined {
+	return pushedUsage.get(event);
+}
+
+/** Per stream, shared by every push until the usage changes, so a long delta run costs one copy (senpi#4272). */
+const lastPushedUsage = new WeakMap<object, Usage>();
+
 export class AssistantMessageEventStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
 	constructor(options: { readonly captureBlocks?: boolean } = {}) {
 		super(
@@ -220,6 +235,14 @@ export class AssistantMessageEventStream extends EventStream<AssistantMessageEve
 		if ("partial" in event) sanitizeProviderErrorMessage(event.partial);
 		if (event.type === "error") sanitizeProviderErrorMessage(event.error);
 		if (event.type === "done") sanitizeProviderErrorMessage(event.message);
+		// First push wins: a wrapper that re-pushes the same event later must not move the snapshot forward.
+		if ("partial" in event && !pushedUsage.has(event)) {
+			const last = lastPushedUsage.get(this);
+			const usage =
+				last !== undefined && sameValue(event.partial.usage, last) ? last : frozenUsage(event.partial.usage);
+			lastPushedUsage.set(this, usage);
+			pushedUsage.set(event, usage);
+		}
 		captureAssistantEvent(this, event, hint);
 		super.push(event);
 	}

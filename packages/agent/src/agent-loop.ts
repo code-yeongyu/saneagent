@@ -27,6 +27,7 @@ import {
 	type ToolResultMessage,
 	type ToolStateChanges,
 	type TranscriptContext,
+	usageAtPush,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
 import {
@@ -637,6 +638,12 @@ export async function buildProviderContext(
  * Stream an assistant response from the LLM.
  * This is where AgentMessage[] gets transformed to Message[] for the LLM.
  */
+/** The partial as its event saw it: the provider keeps writing usage while subscribers run (senpi#8230). */
+function snapshotAtPush(event: object, partial: AssistantMessage): AssistantMessage {
+	const usage = usageAtPush(event);
+	return usage ? { ...partial, usage } : { ...partial };
+}
+
 async function streamAssistantResponse(
 	context: AgentContext,
 	config: InternalLoopConfig,
@@ -769,7 +776,7 @@ async function streamAssistantResponse(
 						await emit(
 							carryAssistantCapture(event, {
 								type: "message_start",
-								message: { ...partialMessage },
+								message: snapshotAtPush(event, partialMessage),
 								streaming: true,
 							}),
 						);
@@ -817,7 +824,7 @@ async function streamAssistantResponse(
 								carryAssistantCapture(event, {
 									type: "message_update",
 									assistantMessageEvent: event,
-									message: { ...partialMessage },
+									message: snapshotAtPush(event, partialMessage),
 								}),
 							);
 							if (timingProgress) await sink?.(timingProgress);

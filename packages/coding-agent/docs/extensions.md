@@ -941,8 +941,10 @@ Track blocked IDs as a set, not a boolean: requests can overlap. Each question r
 
 Question registration also retains an `ask-user:question` custom session entry containing `{ requestId, headers }`. This is display-only metadata, excluded from model context, for labeling compact answer chips during replay; it is not another bus event. The model-facing `[Answer to question ...]` message keeps the frame and the answer's structure in its first text block; each of the user's own words (a comment, a typed answer) follows after its own label block (`[The user's comment for question <id>]`). A blocking answer keeps its words in the tool result's `details.userWords` (`{ label, text }[]`), and the session's message conversion sends them as a user message after that batch's tool results instead of inside the result. A tool of your own can do the same by setting `details.userWords`.
 
-`resolvedBy` is `local_ui` for a terminal answer, `rpc_connection` for an RPC client answer, and
-`control_endpoint` for an answer through the terminal control endpoint. It is absent for a question
+`resolvedBy` is `local_ui` for a terminal answer, `rpc_connection` for an RPC client answer,
+`control_endpoint` for an answer through the terminal control endpoint, and `typed_message` when a
+regular message the user submitted while the blocking question waited became its answer (the
+`input` it arrived as is handled, never queued as a steer). It is absent for a question
 that ends without an answer. Blocking tool results carry it in their details too. Reload preserves
 pending questions and does not emit `closed` merely for detaching the old UI; an outcome that ends
 while detached is published once on the next live binding.
@@ -1356,7 +1358,8 @@ Fired when user input is received, after extension commands are checked but befo
 pi.on("input", async (event, ctx) => {
   // event.text - raw input (before skill/template expansion)
   // event.images - attached images, if any
-  // event.source - "interactive" (typed), "rpc" (API), or "extension" (via sendUserMessage)
+  // event.source - "interactive" (typed), "rpc" (API), "extension" (via sendUserMessage), or
+  //   "session_control" (a messenger or cross-session delivery offered while a blocking question waits; only "handled" applies)
   // event.attribution - "user" (a person sent it) or "agent" (an extension, tool, subagent, another agent's RPC client, or the session)
   // event.streamingBehavior - "steer" | "followUp" | undefined
   // event.chainCount - the hop count of a thread call from another session (RPC `chainCount`), else undefined
@@ -1412,6 +1415,8 @@ All handlers receive `ctx: ExtensionContext`.
 ### ctx.ui
 
 UI methods for user interaction. See [Custom UI](#custom-ui) for full details.
+
+`ctx.ui.onIdleEscape?.(handler)` registers an optional TUI-only handler for Escape at the idle main editor. Dialogs, focused questions, autocomplete, active turns and bash controls run first. Return `true` to consume the key; otherwise the ordinary double-Escape behavior remains available. The returned function unsubscribes the handler. Use this rather than raw terminal input for background waits that should not take Escape away from another surface.
 
 ### ctx.mode
 
@@ -3626,6 +3631,8 @@ A tool that already did the work itself can still run the `tool_result` handlers
 `ctx.issuedByModel` says whether the model issued the running call, either through the agent loop or through a provider's exec channel (Cursor), so its result joins the transcript. On a hand (brain/hand split), a call the brain's agent loop dispatched counts too. It is `false` for a call made through `ctx.executeTool()` or `pi.executeTool()`.
 
 `ctx.promptSurface` is the prompt surface (`"terminal"`, `"app"` or `"chat"`) of the session the running call belongs to, which says what that session's host does with a result. On a hand it is the brain session's, sent with the call. It is absent when the runtime knows none.
+
+`ctx.inlineHtml` says whether the client of the session the running call belongs to shows a `show_html_page` result to its reader inline: its UI declared the RPC client capability `inline_html` (`ctx.ui.capabilities.inlineHtml`). The prompt surface never implies it. On a hand it is the brain session's, sent with the call. It is absent when the runtime knows none.
 
 #### Prompt Cache Warning
 

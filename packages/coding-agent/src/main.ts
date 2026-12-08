@@ -666,12 +666,15 @@ export async function createSessionManager(
 			await admitOrExit(movedHere, appMode, attach);
 			return openWithHomeSessionDir(movedHere, sessionDir);
 		}
-		// Loading the recent session can migrate and rewrite it, so its file is admitted before it is loaded.
+		// Loading the recent session can migrate and rewrite it, so its file is admitted before it is loaded, and the
+		// admitted file is the one opened: a second lookup could pick a newer session another process wrote meanwhile
+		// and open it unadmitted (senpi#6183).
 		const recentPath = SessionManager.recentSessionFile(cwd, sessionDir);
-		if (recentPath !== null && existsSync(recentPath)) await admitOrExit(recentPath, appMode, attach);
-		const recent = SessionManager.continueRecent(cwd, sessionDir);
-		const recentFile = recent.getSessionFile();
-		if (recentFile !== undefined && existsSync(recentFile)) return recent;
+		if (recentPath !== null && existsSync(recentPath)) {
+			await admitOrExit(recentPath, appMode, attach);
+			return SessionManager.open(recentPath, sessionDir, cwd);
+		}
+		const recent = SessionManager.create(cwd, sessionDir);
 		const movedChoice = await movedSessionToContinue({
 			cwd,
 			...(sessionDir === undefined ? {} : { sessionDir }),
@@ -1728,6 +1731,11 @@ export async function main(args: string[], options?: MainOptions) {
 
 	if (appMode !== "interactive" && !session.model) {
 		console.error(chalk.red(formatNoModelsAvailableMessage()));
+		process.exit(1);
+	}
+
+	if (appMode !== "interactive" && appMode !== "rpc" && !initialMessage && parsed.messages.length === 0) {
+		console.error(chalk.red(`Error: Print mode requires a prompt. Use "${APP_NAME} --help" for usage.`));
 		process.exit(1);
 	}
 
