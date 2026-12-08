@@ -1,5 +1,5 @@
 import os from "node:os";
-import type { PermissionConfig, PermissionPresetName, Rule, Ruleset } from "./types.ts";
+import type { Action, PermissionConfig, PermissionPresetName, Rule, Ruleset } from "./types.ts";
 import { rulePermissionMatches } from "./tool-name-aliases.ts";
 
 export const EDIT_TOOLS = ["edit", "write", "apply_patch", "multiedit"];
@@ -76,16 +76,34 @@ export function expand(path: string): string {
 	return path;
 }
 
-export function fromConfig(config: PermissionConfig): Ruleset {
-	const rules: Rule[] = [];
+const ACTIONS: readonly Action[] = ["allow", "ask", "deny"];
 
-	for (const [permission, value] of Object.entries(config)) {
-		if (typeof value === "string") {
-			rules.push({ permission, pattern: "*", action: value });
+/** A settings entry whose action is not exactly one of allow, ask or deny. */
+export interface UnknownAction {
+	readonly permission: string;
+	readonly pattern: string;
+	readonly value: unknown;
+}
+
+/**
+ * The rules of a settings `permission` map. Settings JSON is not checked against `PermissionConfig`, so an action that is
+ * not exactly `allow`, `ask` or `deny` (`"Allow"`, `true`, `"allow "`) fails closed: it becomes `ask`, never an allow
+ * and never a value the decisions would read as one, and `onUnknown` hears of it (senpi#8338).
+ */
+export function fromConfig(config: PermissionConfig, onUnknown?: (entry: UnknownAction) => void): Ruleset {
+	const rules: Rule[] = [];
+	const push = (permission: string, pattern: string, value: unknown) => {
+		const action = ACTIONS.find((candidate) => candidate === value);
+		if (action === undefined) onUnknown?.({ permission, pattern, value });
+		rules.push({ permission, pattern, action: action ?? "ask" });
+	};
+
+	for (const [permission, value] of Object.entries(config) as [string, unknown][]) {
+		if (typeof value !== "object") {
+			push(permission, "*", value);
 		} else {
-			for (const [pattern, action] of Object.entries(value)) {
-				rules.push({ permission, pattern: expand(pattern), action });
-			}
+			// `null` throws here, as before: a malformed map fails the permission setup closed.
+			for (const [pattern, action] of Object.entries(value)) push(permission, expand(pattern), action);
 		}
 	}
 

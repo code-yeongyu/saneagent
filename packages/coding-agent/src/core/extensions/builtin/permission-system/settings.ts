@@ -1,6 +1,14 @@
 import type { Settings, SettingsManager } from "../../../settings-manager.ts";
 import { PERMISSION_PRESET_NAMES, parsePermissionPresetName } from "./cli.ts";
-import { DEFAULT_PERMISSION_PRESET, fromConfig, merge, narrowOnly, presetWithin, rulesForPreset } from "./config.ts";
+import {
+	DEFAULT_PERMISSION_PRESET,
+	fromConfig,
+	merge,
+	narrowOnly,
+	presetWithin,
+	rulesForPreset,
+	type UnknownAction,
+} from "./config.ts";
 import { loadApproved } from "./storage.ts";
 import type { PermissionConfig, PermissionPresetLayer, PermissionPresetName, Ruleset } from "./types.ts";
 
@@ -39,7 +47,12 @@ export function loadPermissionSettings(
 	const globalSettings = settingsManager.getGlobalSettings() as Settings & PermissionSettings;
 	const globalPreset = parseSettingsPreset(globalSettings.permissionPreset, "global");
 	const globalPresetRuleset = globalPreset ? rulesForPreset(globalPreset) : [];
-	const globalRuleset = globalSettings.permission ? fromConfig(globalSettings.permission) : [];
+	const unknownActions: string[] = [];
+	const noteUnknown = (layer: string) => (entry: UnknownAction) =>
+		unknownActions.push(
+			`${layer} ${entry.permission}: ${JSON.stringify(entry.pattern)} = ${JSON.stringify(entry.value) ?? String(entry.value)}`,
+		);
+	const globalRuleset = globalSettings.permission ? fromConfig(globalSettings.permission, noteUnknown("global")) : [];
 
 	const projectSettings = settingsManager.getProjectSettings() as Settings & PermissionSettings;
 	const { preset: projectPreset, notice: presetNotice } = honouredProjectPreset(
@@ -50,9 +63,13 @@ export function loadPermissionSettings(
 	const projectPresetRuleset = projectPreset ? rulesForPreset(projectPreset) : [];
 	const { rules: projectRuleset, notice: rulesNotice } = honouredProjectRules(
 		projectTrusted,
-		projectSettings.permission ? fromConfig(projectSettings.permission) : [],
+		projectSettings.permission ? fromConfig(projectSettings.permission, noteUnknown("project")) : [],
 	);
-	const notices = [presetNotice, rulesNotice].filter((notice) => notice !== undefined);
+	const unknownNotice =
+		unknownActions.length > 0
+			? `Permission rules with an unknown action were treated as "ask" (expected allow, ask or deny): ${unknownActions.join(", ")}.`
+			: undefined;
+	const notices = [presetNotice, rulesNotice, unknownNotice].filter((notice) => notice !== undefined);
 	const notice = notices.length > 0 ? notices.join("\n") : undefined;
 
 	// The default already opens with full-access's wildcard allow, so a CLI full-access preset is

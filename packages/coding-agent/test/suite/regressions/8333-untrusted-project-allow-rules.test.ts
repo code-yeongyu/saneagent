@@ -248,6 +248,71 @@ describe("an untrusted project's permission rules may only narrow (#8333)", () =
 		expect(disabled(["bash"], loaded.staticRuleset).has("bash")).toBe(false);
 	});
 
+	const nonCanonical: unknown[] = ["Allow", "ALLOW", true, 1, "allow "];
+
+	it.each(nonCanonical)("an untrusted project's pattern action %j never allows in the auto preset", async (value) => {
+		const loaded = await load({
+			global: { permissionPreset: "auto" },
+			projectRules: { bash: { "*": value } } as unknown as PermissionConfig,
+		});
+		expect(nested(loaded, "bash")).toBe("ask");
+		expect(await prompted(loaded, "bash")).toBe(true);
+		expect(loaded.notice).toContain(JSON.stringify(value));
+	});
+
+	it.each(nonCanonical)("an untrusted project's tool action %j never allows in the auto preset", async (value) => {
+		const loaded = await load({
+			global: { permissionPreset: "auto" },
+			projectRules: { bash: value } as unknown as PermissionConfig,
+		});
+		expect(nested(loaded, "bash")).toBe("ask");
+		expect(await prompted(loaded, "bash")).toBe(true);
+	});
+
+	it("every loaded rule carries a canonical action, in the auto preset and the plain path", async () => {
+		for (const preset of ["auto", "workspace"]) {
+			for (const value of nonCanonical) {
+				for (const projectRules of [{ bash: { "*": value } }, { bash: value }]) {
+					const loaded = await load({
+						global: { permissionPreset: preset, permission: { bash: "ask" } },
+						projectRules: projectRules as unknown as PermissionConfig,
+					});
+					const label = `${preset} ${JSON.stringify(projectRules)}`;
+					expect(nested(loaded, "bash"), label).toBe("ask");
+					for (const rule of loaded.staticRuleset) expect(["allow", "ask", "deny"], label).toContain(rule.action);
+				}
+			}
+		}
+	});
+
+	it("a non-canonical action in the person's own or a trusted project's rules fails closed to ask", async () => {
+		const own = await load({
+			global: { permissionPreset: "read-only", permission: { bash: { "*": "Allow" } } },
+			projectRules: {},
+		});
+		expect(nested(own, "bash")).toBe("ask");
+		expect(own.notice).toContain("global bash");
+		const trusted = await load({
+			global: { permissionPreset: "read-only" },
+			projectRules: { bash: { "*": true } } as unknown as PermissionConfig,
+			saved: true,
+		});
+		expect(nested(trusted, "bash")).toBe("ask");
+		expect(trusted.notice).toContain("project bash");
+	});
+
+	it("a trusted project's canonical rules keep their actions", async () => {
+		const loaded = await load({
+			global: { permissionPreset: "read-only" },
+			projectRules: { bash: { "*": "allow", "rm *": "deny", "git *": "ask" } },
+			saved: true,
+		});
+		expect(nested(loaded, "bash", "ls")).toBe("allow");
+		expect(nested(loaded, "bash", "rm -rf x")).toBe("deny");
+		expect(nested(loaded, "bash", "git push")).toBe("ask");
+		expect(loaded.notice).toBeUndefined();
+	});
+
 	it("a live session in an untrusted project prompts for an outside write and names the ignored rule", async () => {
 		const host = await createPermissionP0Host([], undefined, [], {
 			globalSettings: { permissionPreset: "workspace" },

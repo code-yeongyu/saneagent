@@ -5351,6 +5351,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#ACTIONS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#RESTRICTIVENESS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
