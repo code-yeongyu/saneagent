@@ -9502,6 +9502,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/session-move-commands.ts#CORE_STEPS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/user-skill-approval.ts#USER_SKILL_AUDIT_FILE": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
