@@ -53,6 +53,22 @@ describe("pointer staging leftovers of a dead writer", () => {
 		expect((await readdir(daemon.paths.dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
 	});
 
+	it("drops a parked pointer whose generation the dead prune had already removed", async () => {
+		const daemon = await daemonDirectory("pruned");
+		const deadWriter = await endedPid();
+		await writePointer(daemon.paths, "gone", `${daemon.paths.pointerFile}.prune-${deadWriter}-0000.tmp`);
+
+		for (let pass = 0; pass < 2; pass += 1) {
+			await pruneDeadGenerations(daemon.paths);
+			const status = await readHostStatus({ socket: daemon.socket, agentDir: daemon.agentDir });
+			expect(status, `pass ${pass}`).toMatchObject({
+				pointer: { state: "missing", instanceId: null, candidates: [] },
+			});
+		}
+		expect(await readFile(daemon.paths.pointerFile, "utf8").catch(() => undefined)).toBeUndefined();
+		expect((await readdir(daemon.paths.dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+	});
+
 	it("keeps a standing pointer and a live writer's staged file", async () => {
 		const daemon = await daemonDirectory("standing");
 		const live = await liveProcess();

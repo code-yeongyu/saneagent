@@ -114,7 +114,11 @@ const STAGED_POINTER = /\.(prune|elect)-(\d+)-[^/]+\.tmp$/;
 /**
  * Settles the staging files a prune or an election left when its process died between its rename and its link-back
  * (senpi#4139). A prune parks the pointer it read before deciding, so a parked pointer goes back when none stands:
- * this prune then judges it like any other. A live writer's file is its own, still in flight, and stays.
+ * this prune then judges it like any other. A prune removes the dead generation's directory before it parks, so a
+ * parked pointer whose generation record is gone named that removed generation and is dropped, not restored: no later
+ * prune could see that generation to remove the pointer again. A registration writes its generation record before its
+ * pointer, so a pointer it renamed in always names a record that exists. A live writer's file is its own, still in
+ * flight, and stays.
  */
 async function recoverStagedPointers(paths: HostDaemonPaths): Promise<void> {
 	const prefix = `${basename(paths.pointerFile)}.`;
@@ -123,9 +127,17 @@ async function recoverStagedPointers(paths: HostDaemonPaths): Promise<void> {
 		const staged = STAGED_POINTER.exec(name);
 		if (staged === null || processIsLive(Number(staged[2]))) continue;
 		const file = join(dirname(paths.pointerFile), name);
-		if (staged[1] === "prune") await link(file, paths.pointerFile).catch(() => undefined);
+		if (staged[1] === "prune" && (await namesRecordedGeneration(paths, file)))
+			await link(file, paths.pointerFile).catch(() => undefined);
 		await rm(file, { force: true }).catch(() => undefined);
 	}
+}
+
+async function namesRecordedGeneration(paths: HostDaemonPaths, pointerFile: string): Promise<boolean> {
+	const pointer = parseJson(await readFileOrUndefined(pointerFile).catch(() => undefined));
+	const instanceId = pointer?.instance_id;
+	if (typeof instanceId !== "string") return false;
+	return (await readFileOrUndefined(generationPaths(paths, instanceId).pidFile).catch(() => undefined)) !== undefined;
 }
 
 /**
