@@ -161,6 +161,7 @@ import {
 } from "./two-sided-forwarding.ts";
 import { narrowSkillAllowList } from "../skill-allow-list.ts";
 import { combinedToolCallSignal } from "./tool-call-signal.ts";
+import { ToolCallWork } from "./tool-call-work.ts";
 import { toolResultHandlerTimeoutMs, waitForToolHook } from "./tool-hook-wait.ts";
 
 const RUNTIME_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<keyof ExtensionRuntimeContext>([
@@ -504,6 +505,9 @@ const QUEUED_LIFECYCLE_EVENTS: ReadonlySet<string> = new Set([
 	"tool_execution_end",
 ]);
 
+/** Lifecycle events a tool call emits: their handlers are work started inside that call (senpi#5470). */
+const isToolCallEvent = (type: string): boolean => type.startsWith("tool_execution_");
+
 const UNBOUNDED_HANDLER_BUDGET: ExtensionHandlerBudget = { warnMs: 0, timeoutMs: 0 };
 
 /**
@@ -674,6 +678,8 @@ export const noOpUIContext: ExtensionUIContext = {
 };
 
 export class ExtensionRunner {
+	/** Tool hook and tool event handlers started by the current run's tool calls (senpi#5470). */
+	private toolCallWork = new ToolCallWork();
 	private extensions: Extension[];
 	private runtime: ExtensionRuntime;
 	private uiContext: ExtensionUIContext;
@@ -821,6 +827,16 @@ export class ExtensionRunner {
 		this.sessionManager = sessionManager;
 		this.modelRegistry = modelRegistry;
 		this.eventBus = eventBus;
+	}
+
+	/**
+	 * Hands over the tool-call work of the run that just ended; work started afterwards belongs to the next run, so a
+	 * handler that outlives one run's settlement wait never holds a later run's (senpi#5470).
+	 */
+	takeRunToolCallWork(): ToolCallWork {
+		const work = this.toolCallWork;
+		this.toolCallWork = new ToolCallWork();
+		return work;
 	}
 
 	/**
@@ -1625,7 +1641,8 @@ export class ExtensionRunner {
 			extensionPath: (index) => entryAt(entries, index).path,
 			start: (index) => {
 				const { path, handler } = entryAt(entries, index);
-				return handler(event, this.createContext(path));
+				const work = handler(event, this.createContext(path));
+				return isToolCallEvent(event.type) ? this.toolCallWork.track(work) : work;
 			},
 			settle: (index, outcome) => {
 				if (!outcome.ok) this.reportHandlerFailure(entryAt(entries, index).path, event.type, outcome.error);
@@ -2713,7 +2730,7 @@ export class ExtensionRunner {
 				const toolResultSignal = hookRun.context.signal;
 				try {
 					const waited = await waitForToolHook({
-						run: () => handler(currentEvent, hookRun.context),
+						run: () => this.toolCallWork.track(handler(currentEvent, hookRun.context)),
 						// A turn that was already aborted still runs its tool_result handlers (they record the aborted
 						// result); only an abort that arrives during the wait ends it.
 						signal: toolResultSignal?.aborted ? undefined : toolResultSignal,
@@ -2825,7 +2842,7 @@ export class ExtensionRunner {
 					// No deadline: a tool_call handler may hold an approval prompt open. The turn's abort still ends the wait,
 					// and the tool then does not run.
 					const waited = await waitForToolHook({
-						run: () => handler(event, hookRun.context),
+						run: () => this.toolCallWork.track(handler(event, hookRun.context)),
 						signal: hookRun.context.signal,
 						timeoutMs: 0,
 					});
@@ -2867,13 +2884,15 @@ export class ExtensionRunner {
 		if (!this.hasHandlers("tool_call_ready")) return undefined;
 		const waited = await waitForToolHook({
 			run: () =>
-				this.emit({
-					type: "tool_call_ready",
-					toolCallId: event.toolCallId,
-					toolName: event.toolName,
-					...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
-					input: structuredClone(event.input),
-				}),
+				this.toolCallWork.track(
+					this.emit({
+						type: "tool_call_ready",
+						toolCallId: event.toolCallId,
+						toolName: event.toolName,
+						...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
+						input: structuredClone(event.input),
+					}),
+				),
 			signal: combinedToolCallSignal(signal, this.createContext().signal),
 			timeoutMs: 0,
 		});

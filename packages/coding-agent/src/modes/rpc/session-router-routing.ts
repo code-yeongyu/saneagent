@@ -2,7 +2,6 @@ import { detachConnection } from "./connection-detach.ts";
 import { compactUpdatesEnabled } from "../../core/engine-socket-flag.ts";
 import { compactAdmissionGate, declareSessionless, preDeclare } from "./compact-socket-commands.ts";
 import { invalidCompactAdmission, unknownCompactAdmission } from "./compact-admission-validation.ts";
-import { compactSubscribe } from "./compact-subscribe-admission.ts";
 import { withAdmissionRequest } from "./compact-admission-reply.ts";
 import { resetStream } from "./compact-reset-stream.ts";
 
@@ -37,12 +36,8 @@ import { sweepDrain } from "./session-router-occupancy.ts";
 import { openWithBarrier } from "./session-router-open.ts";
 import { claimSession, parkSession } from "./session-router-park.ts";
 import { syncRetainedRecord } from "./session-router-residency.ts";
-import {
-	answerSetSessionContext,
-	answerSubscribeSessions,
-	answerUnsubscribeSessions,
-	notAttachedRefusal,
-} from "./session-status-commands.ts";
+import { answerSetSessionContext, notAttachedRefusal } from "./session-status-commands.ts";
+import { routeSubscribe, routeUnsubscribe } from "./session-router-subscriptions.ts";
 import { unloadSession } from "./session-unload.ts";
 import { setTelemetryConsent } from "./session-router-telemetry.ts";
 import { readExtensionState } from "./session-router-extension-read.ts";
@@ -214,42 +209,8 @@ async function dispatch(
 		);
 	}
 	if (command.type === "set_client_info" && !command.sessionId) return declareSessionless(host, command);
-	if (command.type === "subscribe_sessions") {
-		if (host.admissions && command.admissionId !== undefined) return compactSubscribe(host, command);
-		const connection = host.writer.currentConnection();
-		const { answer, activate } = answerSubscribeSessions(command, connection, host.writer.status);
-		// On a socket host the response is enqueued HERE, ahead of activation: a delta published
-		// while this dispatch awaited the route queues behind the snapshot it belongs after.
-		if (activate !== undefined && connection !== undefined) {
-			const enqueue = async () => {
-				// Two hops: the response must be enqueued onto the actor's FIFO before the
-				// subscription goes live, so a delta published between registration and here
-				// always lands behind the snapshot answer it follows.
-				await host.writer.enqueueControl(answer, connection);
-				await new Promise<void>((resolve) => queueMicrotask(resolve));
-				try {
-					// A connection that closed while this subscribe awaited dispatch already ran dropConnection,
-					// before this pending entry existed; drop it here or it holds deltas for the life of the host.
-					if (host.writer.hasConnection(connection)) host.writer.status.activate(activate);
-					else host.writer.status.unsubscribe(connection, activate);
-				} catch (cause) {
-					process.stderr.write(`senpi rpc subscription activation failed: ${String(cause)}\n`);
-				}
-			};
-			void enqueue().catch((cause: unknown) => {
-				host.writer.status.unsubscribe(connection, activate);
-				process.stderr.write(`senpi rpc subscribe answer could not be delivered: ${String(cause)}\n`);
-			});
-			return undefined;
-		}
-		return answer;
-	}
-	if (command.type === "unsubscribe_sessions") {
-		const peer = host.writer.currentConnection();
-		const answer = answerUnsubscribeSessions(command, peer, host.writer.status);
-		if (answer.success && peer !== undefined) host.writer.unregisterSubscription(peer, command.subscriptionId);
-		return answer;
-	}
+	if (command.type === "subscribe_sessions") return routeSubscribe(host, command);
+	if (command.type === "unsubscribe_sessions") return routeUnsubscribe(host, command);
 	// A receipt of a session this host has not loaded is read from its transcript, never by loading it.
 	if (command.type === "get_effect_status" && !command.sessionId && command.sessionPath !== undefined)
 		return answerEffectFromTranscript(command.id, command.sessionPath, command.effectId);
