@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
 import { dirname, extname, resolve } from "node:path";
@@ -23,6 +22,7 @@ import {
 	runtimeModulePath,
 } from "./bun-extension-registry.ts";
 import { hasUseStrictDirective, strictDirectiveModuleSource } from "./bun-extension-strict-directive.ts";
+import { rememberSource, sourceFingerprint, sourceIdentityOf } from "./extension-source-identity.ts";
 
 export { bunExtensionImporterStats } from "./bun-extension-registry.ts";
 
@@ -224,28 +224,31 @@ export function createBunExtensionImporter(
 			assertActive();
 			const existing = sources.get(filename);
 			if (existing) return existing;
-			const source = readFileSync(filename, "utf8");
-			const fingerprint = createHash("sha256").update(source).digest("hex");
-			let name = "__senpiExtensionMeta";
-			while (source.includes(name) || filename.includes(name)) name += "_";
-			// The token is replaced across the prepared bytes. The source and this raw filename (header, sourceURL)
-			// never contain `name`; the only other raw text is the real path of an imported JSON or native file,
-			// which would have to contain `${name}:generation` to collide.
-			const token = `${name}:generation`;
 			const esmByType = extname(filename) === ".js" && isEsmByPackageType(filename);
-			const cached = preparedCache?.read(filename, fingerprint);
-			let ready =
-				cached?.token === token &&
-				cached.esmByType === esmByType &&
-				edgesStillResolve(cached.edges, filename, token)
-					? cached
-					: undefined;
+			// Read before the content: an unchanged identity proves the source is the one the entry was prepared from.
+			const identity = sourceIdentityOf(filename);
+			const usable = (entry: PreparedSource | undefined, token: string): entry is PreparedSource =>
+				entry?.token === token && entry.esmByType === esmByType && edgesStillResolve(entry.edges, filename, token);
+			const known = preparedCache?.unchanged(filename, identity);
+			let fingerprint = known?.fingerprint ?? "";
+			let ready: PreparedSource | undefined = known !== undefined && usable(known, known.token) ? known : undefined;
 			if (ready === undefined) {
-				ready = prepare(source, filename, token, name, esmByType);
-				preparedCache?.write(filename, fingerprint, ready);
+				const source = readFileSync(filename, "utf8");
+				fingerprint = sourceFingerprint(source);
+				let name = "__senpiExtensionMeta";
+				while (source.includes(name) || filename.includes(name)) name += "_";
+				// The token is replaced across the prepared bytes. The source and this raw filename (header, sourceURL)
+				// never contain `name`; the only other raw text is the real path of an imported JSON or native file,
+				// which would have to contain `${name}:generation` to collide.
+				const token = `${name}:generation`;
+				const cached = preparedCache?.read(filename, fingerprint);
+				ready = usable(cached, token) ? cached : prepare(source, filename, token, name, esmByType);
+				if (ready !== cached || cached.identity !== (identity?.stable ? identity.key : undefined))
+					preparedCache?.write(filename, fingerprint, ready, identity);
 			}
+			rememberSource(filename, fingerprint, identity);
 			if (ready.commonJs) commonJs.add(moduleId(filename));
-			const contents = ready.contents.replaceAll(token, registration.generation);
+			const contents = ready.contents.replaceAll(ready.token, registration.generation);
 			const prepared = { contents, loader: "js" } satisfies ModuleSource;
 			sources.set(filename, prepared);
 			fingerprints.set(filename, fingerprint);

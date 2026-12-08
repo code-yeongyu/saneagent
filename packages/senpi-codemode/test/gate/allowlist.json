@@ -8423,6 +8423,13 @@
 			"reason": "senpi#7472 (senpi#3600 diagnostics): the new live test drives the test-only stall watch (test/py-kernel/stall-diagnostics.ts) with a held interpreter past a 300 ms threshold and asserts exactly one bundle with the event history, the stdio record, the thread state and the py-spy attempt. It runs in the Windows kernel job, where the bundle is uploaded as the py-kernel-stall-diagnostics artifact. No product module and no prompt cell change.",
 			"changes": []
 		},
+		"senpi#7093": {
+			"additions": [
+				"legacyContracts/test/eval-schema-required-fields.test.ts/eval action schemas sends the OpenAI Responses path an object root without root combinators"
+			],
+			"reason": "senpi#7093 (fixes #7092): a new eval-schema-required-fields case pins that the OpenAI Responses path receives the eval tool schema as a plain object root with no root oneOf/anyOf/allOf/enum/const/not (OpenAI refuses such roots as invalid_function_parameters), keeps the per-action REQUIRED description, and that Google still receives the union unchanged. It adds one measured contract; no existing row is renamed or removed, and no prompt, schema or import changes in senpi-codemode.",
+			"changes": []
+		},
 		"senpi#8374": {
 			"additions": [
 				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for CI with budget undefined",
@@ -8492,6 +8499,13 @@
 				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 4: a working directory changed by another thread while the host decides does not move a relative path"
 			],
 			"reason": "senpi#8317 (Fixes #6592): the Python permission core's check-then-run classes are closed; adds the synthetic contract file test/py-kernel-permission-check-run.test.ts (a rebinding sweep over the helpers an authorized spawn reaches, a lying-argument row per wrapped entry and argument position, mode subclasses, and two cell-thread races). No prompt, schema or import changes.",
+			"changes": []
+		},
+		"senpi#7238": {
+			"additions": [
+				"legacyContracts/test/py-kernel.test.ts/PythonKernel live reports a run preparation error without resetting earlier globals"
+			],
+			"reason": "senpi#7238 (senpi#6583): the run's env-root activation moved inside run_cell's error boundary, so a failing preparation answers that run with an error instead of escaping _handle_message; the new live test proves earlier globals survive. No prompt cell change.",
 			"changes": []
 		}
 	}

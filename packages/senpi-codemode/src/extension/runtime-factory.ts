@@ -145,7 +145,7 @@ export async function createRuntime(
 	const shellEnv = kernelShellEnv({ readShellPath: () => sessionShellPath(ctx) });
 	// The kill guard's runtime layer (senpi#5349): kernels and their children get the shims first on PATH and
 	// bash's BASH_ENV wrapper, as the bash tool does.
-	const killGuardEnv = killGuard ? activeKillGuardEnvironment({ ...process.env, ...shellEnv }) : {};
+	const killGuardEnv = killGuard ? activeKillGuardEnvironment({ ...process.env, ...shellEnv }, ctx.agentDir) : {};
 	const sessionEnv = { ...sessionEnvironmentFrom(ctx), ...shellEnv, ...killGuardEnv, ...withheldCredentialEntries() };
 	const configuredPoolWidth = settings.parallelPoolWidth;
 	const parallelPoolWidth = Number.isFinite(configuredPoolWidth) ? Math.max(1, Math.trunc(configuredPoolWidth)) : 1;

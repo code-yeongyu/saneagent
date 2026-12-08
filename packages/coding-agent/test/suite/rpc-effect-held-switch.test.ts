@@ -44,6 +44,14 @@ describe("RPC held model effect settlement", () => {
 			],
 		});
 		harnesses.push(harness);
+		// A small first turn: every compaction pins the session's first user message (oh-my-openagent#9570), so the
+		// oversized context must be later history a compaction can summarize, not the brief itself.
+		harness.sessionManager.appendMessage({
+			role: "user",
+			content: [{ type: "text", text: "brief" }],
+			timestamp: Date.now() - 3,
+		});
+		harness.sessionManager.appendMessage(fauxAssistantMessage("ok"));
 		harness.sessionManager.appendMessage({
 			role: "user",
 			content: [{ type: "text", text: "large live context ".repeat(30_000) }],

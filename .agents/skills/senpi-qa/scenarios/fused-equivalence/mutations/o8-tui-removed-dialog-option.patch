@@ -1,9 +1,9 @@
 diff --git a/packages/coding-agent/src/core/extensions/builtin/permission-system/prompt.ts b/packages/coding-agent/src/core/extensions/builtin/permission-system/prompt.ts
-index 65cce7ac54..21dac84b7d 100644
+index 53296623da..a6027b05c0 100644
 --- a/packages/coding-agent/src/core/extensions/builtin/permission-system/prompt.ts
 +++ b/packages/coding-agent/src/core/extensions/builtin/permission-system/prompt.ts
-@@ -12,7 +12,7 @@ export async function showPermissionPrompt(
- 	const displayTitle = `${title}\n\n${message}`;
+@@ -15,7 +15,7 @@ export async function showPermissionPrompt(
+ 	const displayTitle = `Permission required: ${request.permission}\n\n${formatRequestForDisplay(permissionRequest)}`;
  
  	const wider = request.widerAlways;
 -	const options = ["Allow once", "Allow always", ...(wider ? [wider.label] : []), "Deny", "Deny with feedback"];

@@ -131,6 +131,7 @@ export const HOST_RECORD_SCHEMAS = {
 		}),
 		move({ op: Type.Literal("finish"), sessionPath: PathStr, moveId: Id, answer: Type.Unknown() }),
 		move({ op: Type.Literal("revoke"), sessionPath: PathStr, moveId: Id }),
+		move({ op: Type.Literal("ownership"), sessionPath: PathStr, moveId: Id }),
 		move({ op: Type.Literal("copy"), sessionPath: PathStr, sessionId: Id, sessionDir: OptPath }),
 	]),
 	release_session: command("release_session", {
@@ -140,6 +141,7 @@ export const HOST_RECORD_SCHEMAS = {
 		target: OptId,
 		interrupt: OptBool,
 		force: OptBool,
+		expectSessionId: OptId,
 	}),
 	unload_session: command("unload_session", {
 		sessionId: Id,
