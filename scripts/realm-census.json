@@ -7391,6 +7391,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/skill-access.ts#LOAD_ERROR_CODES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/core/skill-access.ts#EMPTY_SKILL_ALLOWED_SET": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
