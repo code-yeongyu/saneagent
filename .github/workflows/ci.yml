@@ -25,7 +25,9 @@ concurrency:
   # replaces a run still waiting in the queue, so the hosted pool runs the latest commit instead of every commit. A red
   # result then covers the commits since the last green run; the release gate moves to the newer commit on its own.
   # The checkpoint group holds the schedule and a dispatch on main; a dispatch on any other ref gets its own group, so
-  # a branch diagnostic and the main checkpoint never replace each other's queued run (senpi#8047).
+  # a branch diagnostic and the main checkpoint never replace each other's queued run (senpi#8047). Only a pull request
+  # run is ever cancelled (senpi#8348, scripts/workflow-cancel-policy.test.mjs); a newer dispatch on a branch still
+  # replaces an older one that is waiting in the queue.
   group: ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'main-checkpoint' || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
