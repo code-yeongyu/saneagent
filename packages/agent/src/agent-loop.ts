@@ -21,12 +21,14 @@ import {
 	isCursorExecResolved,
 	isAssistantProgress,
 	normalizeContext,
+	sendsTransportKeepAlives,
 	type SystemMessage,
 	supportsAllowedToolChoice,
 	type Tool,
 	type ToolResultMessage,
 	type ToolStateChanges,
 	type TranscriptContext,
+	usageAtPush,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
 import {
@@ -42,6 +44,7 @@ import { type InternalLoopConfig, internalProgressSink } from "./internal-events
 import { getDefaultStreamFn, withEmptyAssistantRecovery } from "./stream-fn.ts";
 import { createTransportLiveness, StreamKeepAliveTimeoutError, type TransportLiveness } from "./stream-keepalive.ts";
 import { prepareAgentToolCallArguments } from "./tool-arguments.ts";
+import { StreamTransportSilentError, type TransportSilenceWatch, watchTransportSilence } from "./transport-silence.ts";
 import { withToolNameCorrection } from "./tool-name-alias.ts";
 import { createPreparedToolHost } from "./execution/prepared/pipeline-prepared.ts";
 import { BatchStoreMissingError, PreflightCarryMissingError, type ToolHost } from "./execution/tool-host.ts";
@@ -595,10 +598,11 @@ function withToolChanges(message: SystemMessage, { toolsAdded, toolsRemoved }: T
 
 /**
  * senpi#2095: a model that accepts an allowed-tools restriction receives every declared tool plus the
- * callable subset by name; any other model receives the callable tools alone, as before.
+ * callable subset by name; any other model receives the callable tools alone, as before. Admission estimates
+ * read the same selection so they count exactly the schemas the request sends (senpi#3159).
  */
-function providerTools(
-	context: AgentContext,
+export function providerTools(
+	context: Pick<AgentContext, "tools" | "declaredTools">,
 	model: AgentLoopConfig["model"] | undefined,
 ): Pick<Context, "tools" | "activeToolNames"> {
 	const declaredTools = context.declaredTools;
@@ -637,6 +641,12 @@ export async function buildProviderContext(
  * Stream an assistant response from the LLM.
  * This is where AgentMessage[] gets transformed to Message[] for the LLM.
  */
+/** The partial as its event saw it: the provider keeps writing usage while subscribers run (senpi#8230). */
+function snapshotAtPush(event: object, partial: AssistantMessage): AssistantMessage {
+	const usage = usageAtPush(event);
+	return usage ? { ...partial, usage } : { ...partial };
+}
+
 async function streamAssistantResponse(
 	context: AgentContext,
 	config: InternalLoopConfig,
@@ -674,6 +684,7 @@ async function streamAssistantResponse(
 	// request down itself (idle timeout), not only when the caller aborts.
 	const requestAbortController = new AbortController();
 	const liveness = createTransportLiveness(normalizeTimeoutMs(config.streamKeepAliveTimeoutMs));
+	let silence: TransportSilenceWatch | undefined;
 	let detachCallerAbort: (() => void) | undefined;
 	if (signal !== undefined) {
 		if (signal.aborted) {
@@ -701,6 +712,14 @@ async function streamAssistantResponse(
 			(config.getApiKey ? await preStream.run(config.getApiKey(config.model.provider)) : undefined) || config.apiKey;
 
 		const reasoning = sendableReasoning(config.model, config.reasoning);
+		const requestSilence = watchTransportSilence({
+			timeoutMs: sendsTransportKeepAlives(config.model)
+				? normalizeTimeoutMs(config.transportSilenceTimeoutMs)
+				: undefined,
+			onExpire: (error) => requestAbortController.abort(error),
+			onStatus: config.onTransportSilence,
+		});
+		silence = requestSilence;
 		responseTiming.requested();
 		const response = await preStream.run(
 			streamFunction(config.model, llmContext, {
@@ -710,6 +729,7 @@ async function streamAssistantResponse(
 				apiKey: resolvedApiKey,
 				signal: requestAbortController.signal,
 				onTransportActivity: () => {
+					requestSilence.activity();
 					liveness.noteActivity();
 					config.onTransportActivity?.();
 				},
@@ -755,6 +775,7 @@ async function streamAssistantResponse(
 			while (true) {
 				const next = await eventReader.next();
 				if (next.done) break;
+				requestSilence.activity();
 				const event = next.value;
 				if (isAssistantProgress(event)) {
 					await sink?.(event);
@@ -769,7 +790,7 @@ async function streamAssistantResponse(
 						await emit(
 							carryAssistantCapture(event, {
 								type: "message_start",
-								message: { ...partialMessage },
+								message: snapshotAtPush(event, partialMessage),
 								streaming: true,
 							}),
 						);
@@ -817,7 +838,7 @@ async function streamAssistantResponse(
 								carryAssistantCapture(event, {
 									type: "message_update",
 									assistantMessageEvent: event,
-									message: { ...partialMessage },
+									message: snapshotAtPush(event, partialMessage),
 								}),
 							);
 							if (timingProgress) await sink?.(timingProgress);
@@ -906,6 +927,7 @@ async function streamAssistantResponse(
 			signal?.aborted === true &&
 			(error instanceof StreamStartTimeoutError ||
 				error instanceof StreamKeepAliveTimeoutError ||
+				error instanceof StreamTransportSilentError ||
 				isStreamIdleTimeoutError(error) ||
 				error === signal.reason);
 		const finalMessage = createTerminalFailureAssistantMessage(
@@ -924,6 +946,7 @@ async function streamAssistantResponse(
 		await emit({ type: "message_end", message: finalMessage });
 		return { message: finalMessage, providerToolResults };
 	} finally {
+		silence?.dispose();
 		requestAbortController.abort();
 		detachCallerAbort?.();
 	}
@@ -1235,12 +1258,14 @@ async function executeToolCalls(
 			scope: config.executionScope ?? { id: crypto.randomUUID(), root: "" },
 			calls: toolCalls,
 			mode: config.toolExecution ?? "parallel",
+			turn: `${assistantMessage.timestamp}:${assistantMessage.responseId ?? ""}`,
 		},
 		{
 			signal,
 			emit,
 			recordWitness: config.onExecutionPipeline,
 			local: { context: currentContext, assistantMessage },
+			...(config.messageRecorded === undefined ? {} : { recorded: config.messageRecorded }),
 		},
 	);
 

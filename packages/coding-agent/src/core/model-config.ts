@@ -510,9 +510,12 @@ export class ModelConfig {
 	}
 
 	private static parse(content: string, path: string): ModelConfig {
+		const json = stripJsonComments(stripBom(content));
+		// An empty models.json declares no providers, like a missing one (oh-my-openagent#14414).
+		if (json.trim() === "") return new ModelConfig(new Map(), new Set(), undefined, [], content);
 		let parsed: unknown;
 		try {
-			parsed = JSON.parse(stripJsonComments(stripBom(content)));
+			parsed = JSON.parse(json);
 		} catch (error) {
 			return new ModelConfig(
 				new Map(),

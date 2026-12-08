@@ -1,3 +1,21 @@
+## 2026-12-05 - Turn-scoped mtime cache and single missing-trust warning for builtin hooks (senpi#8110)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/hooks/hook-state-cache.ts` (new), `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`: cache parsed hook config and trust state by `mtimeMs`/`size` checked once at `turn_start` so `tool_call` and `tool_result` perform zero synchronous filesystem calls within a turn; ignore trust entries whose source file no longer exists on disk and warn at most once per missing source path.
+
+### Why
+
+- senpi#8072 (Wave 2D: L12): eliminates synchronous filesystem sweeps on every `tool_call`/`tool_result` inside a turn and stops stale trust entries from repeatedly warning or polluting active trust state.
+
+### Why an extension could not handle it
+
+- This is the builtin hooks extension itself.
+
+### Expected merge conflict zones
+
+- LOW: handler registration and state-cache wiring in `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`.
+
 ## 2026-11-19 - The stop builtin: /stop all and stop_session (oh-my-openagent#14390, senpi#7084)
 
 ### What changed

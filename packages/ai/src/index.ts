@@ -162,6 +162,7 @@ export * from "./utils/server-fallback-receipt.ts";
 export * from "./utils/stop-details.ts";
 export { contentText, getSystemMessageText, renderSystemMessageUpdate } from "./utils/text.ts";
 export * from "./utils/tool-pair-repair.ts";
+export { sendsTransportKeepAlives } from "./utils/transport-keep-alive-routes.ts";
 export * from "./utils/transcript.ts";
 export * from "./utils/typebox-helpers.ts";
 export { uuidv7 } from "./utils/uuid.ts";

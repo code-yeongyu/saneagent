@@ -186,5 +186,6 @@ export type RpcReadResponse =
 			type: "response";
 			command: "get_provider_accounts";
 			success: true;
-			data: { accounts: RpcProviderAccount[]; ordered: boolean };
+			/** `soonestUnblockAt`: the earliest `blockedUntil` among the accounts, absent when none has one (senpi#4092). */
+			data: { accounts: RpcProviderAccount[]; ordered: boolean; soonestUnblockAt?: number };
 	  };

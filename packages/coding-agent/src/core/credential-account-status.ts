@@ -40,12 +40,24 @@ export function describeAccountBlock(block: AccountBlock, signInAgain?: string):
 	}
 }
 
-/** One `/account`-style list row: label, source, health, per-model limits and pin. Never key material. */
-export function describeCredentialAccount(account: CredentialAccountSummary, signInAgain?: string): string {
-	const availability = account.unused
-		? "unused (other login kind; switch with /login)"
-		: describeAccountBlock(account, signInAgain);
-	const states = [accountLabel(account), account.source, availability];
+const UNUSED = "unused (other login kind; switch with /login)";
+
+/**
+ * One `/account`-style list row: label, source, health, per-model limits and pin. Never key material. A `state`
+ * (e.g. "signed out") takes the health column's place, and any block or `unused` detail follows it (senpi#5107).
+ */
+export function describeCredentialAccount(
+	account: CredentialAccountSummary,
+	signInAgain?: string,
+	state?: string,
+): string {
+	const states = [accountLabel(account), account.source];
+	if (state === undefined) states.push(account.unused ? UNUSED : describeAccountBlock(account, signInAgain));
+	else {
+		states.push(state);
+		if (account.blocked) states.push(describeAccountBlock(account, signInAgain));
+		if (account.unused) states.push(UNUSED);
+	}
 	for (const { model, until } of account.blockedModels ?? []) {
 		states.push(`blocked for ${model} until ${formatAccountRetryTime(until)}`);
 	}

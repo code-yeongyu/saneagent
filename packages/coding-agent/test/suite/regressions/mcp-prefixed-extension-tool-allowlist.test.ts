@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { catalogModel } from "../../../../ai/test/catalog-model.ts";
 import { DefaultResourceLoader } from "../../../src/core/resource-loader.ts";
 import { createAgentSession } from "../../../src/core/sdk.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
@@ -52,10 +52,7 @@ describe("MCP-prefixed extension tool allowlist", () => {
 			settingsManager,
 		});
 		await resourceLoader.reload();
-		const model = getModel("anthropic", "claude-sonnet-4-5");
-		if (model === undefined) {
-			throw new Error("Expected claude-sonnet-4-5 test model to be registered");
-		}
+		const model = catalogModel("anthropic", "anthropic-messages");
 
 		const { session } = await createAgentSession({
 			agentDir,
