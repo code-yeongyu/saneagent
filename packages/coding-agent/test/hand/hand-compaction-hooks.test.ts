@@ -140,6 +140,26 @@ describe("a hosted loop's compaction hooks run on the user's machine (senpi#5898
 		});
 	});
 
+	it("accepts a branch whose message a session control delivered (inputSource session_control)", async () => {
+		const user = await userMachine({ extension: CUSTOM_COMPACTION_EXTENSION });
+		const delivered = {
+			type: "message",
+			id: "entry-0",
+			parentId: null,
+			timestamp: new Date(0).toISOString(),
+			message: { role: "user", content: [{ type: "text", text: "wake" }], timestamp: 0 },
+			inputSource: "session_control",
+		};
+
+		const reply = (await user.machine.loopHooks("session_before_compact", {
+			...user.base,
+			...beforeCompact({ branchEntries: [delivered, noteEntry] }),
+		})) as LifecycleReply;
+
+		expect(reply.errors).toBeUndefined();
+		expect(reply.compaction?.summary).toBe("read src/a.ts,src/b.ts of 2 entries, aborted false");
+	});
+
 	it.each(MALFORMED)("refuses a session_before_compact with %s, so no handler sees it", async (_case, payload) => {
 		const user = await userMachine({ extension: CUSTOM_COMPACTION_EXTENSION });
 

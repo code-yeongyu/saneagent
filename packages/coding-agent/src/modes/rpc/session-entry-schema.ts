@@ -12,7 +12,12 @@ import {
 // The hand's parse of the loop's session entries (senpi#5898): every entry type, each with the fields its readers rely
 // on. Objects are loose, so a field this schema does not name reaches handlers untouched.
 
-export const INPUT_SOURCES = ["interactive", "rpc", "extension", "session_control"] as const satisfies readonly InputSource[];
+export const INPUT_SOURCES = [
+	"interactive",
+	"rpc",
+	"extension",
+	"session_control",
+] as const satisfies readonly InputSource[];
 
 const entry = <T extends SessionEntry["type"], S extends z.ZodRawShape>(type: T, shape: S) =>
 	z.looseObject({
