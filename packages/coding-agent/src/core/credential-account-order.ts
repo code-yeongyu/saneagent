@@ -15,6 +15,8 @@ import { emitProviderAccountsChanged } from "./extensions/builtin/anthropic-subs
 export type CredentialAccountListing = {
 	readonly accounts: CredentialAccountSummary[];
 	readonly ordered: boolean;
+	/** When the pool next gets a blocked account back: the earliest `blockedUntil` listed, absent when none (senpi#4092). */
+	readonly soonestUnblockAt?: number;
 };
 
 function storedOrder(credential: PooledCredential | undefined): readonly string[] {
@@ -30,7 +32,14 @@ export async function listCredentialAccounts(
 ): Promise<CredentialAccountListing> {
 	const accounts = await getCredentialAccounts(storage, provider, env, repository, activeName);
 	const order = storedOrder(storage.get(provider));
-	return { accounts, ordered: accounts.some((account) => order.includes(account.name)) };
+	const unblocks = accounts.flatMap((account) =>
+		account.blocked && account.blockedUntil !== undefined ? [account.blockedUntil] : [],
+	);
+	return {
+		accounts,
+		ordered: accounts.some((account) => order.includes(account.name)),
+		...(unblocks.length === 0 ? {} : { soonestUnblockAt: Math.min(...unblocks) }),
+	};
 }
 
 function assertOrderNames(names: readonly string[], known: readonly CredentialAccountSummary[]): void {

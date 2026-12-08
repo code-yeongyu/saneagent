@@ -228,7 +228,7 @@ export interface McpStubPromotion {
  * array length-stable under stubSwap. Calling it by name promotes the full
  * definition and runs the call in the same turn, so the model never needs a
  * tool_search round trip; without a promotion hook it only points at tool_search. */
-export function buildMcpStubDefinition(name: string, promotion?: McpStubPromotion): McpToolDefinition {
+function buildMcpStubDefinition(name: string, promotion?: McpStubPromotion): McpToolDefinition {
 	const parameters = Type.Object({}, { additionalProperties: true });
 	if (promotion !== undefined) {
 		registerDispatchIdentity(parameters, (input) => getDispatchIdentity(promotion.full.parameters, input));

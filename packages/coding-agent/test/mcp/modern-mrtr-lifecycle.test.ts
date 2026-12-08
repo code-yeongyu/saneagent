@@ -173,8 +173,8 @@ describe("MRTR deadlines and settlement", () => {
 		await progressed.promise;
 		f.clock.advance(1);
 		await rejected;
-		expect(updates).toEqual([{ progress: 1 }]);
-		expect(JSON.stringify(updates)).not.toContain("CANARY");
+		// MCP conformance D-26: this operation sent no input answer, so it is open and keeps the server's progress text.
+		expect(updates).toEqual([{ progress: 1, message: "PRIVATE_PROGRESS_CANARY" }]);
 		expect(f.transport.cancellations).toHaveLength(1);
 	});
 	it("operation deadline expires while queued for TUI consent", async () => {

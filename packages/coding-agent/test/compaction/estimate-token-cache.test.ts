@@ -3,7 +3,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
 import { markTransientMessage } from "../../src/core/compaction/estimate-cache-key.ts";
 import { estimateTokens } from "../../src/core/compaction/index.ts";
-import { estimateTotalTokens } from "../../src/core/extensions/builtin/compaction/overflow-retry.ts";
+import { estimateTotalTokens } from "../../src/core/compaction/overflow-retry.ts";
 import { ResidentStringStore } from "../../src/core/session-resident-store.ts";
 
 function textMessage(text: string): AgentMessage {

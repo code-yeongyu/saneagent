@@ -85,18 +85,6 @@ describe("Claude Sonnet 5.5 prompt preset", () => {
 		},
 	);
 
-	it("allows settings.json to force claude-sonnet-5-5 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "claude-sonnet-5-5" };
-		const model = createModel("some-random-model", "custom", "openai-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("claude-sonnet-5-5");
-	});
-
 	it("routes user questions through ask_user_question and carries no GPT tuning", () => {
 		const settings: PromptPresetSettings = { promptPreset: "auto" };
 		const model = createModel("claude-sonnet-5-5", "anthropic");

@@ -1,6 +1,6 @@
 import { apiKeyEnvProviders, getApiKeyEnvVars, normalizeProviderId } from "@earendil-works/pi-ai";
 
-export const MAX_ENV_SLOT_INDEX = 16;
+const MAX_ENV_SLOT_INDEX = 16;
 
 export type EnvCredentialSlot = {
 	name: string;

@@ -86,9 +86,11 @@ describe.each<Win32OpenFileErrorCode>(["EPERM", "EBUSY"])(
 
 			expect(warnings).toHaveLength(2);
 			expect(await staleMark(file)).toBeUndefined();
-			const image = [session.getHeader(), ...session.getEntries()].map((entry) => JSON.stringify(entry)).join("\n");
+			const image = [session.getHeader(), ...(await session.getEntries())]
+				.map((entry) => JSON.stringify(entry))
+				.join("\n");
 			expect(readFileSync(file)).toEqual(Buffer.from(`${image}\n`));
-			expect(SessionManager.open(file, dir).getEntries()).toEqual(session.getEntries());
+			expect(await SessionManager.open(file, dir).getEntries()).toEqual(await session.getEntries());
 		});
 	},
 );

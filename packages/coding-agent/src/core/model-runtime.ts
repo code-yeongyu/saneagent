@@ -3,6 +3,7 @@ import {
 	type AnyModel,
 	type Api,
 	type ApiStreamOptions,
+	assertExpectedLogin,
 	type AssistantImages,
 	type AssistantMessage,
 	type AssistantMessageEvent,
@@ -66,7 +67,8 @@ import {
 	type TranscriptContext,
 	wrapStreamWithModelRecovery,
 } from "@earendil-works/pi-ai";
-import type { PooledCredential } from "@earendil-works/pi-ai/auth/pool/slots";
+import { isLinkedSignInStore } from "./linked-sign-in.ts";
+import { isSignedOutRegistration, type PooledCredential } from "@earendil-works/pi-ai/auth/pool/slots";
 import * as builtinProviderCatalog from "@earendil-works/pi-ai/providers/all";
 import { setOAuthPageBrand } from "@earendil-works/pi-ai/utils/oauth-page";
 import {
@@ -446,7 +448,7 @@ export class ModelRuntime implements Models {
 			modelsPath,
 			modelsStore,
 			providers,
-			options.allowModelNetwork ?? false,
+			envValue("OFFLINE") === undefined && options.allowModelNetwork === true,
 			options.modelRefreshTimeoutMs ?? 15_000,
 			options.agentDir
 				? join(options.agentDir, "credential-pool-state.json")
@@ -604,7 +606,7 @@ export class ModelRuntime implements Models {
 				configuredProviders.delete(providerId);
 				authByProvider.delete(providerId);
 			}
-			if (credential) storedProviders.add(providerId);
+			if (credential && !isSignedOutRegistration(credential)) storedProviders.add(providerId);
 			else storedProviders.delete(providerId);
 			const all = [...this.models.getModels()];
 			const availableById = new Map(
@@ -870,10 +872,25 @@ export class ModelRuntime implements Models {
 		return this.getAuth(model, (await this.sessionSlotAuth(model, sessionId)) ?? {});
 	}
 
+	/**
+	 * The account this session's next turn on `model` starts on: the rotation stream's own first pick. Undefined when
+	 * the stream would not rotate this provider (its lane picks the account per request); throws the stream's refusal
+	 * when no account could serve the turn.
+	 */
+	async getSessionNextAccount(model: Model<Api>, sessionId: string): Promise<string | undefined> {
+		return (await this.sessionSlot(model, sessionId))?.name;
+	}
+
 	private async sessionSlotAuth(
 		model: Model<Api>,
 		sessionId: string,
 	): Promise<{ apiKey?: string; slotName?: string } | undefined> {
+		const slot = await this.sessionSlot(model, sessionId);
+		if (!slot) return undefined;
+		return slot.lane === "env" ? { apiKey: slot.envKey } : { slotName: slot.name };
+	}
+
+	private async sessionSlot(model: Model<Api>, sessionId: string) {
 		// The stream's own synchronous admission check, so a provider the stream would not rotate costs
 		// nothing beyond getAuth. Remote compaction's before_provider_request hook calls this on every
 		// request to such a model; there a pooled provider pays one extra credential read and two slot
@@ -917,8 +934,7 @@ export class ModelRuntime implements Models {
 			},
 			now,
 		);
-		if (!slot) return undefined;
-		return slot.lane === "env" ? { apiKey: slot.envKey } : { slotName: slot.name };
+		return slot;
 	}
 
 	private enqueueCredentialOperation<T>(providerId: string, signal: AbortSignal, task: () => Promise<T>): Promise<T> {
@@ -1043,6 +1059,14 @@ export class ModelRuntime implements Models {
 		options: TOptions | undefined,
 		slotAuth?: { apiKey?: string; slotName?: string; rejectedAccess?: string },
 	): Promise<PreparedRequest<TModel, TOptions>> {
+		// Disabled holds per request, whatever the registry still holds (senpi#3503).
+		const providerId = normalizeProviderId(model.provider);
+		if (this.config.isProviderDisabled(providerId)) {
+			throw new ModelsError(
+				"provider",
+				`Provider ${model.provider} is disabled in models.json (disabledProviders or providers.${providerId}.disabled); enable it there to use ${model.provider}/${model.id}.`,
+			);
+		}
 		const provider = this.models.getProvider(model.provider);
 		if (!provider) throw new ModelsError("provider", `Unknown provider: ${model.provider}`);
 		const resolution = await this.getAuth(model, {
@@ -1472,7 +1496,7 @@ export class ModelRuntime implements Models {
 				providerId,
 				type,
 				{ ...interaction, signal },
-				{ ...options, appName: APP_NAME },
+				{ ...options, appName: options?.appName ?? APP_NAME },
 			);
 			if (this.poolStatePath !== undefined) {
 				const { retireLoginSlotHealth } = await import("./credential-pool/login-health.ts");
@@ -1496,26 +1520,45 @@ export class ModelRuntime implements Models {
 	 * {@link logout}, answering what the user should know: an Anthropic Subscription `claude-cli` account is signed out
 	 * of the Claude CLI's own store before the credential is deleted (senpi#4436), and `notices` names any account that
 	 * could not be signed out cleanly. `revocation` reports a ChatGPT OAuth remote revocation; `slotId` signs out one
-	 * stored account and keeps its registration and signed-in siblings.
+	 * stored account and keeps its registration and signed-in siblings. A sign-out retires the pool health of every
+	 * account it ended and tells account pickers to refresh (senpi#6644); the signed-out registration itself stays
+	 * stored and reads as unconfigured (senpi#6884).
 	 */
 	logoutProvider(
-		providerId: string,
+		rawProviderId: string,
 		options: LogoutOptions = {},
 	): Promise<{ readonly notices: readonly string[]; readonly revocation?: OAuthRevocationResult }> {
+		// A legacy id gets the same sign-out as the canonical one: the OAuth revoke and the Claude CLI sign-out key off it.
+		const providerId = normalizeProviderId(rawProviderId);
 		const signal = operationSignal(options.signal);
 		return this.enqueueCredentialOperation(providerId, signal, async () => {
 			const storage = this.authStorage;
+			const store = this.credentials.backingStore;
+			// Refused before the Claude CLI sign-out runs: that would act on the owner's own login.
+			if (await isLinkedSignInStore(storage?.getStoragePath()))
+				throw new ModelsError("linked_signin", `Cannot sign out of ${providerId}: this sign-in is shared from another account`);
+			// The stored credential, not a runtime API-key override that would hide its pooled slots.
+			const before = await store.read(providerId, { signal });
+			// A stale `expectedLoginId` refuses before the Claude CLI sign-out; the store compares again when it removes (senpi#7406).
+			if (options.expectedLoginId !== undefined) assertExpectedLogin(providerId, before, options.expectedLoginId);
 			// With `slotId` only that account leaves the Claude CLI store; its signed-in siblings stay.
 			const notices =
 				storage === undefined
 					? []
 					: await signOutClaudeCliSlotsForLogout(storage, providerId, process.env, signal, options.slotId);
 			const result = await this.models.logout(providerId, { ...options, signal });
-			const surviving = await this.credentials.read(providerId, { signal });
-			await this.synchronizeCredentialState(providerId, "logout", surviving, signal);
+			// The sign-out is committed: retire its health, pins and pickers first, as login() does, so a failed
+			// synchronization below cannot leave them describing the signed-out account.
+			if (this.poolStatePath !== undefined) {
+				const { retireSignedOutSlotHealth } = await import("./credential-pool/login-health.ts");
+				await retireSignedOutSlotHealth(this.poolStatePath, providerId, before, await store.read(providerId, { signal }));
+			}
 			for (const key of this.activeCredentialAccounts.keys()) {
 				if (key.startsWith(`${providerId}\0`)) this.activeCredentialAccounts.delete(key);
 			}
+			emitProviderAccountsChanged(providerId);
+			const surviving = await this.credentials.read(providerId, { signal });
+			await this.synchronizeCredentialState(providerId, "logout", surviving, signal);
 			return result === undefined ? { notices } : { notices, revocation: result };
 		});
 	}
@@ -1524,10 +1567,45 @@ export class ModelRuntime implements Models {
 		await this.refresh({ allowNetwork: this.modelNetworkEnabled });
 	}
 
+	/** Rebuilds every provider when models.json changed since this runtime last read it; answers whether it did (senpi#7645). */
+	async refreshIfConfigChanged(options: ModelsRefreshOptions = {}): Promise<boolean> {
+		if ((await ModelConfig.load(this.modelsPath)).readsSameFileAs(this.config)) return false;
+		await this.refresh(options);
+		return true;
+	}
+
+	/**
+	 * Refresh model catalogs over the network without blocking the caller, so ids published after
+	 * this build reach sessions without /login or /model. OFFLINE (PI_OFFLINE, --offline) keeps it
+	 * off. Failures are reported to stderr and never reject; the promise settles once the
+	 * refreshed catalog is visible.
+	 */
+	startBackgroundCatalogRefresh(): Promise<void> {
+		if (envValue("OFFLINE") !== undefined) return Promise.resolve();
+		return this.refresh({ allowNetwork: true, signal: AbortSignal.timeout(this.modelRefreshTimeoutMs) }).then(
+			() => {},
+			(error: unknown) => {
+				process.stderr.write(
+					`Background model catalog refresh failed: ${error instanceof Error ? error.message : String(error)}
+`,
+				);
+			},
+		);
+	}
+
 	async refresh(options: ModelsRefreshOptions = {}): Promise<ModelsRefreshResult> {
-		this.config = await ModelConfig.load(this.modelsPath);
+		const previous = this.config;
+		const loaded = await ModelConfig.load(this.modelsPath);
+		this.config = loaded.getError() === undefined ? loaded : loaded.keepingDisabledProvidersOf(previous);
 		if (options.providers) {
-			for (const providerId of new Set(options.providers)) this.recomposeProvider(providerId);
+			// A partial refresh still applies every provider the new config disables or re-enables (senpi#3503).
+			const providerIds = new Set(options.providers);
+			for (const providerId of this.providerIds()) {
+				if (previous.isProviderDisabled(providerId) !== this.config.isProviderDisabled(providerId)) {
+					providerIds.add(providerId);
+				}
+			}
+			for (const providerId of providerIds) this.recomposeProvider(providerId);
 			this.updateModelSnapshot();
 		} else {
 			this.rebuildProviders();

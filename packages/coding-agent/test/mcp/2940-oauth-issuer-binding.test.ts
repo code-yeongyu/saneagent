@@ -18,6 +18,7 @@ import {
 import { McpRefreshManager } from "../../src/core/extensions/builtin/mcp/auth/oauth-refresh.ts";
 import { McpTokenStore } from "../../src/core/extensions/builtin/mcp/auth/token-store.ts";
 import { type IdpFixture, spawnOAuthIdp } from "./fixtures/spawn-idp.ts";
+import { nearExpiry } from "./fixtures/oauth-expiry.ts";
 
 // senpi#2940: stored MCP OAuth credentials are bound to the authorization server that issued them
 // (GHSA-6qxp-vccf-f47h). A refresh token is never posted to another authorization server, and a
@@ -108,7 +109,7 @@ describe("MCP OAuth credentials stay with the authorization server that issued t
 	it("#given tokens issued by another authorization server #when a refresh is due #then the refresh token is not sent and the credentials are discarded for a fresh sign-in", async () => {
 		const { fixture, store, provider } = await setup();
 		await signIn(provider);
-		await store.update((current) => ({ ...current, issuer: OTHER_AS, expiresAt: Date.now() + 60_000 }));
+		await store.update((current) => ({ ...current, issuer: OTHER_AS, ...nearExpiry() }));
 		const before = (await fixture.getLog()).tokenHits;
 
 		await expect(new McpRefreshManager(provider).ensureFresh()).rejects.toMatchObject({
@@ -123,11 +124,37 @@ describe("MCP OAuth credentials stay with the authorization server that issued t
 	it("#given a refresh at the issuing authorization server #then the rotated tokens keep the issuer stamp", async () => {
 		const { fixture, store, provider } = await setup();
 		await signIn(provider);
-		await store.update((current) => ({ ...current, expiresAt: Date.now() + 60_000 }));
+		await store.update((current) => ({ ...current, ...nearExpiry() }));
 
 		await new McpRefreshManager(provider).ensureFresh();
 
 		expect(sameServer(store.read()?.issuer, fixture.baseUrl)).toBe(true);
+	});
+
+	// senpi#8175: whatever issuer a token answer carries, the refreshed grant stays bound to the authorization server it
+	// was sent to; the answer can never rebind it.
+	it("#given a refresh whose token answer names another issuer #then the refreshed grant stays bound to the issuing server", async () => {
+		const { fixture, store, provider } = await setup();
+		await signIn(provider);
+		await store.update((current) => ({ ...current, ...nearExpiry() }));
+		const previousAccess = store.read()?.accessToken;
+		const foreignIssuer: typeof fetch = async (input, init) => {
+			const response = await fetch(input, init);
+			const url = new URL(input instanceof Request ? input.url : String(input));
+			if (url.origin !== new URL(fixture.baseUrl).origin || url.pathname !== "/token" || !response.ok)
+				return response;
+			const tokens = (await response.json()) as Record<string, unknown>;
+			return Response.json({ ...tokens, issuer: OTHER_AS }, { status: response.status });
+		};
+
+		const refreshed = await new McpRefreshManager(provider, { fetchFn: foreignIssuer }).ensureFresh();
+
+		const stored = store.read();
+		expect(sameServer(stored?.issuer, fixture.baseUrl)).toBe(true);
+		expect(sameServer(stored?.discoveryState?.authorizationServerUrl, fixture.baseUrl)).toBe(true);
+		expect(stored?.accessToken).toBeDefined();
+		expect(stored?.accessToken).not.toBe(previousAccess);
+		expect(refreshed?.access_token).toBe(stored?.accessToken);
 	});
 
 	it("#given tokens saved by an older senpi with the sign-in's discovery record #then they bind to that authorization server and refresh there", async () => {
@@ -135,7 +162,7 @@ describe("MCP OAuth credentials stay with the authorization server that issued t
 		await signIn(provider);
 		await store.update((current) => {
 			const { issuer: _dropped, ...older } = current ?? {};
-			return { ...older, expiresAt: Date.now() + 60_000 };
+			return { ...older, ...nearExpiry() };
 		});
 		const before = (await fixture.getLog()).tokenHits;
 
@@ -150,7 +177,7 @@ describe("MCP OAuth credentials stay with the authorization server that issued t
 		await store.write({
 			accessToken: "AT_older",
 			refreshToken: "RT_older",
-			expiresAt: Date.now() + 60_000,
+			...nearExpiry(),
 			resource: fixture.mcpUrl,
 		});
 		const before = (await fixture.getLog()).tokenHits;
@@ -171,7 +198,7 @@ describe("MCP OAuth credentials stay with the authorization server that issued t
 			await store.write({
 				accessToken: "AT_older",
 				refreshToken: "RT_older",
-				expiresAt: Date.now() + 60_000,
+				...nearExpiry(),
 				resource: fixture.mcpUrl,
 			});
 
@@ -189,7 +216,7 @@ describe("MCP OAuth credentials stay with the authorization server that issued t
 		await store.write({
 			accessToken: "AT_older",
 			refreshToken: "RT_older",
-			expiresAt: Date.now() + 60_000,
+			...nearExpiry(),
 			resource: fixture.mcpUrl,
 			discoveryState: { authorizationServerUrl: OTHER_AS },
 		});
@@ -212,6 +239,10 @@ const entryPoints: {
 	seed: Seed;
 	options?: Partial<McpOAuthProviderOptions>;
 	run: (provider: McpOAuthProvider, fixture: IdpFixture) => Promise<unknown>;
+	/** The entry point fails before it touches the store, so the old grant stays saved, bound to its own server. */
+	keepsOldGrant?: true;
+	/** The entry point saves a new grant issued by the server discovered now. */
+	savesNewGrant?: true;
 }[] = [
 	{
 		path: "SDK auth() (transport 401, modern http fetch)",
@@ -223,11 +254,13 @@ const entryPoints: {
 		path: "finishAuthorization (callback / paste code exchange)",
 		seed: "discovered elsewhere",
 		run: (p) => finishAuthorization(p, "code-from-callback"),
+		keepsOldGrant: true,
 	},
 	{
 		path: "clientCredentialsGrant (client_credentials)",
 		seed: "discovered elsewhere",
 		run: (p) => clientCredentialsGrant(p),
+		savesNewGrant: true,
 	},
 	{
 		path: "McpRefreshManager.ensureFresh (refresh before use)",
@@ -244,12 +277,12 @@ const entryPoints: {
 ];
 
 describe("no OAuth entry point contacts an authorization server a saved grant is not bound to (senpi#4924)", () => {
-	it.each(entryPoints)("$path", async ({ seed, options, run }) => {
+	it.each(entryPoints)("$path", async ({ seed, options, run, keepsOldGrant, savesNewGrant }) => {
 		const { fixture, store, provider } = await setup(options);
 		await store.write({
 			accessToken: "AT_older",
 			refreshToken: "RT_older",
-			expiresAt: Date.now() + 60_000,
+			...nearExpiry(),
 			resource: fixture.mcpUrl,
 			...(seed === "stamped elsewhere"
 				? { issuer: OTHER_AS }
@@ -263,8 +296,9 @@ describe("no OAuth entry point contacts an authorization server a saved grant is
 
 		const log = await fixture.getLog();
 		expect(log.requests.filter((entry) => entry.grantType === "refresh_token")).toHaveLength(0);
-		expect(sameServer(store.read()?.issuer, fixture.baseUrl) && store.read()?.refreshToken === "RT_older").toBe(
-			false,
-		);
+		// senpi#4933: the old refresh token and the saved issuer are checked on their own, so a regression in either
+		// fails by itself. The old token is never stamped as a grant of the server discovered now.
+		expect(store.read()?.refreshToken).toBe(keepsOldGrant ? "RT_older" : undefined);
+		expect(sameServer(store.read()?.issuer, fixture.baseUrl)).toBe(savesNewGrant === true);
 	});
 });
