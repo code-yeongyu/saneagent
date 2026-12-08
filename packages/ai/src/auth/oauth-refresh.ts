@@ -19,7 +19,6 @@
 
 import { raceWithAbortSignal } from "../utils/abort.ts";
 import { oauthRefreshFailureCause } from "../utils/oauth-refresh-error.ts";
-import { refreshContinuity } from "./oauth-refresh-continuity.ts";
 import { DEFAULT_SLOT_NAME, findFlatOAuthSlot, mergeRefreshed, mergeRefreshedSlot, projectSlot } from "./pool/slots.ts";
 import { forgetRefusedRefresh } from "./refused-refresh.ts";
 import type { Credential, CredentialStore, OAuthAuth, OAuthCredential } from "./types.ts";
@@ -41,6 +40,16 @@ export interface OAuthRefreshRequest {
 }
 
 /** The provider rejected or timed out the token exchange. */
+/**
+ * Bind one completed refresh to both its input and output. A writer that copies
+ * old metadata onto different tokens cannot make those tokens a continuation.
+ */
+async function refreshContinuity(previous: OAuthCredential, current: OAuthCredential): Promise<string> {
+	const input = JSON.stringify([previous.access, previous.refresh, current.access, current.refresh]);
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export class OAuthRefreshExchangeError extends Error {
 	constructor(cause: unknown) {
 		super("OAuth token exchange failed", { cause });

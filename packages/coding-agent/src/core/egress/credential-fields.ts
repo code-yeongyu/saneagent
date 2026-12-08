@@ -27,6 +27,8 @@ const OAUTH_CREDENTIAL_FIELDS = {
 	// The ChatGPT sign-in route: a two-value protocol selector ("siwc" | "codex") the request needs, no secret material.
 	route: "public",
 	loginId: "device-only",
+	// A hash over the refresh input and output tokens (senpi#3407): derived from device-only material, kept with it.
+	refreshContinuity: "device-only",
 } as const satisfies Classified<OAuthCredential>;
 
 export const CREDENTIAL_SLOT_FIELDS = {
@@ -50,6 +52,7 @@ export const CREDENTIAL_SLOT_FIELDS = {
 	loginId: "device-only",
 	planUsageEnabled: "public",
 	signedOut: "public",
+	refreshContinuity: "device-only",
 } as const satisfies Classified<CredentialSlot>;
 
 type PoolExtras = Omit<PooledCredential, keyof ApiKeyCredential | keyof OAuthCredential>;

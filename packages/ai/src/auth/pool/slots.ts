@@ -39,6 +39,8 @@ export type CredentialSlot = Partial<SlotOAuthFields> & {
 	env?: ProviderEnv;
 	/** The account signed out: its tokens are cleared and rotation never hands it to a session. */
 	signedOut?: boolean;
+	/** Hash binding the slot's last completed refresh input to its current token values (senpi#3407). */
+	refreshContinuity?: string;
 };
 
 const OAUTH_ACCOUNT_FIELDS = [

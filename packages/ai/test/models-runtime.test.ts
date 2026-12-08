@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { InMemoryCredentialStore } from "../src/auth/credential-store.ts";
 import type { ApiKeyAuth, CredentialStore, OAuthAuth, OAuthCredential, ProviderAuth } from "../src/auth/types.ts";
@@ -5,6 +6,16 @@ import { calculateCost, createModels, createProvider, hasApi, type Provider } fr
 import { InMemoryModelsStore, type ModelsStore, type ModelsStoreEntry } from "../src/models-store.ts";
 import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions, StreamOptions, Usage } from "../src/types.ts";
 import { AssistantMessageEventStream } from "../src/utils/event-stream.ts";
+
+/** The refresh-continuity hash a completed refresh stores: SHA-256 over the old and new token pair (senpi#3407). */
+function continuityOf(
+	previous: { access: string; refresh: string },
+	current: { access: string; refresh: string },
+): string {
+	return createHash("sha256")
+		.update(JSON.stringify([previous.access, previous.refresh, current.access, current.refresh]))
+		.digest("hex");
+}
 
 function testModel(provider: string, id: string): Model<Api> {
 	return {
@@ -799,7 +810,10 @@ describe("Models runtime", () => {
 			const replacement = { ...previous, access: "new", refresh: "new-refresh", expires: Date.now() + 60_000 };
 			finishRefresh?.(replacement);
 			await stored.promise;
-			expect(await credentials.read("p1")).toEqual(replacement);
+			expect(await credentials.read("p1")).toEqual({
+				...replacement,
+				refreshContinuity: continuityOf(previous, replacement),
+			});
 			expect(revoke).not.toHaveBeenCalled();
 		},
 	);

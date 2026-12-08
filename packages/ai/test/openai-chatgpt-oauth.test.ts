@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer, get, type Server } from "node:http";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { InMemoryCredentialStore } from "../src/auth/credential-store.ts";
@@ -14,6 +15,16 @@ import {
 	OAuthReauthorizationRequiredError,
 	OAuthTokenEndpointError,
 } from "../src/utils/oauth-refresh-error.ts";
+
+/** The refresh-continuity hash a completed refresh stores: SHA-256 over the old and new token pair (senpi#3407). */
+function continuityOf(
+	previous: { access: string; refresh: string },
+	current: { access: string; refresh: string },
+): string {
+	return createHash("sha256")
+		.update(JSON.stringify([previous.access, previous.refresh, current.access, current.refresh]))
+		.digest("hex");
+}
 
 const TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token";
 const REQUIRED_SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
@@ -839,6 +850,7 @@ describe("OpenAI ChatGPT OAuth", () => {
 				scopes: scope.split(" "),
 				// W2 records whether the granted scopes allow direct token use.
 				planUsageEnabled: true,
+				refreshContinuity: continuityOf(connectedCredential(), { access: "new-access", refresh: "new-refresh" }),
 			});
 		},
 	);
