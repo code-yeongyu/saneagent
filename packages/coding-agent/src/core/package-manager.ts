@@ -841,8 +841,8 @@ export class DefaultPackageManager implements PackageManager {
 
 		for (const resourceType of RESOURCE_TYPES) {
 			const target = this.getTargetMap(accumulator, resourceType);
-			const globalEntries = (globalSettings[resourceType] ?? []) as string[];
-			const projectEntries = (projectSettings[resourceType] ?? []) as string[];
+			const globalEntries = globalSettings[resourceType] ?? [];
+			const projectEntries = projectSettings[resourceType] ?? [];
 			this.resolveLocalEntries(
 				projectEntries,
 				resourceType,
@@ -2352,18 +2352,18 @@ export class DefaultPackageManager implements PackageManager {
 		};
 
 		const userOverrides = {
-			extensions: (globalSettings.extensions ?? []) as string[],
-			skills: (globalSettings.skills ?? []) as string[],
-			prompts: (globalSettings.prompts ?? []) as string[],
-			themes: (globalSettings.themes ?? []) as string[],
-			hooks: (globalSettings.hooks ?? []) as string[],
+			extensions: globalSettings.extensions ?? [],
+			skills: globalSettings.skills ?? [],
+			prompts: globalSettings.prompts ?? [],
+			themes: globalSettings.themes ?? [],
+			hooks: globalSettings.hooks ?? [],
 		};
 		const projectOverrides = {
-			extensions: (projectSettings.extensions ?? []) as string[],
-			skills: (projectSettings.skills ?? []) as string[],
-			prompts: (projectSettings.prompts ?? []) as string[],
-			themes: (projectSettings.themes ?? []) as string[],
-			hooks: (projectSettings.hooks ?? []) as string[],
+			extensions: projectSettings.extensions ?? [],
+			skills: projectSettings.skills ?? [],
+			prompts: projectSettings.prompts ?? [],
+			themes: projectSettings.themes ?? [],
+			hooks: projectSettings.hooks ?? [],
 		};
 
 		const userDirs = {
