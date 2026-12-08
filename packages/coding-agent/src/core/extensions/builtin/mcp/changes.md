@@ -1,3 +1,17 @@
+## 2026-12-05 - Declare the target for read-time MCP skill reveal (#8087)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/mcp/index.ts` declares the existing tool-name restriction when registering the hook.
+
+### Why
+- Other tools need neither a context nor hook lifecycle events for this handler.
+
+### Why an extension could not handle it
+- The builtin owns this registration; external code cannot safely narrow it.
+
+### Expected merge conflict zones
+- LOW: the registration of the read-time MCP skill reveal hook.
+
 ## 2026-12-01 - a server with no catalog logs no filter warning (senpi#7980)
 
 ### What changed

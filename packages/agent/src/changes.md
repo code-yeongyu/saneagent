@@ -1,3 +1,55 @@
+## 2026-11-06 - Session listing skips files that vanish mid-list; listDir fails when its directory is removed (senpi#5621)
+
+### What changed
+
+- `packages/agent/src/harness/session/jsonl/repo.ts`: `readSessionMetadata` skips a session file whose header read fails with `not_found` (deleted or renamed after `listDir` returned it); any other read error still fails the listing.
+- `packages/agent/src/harness/env/nodejs.ts`: `listDir` re-checks the listed directory when an entry was skipped as missing, so a directory removed mid-call fails with `not_found` instead of silently returning a partial list. The re-check follows a symlink as `readdir` did, so a listed link left dangling by the removal fails the same way.
+- `packages/agent/src/harness/types.ts`: documents the `listDir` race contract on `FileSystem.listDir`.
+
+### Why
+
+A session file can disappear between listing and reading (the same race as #5272, one step later), and a directory can disappear mid-list so every remaining `lstat` reports ENOENT; the first failure aborted the whole listing and the second silently returned a partial list.
+
+### Why an extension could not handle it
+
+Session listing and the Node filesystem adapter are harness internals; no extension point wraps `JsonlSessionRepo` listing or `NodeExecutionEnv.listDir`.
+
+### Expected merge conflict zones
+
+- LOW: `packages/agent/src/harness/session/jsonl/repo.ts` `readSessionMetadata`; `packages/agent/src/harness/env/nodejs.ts` `listDir`.
+
+## 2026-12-05 - Nested execution boundaries (#8073)
+
+### What changed
+- `packages/agent/src/agent-loop.ts` signals the boundaries before and after execution to callers of `runToolCall`.
+
+### Why
+- A validation or preflight failure must not be counted as tool execution.
+
+### Why an extension could not handle it
+- Only the pipeline knows if the prepared tool body actually ran.
+
+### Expected merge conflict zones
+- LOW: `RunToolCallOptions` and `runToolCall` in `packages/agent/src/agent-loop.ts`.
+
+## 2026-11-22 - Queue-scoped removal of a queued message (senpi#7316)
+
+### What changed
+
+- `packages/agent/src/agent.ts`: `removeQueuedMessage(message, queue?)` removes only from the named steering or follow-up queue when one is given; without it, behavior is unchanged.
+
+### Why
+
+- Post-compaction requeue must never move a message between queues (senpi#4068).
+
+### Why an extension could not handle it
+
+- The steering and follow-up queues are private to `Agent`.
+
+### Expected merge conflict zones
+
+- LOW: `removeQueuedMessage` in `agent.ts`.
+
 ## 2026-11-29 - The read tool uses the package's one base64 encoder (senpi#7703)
 
 ### What changed

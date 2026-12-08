@@ -278,6 +278,8 @@ function cooling(blockedUntil: number, revision: number) {
 		stateVersion: 1,
 		blockedUntil,
 		blockReason: "rate_limit",
+		// A rate-limit block records when it began (senpi#3803): each one here was written one cooldown before its end.
+		blockedAt: blockedUntil - COOLDOWN_BASE_MS,
 		failureCount: 1,
 		credentialRevision: `<revision#${revision}>`,
 	};
