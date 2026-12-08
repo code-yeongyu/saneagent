@@ -678,8 +678,8 @@ export const noOpUIContext: ExtensionUIContext = {
 };
 
 export class ExtensionRunner {
-	/** Tool hook and tool event handlers still running for the current run's tool calls (senpi#5470). */
-	readonly toolCallWork = new ToolCallWork();
+	/** Tool hook and tool event handlers started by the current run's tool calls (senpi#5470). */
+	private toolCallWork = new ToolCallWork();
 	private extensions: Extension[];
 	private runtime: ExtensionRuntime;
 	private uiContext: ExtensionUIContext;
@@ -827,6 +827,16 @@ export class ExtensionRunner {
 		this.sessionManager = sessionManager;
 		this.modelRegistry = modelRegistry;
 		this.eventBus = eventBus;
+	}
+
+	/**
+	 * Hands over the tool-call work of the run that just ended; work started afterwards belongs to the next run, so a
+	 * handler that outlives one run's settlement wait never holds a later run's (senpi#5470).
+	 */
+	takeRunToolCallWork(): ToolCallWork {
+		const work = this.toolCallWork;
+		this.toolCallWork = new ToolCallWork();
+		return work;
 	}
 
 	/**
