@@ -142,6 +142,30 @@ describe("proper-lockfile reference guard", () => {
 		expect(referenceViolations("// see proper-lockfile\n/* proper-lockfile */ const a = 1;", false)).toEqual([]);
 	});
 
+	// senpi#8321: a specifier is read by its value, so escapes and concatenation of literals spell the same name.
+	it.each([
+		["a unicode escape", 'import l from "proper\\u002Dlockfile";'],
+		["a hex escape", 'const pl = require("\\x70roper-lockfile");'],
+		["a concatenation", 'const pl = require("proper-" + "lockfile");'],
+		// oxlint-disable-next-line eslint/no-template-curly-in-string -- scanner input: the source text of a template.
+		["a template with a literal substitution", 'const pl = await import(`proper-${"lock" + "file"}`);'],
+		["an escape inside a template", "const pl = await import(`proper\\x2dlockfile`);"],
+	])("RED: a proper-lockfile specifier written as %s is found", (_name, shape) => {
+		expect(referenceViolations(shape, false)).toEqual(["references proper-lockfile"]);
+	});
+
+	it("RED: a lockSync-only file's escaped second reference is found", () => {
+		const source =
+			'import lockfile from "proper-lockfile";\nlockfile.lockSync(p);\nconst pl = require("proper\\x2dlockfile");\n';
+		expect(referenceViolations(source, true)).toEqual(["second proper-lockfile reference"]);
+	});
+
+	it("strings whose value does not name proper-lockfile raise nothing", () => {
+		// oxlint-disable-next-line eslint/no-template-curly-in-string -- scanner input: the source text of a template.
+		const source = 'const a = "proper\\x2dlock";\nconst b = "proper-" + name;\nconst c = `lockfile ${a}`;\n';
+		expect(referenceViolations(source, false)).toEqual([]);
+	});
+
 	it("allows a lockSync-only file only the sync calls on its default import", () => {
 		const head = 'import lockfile from "proper-lockfile";\nimport { x } from "./lockfile-policy.ts";\n';
 		expect(referenceViolations(`${head}lockfile.lockSync(p);\nlockfile.unlockSync(p);`, true)).toEqual([]);
@@ -205,16 +229,79 @@ describe("proper-lockfile reference guard", () => {
 		it("a call that passes onLost needs no allowlist entry; a stale entry fails", () => {
 			const withOnLost = listed.replace("{ realpath: false }", "{ realpath: false, onLost: stop }");
 			expect(lockSiteProblems(new Map([[file, withOnLost]]), {})).toEqual([]);
+			for (const options of ["{ onLost }", "{ ...defaults, onLost }", "{ onLost: (error: Error) => stop(error) }"])
+				expect(
+					lockSiteProblems(new Map([[file, listed.replace("{ realpath: false }", options)]]), {}),
+					options,
+				).toEqual([]);
 			expect(lockSiteProblems(new Map([[file, withOnLost]]), sites)).toEqual([
 				`${file}#save: allowlisted site has no lock call without onLost`,
 			]);
 		});
 	});
 
+	// senpi#8321: onLost is judged by its value, and every reference to lockWithLossHandling is a direct call.
+	describe("lock calls are found however they are spelled", () => {
+		const file = "src/store.ts";
+		const unlisted = (fn: string) => [`${file}#${fn}: lock call without onLost is not an allowlisted site`];
+		const inSave = (call: string) =>
+			`export async function save(path: string): Promise<void> {\n\tawait ${call};\n}\n`;
+
+		it.each([
+			["onLost: undefined", "{ onLost: undefined }"],
+			["onLost: null", "{ onLost: null }"],
+			["onLost: void 0", "{ onLost: void 0 }"],
+			["a spread after onLost", "{ onLost: stop, ...options }"],
+			["a computed onLost key", '{ ["onLost"]: stop }'],
+		])("RED: a lock call with %s needs an allowlisted site", (_name, options) => {
+			const source = inSave(`lockWithLossHandling(path, ${options})`);
+			expect(lockSiteProblems(new Map([[file, source]]), {})).toEqual(unlisted("save"));
+		});
+
+		it("RED: a call through an escaped identifier is found", () => {
+			const source = inSave("lockWith\\u004cossHandling(path, {})");
+			expect(lockSiteProblems(new Map([[file, source]]), {})).toEqual(unlisted("save"));
+		});
+
+		it.each([
+			[
+				"an aliased import",
+				`import { lockWithLossHandling as l } from "./file-lock.ts";\n${inSave("l(path, {})")}`,
+				`${file}: imports lockWithLossHandling under another name`,
+			],
+			[
+				"an alias binding",
+				`const l = lockWithLossHandling;\n${inSave("l(path, {})")}`,
+				`${file}: uses lockWithLossHandling other than as a direct call`,
+			],
+			[
+				"a .call(",
+				inSave("lockWithLossHandling.call(undefined, path, {})"),
+				`${file}: uses lockWithLossHandling other than as a direct call`,
+			],
+			[
+				"a namespace member",
+				inSave("fileLock.lockWithLossHandling(path, {})"),
+				`${file}: uses lockWithLossHandling other than as a direct call`,
+			],
+		])("RED: %s of lockWithLossHandling fails", (_name, source, expected) => {
+			expect(lockSiteProblems(new Map([[file, source]]), {})).toEqual([expected]);
+		});
+
+		it("a plain import, a type import and a property named lockWithLossHandling raise nothing", () => {
+			const source = [
+				'import { type HeldFileLock, lockWithLossHandling } from "./file-lock.ts";',
+				"const names = { lockWithLossHandling: 1 };",
+				inSave("lockWithLossHandling(path, { onLost: stop })"),
+			].join("\n");
+			expect(lockSiteProblems(new Map([[file, source]]), {})).toEqual([]);
+		});
+	});
+
 	it("no file under packages/*/src references proper-lockfile except the helper, the lockSync-only files and the vendored self-contained files", () => {
 		const offenders = [...repoSources()]
 			.filter(([path]) => path !== HELPER && !VENDORED_SELF_CONTAINED.has(path))
-			.map(([path, source]) => ({ path, problems: referenceViolations(source, LOCK_SYNC_ONLY.has(path)) }))
+			.map(([path, source]) => ({ path, problems: referenceViolations(source, LOCK_SYNC_ONLY.has(path), path) }))
 			.filter(({ problems }) => problems.length > 0);
 		expect(offenders).toEqual([]);
 	});
