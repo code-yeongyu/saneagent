@@ -151,24 +151,32 @@ export async function collectAuthDiagnostics(
 	options: { persistSeen: boolean },
 ): Promise<AgentSessionRuntimeDiagnostic[]> {
 	await authStorage.settleLoad();
-	return [
-		...authStorage.drainErrors().map((error) => error.message),
-		...authStorage.takePendingNotices(options).map((notice) => notice.message),
-	].map((message) => ({ type: "warning", message: `(${context}, auth storage) ${message}` }));
+	// Notices first: recording them as seen can fail, and that failure is an auth error to drain here (senpi#3499).
+	const notices = authStorage.takePendingNotices(options).map((notice) => notice.message);
+	return [...authStorage.drainErrors().map((error) => error.message), ...notices].map((message) => ({
+		type: "warning",
+		message: `(${context}, auth storage) ${message}`,
+	}));
 }
 
-/** The TUI shows auth problems at startup; credential notices are marked seen once shown (senpi#3486). */
+/** The TUI shows auth problems at startup; credential notices are marked seen once painted (senpi#3486, #3499). */
 export async function interactiveAuthNotices(
 	authStorage: AuthStorage,
-): Promise<{ messages: string[]; markSeen: () => void }> {
+): Promise<{ messages: string[]; markSeen: () => readonly string[] }> {
 	await authStorage.settleLoad();
 	const pending = authStorage.takePendingNotices({ persistSeen: false });
+	// Nothing to paint: drop stale seen ids now, since markSeen only runs after a notice is painted (senpi#3499).
+	if (pending.length === 0) authStorage.markNoticesSeen([]);
 	return {
 		messages: [
 			...authStorage.drainErrors().map((error) => error.message),
 			...pending.map((notice) => notice.message),
 		],
-		markSeen: () => authStorage.markNoticesSeen(pending.map((notice) => notice.id)),
+		// A failed seen-file write is recorded as an auth error; it goes back to the TUI to show (senpi#3499).
+		markSeen: () => {
+			authStorage.markNoticesSeen(pending.map((notice) => notice.id));
+			return authStorage.drainErrors().map((error) => error.message);
+		},
 	};
 }
 
@@ -666,12 +674,15 @@ export async function createSessionManager(
 			await admitOrExit(movedHere, appMode, attach);
 			return openWithHomeSessionDir(movedHere, sessionDir);
 		}
-		// Loading the recent session can migrate and rewrite it, so its file is admitted before it is loaded.
+		// Loading the recent session can migrate and rewrite it, so its file is admitted before it is loaded, and the
+		// admitted file is the one opened: a second lookup could pick a newer session another process wrote meanwhile
+		// and open it unadmitted (senpi#6183).
 		const recentPath = SessionManager.recentSessionFile(cwd, sessionDir);
-		if (recentPath !== null && existsSync(recentPath)) await admitOrExit(recentPath, appMode, attach);
-		const recent = SessionManager.continueRecent(cwd, sessionDir);
-		const recentFile = recent.getSessionFile();
-		if (recentFile !== undefined && existsSync(recentFile)) return recent;
+		if (recentPath !== null && existsSync(recentPath)) {
+			await admitOrExit(recentPath, appMode, attach);
+			return SessionManager.open(recentPath, sessionDir, cwd);
+		}
+		const recent = SessionManager.create(cwd, sessionDir);
 		const movedChoice = await movedSessionToContinue({
 			cwd,
 			...(sessionDir === undefined ? {} : { sessionDir }),
@@ -1728,6 +1739,11 @@ export async function main(args: string[], options?: MainOptions) {
 
 	if (appMode !== "interactive" && !session.model) {
 		console.error(chalk.red(formatNoModelsAvailableMessage()));
+		process.exit(1);
+	}
+
+	if (appMode !== "interactive" && appMode !== "rpc" && !initialMessage && parsed.messages.length === 0) {
+		console.error(chalk.red(`Error: Print mode requires a prompt. Use "${APP_NAME} --help" for usage.`));
 		process.exit(1);
 	}
 

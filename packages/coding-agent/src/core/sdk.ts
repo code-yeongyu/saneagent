@@ -621,6 +621,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		timeoutMs: settingsManager.getAgentStreamIdleTimeoutMs(),
 		streamStartTimeoutMs: settingsManager.getAgentStreamStartTimeoutMs(),
 		streamKeepAliveTimeoutMs: settingsManager.getAgentStreamKeepAliveTimeoutMs(),
+		transportSilenceTimeoutMs: settingsManager.getAgentTransportSilenceTimeoutMs(),
 		maxRetryDelayMs: settingsManager.getProviderRetrySettings().maxRetryDelayMs,
 		cursorExecHandlers: (runSignal: AbortSignal) => createSessionCursorExecBridge(sessionRef, () => agent, runSignal),
 	});
@@ -684,7 +685,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			if (
 				!hasExistingSession ||
 				!(error instanceof ModelUsabilityBudgetError) ||
-				!session.settingsManager.getCompactionEnabled()
+				!(session.settingsManager.getCompactionEnabled() || session.hasCompactionOwner())
 			) {
 				throw error;
 			}

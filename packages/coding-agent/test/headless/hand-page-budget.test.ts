@@ -13,6 +13,7 @@ import { MAX_HANDED_PAGE_CHARACTERS } from "../../src/extensions/html-render/han
 import { builtInExtensions } from "../../src/extensions/index.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { createHandSelection, type HandRow } from "../../src/modes/headless/hand-selection.ts";
+import { noOpUIContext } from "../../src/core/extensions/runner.ts";
 import { cleanupHands, type HandDirs, handDirs, openLink, startHand, toolCall } from "../hand/remote-hand-fixture.ts";
 
 type AgentListener = Parameters<Agent["subscribe"]>[0];
@@ -97,7 +98,7 @@ function olderHandImageOnly(pi: ExtensionAPI): void {
 }
 
 /**
- * A brain session (surface "app", no html-render loaded; the hand runs it) and the hand selection that links it to an
+ * A brain session (surface "app", its client renders pages inline, no html-render loaded; the hand runs it) and the hand selection that links it to an
  * in-process hand running the built-ins and `handExtensions`. `endRun` delivers the `agent_end` a run of the session
  * would; `listeners` counts who listens for it.
  */
@@ -124,6 +125,8 @@ function brainOnHand(dirs: HandDirs, handExtensions: ((pi: ExtensionAPI) => void
 		isStreaming: false,
 		sessionManager: SessionManager.inMemory(dirs.cwd),
 		promptSurface: "app" as const,
+		rendersHtmlInline: true,
+		extensionRunner: { getUIContext: () => noOpUIContext },
 	};
 	const endRun = () => {
 		for (const listener of listeners)

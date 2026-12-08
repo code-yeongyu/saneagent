@@ -131,6 +131,32 @@ describe("MCP OAuth credentials stay with the authorization server that issued t
 		expect(sameServer(store.read()?.issuer, fixture.baseUrl)).toBe(true);
 	});
 
+	// senpi#8175: whatever issuer a token answer carries, the refreshed grant stays bound to the authorization server it
+	// was sent to; the answer can never rebind it.
+	it("#given a refresh whose token answer names another issuer #then the refreshed grant stays bound to the issuing server", async () => {
+		const { fixture, store, provider } = await setup();
+		await signIn(provider);
+		await store.update((current) => ({ ...current, ...nearExpiry() }));
+		const previousAccess = store.read()?.accessToken;
+		const foreignIssuer: typeof fetch = async (input, init) => {
+			const response = await fetch(input, init);
+			const url = new URL(input instanceof Request ? input.url : String(input));
+			if (url.origin !== new URL(fixture.baseUrl).origin || url.pathname !== "/token" || !response.ok)
+				return response;
+			const tokens = (await response.json()) as Record<string, unknown>;
+			return Response.json({ ...tokens, issuer: OTHER_AS }, { status: response.status });
+		};
+
+		const refreshed = await new McpRefreshManager(provider, { fetchFn: foreignIssuer }).ensureFresh();
+
+		const stored = store.read();
+		expect(sameServer(stored?.issuer, fixture.baseUrl)).toBe(true);
+		expect(sameServer(stored?.discoveryState?.authorizationServerUrl, fixture.baseUrl)).toBe(true);
+		expect(stored?.accessToken).toBeDefined();
+		expect(stored?.accessToken).not.toBe(previousAccess);
+		expect(refreshed?.access_token).toBe(stored?.accessToken);
+	});
+
 	it("#given tokens saved by an older senpi with the sign-in's discovery record #then they bind to that authorization server and refresh there", async () => {
 		const { fixture, store, provider } = await setup();
 		await signIn(provider);

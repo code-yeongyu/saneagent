@@ -5,7 +5,10 @@ import { createAssistantMessageEventStream, fauxAssistantMessage } from "@earend
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CONFIG_DIR_NAME } from "../../../src/config.ts";
 import { buildAnthropicSubscriptionQueryOptions } from "../../../src/core/extensions/builtin/anthropic-subscription/options.ts";
-import { applyStreamEvent } from "../../../src/core/extensions/builtin/anthropic-subscription/stream-events.ts";
+import {
+	applyStreamEvent,
+	createSdkResponseTracker,
+} from "../../../src/core/extensions/builtin/anthropic-subscription/stream-events.ts";
 import {
 	emptyOutput,
 	type StreamBlock,
@@ -107,7 +110,7 @@ async function rootLevelFixture() {
 	return { agentDir, skills, harness };
 }
 
-async function fixture(competing: boolean, deny = false) {
+async function fixture(competing: boolean, deny = false, reverseChecks = false) {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "senpi-6107-")));
 	cleanups.push(() => rmSync(root, { recursive: true, force: true }));
 	const agentDir = join(root, "private-&-agent");
@@ -128,6 +131,7 @@ async function fixture(competing: boolean, deny = false) {
 	}
 	const checked: string[] = [];
 	const preflight: unknown[] = [];
+	const secondChecked = Promise.withResolvers<void>();
 	const extensionsResult = await createTestExtensionsResult([
 		{
 			path: "<fixture:skill-policy>",
@@ -136,8 +140,12 @@ async function fixture(competing: boolean, deny = false) {
 					if (event.toolName === "read") preflight.push(event.input.path);
 				});
 				pi.registerFilesystemPolicy({
-					check(request) {
+					async check(request) {
+						// reverseChecks holds the first skill's check until the second one is recorded, so the
+						// two concurrent reads finish their policy checks in the opposite of source order.
+						if (reverseChecks && request.canonicalPath === skills[0]?.filePath) await secondChecked.promise;
 						checked.push(request.canonicalPath);
+						if (request.canonicalPath === skills[1]?.filePath) secondChecked.resolve();
 						return deny ? { allow: false, reason: "fixture skill read denied" } : { allow: true };
 					},
 				});
@@ -151,6 +159,15 @@ async function fixture(competing: boolean, deny = false) {
 	const harness = await createHarness({ resourceLoader, initialActiveToolNames: ["read"] });
 	cleanups.push(harness.cleanup);
 	return { root, agentDir, skills, harness, checked, preflight, resourceLoader };
+}
+
+/**
+ * #8223: the two reads run in one parallel batch, so their filesystem-policy checks happen during concurrent
+ * execution and finish in either order (the agent loop prepares calls in source order, then executes them in
+ * concurrent waves). Each selected file must be checked exactly once; the order between them is not a contract.
+ */
+function expectEachCheckedOnce(checked: string[], skills: Skill[]) {
+	expect([...checked].sort()).toEqual(skills.map((skill) => skill.filePath).sort());
 }
 
 async function readPaths(harness: Harness, paths: string[]) {
@@ -195,7 +212,7 @@ describe("subscription skill locations reach only this session's loaded copies",
 		expect(results.map(getMessageText)).toEqual(skills.map((skill) => readFileSync(skill.filePath, "utf8")));
 		expect(results.map((result) => result.isError)).toEqual([false, false]);
 		expect(preflight).toEqual(skills.map((skill) => skill.filePath));
-		expect(checked).toEqual(skills.map((skill) => skill.filePath));
+		expectEachCheckedOnce(checked, skills);
 		const call = harness.session.messages.find((message) => message.role === "assistant");
 		expect(JSON.stringify(call)).not.toContain(agentDir);
 	});
@@ -227,6 +244,17 @@ describe("subscription skill locations reach only this session's loaded copies",
 		);
 	});
 
+	it("checks each selected file once whichever concurrent read reaches the policy first", async () => {
+		const { skills, harness, checked, preflight } = await fixture(false, false, true);
+
+		const results = await readPaths(harness, advertisedPaths(appendFor(harness, skills, "xml")));
+
+		expect(checked).toEqual([skills[1].filePath, skills[0].filePath]);
+		expect(results.map(getMessageText)).toEqual(skills.map((skill) => readFileSync(skill.filePath, "utf8")));
+		expect(preflight).toEqual(skills.map((skill) => skill.filePath));
+		expectEachCheckedOnce(checked, skills);
+	});
+
 	it("authorizes the real selected file and preserves a denied read", async () => {
 		const { harness, skills, checked } = await fixture(true, true);
 		const paths = advertisedPaths(appendFor(harness, skills, "xml"));
@@ -244,9 +272,13 @@ describe("subscription skill locations reach only this session's loaded copies",
 		const output = emptyOutput(model);
 		const blocks: StreamBlock[] = [];
 		const stream = createAssistantMessageEventStream();
+		const responses = createSdkResponseTracker();
 		const observation = await runInstalledSdkLocalTurn("Read", { file_path: path }, (message) => {
 			if (message.type === "stream_event") {
-				applyStreamEvent({ model, output, blocks, stream, customToolNameToPi: new Map() }, message.event);
+				applyStreamEvent(
+					{ model, output, blocks, stream, customToolNameToPi: new Map(), responses },
+					message.event,
+				);
 			}
 		});
 		expect(observation.terminalReason).toBe("hook_stopped");
