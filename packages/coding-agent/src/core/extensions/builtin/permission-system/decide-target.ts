@@ -8,6 +8,11 @@ import { Wildcard } from "./wildcard.ts";
 
 export interface DecisionOptions {
 	readonly approveBlanketAsk?: boolean;
+	/**
+	 * The tool asked for its `ask` to be approved (a tool-owned request's `autoApproveAsk`). Only an ask the user's own
+	 * settings or CLI rules did not produce is approved; a user's explicit ask still prompts (senpi#6918).
+	 */
+	readonly autoApproveAsk?: boolean;
 	readonly presetBound?: boolean;
 	readonly ruleAliases?: readonly string[] | undefined;
 	readonly originalPaths?: readonly string[] | undefined;
@@ -87,13 +92,19 @@ export function decideTarget(
 		}
 		// Full access means no prompts: a settings/CLI ask collapses to allow here, while a deny
 		// stays denied. This is the one dedicated full-access decision (senpi#2465).
-		const action = context.preset === "full-access" && configured.action === "ask" ? "allow" : configured.action;
+		const approvable =
+			configured.action === "ask" && options.autoApproveAsk === true && !userRules.includes(configured);
+		const action =
+			(context.preset === "full-access" && configured.action === "ask") || approvable ? "allow" : configured.action;
 		return { action, rules: [{ ...configured }] };
 	}
 	const presetRules = context.staticRuleset.filter((rule) => isPresetRule(rule));
 	const userRules = context.staticRuleset.filter((rule) => !isPresetRule(rule));
 	const presetRule = evaluateTarget(presetRules);
-	const preset = presetRule.action === "ask" && options.approveBlanketAsk ? "allow" : presetRule.action;
+	const preset =
+		presetRule.action === "ask" && (options.approveBlanketAsk || options.autoApproveAsk)
+			? "allow"
+			: presetRule.action;
 	const userRule = evaluateTarget(userRules);
 	const user = userRules.includes(userRule) ? userRule.action : undefined;
 	const combined = user === undefined || RESTRICTIVENESS[preset] >= RESTRICTIVENESS[user] ? preset : user;

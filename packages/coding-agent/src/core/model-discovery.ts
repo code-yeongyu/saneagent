@@ -18,6 +18,7 @@ import {
 	type ProviderHeaders,
 	parseEndpointReasoningEfforts,
 } from "@earendil-works/pi-ai";
+import { getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 import { stripJsonComments } from "../utils/json.ts";
 import { stripBom } from "../utils/text.ts";
 import { ModelConfig } from "./model-config.ts";
@@ -77,16 +78,20 @@ const OPENAI_COMPATIBLE_APIS = new Set(["openai-completions", "openai-responses"
 const isRecord = (value: unknown): value is JsonRecord =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** A missing or empty models.json declares no providers (oh-my-openagent#14414). */
 function readDocument(modelsPath: string): { content: string; document: JsonRecord } {
 	let content: string;
 	try {
 		content = readFileSync(modelsPath, "utf-8");
 	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { content: "", document: {} };
 		throw new ModelsDiscoveryError(`Cannot read ${modelsPath}: ${error instanceof Error ? error.message : error}`);
 	}
+	const json = stripJsonComments(stripBom(content));
+	if (json.trim() === "") return { content, document: {} };
 	let document: unknown;
 	try {
-		document = JSON.parse(stripJsonComments(stripBom(content)));
+		document = JSON.parse(json);
 	} catch (error) {
 		throw new ModelsDiscoveryError(`Cannot parse ${modelsPath}: ${error instanceof Error ? error.message : error}`);
 	}
@@ -105,10 +110,19 @@ function findProvider(document: JsonRecord, providerId: string, modelsPath: stri
 	const providers = isRecord(document.providers) ? document.providers : {};
 	const key = Object.keys(providers).find((candidate) => normalizeProviderId(candidate) === wanted);
 	const provider = key === undefined ? undefined : providers[key];
-	if (key === undefined || !isRecord(provider)) {
-		throw new ModelsDiscoveryError(`Provider "${providerId}" is not defined in ${modelsPath}`);
-	}
+	if (key === undefined || !isRecord(provider)) throw undeclaredProvider(providerId, wanted, modelsPath);
 	return { key, providers, provider };
+}
+
+function undeclaredProvider(providerId: string, normalizedId: string, modelsPath: string): ModelsDiscoveryError {
+	const builtin = (getBuiltinProviders() as readonly string[]).includes(normalizedId)
+		? `"${providerId}" is a built-in provider: its model catalog refreshes automatically, so it needs no discovery. `
+		: "";
+	return new ModelsDiscoveryError(
+		`${builtin}Provider "${providerId}" is not declared in ${modelsPath}. models discover fills the "models" list of ` +
+			'an OpenAI-compatible provider declared there with "baseUrl", "api" and "apiKey"; see ' +
+			'"Discovering Models From an Endpoint" in docs/models.md.',
+	);
 }
 
 function providerListingUrl(provider: JsonRecord, providerId: string): ListingUrl {
