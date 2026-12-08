@@ -6,6 +6,7 @@ import { createLoopHookHost, createReliableTransport } from "@earendil-works/pi-
 import { expect, it } from "vitest";
 import { parseHookConfig } from "../../../src/core/extensions/builtin/hooks/index.ts";
 import { createHookTrustEntry, hookTrustId } from "../../../src/core/extensions/builtin/hooks/trust.ts";
+import { ProjectTrustStore } from "../../../src/core/trust-manager.ts";
 import type { HookSourceMetadata, HookTrustEntry } from "../../../src/core/extensions/builtin/hooks/types.ts";
 import { handSocketPath } from "../../../src/modes/hand/hand-entry.ts";
 import { attachSocketCarrier } from "../../../src/modes/hand/socket-carrier.ts";
@@ -45,6 +46,8 @@ it("a spawned --hand runs the user's SessionStart shell hook for a forwarded ses
 	writeFileSync(join(senpiDir, "hooks-state.json"), JSON.stringify({ version: 1, hooks }));
 
 	const agentDir = mkdtempSync(join("/tmp", "s5898h-"));
+	// The person trusts this project, as `/trust` saves it: its project hooks may run (senpi#8324).
+	await new ProjectTrustStore(agentDir).set(qa.cwd, true);
 	const endpoint = handSocketPath(agentDir);
 	const child = spawnRpc(["--hand", "--no-skills", "--no-context-files"], qa, undefined, {
 		SENPI_CODING_AGENT_DIR: agentDir,
