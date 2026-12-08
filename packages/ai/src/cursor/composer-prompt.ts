@@ -61,7 +61,10 @@ export function buildCursorToolMapPrompt(toolNames: readonly string[]): string {
  * nothing to add. Composer keeps its operating rules after the tool map; with
  * no advertised tools it falls back to its static tool line.
  */
-export function buildCursorOperatingPrefix(modelId: string | undefined, toolNames: readonly string[]): string | undefined {
+export function buildCursorOperatingPrefix(
+	modelId: string | undefined,
+	toolNames: readonly string[],
+): string | undefined {
 	const composer = modelId !== undefined && isCursorComposerModel(modelId);
 	if (toolNames.length === 0) return composer ? CURSOR_COMPOSER_PROMPT : undefined;
 	const toolMap = buildCursorToolMapPrompt(toolNames);
