@@ -121,6 +121,22 @@ host is shown the name the cell wrote while it finds the same file on the
 kernel's own PATH, and the found path otherwise. A shell Popen finds elsewhere
 on PATH is refused.
 
+The whole module registry is checked, not only the names present at install
+(senpi#4507). The layer first makes the imports its own guarded paths would
+make on first use (`FIRST_USE_IMPORTS`), then records every name in the
+interpreter's real module dict and the exact object it maps to
+(`registry_ledger.py`). Only `importlib._bootstrap._find_and_load`, which every
+load passes through (Python and C importers alike), adds to that record, and
+only for a name that was absent when the load began; a name it is still loading
+may be present unrecorded. Every enforced decision then refuses with
+`ImportRegistryTamperError` (code `cell_permission_denied`) when a name was
+added outside a load, or a recorded name was removed or bound to another object,
+and keeps refusing. Changes made while nothing is enforced belong to the
+session, so the registry as it stands is recorded again at the first enforced
+decision after such a period; a cell that tampers with the real dict before its
+first decision in the first enforced cell after rules were turned on is
+therefore not caught.
+
 This is API interposition, not a sandbox against deliberate introspection or
 already-loaded native code.
 
