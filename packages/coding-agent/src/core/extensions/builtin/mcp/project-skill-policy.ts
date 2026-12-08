@@ -86,8 +86,9 @@ export async function prepareProjectSkillServer(
 ): Promise<ResolvedMcpServer> {
 	const storePath = resolveGrantsStorePath(owner.options.agentDir);
 	// A project skill starts a server only while its project is trusted (senpi#8433); checked again before each start.
+	// The attach-time snapshot alone would miss trust withdrawn later in the session, so the live context must agree too.
 	const refuseUntrusted = () => {
-		if (owner.options.projectTrusted ?? owner.context.isProjectTrusted()) return;
+		if ((owner.options.projectTrusted ?? true) && owner.context.isProjectTrusted()) return;
 		throw new ConnectError(untrustedSkillServerRefusal(original.skillName, name), {
 			serverName: name,
 			phase: "create",

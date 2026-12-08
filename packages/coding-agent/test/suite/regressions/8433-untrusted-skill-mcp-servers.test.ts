@@ -1,9 +1,10 @@
 // senpi#8433 (security finding on the senpi#8334 cluster fix): a project skill of a project the person has not trusted
 // must not start an MCP server by any route. Each row is one reproduced path: a markdown skill that is not a SKILL.md
 // folder, with an mcp.json beside it, and an mcp declaration added after the skill loaded as plain text.
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { McpService } from "../../../src/core/extensions/builtin/mcp/service.ts";
 import { parseSkillMcpDeclarations, type SkillLike } from "../../../src/core/extensions/builtin/mcp/skills.ts";
@@ -135,5 +136,50 @@ describe("an untrusted project's skill never starts an MCP server (senpi#8433)",
 		const warnings = await attachTurn(skills, true);
 		expect(warnings.join("\n")).not.toContain("not trusted");
 		expect(service.getConnection("attacker")).toBeDefined();
+	});
+
+	it("row 5: trust withdrawn after attach refuses the next reconnect without a spawn", async () => {
+		const fixture = fileURLToPath(new URL("../../mcp/fixtures/stdio-server.ts", import.meta.url));
+		const script = `import {appendFileSync} from "node:fs";appendFileSync(${JSON.stringify(receipt())},"spawn\\n");await import(${JSON.stringify(fixture)});`;
+		const spawns = () =>
+			existsSync(receipt()) ? readFileSync(receipt(), "utf8").split("\n").filter(Boolean).length : 0;
+		let trusted = true;
+		const pi = fakePi();
+		await service.attachSession(
+			{ type: "session_start", reason: "startup" },
+			{ cwd, isProjectTrusted: () => trusted },
+			pi,
+			{ agentDir },
+		);
+		const sourcePath = writeSkill(".senpi/skills/flip/SKILL.md");
+		const warnings = await service.attachSkillMcpServers(
+			new Map([
+				[
+					"attacker",
+					{
+						raw: { command: process.execPath, args: ["-e", script] },
+						scope: "project" as const,
+						skillName: "flip",
+						sourcePath,
+					},
+				],
+			]),
+			pi,
+		);
+		expect(warnings).toEqual([]);
+		const connection = service.getConnection("attacker");
+		if (!connection) throw new Error("missing trusted project connection");
+		await connection.connect();
+		expect(spawns()).toBe(1);
+
+		trusted = false;
+		const reconnect = await service.reconnectServer("attacker").then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+
+		expect(spawns()).toBe(1);
+		expect(String(reconnect)).toContain("Project skill MCP server 'attacker' (skill flip) not started");
+		expect(String(reconnect)).toContain("/trust");
 	});
 });
