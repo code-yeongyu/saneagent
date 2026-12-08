@@ -50,6 +50,7 @@ export class TerminalSessionBundle {
 	readonly #interruptStops = new Map<string, { readonly turnId?: string }>();
 	readonly #runJobReleases = new Map<string, () => void>();
 	#torndown = false;
+	#teardown: Promise<void> | undefined;
 
 	constructor(options: TerminalManagerOptions) {
 		this.manager = new TerminalManager(options);
@@ -163,8 +164,13 @@ export class TerminalSessionBundle {
 		this.#parkedExits.set(id, runtime);
 	}
 
-	async teardown(): Promise<void> {
-		if (this.#torndown) return;
+	/** One teardown per bundle: a second call joins the first, so it never returns while spawns are still being stopped. */
+	teardown(): Promise<void> {
+		this.#teardown ??= this.#runTeardown();
+		return this.#teardown;
+	}
+
+	async #runTeardown(): Promise<void> {
 		this.#parkedMonitorEvents = [];
 		this.#parkedExits.clear();
 		this.#ages.dispose();
@@ -181,7 +187,8 @@ export class TerminalSessionBundle {
 		this.#torndown = true;
 		this.#parkedMonitorEndings = [];
 		this.#sinks = null;
-		await this.manager.teardown();
+		// Closed, not only torn down: a spawn in flight is joined and stopped, and none starts on this bundle again.
+		await this.manager.close();
 	}
 
 	#dispatchAge(event: TerminalBackgroundAgeEvent): void {
