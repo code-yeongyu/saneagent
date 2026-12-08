@@ -32,6 +32,11 @@
 
 import { createHash } from "node:crypto";
 import type { SessionEntry, SessionMessageEntry } from "../../core/session-manager.ts";
+import {
+	classifyByRuleData,
+	RPC_METHOD_CLASS_RULE_DATA_VERSION,
+	type RpcMethodClassRuleData,
+} from "./method-class-rule-data.ts";
 import type { RpcInboundRecord } from "./rpc-host-command-types.ts";
 
 export type RpcMethodClass = "observe" | "drive" | "answer" | "thread" | "device_admin" | "connection_local";
@@ -50,6 +55,12 @@ export type RpcInboundRecordOf<K extends RpcMethodType> = Extract<RpcInboundReco
 interface RpcMethodClassRule<K extends RpcMethodType> {
 	readonly classify: (record: RpcInboundRecordOf<K>) => RpcMethodClass;
 	readonly version: number;
+	/** The rule as published data, when it is one field lookup; `classify` is then built from it (senpi#6318). */
+	readonly data?: RpcMethodClassRuleData;
+}
+
+function dataRule(data: RpcMethodClassRuleData, version: number) {
+	return { classify: (record: object) => classifyByRuleData(data, record), version, data };
 }
 
 /** A fixed class, or a versioned rule for a type whose class depends on its fields. */
@@ -110,6 +121,11 @@ function namesAny(record: object, fields: ReadonlyArray<string>): boolean {
  * user's own signed-in browser) or an environment for the session's tool subprocesses (`env`, version 2) acts on
  * the device. A fork (`forkFrom`, version 3, omo#13031) reads another session's file on this host, by its path or
  * by the id `find_session` would look up, so it acts on the device whichever form names it.
+ *
+ * A child open (`spawnedBy.parentSessionId`) inherits its parent's caller env without naming `env` and stays a thread
+ * operation: the host hands the env over only when `attach_session`, itself a thread operation, would accept that
+ * parent (open and bound on this host, senpi#4381), so it reaches no caller that could not already attach to the parent
+ * and drive tools under that env (senpi#5328).
  */
 function openSessionClass(record: object): RpcMethodClass {
 	return namesAny(record, ["sessionPath", "cwd", "permissionPreset", "browserEngine", "env", "forkFrom"])
@@ -118,14 +134,20 @@ function openSessionClass(record: object): RpcMethodClass {
 }
 
 /** `scope: "turn"` changes only this turn; any other scope remembers the model's level device-wide. */
-function thinkingLevelClass(record: object): RpcMethodClass {
-	return Reflect.get(record, "scope") === "turn" ? "drive" : "device_admin";
-}
+const THINKING_LEVEL_RULE: RpcMethodClassRuleData = {
+	version: RPC_METHOD_CLASS_RULE_DATA_VERSION,
+	field: "scope",
+	map: { turn: "drive" },
+	default: "device_admin",
+};
 
 /** `scope: "session"` switches only this session's model; any other scope persists the device's default model. */
-function setModelClass(record: object): RpcMethodClass {
-	return Reflect.get(record, "scope") === "session" ? "drive" : "device_admin";
-}
+const SET_MODEL_RULE: RpcMethodClassRuleData = {
+	version: RPC_METHOD_CLASS_RULE_DATA_VERSION,
+	field: "scope",
+	map: { session: "drive" },
+	default: "device_admin",
+};
 
 /** An effect looked up by session id is a read; one looked up in a named session file opens a host path. */
 function effectStatusClass(record: object): RpcMethodClass {
@@ -221,9 +243,9 @@ export const RPC_METHOD_CLASS = {
 	set_session_archived: "drive",
 	set_session_settled: "drive",
 	// drive only for this turn's level; otherwise it remembers the model's level in the device-wide settings
-	set_thinking_level: { classify: thinkingLevelClass, version: 1 },
+	set_thinking_level: dataRule(THINKING_LEVEL_RULE, 1),
 	// drive only for this session's model; otherwise it persists the default model in the device-wide settings
-	set_model: { classify: setModelClass, version: 1 },
+	set_model: dataRule(SET_MODEL_RULE, 1),
 	// a session override; set_steering_mode, set_follow_up_mode and set_auto_retry write global settings (device_admin)
 	set_auto_compaction: "drive",
 	// like a preset-naming open_session: it changes what the agent may do without asking
@@ -312,11 +334,11 @@ export const RPC_METHOD_CLASS = {
 	// reads or edits the file of a user-global skill the engine lists; a write from another device needs this device's approval
 	read_user_skill_file: "device_admin",
 	write_user_skill_file: "device_admin",
-	// switch_session opens (and appends to) the named session file; import_jsonl reads any host file into a session
 	// both write what the model reads as engine work: an assistant reply it never gave, a custom context message
 	// (append_session_entry classes the same entries appended directly as device_admin)
 	edit_assistant_message: "device_admin",
 	send_custom_message: "device_admin",
+	// switch_session opens (and appends to) the named session file; import_jsonl reads any host file into a session
 	switch_session: "device_admin",
 	import_jsonl: "device_admin",
 	// both forms write a file on the host: without `outputPath`, into the session's cwd
@@ -383,6 +405,8 @@ export interface RpcMethodClassesDescription {
 	readonly digest: string;
 	readonly classes: Readonly<Record<RpcMethodType, RpcMethodClassDescription>>;
 	readonly dynamic_versions: Readonly<Partial<Record<RpcMethodType, number>>>;
+	/** Each `dynamic` entry whose rule is one field lookup, as rule-data language data (senpi#6318). */
+	readonly rule_data: Readonly<Partial<Record<RpcMethodType, RpcMethodClassRuleData>>>;
 }
 
 /**
@@ -409,12 +433,14 @@ export const RPC_METHOD_CLASSES_DIGEST = rpcMethodClassesDigest(
 export function describeRpcMethodClasses(): RpcMethodClassesDescription {
 	const classes: Record<string, RpcMethodClassDescription> = {};
 	const dynamicVersions: Record<string, number> = {};
+	const ruleData: Record<string, RpcMethodClassRuleData> = {};
 	for (const [type, entry] of Object.entries(RPC_METHOD_CLASS)) {
 		if (typeof entry === "string") {
 			classes[type] = entry;
 		} else {
 			classes[type] = DYNAMIC;
 			dynamicVersions[type] = entry.version;
+			if ("data" in entry) ruleData[type] = entry.data;
 		}
 	}
 	return {
@@ -422,5 +448,6 @@ export function describeRpcMethodClasses(): RpcMethodClassesDescription {
 		digest: RPC_METHOD_CLASSES_DIGEST,
 		classes: classes as RpcMethodClassesDescription["classes"],
 		dynamic_versions: dynamicVersions,
+		rule_data: ruleData,
 	};
 }

@@ -269,8 +269,11 @@ export type QuestionCancelOrigin = "user" | "ui_failure" | "turn_abort" | "sessi
 /** Outcome of ExtensionUIContext.question. */
 export interface QuestionResponse {
 	status: "answered" | "comment-submitted" | "timed_out" | "cancelled" | "orphaned-after-restart" | "unavailable";
-	/** Answering surface; omitted when the question ended without an answer. */
-	resolvedBy?: "local_ui" | "rpc_connection" | "control_endpoint";
+	/**
+	 * Answering surface; omitted when the question ended without an answer. `typed_message`: a regular
+	 * message the user submitted while the blocking question waited became its answer (senpi#3774).
+	 */
+	resolvedBy?: "local_ui" | "rpc_connection" | "control_endpoint" | "typed_message";
 	answers: Record<string, { selected: string[]; text?: string }>;
 	comment?: string;
 	unanswered: string[];
@@ -287,6 +290,8 @@ export interface ExtensionUIContext {
 	/** Implements private collection and typed refusal; a presenter is checked at call time. */
 	readonly capabilities?: {
 		readonly secretInput?: true;
+		/** The client shows a completed `show_html_page` call to its reader inline (`inline_html`, senpi#6346). */
+		readonly inlineHtml?: true;
 		/**
 		 * senpi#7572: `"absent"` while the run asked for a designated answerer and none is connected, so a prompt raised
 		 * now would wait for nobody; read it at ask time. Absent or `"present"` otherwise.
@@ -323,6 +328,9 @@ export interface ExtensionUIContext {
 
 	/** Listen to raw terminal input (interactive mode only). Returns an unsubscribe function. */
 	onTerminalInput(handler: TerminalInputHandler): () => void;
+
+	/** Handle otherwise-unclaimed Escape at the idle TUI editor. Return true to consume it. */
+	onIdleEscape?(handler: () => boolean): () => void;
 
 	/** Set status text in the footer/status bar. Pass undefined to clear. */
 	setStatus(key: string, text: string | undefined): void;
@@ -963,6 +971,12 @@ export interface ExtensionToolContext extends ExtensionContext {
 	 * Absent when the runtime knows none.
 	 */
 	readonly promptSurface?: PromptSurface;
+	/**
+	 * Whether the client of the session the call belongs to shows a `show_html_page` result to its reader inline: its
+	 * UI declared the `inline_html` capability (senpi#6346). The prompt surface never implies it. On a hand it is the
+	 * brain session's, sent with the call. Absent when the runtime knows none.
+	 */
+	readonly inlineHtml?: boolean;
 }
 
 /**
@@ -1040,7 +1054,7 @@ export interface ReplacedSessionContext extends ExtensionCommandContext {
 
 	sendUserMessage(
 		content: string | (TextContent | ImageContent)[],
-		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
+		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean; ahead?: boolean },
 	): Promise<void>;
 }
 
@@ -2285,8 +2299,12 @@ export interface UserBashEvent {
 // Input Events
 // ============================================================================
 
-/** Source of user input */
-export type InputSource = "interactive" | "rpc" | "extension";
+/**
+ * Source of user input. `session_control` is a message another sender delivered through external admission (a
+ * messenger gateway or another session) while the agent waited on a blocking question; it reaches `input` handlers
+ * only for interception (`handled`), and a `transform` result is ignored for it (senpi#3786).
+ */
+export type InputSource = "interactive" | "rpc" | "extension" | "session_control";
 
 /**
  * Who the input came from: `"user"` for a person (typed in the TUI, sent by an RPC client, or a person's answer
@@ -3362,10 +3380,11 @@ export interface ExtensionAPI {
 	 * When the agent is streaming, use deliverAs to specify how to queue the message.
 	 * Set expandPromptTemplates to dispatch extension commands and expand skill commands and prompt templates.
 	 * From a command handler, send before the handler returns: text sent after it returned is not held behind the user's input.
+	 * Set ahead to queue the message before the input already waiting (an answer the agent asked for, senpi#3785).
 	 */
 	sendUserMessage(
 		content: string | (TextContent | ImageContent)[],
-		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
+		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean; ahead?: boolean },
 	): void;
 
 	/**
@@ -3435,8 +3454,10 @@ export interface ExtensionAPI {
 	/**
 	 * Set the active tools by name. Unknown and `hidden` tools are ignored. Tools with `codemode` or
 	 * `deferred` exposure stay callable from codemode scripts whether active or not.
+	 * With `respectDefaultTools`, newly activated built-in tools must also be in the current
+	 * `defaultTools` setting when the session uses that setting for tool selection.
 	 */
-	setActiveTools(toolNames: string[]): void;
+	setActiveTools: SetActiveToolsHandler;
 
 	/** Get available slash commands in the current session. */
 	getCommands(): SlashCommandInfo[];
@@ -3882,7 +3903,7 @@ export type SendItemizedMessageHandler = <T = unknown>(
 
 export type SendUserMessageHandler = (
 	content: string | (TextContent | ImageContent)[],
-	options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
+	options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean; ahead?: boolean },
 ) => void;
 
 export interface AppendEntryOptions {
@@ -3983,7 +4004,7 @@ export type GetSettingsHandler = () => Settings;
 
 export type GetCommandsHandler = () => SlashCommandInfo[];
 
-export type SetActiveToolsHandler = (toolNames: string[]) => void;
+export type SetActiveToolsHandler = (toolNames: string[], options?: { respectDefaultTools?: boolean }) => void;
 
 export type RefreshToolsHandler = () => void;
 

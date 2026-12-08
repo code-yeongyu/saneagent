@@ -58,6 +58,8 @@ export interface RemoteToolHostOptions {
 	readonly epoch?: number;
 	/** The session's prompt surface, read for each batch and sent with every call of it (senpi#6921). */
 	readonly promptSurface?: () => string | undefined;
+	/** Whether the session's client shows a page inline, read for each batch and sent with every call (senpi#6346). */
+	readonly inlineHtml?: () => boolean;
 }
 
 function errorResult(text: string): RemoteToolResult {
@@ -135,6 +137,7 @@ export function createRemoteToolHost(
 			const batchId = mintId();
 			const { turn } = call;
 			const promptSurface = options.promptSurface?.();
+			const inlineHtml = options.inlineHtml?.();
 			const invokeOf = (raw: AgentToolCall, index: number): RemoteInvoke => ({
 				kind: "invoke",
 				executionId: turn === undefined ? mintId() : remoteExecutionId(call.scope, turn, index, raw.id),
@@ -146,6 +149,7 @@ export function createRemoteToolHost(
 				arguments: raw.arguments,
 				...(options.sessionRef === undefined ? {} : { sessionRef: options.sessionRef }),
 				...(promptSurface === undefined ? {} : { promptSurface }),
+				...(inlineHtml === undefined ? {} : { inlineHtml }),
 			});
 			const finish = async (raw: AgentToolCall, result: RemoteToolResult): Promise<RemoteToolResult> => {
 				await emit({

@@ -1,6 +1,7 @@
 import { copyFile, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { normalizePath, resolvePath } from "../../utils/paths.ts";
+import { FileLockLostError } from "../file-lock.ts";
 import type { RepositoryIdentity } from "../repository-identity.ts";
 import { getDefaultSessionDir, loadEntriesFromFileAsync, SessionManager } from "../session-manager.ts";
 import { readSessionCwd, rebindSessionFile } from "../session-rebind.ts";
@@ -165,6 +166,8 @@ export async function importMovedSession(
 		sessionDir,
 		options.probeNameFolding,
 	);
+	// A move this device never readied is declined as such before the bundle or the folder is judged (senpi#3680).
+	await options.ledger.refuseUnreadied(manifest.moveId);
 	try {
 		// Two different files staged under one name can be imported nowhere, so unlike names that only fold here this
 		// settles the move: the sender takes the session back.
@@ -218,7 +221,9 @@ export async function importMovedSession(
 			await rm(staging, { recursive: true, force: true }).catch(() => undefined);
 			return confirmLanded();
 		}
-		if (!(error instanceof MoveFencedError))
+		// A lost lock (ELOCKLOST) means this import no longer owns the move: whoever took the lock may still be landing
+		// it, so this import settles nothing, as a process that died before its commit stamp (senpi#6519).
+		if (!(error instanceof MoveFencedError) && !(error instanceof FileLockLostError))
 			await options.ledger.fail(
 				manifest.moveId,
 				error instanceof MoveBundleInvalidError ? "bundle_invalid" : "import_failed",

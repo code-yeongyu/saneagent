@@ -6,7 +6,7 @@ import type { MovedBreadcrumb } from "./breadcrumb.ts";
 import { type MovedPath, readJsonFileAsync } from "./breadcrumb-trust.ts";
 import { knownPrefixKeys, prefixKey } from "./known-moves.ts";
 import { currentPathPlatform, type PathPlatform } from "./path-match.ts";
-import { offThisMachine } from "./resolve.ts";
+import { networkRoot, offThisMachine } from "./resolve.ts";
 import { failedReply, movedPathWalk, type ResolverStep } from "./walk.ts";
 
 /** Each filesystem step of a probe; strictly below the guard's whole-call deadline, so one slow step cannot use it all. */
@@ -50,10 +50,11 @@ function realHome(): Promise<string | undefined> {
 	return real;
 }
 
-async function answer(step: ResolverStep, onTimeout: () => void): Promise<unknown> {
+async function answer(step: ResolverStep, onTimeout: () => void, platform: PathPlatform): Promise<unknown> {
 	// `canonical` keeps its out-of-process automount resolution (#7158); every other probe of such a path would hold a
-	// filesystem pool thread for good (senpi#7157), so it is answered without one.
-	if (step.op !== "canonical" && offThisMachine(step)) return failedReply(step);
+	// filesystem pool thread for good (senpi#7157), so it is answered without one. A network root is never probed at all.
+	if (step.op === "canonical" ? networkRoot(step.path, platform) : offThisMachine(step, platform))
+		return failedReply(step);
 	const io =
 		step.op === "canonical"
 			? canonicalizeFilesystemPath(step.path)
@@ -104,7 +105,8 @@ export function createMovedPathProbe(platform: PathPlatform = currentPathPlatfor
 		async resolve(path) {
 			const walk = movedPathWalk(path, platform, onReused);
 			let step = walk.next();
-			while (!step.done) step = walk.next(stopped ? failedReply(step.value) : await answer(step.value, onTimeout));
+			while (!step.done)
+				step = walk.next(stopped ? failedReply(step.value) : await answer(step.value, onTimeout, platform));
 			return step.value;
 		},
 	};

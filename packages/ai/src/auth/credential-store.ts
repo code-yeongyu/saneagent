@@ -40,8 +40,8 @@ export async function deleteStored(
 	if (!(await credentials.deleteLogin?.(providerId, expectedLoginId, options))) throw staleLogin(providerId);
 }
 
-/** Clear session secrets without discarding the registration's non-secret metadata. */
-function clearTokens<T extends object>(credential: T) {
+/** Clear session secrets without discarding the registration's non-secret metadata: what a sign-out leaves behind. */
+export function clearTokens<T extends object>(credential: T) {
 	const cleared = { ...credential, access: "", refresh: "", expires: 0, signedOut: true };
 	Reflect.deleteProperty(cleared, "idToken");
 	return cleared;

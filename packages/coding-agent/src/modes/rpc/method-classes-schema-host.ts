@@ -16,6 +16,7 @@ import {
 	QuestionAnswers,
 	RetryFallback,
 	RPC_INBOUND_LIMITS,
+	SecretText,
 	SessionContext,
 	SessionEnv,
 	SessionKind,
@@ -187,7 +188,9 @@ export const HOST_RECORD_SCHEMAS = {
 		expectedHostInstance: Id,
 	}),
 	extension_ui_response: Type.Union([
-		Type.Object({ ...uiResponseFrame, value: Str }),
+		Type.Object({ ...uiResponseFrame, secret: Opt(Type.Literal(false)), value: Str }),
+		// A `secret: true` answer's text is marked secret in the schema (senpi#5328).
+		Type.Object({ ...uiResponseFrame, secret: Type.Literal(true), value: SecretText }),
 		Type.Object({ ...uiResponseFrame, confirmed: Bool }),
 		Type.Object({ ...uiResponseFrame, cancelled: Type.Literal(true) }),
 		Type.Object({ ...uiResponseFrame, answers: QuestionAnswers, comment: OptStr }),
