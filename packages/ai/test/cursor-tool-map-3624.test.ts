@@ -86,9 +86,10 @@ function turnEndedFrame(): Buffer {
 }
 
 async function captureRootPromptHead(model: Model<"cursor-agent">, tools: Tool[]): Promise<Uint8Array> {
-	server = http2.createServer();
+	const listening = http2.createServer();
+	server = listening;
 	let captured: ReturnType<typeof fromBinary<typeof AgentClientMessageSchema>> | undefined;
-	server.on("stream", (stream: http2.ServerHttp2Stream) => {
+	listening.on("stream", (stream: http2.ServerHttp2Stream) => {
 		const chunks: Buffer[] = [];
 		stream.on("data", (chunk: Buffer) => {
 			chunks.push(chunk);
@@ -103,8 +104,8 @@ async function captureRootPromptHead(model: Model<"cursor-agent">, tools: Tool[]
 		stream.write(turnEndedFrame());
 		stream.end();
 	});
-	await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
-	const { port } = server!.address() as AddressInfo;
+	await new Promise<void>((resolve) => listening.listen(0, "127.0.0.1", resolve));
+	const { port } = listening.address() as AddressInfo;
 	const stream = streamCursorAgent(
 		{ ...model, baseUrl: `http://127.0.0.1:${port}` },
 		normalizeContext({
@@ -126,8 +127,9 @@ async function captureRootPromptHead(model: Model<"cursor-agent">, tools: Tool[]
 
 describe("cursor Run request tool map (senpi#3624)", () => {
 	afterEach(async () => {
-		if (server) {
-			await new Promise<void>((resolve) => server!.close(() => resolve()));
+		const open = server;
+		if (open) {
+			await new Promise<void>((resolve) => open.close(() => resolve()));
 			server = undefined;
 		}
 	});
