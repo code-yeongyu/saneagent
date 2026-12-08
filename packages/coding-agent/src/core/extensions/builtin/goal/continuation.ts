@@ -13,6 +13,12 @@ export const GOAL_REPETITION_HASH_STREAK = 3;
  * leaves the stall check (at 3) several answers.
  */
 export const GOAL_IDLE_REPLY_STREAK = 8;
+/**
+ * Monitor-delayed wakes in a row that fired only because a question to the user was still pending, before the goal
+ * pauses instead of waking again (#5160). Each wake waits out the question's idle window (`askUser.timeoutMinutes`,
+ * 30 min by default), so without a bound an unanswered question re-prompted the model every window all night.
+ */
+export const GOAL_ASK_USER_WAIT_WAKE_LIMIT = 2;
 export const GOAL_LENGTH_RECOVERY_LIMIT = 1;
 /**
  * Consecutive automatic continuations without progress before the goal blocks (omo#10280).
@@ -47,6 +53,8 @@ export type GoalContinuationInput = {
 	readonly toollessContinuationStreak: number;
 	/** Unattended replies in a row that made no progress (#5160); see `isIdleReplyLoop`. */
 	readonly idleReplyStreak: number;
+	/** Monitor-delayed wakes in a row whose only live wake source was a pending ask-user question (#5160). */
+	readonly askUserWaitWakes?: number;
 	readonly continuationPending: boolean;
 	/** The last turn was rejected (or silently starved) by context size and recovery did not shrink it. */
 	readonly lastTurnStuckOnContextOverflow: boolean;
@@ -69,6 +77,7 @@ export type GoalContinuationVerdict =
 				| "stale"
 				| "repetition"
 				| "idle"
+				| "awaiting-input"
 				| "length-exhausted"
 				| "no-progress"
 				| "context-overflow";
@@ -130,6 +139,7 @@ export function evaluateGoalContinuation(input: GoalContinuationInput): GoalCont
 	if (hasRepeatedNormalizedOutputHash(input.recentNormalizedOutputHashes))
 		return { kind: "deny", reason: "repetition" };
 	if (isIdleReplyLoop(input)) return { kind: "deny", reason: "idle" };
+	if (isUnansweredQuestionWait(input)) return { kind: "deny", reason: "awaiting-input" };
 	const limitWait = (input.path === "providerRecovery" || input.path === "sessionStart") && input.limitWait === true;
 	if (!limitWait && isNoProgressBudgetExhausted(input)) return { kind: "deny", reason: "no-progress" };
 	if (!limitWait && input.consecutiveContinuations >= GOAL_CONTINUATION_CAP) {
@@ -306,6 +316,11 @@ function hasRepeatedNormalizedOutputHash(hashes: readonly string[]): boolean {
 function isIdleReplyLoop(input: GoalContinuationInput): boolean {
 	if (input.path !== "immediate" && input.path !== "userGrace") return false;
 	return input.idleReplyStreak >= GOAL_IDLE_REPLY_STREAK;
+}
+
+/** Only the person can answer a pending question: past the wake limit, waking the model again cannot move the goal. */
+function isUnansweredQuestionWait(input: GoalContinuationInput): boolean {
+	return input.path === "monitorDelayed" && (input.askUserWaitWakes ?? 0) > GOAL_ASK_USER_WAIT_WAKE_LIMIT;
 }
 
 function shouldShowStallNotice(input: GoalContinuationInput): boolean {

@@ -124,6 +124,8 @@ export class MonitorAwareGoalContinuation {
 	#toollessContinuationStreak = 0;
 	#recentToolEffects: string[] = [];
 	#idleReplyStreak = 0;
+	/** Timer wakes in a row that fired only because a question to the user was still pending (#5160). */
+	#askUserWaitWakes = 0;
 	/** The next turn answers an admitted monitor-delayed continuation (a backstop or drain fire). */
 	#awaitingMonitorWakeReply = false;
 	#toollessStreakGoalId: string | null = null;
@@ -248,6 +250,8 @@ export class MonitorAwareGoalContinuation {
 		const toolEffect = this.#recordToolEffect(options.messages);
 		const otherProgress = humanInput || hasGoalTodoProgress(immediateInput);
 		const madeProgress = toolEffect.progress || otherProgress;
+		// Work done between wakes means the goal is not only waiting on the question.
+		if (toolEffect.newEffect || otherProgress) this.#askUserWaitWakes = 0;
 		const goal =
 			!this.#endedTurnWasUserInitiated && (madeProgress || hasGoalContinuationProgress(immediateInput))
 				? ((await resetContinuationStreak(goalStoreRef(options.ctx.sessionManager, options.ctx.cwd), {
@@ -278,6 +282,7 @@ export class MonitorAwareGoalContinuation {
 					return goal;
 				case "stale":
 				case "idle":
+				case "awaiting-input":
 				case "context-overflow":
 				case "cap":
 				case "repetition":
@@ -437,6 +442,7 @@ export class MonitorAwareGoalContinuation {
 		// Only a resume (`/goal resume`, an accepted message) clears a stop, so the resumed goal starts a fresh idle count.
 		if (this.#goal?.continuationStoppedAt !== undefined && goal?.continuationStoppedAt === undefined) {
 			this.#idleReplyStreak = 0;
+			this.#askUserWaitWakes = 0;
 		}
 		this.#goal = goal;
 		if (goal?.status !== "active") {
@@ -686,7 +692,7 @@ export class MonitorAwareGoalContinuation {
 		this.#deadlineTimer = setTimeout(fire, delayMs + 1_000);
 	}
 
-	async #continueIfEligible(kind: DelayedContinuationKind, drainFire = false): Promise<void> {
+	async #continueIfEligible(kind: DelayedContinuationKind, drainFire = false, manual = false): Promise<void> {
 		const ctx = this.#ctx;
 		const goal = this.#goal;
 		if (ctx === undefined || goal?.status !== "active") {
@@ -724,6 +730,8 @@ export class MonitorAwareGoalContinuation {
 			this.#schedule(goal, "monitor");
 			return;
 		}
+		// A wait that only a pending question keeps alive counts toward the ask-user wake limit; a manual "Check now" does not.
+		if (kind === "monitor" && !drainFire && !manual && this.#onlyAskUserIsLive()) this.#askUserWaitWakes += 1;
 		const admission = await this.#admitAndQueue(
 			ctx,
 			goal,
@@ -816,6 +824,7 @@ export class MonitorAwareGoalContinuation {
 			recentNormalizedOutputHashes: this.#recentNormalizedOutputHashes,
 			toollessContinuationStreak: this.#toollessContinuationStreak,
 			idleReplyStreak: this.#idleReplyStreak,
+			askUserWaitWakes: this.#askUserWaitWakes,
 			continuationPending: this.#isContinuationPending(),
 			lastTurnStuckOnContextOverflow: isLastTurnStuckOnContextOverflow(ctx, lastAssistant),
 		};
@@ -954,6 +963,7 @@ export class MonitorAwareGoalContinuation {
 	#noteAskUserWait(activeCount: number, items?: readonly WakeSourceStateItem[]): void {
 		if (activeCount <= 0) {
 			this.#askUserDeadlineAtMs = undefined;
+			this.#askUserWaitWakes = 0;
 			return;
 		}
 		const deadlines = items?.flatMap((item) => (item.deadlineAtMs === undefined ? [] : [item.deadlineAtMs])) ?? [];
@@ -1012,6 +1022,11 @@ export class MonitorAwareGoalContinuation {
 		this.#armTimer("monitor", 1_000, 1_000, true);
 	}
 
+	#onlyAskUserIsLive(): boolean {
+		const askUser = this.#wakeSources.get(ASK_USER_WAKE_SOURCE) ?? 0;
+		return askUser > 0 && askUser === this.#activeWakeSourceCount();
+	}
+
 	#activeWakeSourceCount(): number {
 		let total = 0;
 		for (const count of this.#wakeSources.values()) total += count;
@@ -1040,6 +1055,7 @@ export class MonitorAwareGoalContinuation {
 		this.#recentNormalizedOutputHashes = [];
 		this.#recentToolEffects = [];
 		this.#idleReplyStreak = 0;
+		this.#askUserWaitWakes = 0;
 		this.#awaitingMonitorWakeReply = false;
 		this.#resetToollessContinuationStreak();
 		this.#resetCacheWarmIteration();
@@ -1063,7 +1079,7 @@ export class MonitorAwareGoalContinuation {
 		if (this.#heldTimer !== undefined) return { fired: false, reason: "held" };
 		const kind = this.#scheduledContinuationKind;
 		if (this.#timer === undefined || kind === undefined) return { fired: false, reason: "not_armed" };
-		await this.#continueIfEligible(kind, this.#armedDrainFire);
+		await this.#continueIfEligible(kind, this.#armedDrainFire, true);
 		return { fired: true, kind };
 	}
 

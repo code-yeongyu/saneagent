@@ -10,6 +10,7 @@ import { getLatestPhasesFromBranchEntries } from "../todotools/state.ts";
 import {
 	buildGoalContinuationSignature,
 	evaluateGoalContinuation,
+	GOAL_ASK_USER_WAIT_WAKE_LIMIT,
 	GOAL_IDLE_REPLY_STREAK,
 	type GoalContinuationInput,
 	type GoalContinuationVerdict,
@@ -30,7 +31,12 @@ import type { Goal } from "./types.ts";
 
 type ContinuingGoalContinuationVerdict = Extract<GoalContinuationVerdict, { kind: "continue" }>;
 
-export const GOAL_IDLE_STOP_NOTICE = `Goal paused: ${GOAL_IDLE_REPLY_STREAK} replies in a row made no progress. Send a message or run /goal resume when ready.`;
+/** Both pauses that wait on the person open with the same words, so the stop reads the same wherever it shows (#5160). */
+const GOAL_WAITING_FOR_INPUT_NOTICE = "Goal paused: waiting for your input.";
+
+export const GOAL_IDLE_STOP_NOTICE = `${GOAL_WAITING_FOR_INPUT_NOTICE} ${GOAL_IDLE_REPLY_STREAK} replies in a row made no progress. Send a message or run /goal resume when ready.`;
+
+export const GOAL_AWAITING_INPUT_STOP_NOTICE = `${GOAL_WAITING_FOR_INPUT_NOTICE} Your question stayed unanswered through ${GOAL_ASK_USER_WAIT_WAKE_LIMIT} wake windows. Answer it, send a message, or run /goal resume.`;
 
 export const GOAL_STALE_STOP_NOTICE =
 	"Goal auto-continuation stopped because progress is stale. Send a message or run /goal resume to continue.";
@@ -159,7 +165,8 @@ async function handleDeniedContinuation(
 	// Preserve the guard's existing side effects even if publishing the additive entries fails.
 	if (reason === "stale" && ctx.hasUI) ctx.ui.notify(GOAL_STALE_STOP_NOTICE, "info");
 	if (reason === "idle" && ctx.hasUI) ctx.ui.notify(GOAL_IDLE_STOP_NOTICE, "info");
-	if (blockedReason !== undefined || reason === "idle") {
+	if (reason === "awaiting-input" && ctx.hasUI) ctx.ui.notify(GOAL_AWAITING_INPUT_STOP_NOTICE, "info");
+	if (blockedReason !== undefined || reason === "idle" || reason === "awaiting-input") {
 		if (blockedReason !== undefined && ctx.hasUI)
 			ctx.ui.notify(continuationCapRecoveryHint(blockedReason), "warning");
 		pi.events?.emit("goal_continuation_guard_tripped", {
@@ -187,11 +194,12 @@ async function handleDeniedContinuation(
 	}
 	try {
 		if (
-			(reason === "stale" || reason === "repetition" || reason === "idle") &&
+			(reason === "stale" || reason === "repetition" || reason === "idle" || reason === "awaiting-input") &&
 			!enginePauseSinceLastTurn(await ctx.sessionManager.getBranch())
 		) {
 			pi.appendEntry("engine-paused", {
-				reason: reason === "stale" ? "goal-stale" : "goal-repeat",
+				reason:
+					reason === "stale" ? "goal-stale" : reason === "awaiting-input" ? "goal-awaiting-input" : "goal-repeat",
 				customType: GOAL_CONTINUATION_MESSAGE_TYPE,
 				count: input.consecutiveContinuations,
 				at,
@@ -298,6 +306,7 @@ function blockedReasonForContinuationGuard(
 		case "single-flight":
 		case "stale":
 		case "idle":
+		case "awaiting-input":
 			return undefined;
 	}
 }
