@@ -10,6 +10,11 @@ import { SettingsManager } from "../../src/core/settings-manager.ts";
 export function fakeSessionBase(options: { cwd: string; agentDir: string; sessionManager: SessionManager }) {
 	return {
 		sessionManager: options.sessionManager,
+		// release_session and unload_session read the file of the session they act on from the session itself, never
+		// from the host's record of the handle (senpi#6484). Read through the manager, as AgentSession's getter does.
+		get sessionFile(): string | undefined {
+			return options.sessionManager.getSessionFile();
+		},
 		settingsManager: SettingsManager.create(options.cwd, options.agentDir),
 		agentDir: options.agentDir,
 		// list_sessions publishes this row for every entry (#3576); a fake session has no tool child.

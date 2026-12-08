@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../../../src/config.ts";
 import { getMcpCatalogCachePath } from "../../../src/core/extensions/builtin/mcp/catalog-cache.ts";
 import mcpExtension from "../../../src/core/extensions/builtin/mcp/index.ts";
-import { getProjectMcpAuthority } from "../../../src/core/extensions/builtin/mcp/project-skill-policy.ts";
 import { getMcpService, resetMcpServiceForTests } from "../../../src/core/extensions/builtin/mcp/service.ts";
 import { parseSkillMcpDeclarations, type SkillLike } from "../../../src/core/extensions/builtin/mcp/skills.ts";
 import { MCP_STARTUP_TIMEOUT_ENV } from "../../../src/core/extensions/builtin/mcp/startup-race.ts";
@@ -728,7 +727,7 @@ async function attachAs(pi: CapturingPi, session: TestRoot, trusted: boolean, se
 }
 
 describe("senpi#2986: a session's skill servers follow its own trust, env and agent dir", () => {
-	it("keeps an untrusted session's project skill server literal after a trusted peer attaches", async () => {
+	it("refuses an untrusted session's project skill server after a trusted peer attaches", async () => {
 		// Given: an untrusted session, then a trusted peer with its own environment and agent dir attaching after it.
 		setConfig(root, {});
 		const peerRoot = makeRoot("2986-trusted-peer", cleanupTasks);
@@ -741,15 +740,11 @@ describe("senpi#2986: a session's skill servers follow its own trust, env and ag
 		const skills = [skillDeclaring("cloned", "project", "fxp"), skillDeclaring("own", "user", "fxu")];
 		const warnings = await getMcpService().attachSkillMcpServers(parseSkillMcpDeclarations(skills).servers, alphaPi);
 
-		// Then: the project skill stays literal under the declaring session's trust, the user skill expands from that
-		// session's env, and the servers' credentials resolve in its agent dir, never the trusted peer's.
+		// Then: the project skill's server is refused under the declaring session's trust (senpi#8433), not the trusted
+		// peer's; the user skill expands from that session's env, and its credentials resolve in its agent dir.
 		const service = getMcpService();
-		expect(warnings).toEqual([expect.stringContaining("trust the project")]);
-		// Project servers materialize their child env at spawn (senpi#3796); the declared value stays literal there.
-		const projectConfig = service.getAuthTarget("fxp")?.config;
-		const projectEnv = projectConfig === undefined ? undefined : getProjectMcpAuthority(projectConfig)?.initial.env;
-		expect(projectEnv).toMatchObject({ SENPI_2986_SECRET: SECRET_EXPR });
-		expect(Object.values(projectEnv ?? {})).not.toContain("alpha-secret");
+		expect(warnings).toEqual([expect.stringContaining("Project skill MCP server 'fxp'")]);
+		expect(service.getAuthTarget("fxp")).toBeUndefined();
 		expect(service.getAuthTarget("fxu")?.config.env).toEqual({ SENPI_2986_SECRET: "alpha-secret" });
 		expect(service.getAuthTarget("fxu")).toMatchObject({
 			agentDir: root.agentDir,

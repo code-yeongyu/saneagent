@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, type Model } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Pays the engine's cold start in a beforeAll, outside the first test's timer (senpi#6512).
+import "../rpc-release-host-support.ts";
 import { parseArgs } from "../../../src/cli/args.ts";
 import type { AgentSession } from "../../../src/core/agent-session.ts";
 import { AuthStorage } from "../../../src/core/auth-storage.ts";

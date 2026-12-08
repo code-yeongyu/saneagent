@@ -3,6 +3,8 @@
 // calls on the prepared pipeline on default config, with no batch-store argument anywhere.
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+// Pays the engine's cold start in a beforeAll, outside the first test's timer (senpi#6512).
+import "../rpc-release-host-support.ts";
 import { type AgentSessionRuntime, createAgentSessionRuntime } from "../../../src/core/agent-session-runtime.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import { ProjectTrustStore } from "../../../src/core/trust-manager.ts";
