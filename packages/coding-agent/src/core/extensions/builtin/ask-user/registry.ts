@@ -1,3 +1,4 @@
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, ExtensionUIDialogOptions, QuestionCancelOrigin } from "../../types.ts";
 import type { PendingQuestion } from "./pending.ts";
 import type { QuestionRequest, QuestionResponse } from "./schema.ts";
@@ -20,6 +21,8 @@ export interface PendingQuestionEntry {
 	detach(): void;
 	rebind(pi: ExtensionAPI, ctx: ExtensionContext, state: AskUserState): void;
 	reattach(): void;
+	/** Settles a blocking question with a message the user submitted; false when it cannot. */
+	answerWithMessage(text: string, images?: ImageContent[]): boolean;
 }
 const sessions = new Map<string, Map<string, PendingQuestionEntry>>();
 type QueuedOutcome = (pi: ExtensionAPI, ctx: ExtensionContext) => void;
@@ -39,6 +42,11 @@ export function deliverQueuedQuestionOutcomes(sessionId: string, pi: ExtensionAP
 }
 export function getPendingQuestions(sessionId: string): readonly PendingQuestionEntry[] {
 	return [...(sessions.get(sessionId)?.values() ?? [])];
+}
+
+/** Whether a question the agent is blocked on waits in this session: the only one a submitted message can answer. */
+export function hasBlockingQuestion(sessionId: string): boolean {
+	return getPendingQuestions(sessionId).some((entry) => entry.request.waitForAnswer);
 }
 export function registerPendingQuestion(sessionId: string, entry: PendingQuestionEntry): () => void {
 	let entries = sessions.get(sessionId);

@@ -2,12 +2,12 @@ export const CONTINUATION_CAP_BLOCKED_REASON = "continuation cap reached";
 export const REPETITION_BLOCKED_REASON = "repeated assistant output";
 export const LENGTH_EXHAUSTED_BLOCKED_REASON = "output truncation repeated";
 /** Retired by omo#10280; still mechanical so a goal persisted with it resumes on the next message. */
-export const UNATTENDED_CONTINUATION_BLOCKED_REASON = "unattended continuation limit reached";
+const UNATTENDED_CONTINUATION_BLOCKED_REASON = "unattended continuation limit reached";
 export const NO_PROGRESS_BLOCKED_REASON =
 	"no progress across repeated automatic continuations (no new tool result, todo change, or new message)";
 export const PROVIDER_ERROR_BLOCKED_REASON = "provider error ended the turn (retries exhausted)";
 export const CONTEXT_OVERFLOW_BLOCKED_REASON = "context overflow ended the turn (compaction did not recover)";
-export const PROVIDER_AUTH_BLOCKED_REASON_PREFIX = "provider rejected the request: ";
+const PROVIDER_AUTH_BLOCKED_REASON_PREFIX = "provider rejected the request: ";
 
 // Mechanical blocks are stops the runtime imposed on itself, not decisions the
 // user or the model made. A terminal provider error belongs here: the provider

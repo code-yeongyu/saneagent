@@ -4,7 +4,7 @@
 // replaced it in between lost its pointer too.
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -34,6 +34,58 @@ afterEach(async () => {
 		await waitForPidGone(pid, 20_000);
 	}
 	for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+// senpi#4139: a prune or election that died between its staging rename and its link-back leaves a tmp pointer. The
+// next prune gives a parked pointer back when none stands, and removes every leftover whose writer is gone.
+describe("pointer staging leftovers of a dead writer", () => {
+	it("restores the pointer a prune parked before it died, and removes the leftovers", async () => {
+		const daemon = await daemonDirectory("parked");
+		const live = await liveProcess();
+		await writeGeneration(daemon, "live", live.pid, live.processStartTime);
+		const deadWriter = await endedPid();
+		await writePointer(daemon.paths, "live", `${daemon.paths.pointerFile}.prune-${deadWriter}-0000.tmp`);
+		await writePointer(daemon.paths, "live", `${daemon.paths.pointerFile}.elect-${deadWriter}-0001.tmp`);
+
+		await pruneDeadGenerations(daemon.paths);
+
+		expect(JSON.parse(await readFile(daemon.paths.pointerFile, "utf8"))).toMatchObject({ instance_id: "live" });
+		expect((await readdir(daemon.paths.dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+	});
+
+	it("drops a parked pointer whose generation the dead prune had already removed", async () => {
+		const daemon = await daemonDirectory("pruned");
+		const deadWriter = await endedPid();
+		await writePointer(daemon.paths, "gone", `${daemon.paths.pointerFile}.prune-${deadWriter}-0000.tmp`);
+
+		for (let pass = 0; pass < 2; pass += 1) {
+			await pruneDeadGenerations(daemon.paths);
+			const status = await readHostStatus({ socket: daemon.socket, agentDir: daemon.agentDir });
+			expect(status, `pass ${pass}`).toMatchObject({
+				pointer: { state: "missing", instanceId: null, candidates: [] },
+			});
+		}
+		expect(await readFile(daemon.paths.pointerFile, "utf8").catch(() => undefined)).toBeUndefined();
+		expect((await readdir(daemon.paths.dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+	});
+
+	it("keeps a standing pointer and a live writer's staged file", async () => {
+		const daemon = await daemonDirectory("standing");
+		const live = await liveProcess();
+		await writeGeneration(daemon, "live", live.pid, live.processStartTime);
+		await writePointer(daemon.paths, "live");
+		const deadWriter = await endedPid();
+		await writePointer(daemon.paths, "gone", `${daemon.paths.pointerFile}.prune-${deadWriter}-0000.tmp`);
+		const ownStaged = `${daemon.paths.pointerFile}.elect-${process.pid}-0002.tmp`;
+		await writePointer(daemon.paths, "live", ownStaged);
+
+		await pruneDeadGenerations(daemon.paths);
+
+		expect(JSON.parse(await readFile(daemon.paths.pointerFile, "utf8"))).toMatchObject({ instance_id: "live" });
+		expect((await readdir(daemon.paths.dir)).filter((name) => name.endsWith(".tmp"))).toEqual([
+			ownStaged.slice(daemon.paths.dir.length + 1),
+		]);
+	});
 });
 
 describe("the pointer of a daemon directory whose generation died", () => {

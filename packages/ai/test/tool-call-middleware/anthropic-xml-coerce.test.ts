@@ -11,6 +11,23 @@ function createTool(parameters: Tool["parameters"]): Tool {
 	};
 }
 
+const numberTool = createTool(Type.Object({ count: Type.Number(), index: Type.Integer() }));
+
+const shapeTool = createTool(
+	Type.Object({
+		items: Type.Array(Type.String()),
+		options: Type.Object({ mode: Type.String() }),
+	}),
+);
+
+const nestedTool = createTool(
+	Type.Object({
+		name: Type.String(),
+		settings: Type.Object({ level: Type.Integer(), mode: Type.String() }),
+		items: Type.Array(Type.Object({ count: Type.Integer() })),
+	}),
+);
+
 describe("coerceParameters", () => {
 	it("coerces typed primitives after trimming one raw boundary newline", () => {
 		// given
@@ -101,123 +118,6 @@ describe("coerceParameters", () => {
 		expect(result).toEqual({ items: ["one", "two"], options: { mode: "safe" } });
 	});
 
-	it("rejects non-finite numbers when every other required value is valid", () => {
-		// given
-		const tool = createTool(Type.Object({ count: Type.Number(), index: Type.Integer() }));
-
-		// when
-		const result = coerceParameters(
-			[
-				{ name: "count", rawValue: "Infinity" },
-				{ name: "index", rawValue: "2" },
-			],
-			tool,
-		);
-
-		// then
-		expect(result).toBeNull();
-	});
-
-	it("rejects fractional integers when every other required value is valid", () => {
-		// given
-		const tool = createTool(Type.Object({ count: Type.Number(), index: Type.Integer() }));
-
-		// when
-		const result = coerceParameters(
-			[
-				{ name: "count", rawValue: "4" },
-				{ name: "index", rawValue: "1.5" },
-			],
-			tool,
-		);
-
-		// then
-		expect(result).toBeNull();
-	});
-
-	it("rejects malformed integers when every other required value is valid", () => {
-		// given
-		const tool = createTool(Type.Object({ count: Type.Number(), index: Type.Integer() }));
-
-		// when
-		const result = coerceParameters(
-			[
-				{ name: "count", rawValue: "4" },
-				{ name: "index", rawValue: "not-an-integer" },
-			],
-			tool,
-		);
-
-		// then
-		expect(result).toBeNull();
-	});
-
-	it("rejects malformed JSON when every other required value is valid", () => {
-		// given
-		const tool = createTool(
-			Type.Object({
-				items: Type.Array(Type.String()),
-				options: Type.Object({ mode: Type.String() }),
-			}),
-		);
-
-		// when
-		const result = coerceParameters(
-			[
-				{ name: "items", rawValue: '["one"]' },
-				{ name: "options", rawValue: "{bad" },
-			],
-			tool,
-		);
-
-		// then
-		expect(result).toBeNull();
-	});
-
-	it("rejects an object-shaped array value when every other required value is valid", () => {
-		// given
-		const tool = createTool(
-			Type.Object({
-				items: Type.Array(Type.String()),
-				options: Type.Object({ mode: Type.String() }),
-			}),
-		);
-
-		// when
-		const result = coerceParameters(
-			[
-				{ name: "items", rawValue: '{"0":"one"}' },
-				{ name: "options", rawValue: '{"mode":"safe"}' },
-			],
-			tool,
-		);
-
-		// then
-		expect(result).toBeNull();
-	});
-
-	it("rejects an array-shaped object value when every other required value is valid", () => {
-		// given
-		const tool = createTool(
-			Type.Object({
-				items: Type.Array(Type.String()),
-				options: Type.Object({ mode: Type.String() }),
-			}),
-		);
-
-		// when
-		const result = coerceParameters(
-			[
-				{ name: "items", rawValue: '["one"]' },
-				{ name: "options", rawValue: '["safe"]' },
-			],
-			tool,
-		);
-
-		// then
-		expect(result).toBeNull();
-	});
-
 	it("JSON-parses unknown properties before falling back to a string", () => {
 		// given
 		const tool = createTool(Type.Object({ known: Type.String() }));
@@ -240,85 +140,83 @@ describe("coerceParameters", () => {
 		});
 	});
 
-	it("rejects duplicate parameters instead of silently overwriting", () => {
-		// given
-		const tool = createTool(Type.Object({ name: Type.String() }));
-
-		// when
-		const result = coerceParameters(
+	it.each<[title: string, tool: Tool, parameters: Parameters<typeof coerceParameters>[0]]>([
+		[
+			"rejects non-finite numbers when every other required value is valid",
+			numberTool,
+			[
+				{ name: "count", rawValue: "Infinity" },
+				{ name: "index", rawValue: "2" },
+			],
+		],
+		[
+			"rejects fractional integers when every other required value is valid",
+			numberTool,
+			[
+				{ name: "count", rawValue: "4" },
+				{ name: "index", rawValue: "1.5" },
+			],
+		],
+		[
+			"rejects malformed integers when every other required value is valid",
+			numberTool,
+			[
+				{ name: "count", rawValue: "4" },
+				{ name: "index", rawValue: "not-an-integer" },
+			],
+		],
+		[
+			"rejects malformed JSON when every other required value is valid",
+			shapeTool,
+			[
+				{ name: "items", rawValue: '["one"]' },
+				{ name: "options", rawValue: "{bad" },
+			],
+		],
+		[
+			"rejects an object-shaped array value when every other required value is valid",
+			shapeTool,
+			[
+				{ name: "items", rawValue: '{"0":"one"}' },
+				{ name: "options", rawValue: '{"mode":"safe"}' },
+			],
+		],
+		[
+			"rejects an array-shaped object value when every other required value is valid",
+			shapeTool,
+			[
+				{ name: "items", rawValue: '["one"]' },
+				{ name: "options", rawValue: '["safe"]' },
+			],
+		],
+		[
+			"rejects duplicate parameters instead of silently overwriting",
+			createTool(Type.Object({ name: Type.String() })),
 			[
 				{ name: "name", rawValue: "first" },
 				{ name: "name", rawValue: "second" },
 			],
-			tool,
-		);
-
-		// then
-		expect(result).toBeNull();
-	});
-
-	it("rejects missing required values at the validation boundary", () => {
-		// given
-		const tool = createTool(
-			Type.Object({
-				name: Type.String(),
-				settings: Type.Object({ level: Type.Integer(), mode: Type.String() }),
-				items: Type.Array(Type.Object({ count: Type.Integer() })),
-			}),
-		);
-
-		// when
-		const result = coerceParameters([], tool);
-
-		// then
-		expect(result).toBeNull();
-	});
-
-	it("rejects a fractional nested integer when all unrelated required values are valid", () => {
-		// given
-		const tool = createTool(
-			Type.Object({
-				name: Type.String(),
-				settings: Type.Object({ level: Type.Integer(), mode: Type.String() }),
-				items: Type.Array(Type.Object({ count: Type.Integer() })),
-			}),
-		);
-
-		// when
-		const result = coerceParameters(
+		],
+		["rejects missing required values at the validation boundary", nestedTool, []],
+		[
+			"rejects a fractional nested integer when all unrelated required values are valid",
+			nestedTool,
 			[
 				{ name: "name", rawValue: "probe" },
 				{ name: "settings", rawValue: '{"level":1.5,"mode":"safe"}' },
 				{ name: "items", rawValue: '[{"count":2}]' },
 			],
-			tool,
-		);
-
-		// then
-		expect(result).toBeNull();
-	});
-
-	it("rejects a fractional nested array integer when all unrelated required values are valid", () => {
-		// given
-		const tool = createTool(
-			Type.Object({
-				name: Type.String(),
-				settings: Type.Object({ level: Type.Integer(), mode: Type.String() }),
-				items: Type.Array(Type.Object({ count: Type.Integer() })),
-			}),
-		);
-
-		// when
-		const result = coerceParameters(
+		],
+		[
+			"rejects a fractional nested array integer when all unrelated required values are valid",
+			nestedTool,
 			[
 				{ name: "name", rawValue: "probe" },
 				{ name: "settings", rawValue: '{"level":1,"mode":"safe"}' },
 				{ name: "items", rawValue: '[{"count":1.5}]' },
 			],
-			tool,
-		);
-
-		// then
-		expect(result).toBeNull();
+		],
+	])("%s", (_title, tool, parameters) => {
+		expect(coerceParameters(parameters, tool)).toBeNull();
 	});
 });

@@ -70,9 +70,10 @@ describe("config value env var syntax migration", () => {
 	});
 
 	it.each([
-		["malformed", '{\n  "providers": {\n'],
-		["blank", ""],
-	])("does not throw on %s models.json during migrations", async (_name, content) => {
+		["malformed", '{\n  "providers": {\n', "Failed to parse models.json"],
+		// oh-my-openagent#14414: a blank models.json declares no providers, like a missing one.
+		["blank", "", undefined],
+	])("does not throw on %s models.json during migrations", async (_name, content, expectedError) => {
 		const agentDir = createAgentDir();
 		const modelsPath = path.join(agentDir, "models.json");
 		fs.writeFileSync(modelsPath, content, "utf-8");
@@ -82,7 +83,11 @@ describe("config value env var syntax migration", () => {
 		expect(fs.readFileSync(modelsPath, "utf-8")).toBe(content);
 		const registry = await createModelRegistry(AuthStorage.create(path.join(agentDir, "auth.json")), modelsPath);
 		const loadError = registry.getError();
-		expect(loadError).toContain("Failed to parse models.json");
+		if (expectedError === undefined) {
+			expect(loadError).toBeUndefined();
+			return;
+		}
+		expect(loadError).toContain(expectedError);
 		expect(loadError).toContain(`File: ${modelsPath}`);
 	});
 

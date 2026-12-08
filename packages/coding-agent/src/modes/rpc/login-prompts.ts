@@ -13,17 +13,25 @@
  * prompt against its local callback server. A released dialog rejects with "Login cancelled",
  * matching the interactive TUI.
  *
- * Only the prompt text, placeholder, and option labels cross the wire; the
+ * Only the prompt text, placeholder, and option labels and ids are emitted; the
  * client's answer is consumed in-process and never echoed back.
  */
 
 import type { OAuthLoginCallbacks } from "@earendil-works/pi-ai";
-import type { ExtensionUIContext } from "../../core/extensions/types.ts";
+import type { ExtensionUIContext, ExtensionUIDialogOptions } from "../../core/extensions/types.ts";
+
+export type RpcUIContext = Omit<ExtensionUIContext, "select"> & {
+	select(
+		title: string,
+		options: string[],
+		opts?: ExtensionUIDialogOptions & { optionIds?: string[] },
+	): Promise<string | undefined>;
+};
 
 type RpcLoginPromptCallbacks = Pick<OAuthLoginCallbacks, "onPrompt" | "onSelect">;
 
 export function createRpcLoginPromptCallbacks(
-	ui: Pick<ExtensionUIContext, "input" | "select" | "capabilities">,
+	ui: Pick<RpcUIContext, "input" | "select" | "capabilities">,
 	signal: AbortSignal,
 ): RpcLoginPromptCallbacks {
 	const dialogSignalFor = (promptSignal: AbortSignal | undefined): AbortSignal =>
@@ -47,11 +55,14 @@ export function createRpcLoginPromptCallbacks(
 			const value = await ui.select(
 				prompt.message,
 				prompt.options.map((option) => option.label),
-				{ signal: dialogSignal },
+				{ signal: dialogSignal, optionIds: prompt.options.map((option) => option.id) },
 			);
 			if (dialogSignal.aborted) throw new Error("Login cancelled");
 			if (value === undefined) return undefined;
-			return prompt.options.find((option) => option.label === value)?.id;
+			return (
+				prompt.options.find((option) => option.id === value)?.id ??
+				prompt.options.find((option) => option.label === value)?.id
+			);
 		},
 	};
 }

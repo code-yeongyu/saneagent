@@ -48,11 +48,15 @@ export type RpcExtensionUIRequest =
 			type: "extension_ui_request";
 			id: string;
 			method: "select";
+			/** The connection whose command raised the dialog, or `"agent"` (senpi#5703); as on a `question` frame. */
+			raisedBy?: string;
 			remoteOrigin?: RpcRemoteOrigin;
 			/** Permanent MCP env grant; only a grant_select presentation may answer. */
 			grantSelect?: boolean;
 			title: string;
 			options: string[];
+			/** Login choices: stable provider ids in the same order as the display labels. */
+			optionIds?: string[];
 			timeout?: number;
 			/** The tool call this dialog approves, when it is a permission request. */
 			toolCallId?: string;
@@ -65,12 +69,16 @@ export type RpcExtensionUIRequest =
 			title: string;
 			message: string;
 			timeout?: number;
+			/** The connection whose command raised the dialog, or `"agent"` (senpi#5703); as on a `question` frame. */
+			raisedBy?: string;
 			remoteOrigin?: RpcRemoteOrigin;
 	  }
 	| {
 			type: "extension_ui_request";
 			id: string;
 			method: "input";
+			/** The connection whose command raised the dialog, or `"agent"` (senpi#5703); as on a `question` frame. */
+			raisedBy?: string;
 			remoteOrigin?: RpcRemoteOrigin;
 			secret?: boolean;
 			deadlineAtMs?: number;
@@ -86,6 +94,8 @@ export type RpcExtensionUIRequest =
 			method: "editor";
 			title: string;
 			prefill?: string;
+			/** The connection whose command raised the dialog, or `"agent"` (senpi#5703); as on a `question` frame. */
+			raisedBy?: string;
 			remoteOrigin?: RpcRemoteOrigin;
 	  }
 	| {
@@ -141,6 +151,8 @@ export type RpcExtensionUIResponseFrame = {
 	id: string;
 	uiRequestId?: string;
 	answerId?: string;
+	/** The run's answer key, for an answer sent on a connection that is not the run's answerer (senpi#7572). */
+	answerKey?: string;
 };
 
 export type RpcSecretInputSettledEvent = {
@@ -150,7 +162,9 @@ export type RpcSecretInputSettledEvent = {
 };
 
 export type RpcExtensionUIResponse =
-	| (RpcExtensionUIResponseFrame & { value: string })
+	| (RpcExtensionUIResponseFrame & { secret?: false; value: string })
+	/** A `secret: true` text answer; its schema marks the value secret (senpi#5328). */
+	| (RpcExtensionUIResponseFrame & { secret: true; value: string })
 	| (RpcExtensionUIResponseFrame & { confirmed: boolean })
 	| (RpcExtensionUIResponseFrame & { cancelled: true })
 	| (RpcExtensionUIResponseFrame & { answers: RpcQuestionAnswers; comment?: string });
@@ -162,6 +176,8 @@ export type RpcExtensionUIProgress = {
 	answers?: RpcQuestionAnswers;
 	comment?: string;
 	sessionId?: string;
+	/** As on `extension_ui_response` (senpi#7572). */
+	answerKey?: string;
 };
 
 /** Outbound deadline refresh for an open `question` request. */
@@ -175,7 +191,7 @@ export type RpcQuestionUpdatedEvent = {
 /** Outbound terminal outcome for a `question` request. */
 export type RpcQuestionResolvedEvent = {
 	type: "question_resolved";
-	resolvedBy?: "local_ui" | "rpc_connection" | "control_endpoint";
+	resolvedBy?: "local_ui" | "rpc_connection" | "control_endpoint" | "typed_message";
 	id: string;
 	requestId: string;
 	toolCallId: string;

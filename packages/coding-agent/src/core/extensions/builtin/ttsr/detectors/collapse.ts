@@ -17,7 +17,7 @@ import {
 	type WhitespaceFloodState,
 } from "./collapse-scalars.ts";
 
-export const TAIL_RING_CAPACITY = 512;
+const TAIL_RING_CAPACITY = 512;
 
 export interface CollapseState {
 	readonly scanner: ScalarScanner;
@@ -29,6 +29,8 @@ export interface CollapseState {
 	readonly paragraphs: ParagraphRepeatState;
 	readonly nearDuplicates: NearDuplicateState;
 	latched: DetectorMatch | null;
+	/** Stream offset just past the scalar that completed the latched match. */
+	latchedAt: number;
 }
 
 export function createCollapseState(): CollapseState {
@@ -42,6 +44,7 @@ export function createCollapseState(): CollapseState {
 		paragraphs: createParagraphRepeatState(),
 		nearDuplicates: createNearDuplicateState(),
 		latched: null,
+		latchedAt: 0,
 	};
 }
 
@@ -59,6 +62,7 @@ function checkDelta(state: CollapseState, delta: string, context: DetectorContex
 			(watchParagraphs ? updateNearDuplicates(state.nearDuplicates, entry) : null);
 		if (match !== null) {
 			state.latched = match;
+			state.latchedAt = entry.startOffset + entry.width;
 			return match;
 		}
 	}

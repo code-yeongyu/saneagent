@@ -95,7 +95,7 @@ it("routes a worker reply only to the exact incarnation and live generation that
 	if (!wire) throw new Error("no gate captured");
 	const old = isolate.adopt(wire);
 	writer.unregisterConnection("a");
-	const notice = gates.detach(writer.connectionContext, "a");
+	const notice = gates.detach(writer.connectionContext, "a", wire.ownerId);
 
 	// When: A2 reuses the routing string and is issued a gate before the isolate hears A's late notice.
 	writer.registerConnection("a", sink(replacement));

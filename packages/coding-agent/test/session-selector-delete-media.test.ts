@@ -40,8 +40,8 @@ afterEach(() => {
 	rmSync(sessionDir, { recursive: true, force: true });
 });
 
-function storeImage(): string {
-	const outcome = persistToolImage(
+async function storeImage(): Promise<string> {
+	const outcome = await persistToolImage(
 		{ sessionDir, durableSessionId: SESSION_ID },
 		{ toolCallId: "call_1", contentIndex: 0 },
 		{ data: PNG, mimeType: "image/png" },
@@ -52,7 +52,7 @@ function storeImage(): string {
 
 describe("deleting a session from the selector", () => {
 	it.each([false, true])("keeps image bytes recoverable when trash refuses media: %s (#6608)", async (refuseMedia) => {
-		const image = storeImage();
+		const image = await storeImage();
 		const media = join(sessionDir, "media", SESSION_ID);
 		const bin = join(sessionDir, "test-trash");
 		mkdirSync(bin);
@@ -83,7 +83,7 @@ describe("deleting a session from the selector", () => {
 	});
 
 	it("permanently removes images when the session itself falls back to unlink", async () => {
-		const image = storeImage();
+		const image = await storeImage();
 		vi.mocked(childProcess.spawnSync).mockReturnValue({
 			pid: 0,
 			output: [],
@@ -103,7 +103,7 @@ describe("deleting a session from the selector", () => {
 	});
 
 	it("removes images whose folders were made read-only, as a Windows read-only attribute does", async () => {
-		const image = storeImage();
+		const image = await storeImage();
 		chmodSync(join(image, ".."), 0o500);
 
 		const result = await deleteSessionFile(sessionFile);
@@ -113,7 +113,7 @@ describe("deleting a session from the selector", () => {
 	});
 
 	it.skipIf(runningAsRoot)("reports images it could not remove instead of claiming a clean delete", async () => {
-		storeImage();
+		await storeImage();
 		mkdirSync(join(sessionDir, "media"), { recursive: true });
 		chmodSync(join(sessionDir, "media"), 0o500);
 

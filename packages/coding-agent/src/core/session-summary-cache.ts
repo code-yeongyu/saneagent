@@ -8,7 +8,7 @@ import { type FileStamp, SessionSummaryLru } from "./session-summary-lru.ts";
  * Upper bound on cached session files, evicted least-recently-used rather than
  * grown with the sessions directory.
  */
-export const SESSION_SUMMARY_CACHE_LIMIT = 4096;
+const SESSION_SUMMARY_CACHE_LIMIT = 4096;
 
 /**
  * Upper bound on retained transcript text across the whole cache.
@@ -21,7 +21,7 @@ export const SESSION_SUMMARY_CACHE_LIMIT = 4096;
  * capping the worst case at a fraction of a Node heap. Exceeding it evicts the
  * least recently listed sessions, which then cost one streaming re-read.
  */
-export const SESSION_SUMMARY_CACHE_MAX_TEXT_BYTES = 64 * 1024 * 1024;
+const SESSION_SUMMARY_CACHE_MAX_TEXT_BYTES = 64 * 1024 * 1024;
 
 export type CachedSessionSummary = {
 	readonly summary: SessionSummary;

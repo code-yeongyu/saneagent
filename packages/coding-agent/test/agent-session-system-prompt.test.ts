@@ -1,13 +1,13 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgentSession } from "../src/core/agent-session.ts";
 import { DefaultResourceLoader } from "../src/core/resource-loader.ts";
 import { createAgentSession } from "../src/core/sdk.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
+import { catalogModel } from "../../ai/test/catalog-model.ts";
 
 describe("AgentSession CLI system prompt overrides", () => {
 	let tempDir: string;
@@ -42,7 +42,7 @@ describe("AgentSession CLI system prompt overrides", () => {
 		const { session } = await createAgentSession({
 			cwd: tempDir,
 			agentDir,
-			model: getModel("anthropic", "claude-sonnet-4-5")!,
+			model: catalogModel("anthropic", "anthropic-messages"),
 			settingsManager,
 			sessionManager,
 			resourceLoader,
