@@ -208,4 +208,3 @@ function withFreeChainGuidance(text: string, details: SearchDetails, ctx: Extens
 		)}.`,
 	].join("\n");
 }
-
