@@ -57,7 +57,10 @@ const BUDGETS = {
 			// dependency-free leaves. Measured with senpi#4099 in the graph: 36 files.
 			// +1 (senpi#8286): provider-diagnostic-account-pool.ts, the dependency-free leaf provider-diagnostic.ts validates
 			// an all-blocked pool's per-account list and next step with. Measured: 37 files.
-			maxFiles: 37,
+			// +2 (senpi#5107): auth/sign-out-gate.ts, the dependency-free leaf that scopes a running sign-out to one account,
+			// and auth/refused-refresh.ts, which clears a refused refresh token using only modules already in this graph.
+			// Measured: 39 files.
+			maxFiles: 39,
 			forbid: ["providers/", "models.generated.ts", "index.ts", "utils/validation.ts", "utils/typebox-helpers.ts"],
 		},
 		"./utils/*": {
