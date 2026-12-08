@@ -43,6 +43,13 @@ export interface MoveSessionPort extends MoveImportPort {
 	hostedPaths(): readonly string[];
 }
 
+/** The core steps `moveSession` drives; a test hands in a wrapper to act between the handler's checks (senpi#6615). */
+export interface MoveSessionSteps {
+	readonly exportSessionForMoveAndRead: typeof exportSessionForMoveAndRead;
+}
+
+const CORE_STEPS: MoveSessionSteps = { exportSessionForMoveAndRead };
+
 /**
  * Where a `prepare` that names its session would land (senpi#6471): the session folder is picked exactly as the
  * import of that move picks it, so both steps look at the same file. It is only named here, never created: a `prepare`
@@ -101,6 +108,7 @@ const wireRecord = (record: MoveRecord): RpcMoveRecord =>
 export async function moveSession(
 	port: MoveSessionPort,
 	command: RpcMoveSessionCommand,
+	steps: MoveSessionSteps = CORE_STEPS,
 ): Promise<RpcResponse | undefined> {
 	const raw: Record<string, unknown> = { ...command };
 	const parsed = parseMoveRequest(raw);
@@ -112,7 +120,7 @@ export async function moveSession(
 			const notAFolder = await sessionDirRefusal(parsed.sessionDir);
 			if (notAFolder !== undefined) return refusal(command.id, RPC_ERROR_INVALID_MOVE_REQUEST, notAFolder);
 		}
-		if (parsed.op !== "import") return answer(command.id, await run(parsed, port, ledger, root));
+		if (parsed.op !== "import") return answer(command.id, await run(parsed, port, ledger, root, steps));
 		const landed = await importMoved(parsed, port, ledger, root);
 		const open = command.op === "import" ? command.open : undefined;
 		if (open === undefined) return answer(command.id, landed);
@@ -138,6 +146,7 @@ async function run(
 	port: MoveSessionPort,
 	ledger: MoveLedger,
 	root: string,
+	steps: MoveSessionSteps,
 ): Promise<RpcMoveSessionData | { readonly refuse: string; readonly detail: string }> {
 	const outgoing = (moveId: MoveId) => join(root, "outgoing", moveId);
 	switch (parsed.op) {
@@ -170,7 +179,7 @@ async function run(
 			const sessionFile = await orderedRealPath(parsed.sessionPath);
 			const bundleDir = outgoing(parsed.moveId);
 			const { inlineMaxBytes } = parsed;
-			const { manifest, read: inline } = await exportSessionForMoveAndRead(
+			const { manifest, read: inline } = await steps.exportSessionForMoveAndRead(
 				{
 					sessionFile,
 					moveId: parsed.moveId,
