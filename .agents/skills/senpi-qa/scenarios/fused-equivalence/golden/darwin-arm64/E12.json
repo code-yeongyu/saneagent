@@ -7872,7 +7872,7 @@
         },
         "origin": "core-route"
        },
-       "estimatedTokensAfter": 11
+       "estimatedTokensAfter": 13
       },
       "aborted": false,
       "willRetry": false,
@@ -9001,7 +9001,20 @@
       },
       "origin": "core-route"
      },
-     "fromHook": true
+     "fromHook": true,
+     "firstUserMessage": {
+      "entryId": "<id:6>",
+      "message": {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "first"
+        }
+       ],
+       "timestamp": "<ts:message.timestamp:7>"
+      }
+     }
     },
     {
      "type": "custom",
@@ -9293,7 +9306,7 @@
      "followUp": [],
      "ordered": [],
      "autoCompactionEnabled": true,
-     "messageCount": 2,
+     "messageCount": 3,
      "pendingMessageCount": 0,
      "usageTotals": {
       "input": 3,
@@ -9304,9 +9317,9 @@
       "latestCacheHitRate": 0
      },
      "contextUsage": {
-      "tokens": 11,
+      "tokens": 13,
       "contextWindow": 128000,
-      "percent": 0.008593749999999999
+      "percent": 0.01015625
      },
      "favoriteModels": [],
      "scopedModels": []
