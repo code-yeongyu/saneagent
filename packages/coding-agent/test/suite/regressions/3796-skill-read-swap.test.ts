@@ -3,6 +3,17 @@
 import { vi } from "vitest";
 
 const swap = vi.hoisted(() => ({ target: "", action: undefined as (() => void) | undefined }));
+/** #4035: runs `action` just before the `at`-th lstat of `target` (the identity pin is the first, the re-check the second). */
+const lstatHook = vi.hoisted(() => ({ target: "", calls: 0, at: 0, action: undefined as (() => void) | undefined }));
+
+function beforeLstat(path: unknown): void {
+	if (lstatHook.action === undefined || String(path) !== lstatHook.target) return;
+	lstatHook.calls += 1;
+	if (lstatHook.calls !== lstatHook.at) return;
+	const action = lstatHook.action;
+	lstatHook.action = undefined;
+	action();
+}
 
 function fire(path: unknown): void {
 	if (swap.action === undefined || String(path) !== swap.target) return;
@@ -15,6 +26,10 @@ vi.mock("node:fs", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs")>();
 	return {
 		...actual,
+		lstatSync: ((...args: Parameters<typeof actual.lstatSync>) => {
+			beforeLstat(args[0]);
+			return actual.lstatSync(...args);
+		}) as typeof actual.lstatSync,
 		openSync: (...args: Parameters<typeof actual.openSync>) => {
 			fire(args[0]);
 			return actual.openSync(...args);
@@ -30,6 +45,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs/promises")>();
 	return {
 		...actual,
+		lstat: ((...args: Parameters<typeof actual.lstat>) => {
+			beforeLstat(args[0]);
+			return actual.lstat(...args);
+		}) as typeof actual.lstat,
 		open: (...args: Parameters<typeof actual.open>) => {
 			fire(args[0]);
 			return actual.open(...args);
@@ -81,6 +100,7 @@ beforeEach(() => {
 	provenance = { kind: "project-auto", selectedRoot: join(project, ".senpi", "skills"), projectRoot: project };
 	swap.target = "";
 	swap.action = undefined;
+	Object.assign(lstatHook, { target: "", calls: 0, at: 0, action: undefined });
 });
 
 afterEach(() => {
@@ -125,5 +145,17 @@ describe.each(variants)("%s", (_name, read) => {
 		const result = Promise.resolve().then(() => read(skill, provenance));
 		await expect(result).rejects.toBeInstanceOf(access.BlockedSkillLinkError);
 		expect(swap.action).toBeUndefined();
+	});
+
+	// #4035 item 3: a file that is gone is a load error naming the errno, not a blocked link.
+	it.each([
+		["before its identity is pinned", 1],
+		["between the open and the link re-check", 2],
+	])("a file removed %s is a load error", async (_when, at) => {
+		Object.assign(lstatHook, { target: skill, at, action: () => unlinkSync(skill) });
+		const result = Promise.resolve().then(() => read(skill, provenance));
+		await expect(result).rejects.toBeInstanceOf(access.SkillFileLoadError);
+		await expect(result).rejects.toMatchObject({ code: "ENOENT", path: skill });
+		expect(lstatHook.action).toBeUndefined();
 	});
 });

@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { vitestMaxWorkers } from "../../scripts/heavy-run-workers.mjs";
 
 const src = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
 
@@ -11,6 +12,7 @@ export default defineConfig({
 	test: {
 		globals: true,
 		environment: "node",
+		maxWorkers: vitestMaxWorkers(),
 		reporters: process.env.GITHUB_ACTIONS ? ["dot", "github-actions"] : ["dot"],
 	},
 	resolve: {

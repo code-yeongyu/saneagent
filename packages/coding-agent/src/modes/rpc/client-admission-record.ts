@@ -40,7 +40,7 @@ const preparedInputSchema = clientMessageIdentitySchema.extend({
 	mode: z.enum(["steer", "followUp"]),
 	enqueueOrder: z.number(),
 	// Additive: a record written before this field restores with no source (unknown origin).
-	source: z.enum(["interactive", "rpc", "extension"]).optional(),
+	source: z.enum(["interactive", "rpc", "extension", "session_control"]).optional(),
 });
 
 export const clientAdmissionRecordSchema = z.discriminatedUnion("state", [

@@ -32,7 +32,8 @@ export async function listSchedules(scope: { readonly agentDir: string }): Promi
 	const observedAt = Date.now();
 	const runners = (await liveRunners(dir)).map((runner) => ({
 		...runner,
-		fresh: observedAt - runner.beatAt <= RUNNER_HEARTBEAT_STALE_MS,
+		// A session's lease is held for as long as the session is open and never beats; only a runner can go stale.
+		fresh: runner.holder === "session" || observedAt - runner.beatAt <= RUNNER_HEARTBEAT_STALE_MS,
 	}));
 	return engineOk({ observedAt, jobs, invalid, runners });
 }

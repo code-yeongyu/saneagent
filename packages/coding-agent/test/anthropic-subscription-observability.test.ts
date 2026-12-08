@@ -12,6 +12,7 @@ import {
 import {
 	type ContinuityObservation,
 	consumePendingCloseCause,
+	observeSessionSyncDecision,
 	overrideContinuityObservabilityBoundary,
 	recordPendingCloseCause,
 	resetContinuityObservabilityBoundary,
@@ -56,8 +57,11 @@ class ResidentQuery implements SdkQueryHandle, AsyncIterator<SDKMessage> {
 	private readonly queued: SDKMessage[] = [];
 	private readonly readers: Array<(value: IteratorResult<SDKMessage>) => void> = [];
 
-	constructor(prompt: AsyncIterable<SDKUserMessage>, options: Options) {
+	private readonly resultExtras: Record<string, unknown>;
+
+	constructor(prompt: AsyncIterable<SDKUserMessage>, options: Options, resultExtras: Record<string, unknown> = {}) {
 		this.options = options;
+		this.resultExtras = resultExtras;
 		void this.consume(prompt);
 	}
 
@@ -111,6 +115,7 @@ class ResidentQuery implements SdkQueryHandle, AsyncIterator<SDKMessage> {
 					user_message_uuid: uuid,
 					uuid: `result-${uuid}`,
 					session_id: sessionId,
+					...this.resultExtras,
 				}),
 			);
 		}
@@ -367,6 +372,56 @@ describe("Claude SDK OAuth continuity observations", () => {
 				},
 			},
 		]);
+	});
+
+	it("carries the retained attempt's cache cost and native turn count on the observation and log line (#1976)", async () => {
+		residentBoundary(
+			(prompt, options) =>
+				new ResidentQuery(prompt, options, {
+					num_turns: 2,
+					usage: {
+						input_tokens: 12,
+						output_tokens: 40,
+						cache_read_input_tokens: 0,
+						cache_creation_input_tokens: 397_299,
+					},
+				}),
+		);
+		const sink = observationSink();
+		const sessionId = "observability-cost";
+		await streamAnthropicSubscription(
+			model,
+			{ messages: [{ role: "user", content: "one", timestamp: 1 }] },
+			{ cwd: process.cwd(), ...mainOptions(sessionId) },
+		).result();
+
+		const cost = { cacheRead: 0, cacheWrite: 397_299, inputTokens: 12, numTurns: 2 };
+		expect(sink.observations).toEqual([expect.objectContaining({ kind: "bootstrap", ...cost })]);
+		expect(sink.logged.find((line) => line.event === "claude_sdk_oauth_session_continuity")?.data).toEqual(
+			expect.objectContaining(cost),
+		);
+	});
+
+	it.each([
+		["tainted_compaction", true],
+		["model_changed", true],
+		["branch_diverged", true],
+		["tainted_fork", true],
+		["cross_root_unsupported", true],
+		["assistant_rewritten", false],
+		["registry_miss", false],
+		["sent_stream_diverged", false],
+		["resume_initialization_failed", false],
+	] as const)("classifies a %s flatten as an expected rebuild: %s (#1976)", (reason, expected) => {
+		const observation = observeSessionSyncDecision({
+			kind: "cold-seed",
+			reason,
+			deltaMessages: 3,
+			firstTurn: false,
+			senpiSessionId: `classify-${reason}`,
+		});
+		expect(observation.kind).toBe("flatten");
+		expect(observation.expectedRebuild).toBe(expected ? true : undefined);
 	});
 
 	it("sanitizes arbitrary close and pump errors into the fixed cause vocabulary", () => {
