@@ -63,7 +63,7 @@ export {
 	type AccountPoolBlockedAccount,
 	type AccountPoolDiagnostic,
 	type AccountPoolNextStep,
-	accountPoolNextStep,
+	accountPoolDetail,
 } from "./provider-diagnostic-account-pool.ts";
 export { isTlsChainVerificationCode, PROVIDER_DIAGNOSTIC_MAX_BYTES };
 

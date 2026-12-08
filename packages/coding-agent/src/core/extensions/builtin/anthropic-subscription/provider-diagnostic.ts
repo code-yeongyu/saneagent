@@ -1,12 +1,12 @@
 import {
 	type AccountPoolBlockedAccount,
-	accountPoolNextStep,
+	accountPoolDetail,
 	type ProviderDiagnostic,
 	type ProviderDiagnosticCategory,
 	sanitizeProviderDiagnostic,
 } from "@earendil-works/pi-ai";
 import { isThinkingBindingMismatchText } from "@earendil-works/pi-ai/api/anthropic-thinking-binding";
-import { AllAccountsBlockedError } from "./affinity.ts";
+import { AllAccountsBlockedError, isUserActionBlock } from "./affinity.ts";
 import { classifySdkError, type SdkErrorKind } from "./errors.ts";
 import { ClassifiedSdkError } from "./failover.ts";
 
@@ -27,16 +27,18 @@ const CAUSE_DEPTH = 8;
 
 /**
  * The pool detail of a refusal: every account, and what to do next given when the pool comes back on its own. A
- * failed login is stored with a deadline but lasts until a new login, so it is listed with no `blockedUntil`.
+ * failed login, billing or organization block is stored with a re-probe deadline but lasts until someone acts, so it
+ * is listed with no `blockedUntil`. A refusal with account fallback off speaks for its one account, not the pool: it
+ * keeps that account's own guidance and carries no pool detail.
  */
 function accountPoolOf(pool: AllAccountsBlockedError, resetsAt: number | undefined) {
+	if (pool.unavailableAccount !== undefined) return {};
 	const accounts: AccountPoolBlockedAccount[] = pool.accounts.map((account) =>
-		account.until === undefined || account.reason === "auth_error"
+		account.until === undefined || isUserActionBlock(account.reason)
 			? { name: account.name, reason: account.reason }
 			: { name: account.name, reason: account.reason, blockedUntil: account.until },
 	);
-	const nextStep = accountPoolNextStep(accounts, resetsAt);
-	return nextStep === undefined ? {} : { accountPool: { accounts, nextStep } };
+	return accountPoolDetail(accounts, resetsAt);
 }
 
 /** The pool refusal behind `error`: the error itself or one it carries as `cause`, so wrapping never hides it. */

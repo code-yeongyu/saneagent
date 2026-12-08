@@ -1,6 +1,6 @@
 import {
 	type AccountPoolBlockedAccount,
-	accountPoolNextStep,
+	accountPoolDetail,
 	type ProviderDiagnostic,
 	sanitizeProviderDiagnostic,
 } from "@earendil-works/pi-ai";
@@ -31,8 +31,7 @@ export function cursorCliDiagnostic(error: unknown): ProviderDiagnostic | undefi
 			? { name: account.name, reason: account.reason }
 			: { name: account.name, reason: account.reason, blockedUntil: account.until },
 	);
-	const nextStep = accountPoolNextStep(accounts, pool.soonestUnblockAt);
-	const accountPool = nextStep === undefined ? {} : { accountPool: { accounts, nextStep } };
+	const accountPool = accountPoolDetail(accounts, pool.soonestUnblockAt);
 	if (pool.soonestUnblockAt === undefined) {
 		return sanitizeProviderDiagnostic({
 			category: "auth",

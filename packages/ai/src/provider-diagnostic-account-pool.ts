@@ -70,6 +70,19 @@ export function accountPoolNextStep(
 	return { kind: "unblock", account: manual.name };
 }
 
+/**
+ * The pool detail a refusal carries: none when it names no account, or when the pool is larger than the bound
+ * `parseAccountPoolDiagnostic` keeps, so an oversized pool still carries its flat category, code and reset.
+ */
+export function accountPoolDetail(
+	accounts: readonly AccountPoolBlockedAccount[],
+	resetsAt: number | undefined,
+): { accountPool?: AccountPoolDiagnostic } {
+	if (accounts.length > MAX_ACCOUNTS) return {};
+	const nextStep = accountPoolNextStep(accounts, resetsAt);
+	return nextStep === undefined ? {} : { accountPool: { accounts: [...accounts], nextStep } };
+}
+
 function parseAccount(value: unknown): AccountPoolBlockedAccount | undefined {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
 	const name = Reflect.get(value, "name");

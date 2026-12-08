@@ -3,11 +3,9 @@
  * block reason, `blockedUntil` or none) and a typed next step, in this precedence: wait for the soonest account that
  * comes back on its own; re-login when every block is a failed login; otherwise unblock or reset a named account.
  */
-import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { AgentSessionRuntime } from "../../../src/core/agent-session-runtime.ts";
-import type { AccountSlot } from "../../../src/core/extensions/builtin/anthropic-subscription/accounts.ts";
-import { selectAccount } from "../../../src/core/extensions/builtin/anthropic-subscription/affinity.ts";
 import { anthropicSubscriptionDiagnostic } from "../../../src/core/extensions/builtin/anthropic-subscription/provider-diagnostic.ts";
 import {
 	overrideSdkBoundary,
@@ -18,48 +16,15 @@ import { selectAccount as selectCursorAccount } from "../../../src/core/extensio
 import { cursorCliDiagnostic } from "../../../src/core/extensions/builtin/cursor-cli-oauth/provider-diagnostic.ts";
 import { createRpcConnectionHandler } from "../../../src/modes/rpc/connection-handler.ts";
 import { createHarness } from "../harness.ts";
-
-const NOW = Date.parse("2026-12-08T10:00:00.000Z");
-const LIMITED_UNTIL = Date.parse("2026-12-08T13:00:00.000Z");
-const BILLING_PROBE = Date.parse("2026-12-08T10:05:00.000Z");
-/** A failed login is stored with a far deadline; it still lasts until a new login. */
-const LOGIN_HOLD = Date.parse("2026-12-10T10:00:00.000Z");
-
-const model: Model<Api> = {
-	id: "claude-test",
-	name: "Claude test",
-	api: "claude-sdk-oauth",
-	provider: "anthropic-subscription",
-	baseUrl: "claude-sdk-oauth",
-	reasoning: true,
-	input: ["text"],
-	cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 },
-	contextWindow: 200_000,
-	maxTokens: 8_192,
-};
-
-function account(name: string, index: number, blockReason: string, blockedUntil = LOGIN_HOLD): AccountSlot {
-	return {
-		name,
-		source: "login",
-		store: "claude-cli",
-		dirId: index.toString(16).padStart(32, "0"),
-		blockReason,
-		blockedUntil,
-	};
-}
-
-function refusal(select: () => unknown): unknown {
-	try {
-		select();
-	} catch (error) {
-		return error;
-	}
-	throw new Error("expected the pool to refuse");
-}
-
-const anthropicRefusal = (accounts: AccountSlot[]) =>
-	refusal(() => selectAccount(accounts, { now: NOW, model: model.id }));
+import {
+	account,
+	anthropicRefusal,
+	BILLING_PROBE,
+	LIMITED_UNTIL,
+	model,
+	NOW,
+	refusal,
+} from "./8286-account-pool-support.ts";
 
 async function failedTurn(error: unknown): Promise<AssistantMessage> {
 	overrideSdkBoundary({
@@ -151,7 +116,7 @@ describe("an all-blocked pool's turn error names every account and the next step
 		expect(diagnostic).not.toHaveProperty("resetsAt");
 		expect(diagnostic?.accountPool).toEqual({
 			accounts: [
-				{ name: "work", reason: "billing", blockedUntil: BILLING_PROBE },
+				{ name: "work", reason: "billing" },
 				{ name: "home", reason: "auth_error" },
 			],
 			nextStep: { kind: "unblock", account: "work" },
