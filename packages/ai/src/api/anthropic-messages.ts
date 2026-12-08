@@ -1515,6 +1515,12 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 				throw error;
 			}
 			const { params: sentParams, response } = requestOutcome;
+			// senpi#3399: with `thinking.display: "summarized"` a streamed thinking block is the
+			// summary, not the billed reasoning itself, which ran before the first summary chunk.
+			// The sent params are the contract: only a request that asked for summaries earns the marker.
+			const thinkingConfig = sentParams.thinking;
+			const summarizedThinkingRequested =
+				thinkingConfig !== undefined && "display" in thinkingConfig && thinkingConfig.display === "summarized";
 			await options?.onResponse?.({ status: response.status, headers: headersToRecord(response.headers) }, model);
 			stream.push({ type: "start", partial: output });
 
@@ -1809,6 +1815,16 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 						})),
 					},
 				});
+			}
+
+			// senpi#3399: mark usage so the timing window starts at the response start instead of the
+			// first summary chunk. A reasoning count (output_tokens_details.thinking_tokens) already
+			// implies the same window on its own, and redacted thinking never streams a summary.
+			if (
+				summarizedThinkingRequested &&
+				output.content.some((block) => block.type === "thinking" && !block.redacted)
+			) {
+				output.usage.reasoningSummarized = true;
 			}
 
 			combinedAbort.cleanup();
@@ -2278,10 +2294,7 @@ function buildParams(
 	const { cacheControl } = getCacheControl(model, options?.cacheRetention ?? model.cacheRetention, options?.env);
 	const initialSystemMessage = getInitialSystemMessage(context.messages);
 	const initialSystemText = initialSystemMessage ? getSystemMessageText(initialSystemMessage) : "";
-	const transformedMessages = transformMessages(context.messages, model, normalizeToolCallId, {
-		preserveThinking: options?.thinkingEnabled === true,
-		preserveUnsignedThinking: true,
-	});
+	const transformedMessages = transformAnthropicMessages(context.messages, model, options?.thinkingEnabled === true);
 	// The prompt travels in `params.system`; the leading system message is not a turn.
 	const conversationMessages = initialSystemMessage ? transformedMessages.slice(1) : transformedMessages;
 	// Context reduction marks the last message its frontier leaves unchanged: on a frontier step both the
@@ -2610,6 +2623,53 @@ function convertToolResult(
 interface ConvertedAnthropicMessages {
 	messages: MessageParam[];
 	assistantLevels: Map<number, AnthropicEffort>;
+	/** The transformed assistant message each assistant param was converted from, keyed by param index. */
+	assistantSources: Map<number, AssistantMessage>;
+}
+
+function transformAnthropicMessages(
+	messages: Message[],
+	model: Model<"anthropic-messages">,
+	preserveThinking: boolean,
+): Message[] {
+	return transformMessages(messages, model, normalizeToolCallId, {
+		preserveThinking,
+		preserveUnsignedThinking: true,
+	});
+}
+
+export interface AnthropicMessageParamsOptions {
+	/** Replay same-model signed thinking as `thinking` blocks; the request path sets this when thinking is enabled. */
+	preserveThinking?: boolean;
+	/** How same-model thinking without a signature is replayed; `text` unless the endpoint accepts empty signatures. */
+	unsignedThinkingReplay?: UnsignedThinkingReplay;
+}
+
+export interface AnthropicMessageParams {
+	messages: MessageParam[];
+	/** The assistant message each assistant param was converted from, keyed by param index. */
+	assistantSources: ReadonlyMap<number, AssistantMessage>;
+}
+
+/**
+ * Convert a senpi history to Anthropic message params with the same rules a Messages API request applies: tool-call
+ * id normalization and result pairing, thinking replay (signed same-model thinking kept, anything else as text), and
+ * tool results with their images. No cache breakpoints are set. The model only needs to be Anthropic-shaped: its
+ * provider, api and id decide which assistant messages count as same-model.
+ */
+export function toAnthropicMessageParams(
+	messages: Message[],
+	model: Model<Api>,
+	options: AnthropicMessageParamsOptions = {},
+): AnthropicMessageParams {
+	const anthropicModel = model as Model<"anthropic-messages">;
+	const converted = convertMessages(
+		transformAnthropicMessages(messages, anthropicModel, options.preserveThinking ?? true),
+		anthropicModel,
+		undefined,
+		options.unsignedThinkingReplay ?? "text",
+	);
+	return { messages: converted.messages, assistantSources: converted.assistantSources };
 }
 
 function convertMessages(
@@ -2624,6 +2684,7 @@ function convertMessages(
 ): ConvertedAnthropicMessages {
 	const params: MessageParam[] = [];
 	const assistantLevels = new Map<number, AnthropicEffort>();
+	const assistantSources = new Map<number, AssistantMessage>();
 	const loadedToolNames = new Set<string>();
 	let stablePrefixCheckpoints = 0;
 	// Later system messages are held back and emitted directly before the next assistant
@@ -2809,6 +2870,7 @@ function convertMessages(
 				role: "assistant",
 				content: blocks,
 			});
+			assistantSources.set(messageIndex, msg);
 			if (
 				cacheControl &&
 				msg.promptCacheBreakpoint === true &&
@@ -2858,7 +2920,7 @@ function convertMessages(
 	const lastParam = params[params.length - 1];
 	if (cacheControl && lastParam?.role === "system") {
 		markSystemMessageCacheCheckpoint(lastParam, cacheControl);
-		return { messages: params, assistantLevels };
+		return { messages: params, assistantLevels, assistantSources };
 	}
 	// Four breakpoints at most: system, tools or a second stable-prefix checkpoint, a stable-prefix
 	// checkpoint and the final user turn. A stable-prefix checkpoint takes the preceding tool-loop
@@ -2873,7 +2935,7 @@ function convertMessages(
 		}
 	}
 
-	return { messages: params, assistantLevels };
+	return { messages: params, assistantLevels, assistantSources };
 }
 
 function isAnthropicEffort(value: unknown): value is AnthropicEffort {

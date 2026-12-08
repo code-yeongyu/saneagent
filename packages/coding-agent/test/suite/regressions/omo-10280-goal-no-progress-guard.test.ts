@@ -117,6 +117,15 @@ function timestampedPollTurn(turn: number): AgentMessage[] {
 	);
 }
 
+// senpi#3580: result shapes the noise mask must leave visible, each advancing every turn.
+function readTurn(turn: number, text: string): AgentMessage[] {
+	return toolTurn(turn, { name: "bash", arguments: { command: "./status.sh" } }, { text, isError: false });
+}
+
+function hexLetters(turn: number): string {
+	return [...turn.toString(6).padStart(8, "0")].map((digit) => "abcdef"[Number(digit)]).join("");
+}
+
 function advancingPollTurn(turn: number): AgentMessage[] {
 	return toolTurn(
 		turn,
@@ -261,6 +270,10 @@ describe("omo#10280: no fixed auto-continue cap, a no-progress guard instead", (
 	it.each([
 		["a poll whose build counter really advances", advancingPollTurn],
 		["repeated edits of the same file with different content", sameFileEditTurn],
+		["a byte counter of six or more digits", (turn: number) => readTurn(turn, `Downloaded ${1048576 + turn * 4096} / 9437184 bytes`)],
+		["a line:col location whose column is ten or more", (turn: number) => readTurn(turn, `src/parser.ts:12:${10 + turn}: error`)],
+		["a spaced number and unit", (turn: number) => readTurn(turn, `${100 - turn} m remaining`)],
+		["a word made only of the letters a-f", (turn: number) => readTurn(turn, `state ${hexLetters(turn)}`)],
 	] as const)("keeps counting %s as progress", { timeout: 60_000 }, async (_label, progressTurn) => {
 		const { harness, turn, ref } = await startGoal(`omo-10280-real-change-${_label.replace(/[^a-z]+/gi, "-")}`);
 		const turns = GOAL_NO_PROGRESS_CONTINUATION_LIMIT + 20;

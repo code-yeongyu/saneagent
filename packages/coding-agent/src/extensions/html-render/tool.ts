@@ -1,8 +1,8 @@
+import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
-import { resolvePromptSurface } from "../../core/dynamic-prompt/build.ts";
 import { defineTool, type ExtensionToolContext, type ToolDefinition } from "../../core/extensions/types.ts";
 import { injectHtmlRenderBootstrap } from "./bootstrap.ts";
 import {
@@ -84,22 +84,37 @@ const clampHeight = (height: number | undefined) =>
 	height === undefined ? undefined : Math.min(2000, Math.max(80, Math.round(height)));
 
 /**
- * Whether this session's host shows the page. The OmO desktop opens every session it renders with
- * `open_session.promptSurface: "app"` and publishes a completed call from its details; every other
- * surface (terminal, chat bridge, or none named) only gets the file. The result states which happened,
- * because the model trusts it in later turns too (senpi#6273). On a hand (brain/hand split) `ctx.promptSurface` is the
- * brain session's, sent with the call (senpi#6921); a runtime that knows none falls back to the environment.
+ * Whether this session's client shows the page: its UI declared `inline_html` (the OmO desktop publishes a completed
+ * call from its details). The prompt surface only says how replies are formatted, so it never implies this (senpi#6346);
+ * every other client only gets the file. The result states which happened, because the model trusts it in later turns
+ * too (senpi#6273). On a hand (brain/hand split) `ctx.inlineHtml` is the brain session's, sent with the call.
  */
-const hostRendersPage = (ctx: ExtensionToolContext): boolean =>
-	(ctx.promptSurface ?? resolvePromptSurface(process.env)) === "app";
+const hostRendersPage = (ctx: ExtensionToolContext): boolean => ctx.inlineHtml === true;
 
 type ShowHtmlPageResult = Awaited<ReturnType<ToolDefinition<typeof Params, ShowHtmlPageDetails>["execute"]>>;
+
+/**
+ * Writes the prepared page under a name no concurrent call shares (senpi#2840): a random suffix plus
+ * flag "wx", so two same-title pages written in the same millisecond land in two files instead of
+ * the later write replacing the earlier one. An EEXIST collision retries with fresh entropy.
+ */
+async function writePageExclusively(dir: string, safeName: string, prepared: string): Promise<string> {
+	for (let attempt = 0; ; attempt++) {
+		const path = join(dir, `${safeName}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}.html`);
+		try {
+			await writeFile(path, prepared, { encoding: "utf8", flag: "wx" });
+			return path;
+		} catch (error) {
+			if ((error as { code?: string }).code !== "EEXIST" || attempt >= 8) throw error;
+		}
+	}
+}
 
 /**
  * The standalone file producer, shared by CLI and desktop host attachments. `shownInline` says whether
  * the host shows the page to the reader; the result states which happened, because the model trusts
  * it in later turns too (senpi#6273). A host attachment serves its own renderer (the OmO desktop shows
- * the page inline), so it defaults to true; the standalone tool passes what its session's surface does.
+ * the page inline), so it defaults to true; the standalone tool passes whether its session's client does.
  * The page is handed with its images inlined when it fits MAX_HANDED_PAGE_CHARACTERS; the session's
  * budget across pages is applied by handHtmlPage, which sees the session.
  */
@@ -123,8 +138,7 @@ export async function writeHtmlPage(
 			.replace(/\s+/g, " ")
 			.trim()
 			.slice(0, 60) || "page";
-	const path = join(dir, `${safeName}-${Date.now().toString(36)}.html`);
-	await writeFile(path, prepared, "utf8");
+	const path = await writePageExclusively(dir, safeName, prepared);
 	const imagesInlined = inlined.html.length <= MAX_HANDED_PAGE_CHARACTERS;
 	const resultText = handedPageText({
 		path,

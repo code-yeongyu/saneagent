@@ -244,12 +244,22 @@ function peerDeliveryId(notice: unknown): string | undefined {
 	return "message" in notice ? peerMessageDeliveryId(notice.message) : undefined;
 }
 
-/** The peer delivery ids a `session-notice` entry's data holds: what answers for the ledger after a restart. */
-export function heldNoticeDeliveryIds(data: unknown): string[] {
+/** A peer delivery a `session-notice` entry holds: its ledger id and the message it carries. */
+export type HeldPeerDelivery = { readonly deliveryId: string; readonly message: unknown };
+
+/** The peer deliveries a `session-notice` entry's data holds, in order. */
+export function heldNoticePeerDeliveries(data: unknown): HeldPeerDelivery[] {
 	if (typeof data !== "object" || data === null) return [];
 	const notices: unknown[] = "notices" in data && Array.isArray(data.notices) ? data.notices : [data];
 	return notices.flatMap((notice) => {
-		const id = peerDeliveryId(notice);
-		return id === undefined ? [] : [id];
+		const deliveryId = peerDeliveryId(notice);
+		if (deliveryId === undefined || typeof notice !== "object" || notice === null || !("message" in notice))
+			return [];
+		return [{ deliveryId, message: notice.message }];
 	});
+}
+
+/** The peer delivery ids a `session-notice` entry's data holds: what answers for the ledger after a restart. */
+export function heldNoticeDeliveryIds(data: unknown): string[] {
+	return heldNoticePeerDeliveries(data).map(({ deliveryId }) => deliveryId);
 }

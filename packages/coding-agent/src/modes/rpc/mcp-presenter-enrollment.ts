@@ -132,7 +132,11 @@ export function parsePresenterEnrollment(value: unknown): PresenterEnrollment | 
 	};
 }
 
-/** JSON.stringify on this fixed primitive tuple is the canonical UTF-8 signed encoding. */
+/**
+ * JSON.stringify on this fixed primitive tuple is the canonical UTF-8 signed encoding. Its last element, `30000`, is
+ * part of the v2 transcript: the enrollment answer window in milliseconds, fixed by the protocol version and signed so
+ * a peer cannot claim a different window (senpi#4376).
+ */
 export function presenterEnrollmentTranscript(
 	request: PresenterEnrollment,
 	hostInstance: string,

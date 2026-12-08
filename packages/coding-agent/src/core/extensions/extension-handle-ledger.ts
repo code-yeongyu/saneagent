@@ -37,6 +37,10 @@ class ExtensionHandleLedger implements HandleOwner {
 		};
 	}
 
+	reopen(): void {
+		this.closed = false;
+	}
+
 	reclaim(): { readonly counts: Readonly<Record<OwnedHandleKind, number>>; readonly failures: readonly string[] } {
 		this.closed = true;
 		const counts: Record<OwnedHandleKind, number> = { server: 0, socket: 0, timer: 0 };
@@ -157,6 +161,13 @@ export function registerRunnerExtensions(runner: object, extensions: readonly Ex
 /** `reclaimExtensionHandles` for the extension instances of `runner`; a runner never registered has none. */
 export function reclaimRunnerHandles(runner: object): void {
 	reclaimExtensionHandles(runnerExtensions.get(runner) ?? []);
+}
+
+/** Reopens non-builtin handle ledgers when an active runner restarts via `session_start` after a failed reload. */
+export function reopenRunnerHandles(runner: object): void {
+	for (const extension of runnerExtensions.get(runner) ?? []) {
+		ledgers.get(extension)?.reopen();
+	}
 }
 
 function plural(count: number, noun: string): string {

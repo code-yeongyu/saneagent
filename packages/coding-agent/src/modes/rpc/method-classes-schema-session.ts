@@ -272,9 +272,11 @@ const SURFACE_AND_ACCOUNT_SCHEMAS = {
 		ifEtag: Type.Union([Id, Type.Null()]),
 	}),
 	extension_request: session("extension_request", { name: Id, data: Opt(Type.Unknown()) }),
+	read_extension_state: session("read_extension_state", { name: Id, data: Opt(Type.Unknown()), observe: OptBool }),
 	"eval_cells.list": session("eval_cells.list", {}),
 	"eval_cells.peek": session("eval_cells.peek", { cellId: Id, tailBytes: OptNum }),
 	"eval_cells.stop": session("eval_cells.stop", { cellId: Id }),
+	list_background: session("list_background", {}),
 	get_auth_providers: session("get_auth_providers", {}),
 	login_start: session("login_start", { provider: Id, slotId: OptId }),
 	login_cancel: session("login_cancel", { provider: Id }),
@@ -290,6 +292,7 @@ const SURFACE_AND_ACCOUNT_SCHEMAS = {
 	set_client_info: session("set_client_info", {
 		width: Type.Integer({ minimum: 1, maximum: 100_000 }),
 		capabilities: Opt(Strings),
+		client_id: Opt(Type.String({ minLength: 1, maxLength: 256 })),
 		remoteOrigin: Opt(Type.Object({ deviceId: Id, deviceName: OptId }, { additionalProperties: false })),
 	}),
 };

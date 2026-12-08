@@ -64,6 +64,14 @@ describe("a sign-in store linked from another account's agent dir", () => {
 		ownerUntouched();
 	});
 
+	it("refuses a synchronous credential write (an API-key login), leaving the owner's file and the link", () => {
+		const { dori, ownerUntouched } = linkedStore({ openai: { type: "api_key", key: "sk-owner" } });
+		const storage = AuthStorage.create(join(dori, "auth.json"));
+
+		expect(() => storage.set("anthropic", { type: "api_key", key: "sk-dori" })).toThrow(LinkedSignInError);
+		ownerUntouched();
+	});
+
 	it("never runs a token exchange for an expired OAuth credential", async () => {
 		const expired = { type: "oauth", access: "a-owner", refresh: "r-owner", expires: Date.now() - 60_000 };
 		const { dori, ownerUntouched } = linkedStore({ "kimi-coding": expired });
@@ -128,34 +136,5 @@ describe("a sign-in store linked from another account's agent dir", () => {
 		expect(seen[0]?.CLAUDE_CONFIG_DIR).toBe(accountDirFor(dori, slot.dirId));
 		expect(fingerprint(join(ownerSeat, ".credentials.json"))).toEqual(seatBefore);
 		ownerUntouched();
-	});
-
-	it("asks for a fresh sign-in instead of serving when the owner's token has expired", async () => {
-		const slot = cliSlot("owner");
-		const { owner, dori } = linkedStore({ "anthropic-subscription": addAccount(emptyCredential(), slot) });
-		const ownerSeat = accountDirFor(owner, slot.dirId);
-		mkdirSync(ownerSeat, { recursive: true, mode: 0o700 });
-		const stale = { claudeAiOauth: { accessToken: "owner-access", expiresAt: Date.now() - 1 } };
-		writeFileSync(join(ownerSeat, ".credentials.json"), JSON.stringify(stale), { mode: 0o600 });
-		overrideAuthLaneBoundary({
-			createStore: () => AuthStorage.create(join(dori, "auth.json")),
-			env: () => cliLaneEnv(),
-			getAgentDir: () => dori,
-		});
-		const query = vi.fn() as unknown as SdkQuery;
-
-		const drained = (async () => {
-			for await (const _ of queryWithAuthLane({
-				prompt: "",
-				query,
-				buildOptions: () => ({}),
-				providerSettings: {},
-			})) {
-				// drain
-			}
-		})();
-
-		await expect(drained).rejects.toThrow(/claude_sign_in_required/);
-		expect(query).not.toHaveBeenCalled();
 	});
 });

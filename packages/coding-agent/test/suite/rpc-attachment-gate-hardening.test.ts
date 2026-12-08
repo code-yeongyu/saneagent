@@ -24,6 +24,8 @@ it("exempts exactly the reviewed commands from the attach gate", () => {
 			"get_available_models",
 			"get_available_thinking_levels",
 			"get_commands",
+			// senpi#4171: an observing read (method class `observe`), like get_available_thinking_levels.
+			"get_model_thinking_level",
 			"get_effect_status",
 			"get_entries",
 			"get_fast_mode",
@@ -51,6 +53,8 @@ it("exempts exactly the reviewed commands from the attach gate", () => {
 			"get_steering_messages",
 			"get_subscription_limits",
 			"get_tree",
+			// senpi#7862: the live background set, an observing read like eval_cells.list.
+			"list_background",
 			// senpi#5938: lists the engine's hands and a session's recorded hand; an observing read like list_sessions.
 			// select_hand, which changes where the session's tools run, stays gated.
 			"list_hands",
@@ -59,6 +63,8 @@ it("exempts exactly the reviewed commands from the attach gate", () => {
 			"open_session",
 			"park_session",
 			"claim_session",
+			// senpi#7107: an observing read of an observable extension handler, with no request context.
+			"read_extension_state",
 			// senpi#6307: reads one allowlisted instruction file, without effect like get_project_settings;
 			// write_project_file stays gated.
 			"read_project_file",
@@ -74,6 +80,22 @@ it("exempts exactly the reviewed commands from the attach gate", () => {
 			"warm",
 		].sort(),
 	);
+});
+
+// senpi#4171: get_model_thinking_level is an observing read (method class `observe`), like its sibling
+// get_available_thinking_levels; an observer that does not hold the session is served it.
+it("serves an unattached observer both thinking-level reads", async () => {
+	await using rig = await attachmentRig();
+	const ref = await rig.session();
+	for (const read of [
+		{ type: "get_available_thinking_levels" },
+		{ type: "get_model_thinking_level", provider: "faux", modelId: "faux-1" },
+	]) {
+		const command = { ...read, id: read.type, sessionId: ref.sessionId };
+		expect(await rig.send("stranger", command as Parameters<typeof rig.send>[1]), read.type).not.toMatchObject(
+			NOT_ATTACHED,
+		);
+	}
 });
 
 // Lead ruling 2026-10-22 (senpi#3814): record_user_activity is gated. Its only known caller, the desktop prewarm

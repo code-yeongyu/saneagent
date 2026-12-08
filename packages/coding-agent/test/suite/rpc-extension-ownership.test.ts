@@ -79,7 +79,7 @@ it("retires captured ownership during an asynchronous handler without waiting fo
 	const started = await ready;
 
 	// When: the transport disconnects during the handler's own asynchronous wait.
-	await host.router.releaseConnection("client-a");
+	await host.drop("client-a");
 	const finished = await waiting;
 
 	// Then: trusted context was present and its retirement unblocked the handler.
@@ -100,8 +100,8 @@ it("aborts only the departed owner's context while another attachment keeps the 
 	expect(a.supported).toBe(true);
 	expect(b.supported).toBe(true);
 
-	// When: the host releases A, without disposing B's session.
-	await host.router.releaseConnection("client-a");
+	// When: A's transport drops, without disposing B's session.
+	await host.drop("client-a");
 	const after = responseData(await host.send("client-b", request));
 
 	// Then: the captured lifetime is retired immediately, not whichever caller is current.

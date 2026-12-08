@@ -1,3 +1,132 @@
+## 2026-11-22 - Long ask-user questions stay readable in the widget and the fullscreen dock (senpi#4331)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/components/ask-user-async-widget.ts`: the pending-question widget wraps the question to the terminal width with `wrapTextWithAnsi` instead of cutting it with an ellipsis; every wrapped row keeps the click-to-expand hit.
+- `packages/coding-agent/src/modes/interactive/chat-viewport.ts`: the fullscreen input dock is wrapped in a `ScrollView` (follows its end, chains unused wheel deltas to the transcript, no scrollbar), so a dock taller than the screen scrolls instead of clipping its rows.
+
+### Why
+
+- A long ask-user question ended in an ellipsis in the widget, and in fullscreen mode the expanded question overlay lost its bottom rows (question end, options, hints) when it was taller than the screen, with no way to reach them (senpi#4331).
+
+### Why an extension could not handle it
+
+- The widget and the fullscreen dock layout are core interactive-mode rendering; extensions cannot replace how the built-in ask-user widget renders or how the dock is laid out.
+
+### Expected merge conflict zones
+
+- LOW: `createChatViewport` return block in `chat-viewport.ts`; the question-row block of `AskUserAsyncWidget.render` in `ask-user-async-widget.ts`.
+
+## 2026-12-01 - Fallback notices say a fallback is turn-scoped; a server-fallback abort ends the turn (senpi#7989)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/interactive-mode.ts`: the model-fallback notice adds that the next turn starts on the chosen model again when `scope` is `"turn"`; the server-fallback-abort notice says the turn ends on the decline and the exchange is left out of later requests, instead of promising a chain retry.
+
+### Why
+
+- A policy refusal no longer walks the fallback chain, and every fallback is turn-scoped by default (senpi#7989).
+
+### Why an extension could not handle it
+
+- These notices are the interactive mode's own rendering of core session events.
+
+### Expected merge conflict zones
+
+- LOW: `interactive-mode.ts` `retry_fallback_applied` and `server_fallback_aborted` cases.
+
+## 2026-11-30 - Terminal control endpoint advertises stream_start_timeout_state (senpi#7889)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/session-control-commands.ts`: the terminal endpoint's `get_protocol_info` lists `stream_start_timeout_state`; its `get_state` already answers through `buildRpcSessionState`.
+
+### Why
+
+- The terminal is where `streamStartTimeoutMs` changes live (the HTTP idle timeout setting), so its clients need the same capability gate as host clients.
+
+### Why an extension could not handle it
+
+- The endpoint's capability list is built in core; extensions cannot extend it.
+
+### Expected merge conflict zones
+
+- LOW: the capability import and list in `session-control-commands.ts`.
+
+## 2026-11-30 - Control endpoint answers `busy` (senpi#7890)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/session-control-input-commands.ts`: the new admission kind `busy` is answered as a refusal (nothing delivered, send again once idle).
+
+### Why
+
+- oh-my-openagent#15871 adds `busy` to the admission kinds; every switch over them answers it.
+
+### Why an extension could not handle it
+
+- The endpoint's input commands are part of the TUI host.
+
+### Expected merge conflict zones
+
+- LOW: the admission-kind switch.
+
+## 2026-11-30 - Terminal control endpoint refuses input origin (senpi#7850)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/session-control-input-commands.ts`: `origin` joins `UNSERVED_INPUT_FIELDS`, so a terminal control endpoint refuses it `unsupported_field` instead of dropping it.
+
+### Why
+
+- Terminal admission takes every input as an external sender's and cannot carry a person's origin; a silently dropped `origin` would misstate who spoke.
+
+### Why an extension could not handle it
+
+- The control endpoint's input admission is core interactive-mode code.
+
+### Expected merge conflict zones
+
+- LOW: the `UNSERVED_INPUT_FIELDS` list.
+
+## 2026-11-22 - A dead tui endpoint keeps naming its session (senpi#7341, fixes #2680)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/session-control-registry.ts`: `registerTuiEndpoint` takes the terminal's `session` and writes `tui-session.json` inside the registration's ensure lock, after `endpoint.json`.
+- `packages/coding-agent/src/modes/interactive/session-control-endpoint.ts`: registration passes `{ id, path, name, cwd }` from the live session; the dead-`tui` sweep passes `keepDeadNamingSessions: true`, so a dead endpoint that still names a session survives another terminal's registration.
+
+### Why
+
+- A terminal that died uncleanly left nothing on disk naming its session, and the startup sweep removed its endpoint within seconds of the next registration — the "kept for its next run" handle was lost twice over.
+
+### Why an extension could not handle it
+
+- Only registration, under the endpoint ensure lock, can write the record beside `endpoint.json`; an extension cannot take that lock or own the daemon directory.
+
+### Expected merge conflict zones
+
+- LOW: `registerTuiEndpoint` options and body; the `gcHostEndpoints` sweep call in `openEndpoint`.
+
+## 2026-11-22 - /login reports whether a saved API key was accepted (senpi#2725)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/interactive-mode.ts`: after the API-key dialog saves a literal key, `reportApiKeyVerification` asks the provider once through `verifyApiKey` and shows the verdict.
+- `packages/coding-agent/src/modes/interactive/login-outcome.ts`: `describeApiKeyVerification` turns the verdict into a rejected, accepted, or saved-without-verification notice.
+
+### Why
+
+- Any key was saved with only "Saved API key for X"; a refused key surfaced on a later request with no link back to the login.
+
+### Why an extension could not handle it
+
+- The built-in `/login` dialog owns the save and its status line; extensions cannot observe or annotate that step.
+
+### Expected merge conflict zones
+
+- LOW: `showApiKeyLoginDialog` and the new `reportApiKeyVerification` method in `interactive-mode.ts`; the login-outcome helpers.
+
 ## 2026-11-29 - The TUI reads session bodies asynchronously (senpi#3968)
 
 ### What changed

@@ -103,9 +103,11 @@ export async function retainHost(
 				queueMicrotask(() => this.emit("exit", 0));
 				break;
 			case "cancel_ui":
+			case "answerer_presence":
 			case "cancel_grant":
 			case "cancel_secret":
 			case "subscription_limits":
+			case "usage_refreshed":
 			case "owners_retired":
 				break;
 			case "mcp_form_bound":

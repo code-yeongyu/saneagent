@@ -23,6 +23,7 @@ import type { SessionEventWriter } from "./session-event-writer.ts";
 import type { RpcSessionLaunchProfile } from "./session-registry.ts";
 import type { HostToSessionWorker, SessionWorkerToHost, WorkerSnapshot } from "./session-worker-protocol.ts";
 import { subscriptionLimits } from "../../core/subscription-limits/limit-store.ts";
+import { refreshSubscriptionUsage, type UsageRefreshOutcome } from "../../core/subscription-limits/usage-poller.ts";
 import { SessionWorkerRequests, type WorkerRequestInput } from "./session-worker-requests.ts";
 import { WorkerIntake } from "./session-worker-intake.ts";
 import { acknowledge, acknowledgeGrant } from "./session-worker-signals.ts";
@@ -242,8 +243,11 @@ export class SessionWorkerClient {
 					"type" in command && command.type === "extension_ui_response"
 						? answeredUiRequestId(command as RpcExtensionUIResponse)
 						: undefined;
-				if (answered !== undefined && writer.acceptWorkerGrantResponse(sessionId, answered, connection) === false)
+				if (answered !== undefined && writer.acceptWorkerGrantResponse(sessionId, answered, connection) === false) {
+					const response = command as RpcExtensionUIResponse;
+					writer.enqueue(sessionId, refusedExtensionUiResponse(response.id, "grant_answer_refused"));
 					return;
+				}
 				if (answered !== undefined && this.secrets.refuses(answered)) {
 					const response = command as RpcExtensionUIResponse;
 					writer.enqueue(sessionId, refusedExtensionUiResponse(response.id, "secret_answer_refused"));
@@ -264,7 +268,9 @@ export class SessionWorkerClient {
 				});
 			},
 			cancelPendingExtensionUiRequests: () => this.post({ type: "cancel_ui" }),
-			connectionDetached: (connection) => this.postRetired(this.owners.detach(writer.connectionContext, connection)),
+			setAnswererPresence: (present) => this.post({ type: "answerer_presence", present }),
+			connectionDetached: (connection, incarnation) =>
+				this.postRetired(this.owners.detach(writer.connectionContext, connection, incarnation)),
 			dispose: async () => {
 				this.postRetired(this.owners.retireAll());
 				this.post({ type: "cancel_ui" });
@@ -578,6 +584,13 @@ export class SessionWorkerClient {
 			case "subscription_limits":
 				subscriptionLimits.adopt(message.limits);
 				return;
+			case "usage_refresh": {
+				// The host's poller re-reads; its reports reach the isolate through the mirror, posted before this answer.
+				const answer = (outcome: UsageRefreshOutcome) =>
+					this.post({ type: "usage_refreshed", id: message.id, outcome });
+				void refreshSubscriptionUsage(message.provider).then(answer, () => answer("unavailable"));
+				return;
+			}
 			case "failure":
 				this.fail(message.error);
 				return;

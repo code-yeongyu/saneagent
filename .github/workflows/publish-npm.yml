@@ -1,7 +1,7 @@
 name: Release
 # senpi#7469: the version is in the run title, so the draft cleanup and the publisher guard can see which run published it.
 # Only a "publish-only" run that is not a "dry-run" publishes; the stamp run and dry runs carry the version too.
-run-name: Release ${{ inputs.version || 'auto' }}${{ inputs.publish-only && ' publish-only' || '' }}${{ inputs.dry_run && ' dry-run' || '' }}
+run-name: Release ${{ inputs.version || 'auto' }}${{ inputs.publish-only && ' publish-only' || '' }}${{ inputs.hotfix_prs && ' hotfix' || '' }}${{ inputs.dry_run && ' dry-run' || '' }}
 
 'on':
   workflow_dispatch:
@@ -13,17 +13,6 @@ run-name: Release ${{ inputs.version || 'auto' }}${{ inputs.publish-only && ' pu
         default: ''
       sha:
         description: 'Release this exact commit (full 40-char sha, must be on main) instead of main at dispatch; later merges stay out of the tag. Empty = main.'
-        required: false
-        type: string
-        default: ''
-      # senpi#6859: waive the hosted "Check and test" wait with a CI-basis receipt for the pinned sha (see the release job).
-      ci_basis_receipt:
-        description: 'Waive the hosted "Check and test" wait for the pinned sha with this CI-basis receipt id (admin/maintain only; needs sha and ci_basis_head). Empty = wait for hosted CI.'
-        required: false
-        type: string
-        default: ''
-      ci_basis_head:
-        description: 'The commit the ci_basis_receipt covers; must equal the sha input exactly (40 hex).'
         required: false
         type: string
         default: ''
@@ -44,6 +33,28 @@ run-name: Release ${{ inputs.version || 'auto' }}${{ inputs.publish-only && ' pu
         default: false
       build_run_id:
         description: 'Set by Build Binaries: its run id. The publish-only run then finishes the GitHub Release once npm is done (senpi#6851). Empty for manual runs.'
+        required: false
+        type: string
+        default: ''
+      # senpi#7839: the emergency route. Release a published tag plus merged PRs without certifying main's tip; run it
+      # with `node scripts/hotfix-release.mjs` (.senpi/skills/release.md, "Hotfix"). Admin or maintain only.
+      hotfix_prs:
+        description: 'HOTFIX: merged PR numbers to ship on top of hotfix_base (e.g. 7836,7840). Non-empty = hotfix mode; needs hotfix_reason and hotfix_incident.'
+        required: false
+        type: string
+        default: ''
+      hotfix_base:
+        description: 'HOTFIX: the published release tag to start from (e.g. v2026.11.30). Empty = the npm latest version.'
+        required: false
+        type: string
+        default: ''
+      hotfix_reason:
+        description: 'HOTFIX: why this cannot wait for a normal release (one line).'
+        required: false
+        type: string
+        default: ''
+      hotfix_incident:
+        description: 'HOTFIX: the incident issue URL (https://github.com/<owner>/<repo>/issues/<n>).'
         required: false
         type: string
         default: ''
@@ -70,9 +81,14 @@ jobs:
       - name: Require a version for publish-only
         env:
           EXPECTED_VERSION: ${{ inputs.version }}
+          HOTFIX_PRS: ${{ inputs.hotfix_prs }}
         run: |
           test -n "$EXPECTED_VERSION" || {
             echo "::error::publish-only requires an explicit version" >&2
+            exit 1
+          }
+          test -z "$HOTFIX_PRS" || {
+            echo "::error::hotfix_prs starts a hotfix release; publish-only publishes a tag that already exists. Drop publish-only (senpi#7839)." >&2
             exit 1
           }
 
@@ -153,57 +169,6 @@ jobs:
           echo "::error::a release that is not a dry run must be dispatched on refs/heads/main, not ${DISPATCHED_REF}" >&2
           exit 1
 
-      # senpi#6859: a non-empty ci_basis_receipt waives the hosted "Check and test" wait in Run release only when this step
-      # accepts it: a pinned sha, ci_basis_head equal to it, an admin or maintain actor and well-formed inputs. Each refusal
-      # prints its own ::error:: and fails the job. It runs before Checkout, so it never depends on the checked-out tree. The
-      # role read needs only the metadata access every GITHUB_TOKEN has. An empty receipt skips the step: the wait stays.
-      - name: Accept or refuse the CI-basis receipt
-        if: inputs.ci_basis_receipt != ''
-        env:
-          CI_BASIS_RECEIPT: ${{ inputs.ci_basis_receipt }}
-          CI_BASIS_HEAD: ${{ inputs.ci_basis_head }}
-          RELEASE_SHA: ${{ inputs.sha }}
-          FORCE_TESTS: ${{ inputs.force_tests }}
-          PUBLISH_ONLY: ${{ inputs.publish-only }}
-          ACTOR: ${{ github.triggering_actor }}
-          GH_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -uo pipefail
-          export LC_ALL=C
-          refused=0
-          refuse() { echo "::error::$1" >&2; refused=1; }
-          [ "$FORCE_TESTS" != true ] || refuse "ci_basis_receipt waives the hosted CI wait, which a force_tests release does not have"
-          [ "$PUBLISH_ONLY" != true ] || refuse "ci_basis_receipt waives the hosted CI wait, which a publish-only run does not have"
-          [ -n "$CI_BASIS_RECEIPT" ] || refuse "ci_basis_receipt is empty"
-          case "$CI_BASIS_RECEIPT" in
-            [[:space:]]* | *[[:space:]]) refuse "ci_basis_receipt is blank or has leading or trailing whitespace" ;;
-          esac
-          [ "${#CI_BASIS_RECEIPT}" -le 200 ] || refuse "ci_basis_receipt is ${#CI_BASIS_RECEIPT} characters; at most 200 are allowed"
-          case "$CI_BASIS_RECEIPT" in
-            *[![:print:]]*) refuse "ci_basis_receipt must be printable ASCII with no newline or control character" ;;
-          esac
-          [ -n "$RELEASE_SHA" ] || refuse "ci_basis_receipt needs a pinned release commit: the sha input is empty"
-          if ! [[ "$CI_BASIS_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
-            refuse "ci_basis_head must be a full 40-character lowercase hex commit sha"
-          elif [ -n "$RELEASE_SHA" ] && [ "$CI_BASIS_HEAD" != "$RELEASE_SHA" ]; then
-            refuse "ci_basis_head ${CI_BASIS_HEAD} is not the pinned release commit (the sha input)"
-          fi
-          if ! [[ "$ACTOR" =~ ^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$ ]]; then
-            refuse "the triggering actor is missing or not a GitHub login"
-          elif ! role="$(gh api "repos/${GH_REPO}/collaborators/${ACTOR}/permission" --jq .role_name)"; then
-            refuse "could not read the repository role of ${ACTOR}"
-          elif [ "$role" != admin ] && [ "$role" != maintain ]; then
-            refuse "${ACTOR} has the '${role}' role; only admin or maintain may waive the hosted CI wait"
-          fi
-          [ "$refused" = 0 ] || exit 1
-          {
-            echo "CI-basis receipt: ${CI_BASIS_RECEIPT}"
-            echo "CI-basis head: ${CI_BASIS_HEAD}"
-            echo "Actor: ${ACTOR}"
-            echo "hosted CI wait waived by ci_basis_receipt"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -281,12 +246,20 @@ jobs:
 
       # The merged download root is untracked scratch. Copy every target's PTY prebuild
       # into the loader tree explicitly (native/prebuilds/<target>/senpi_pty.<target>.node)
-      # so the pack check below fails on a missing addon instead of packing the scratch
-      # root, which holds the grep addon and manifest files as well.
+      # instead of packing the scratch root, which holds the grep addon and manifest files as
+      # well. The script fails on a missing required target and prints each staged sha256;
+      # build-binaries.sh stages the standalone archives with the same script (senpi#7902).
       - name: Stage PTY prebuilds into the pty package
-        if: inputs.publish-only == true
+        if: inputs.publish-only == true && hashFiles('scripts/copy-native-pty-prebuilds.mjs') != ''
+        run: |
+          node scripts/copy-native-pty-prebuilds.mjs --artifacts packages/pty/.native-prebuild-artifacts --dest packages/pty
+
+      # A release commit cut before senpi#7902 has no staging script; it packages the way it shipped then.
+      - name: Stage PTY prebuilds into the pty package (release commit before senpi#7902)
+        if: inputs.publish-only == true && hashFiles('scripts/copy-native-pty-prebuilds.mjs') == ''
         run: |
           set -euo pipefail
+          echo "PTY prebuilds: scripts/copy-native-pty-prebuilds.mjs is absent at this release commit (cut before senpi#7902); staged with that commit's own copy step." | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
           artifacts="packages/pty/.native-prebuild-artifacts"
           for prebuild in "${artifacts}"/native/prebuilds/*/senpi_pty.*.node; do
             test -f "${prebuild}" || continue
@@ -309,12 +282,34 @@ jobs:
             cp "${prebuild}" "packages/coding-agent/native/socket-secret/prebuilds/${target}/"
           done
 
+      # senpi#3513: the grep tool's loader probes <senpi package>/native/prebuilds/<target>/senpi_grep.<target>.node;
+      # without it every installed runtime falls back to the rg engine. This copies every downloaded target; the
+      # publish step's pack check (--require-native-prebuilds) fails the release when a required one is missing.
+      # Kept inline, not in a script, so a publish-only retry of an older release commit still runs it.
+      - name: Stage grep prebuilds into the coding-agent package
+        if: inputs.publish-only == true
+        run: |
+          set -euo pipefail
+          artifacts="packages/pty/.native-prebuild-artifacts"
+          for prebuild in "${artifacts}"/native/prebuilds/*/senpi_grep.*.node; do
+            test -f "${prebuild}" || continue
+            target="$(basename "$(dirname "${prebuild}")")"
+            mkdir -p "packages/coding-agent/native/prebuilds/${target}"
+            cp "${prebuild}" "packages/coding-agent/native/prebuilds/${target}/senpi_grep.${target}.node"
+            echo "native grep ${target}: sha256 $(sha256sum "${prebuild}" | cut -d' ' -f1)"
+          done
+
       # coding-agent tool tests resolve rg/fd via system binaries first and only
       # download from GitHub releases as a fallback. Unauthenticated downloads
       # are rate-limited on shared runner egress IPs, which flakes the release
       # gate; provisioning the binaries here keeps the fallback unused.
       - name: Provision ripgrep and fd
-        run: sudo apt-get update && sudo apt-get install -y ripgrep fd-find
+        timeout-minutes: 5
+        # A publish-only retry can check out an older tag without the CI installer action.
+        run: |
+          options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=30)
+          sudo apt-get "${options[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${options[@]}" install -y ripgrep fd-find
 
       - name: Build all workspaces (so husky pre-commit type check resolves)
         run: npm run build
@@ -346,6 +341,21 @@ jobs:
           node_file=$(ls senpi_grep.*.node)
           echo "SENPI_GREP_NATIVE_PATH=$PWD/$node_file" >> "$GITHUB_ENV"
 
+      # senpi#7839: the hotfix's delta (base tag..stamped commit) is scanned for secrets before anything is pushed.
+      - name: Install gitleaks for the hotfix delta scan
+        if: needs.preflight.outputs.hotfix_picks != '' && inputs.publish-only != true
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
       - name: Download the forced-suite results
         if: inputs.force_tests == true && inputs.publish-only != true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -362,8 +372,11 @@ jobs:
           GH_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.UPSTREAM_AUTOMATION_TOKEN || '' }}
           SENPI_SKIP_PM_VERIFY: '1'
           RELEASE_SHA: ${{ inputs.sha }}
-          # senpi#6859: set only after the Accept or refuse the CI-basis receipt step accepted it.
-          CI_BASIS_RECEIPT: ${{ inputs.ci_basis_receipt }}
+          # senpi#7839: preflight admitted the hotfix and resolved its picks; the reason and incident go into its record.
+          HOTFIX_BASE: ${{ needs.preflight.outputs.hotfix_base }}
+          HOTFIX_PICKS: ${{ needs.preflight.outputs.hotfix_picks }}
+          HOTFIX_REASON: ${{ inputs.hotfix_reason }}
+          HOTFIX_INCIDENT: ${{ inputs.hotfix_incident }}
           # preflight fixed the version (and, for force_tests, the base commit the suite ran on) in the first minute;
           # with force_tests that commit and the matrix jobs' result files are what release.mjs --shard-results verifies.
           RELEASE_VERSION: ${{ inputs.version || needs.preflight.outputs.version }}
@@ -396,8 +409,8 @@ jobs:
           elif [ -n "$RELEASE_SHA" ]; then
             ARGS+=(--sha "$RELEASE_SHA")
           fi
-          if [ -n "$CI_BASIS_RECEIPT" ]; then
-            ARGS+=(--ci-basis-receipt "$CI_BASIS_RECEIPT")
+          if [ -n "$HOTFIX_PICKS" ]; then
+            ARGS+=(--hotfix-base "$HOTFIX_BASE" --hotfix-picks "$HOTFIX_PICKS")
           fi
           npm run release -- "${ARGS[@]}"
 
@@ -439,7 +452,7 @@ jobs:
             echo "| Field | Value |"
             echo "| --- | --- |"
             echo "| Job status | ${{ job.status }} |"
-            echo "| Mode | ${{ inputs.publish-only && 'publish-only' || 'release' }} |"
+            echo "| Mode | ${{ inputs.publish-only && 'publish-only' || (inputs.hotfix_prs && 'hotfix' || 'release') }} |"
             echo "| Dry run | ${{ inputs.dry_run }} |"
             echo "| Force tests | ${{ inputs.force_tests }} |"
             echo "| Version | ${{ inputs.version || 'auto' }} |"
@@ -500,7 +513,46 @@ jobs:
     outputs:
       base_sha: ${{ steps.preflight.outputs.base_sha }}
       version: ${{ steps.preflight.outputs.version }}
+      hotfix_base: ${{ steps.preflight.outputs.hotfix_base }}
+      hotfix_picks: ${{ steps.preflight.outputs.hotfix_picks }}
     steps:
+      # senpi#7839: a hotfix skips main's CI gate, so only admin or maintain may start one, and it must say
+      # why and link its incident. Each refusal prints its own ::error:: naming the input to fix. It reads no checkout.
+      - name: Admit the hotfix dispatch
+        if: inputs.hotfix_prs != '' || inputs.hotfix_base != '' || inputs.hotfix_reason != '' || inputs.hotfix_incident != ''
+        env:
+          HOTFIX_PRS: ${{ inputs.hotfix_prs }}
+          HOTFIX_REASON: ${{ inputs.hotfix_reason }}
+          HOTFIX_INCIDENT: ${{ inputs.hotfix_incident }}
+          RELEASE_SHA: ${{ inputs.sha }}
+          FORCE_TESTS: ${{ inputs.force_tests }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          export LC_ALL=C
+          refused=0
+          refuse() { echo "::error::$1" >&2; refused=1; }
+          [ -n "$HOTFIX_PRS" ] || refuse "hotfix_base, hotfix_reason or hotfix_incident is set but hotfix_prs is empty: name the merged PRs to ship, or clear the hotfix inputs"
+          [ -n "${HOTFIX_REASON// /}" ] || refuse "hotfix_reason is empty: say in one line why this cannot wait for a normal release"
+          [ "${#HOTFIX_REASON}" -le 300 ] || refuse "hotfix_reason is ${#HOTFIX_REASON} characters; at most 300 are allowed"
+          [[ "$HOTFIX_INCIDENT" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+$ ]] || refuse "hotfix_incident must be an issue URL like https://github.com/code-yeongyu/senpi/issues/123"
+          [ -z "$RELEASE_SHA" ] || refuse "hotfix_prs cannot be combined with sha: a hotfix's commit is its base tag plus the picks"
+          [ "$FORCE_TESTS" != true ] || refuse "hotfix_prs cannot be combined with force_tests: the full matrix runs on the hotfix branch after the push"
+          for login in "$ACTOR" "$TRIGGERING_ACTOR"; do
+            if ! [[ "$login" =~ ^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$ ]]; then
+              refuse "the actor '${login}' is missing or not a GitHub login"
+            elif ! role="$(gh api "repos/${GH_REPO}/collaborators/${login}/permission" --jq .role_name)"; then
+              refuse "could not read the repository role of ${login}"
+            elif [ "$role" != admin ] && [ "$role" != maintain ]; then
+              refuse "${login} has the '${role}' role; only admin or maintain may start a hotfix release"
+            fi
+          done
+          [ "$refused" = 0 ] || exit 1
+          echo "Hotfix admitted for ${TRIGGERING_ACTOR}: ${HOTFIX_REASON} (${HOTFIX_INCIDENT})" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -523,6 +575,8 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
           FORCE_TESTS: ${{ inputs.force_tests }}
           DRY_RUN: ${{ inputs.dry_run }}
+          HOTFIX_BASE: ${{ inputs.hotfix_base }}
+          HOTFIX_PRS: ${{ inputs.hotfix_prs }}
         run: |
           if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$DRY_RUN" != "true" ] && [ "$PUSH_TOKEN_SET" != "true" ]; then
             echo "::error::UPSTREAM_AUTOMATION_TOKEN is required to push release commits and tags through branch protection."
@@ -540,6 +594,9 @@ jobs:
           fi
           if [ "$DRY_RUN" = "true" ]; then
             ARGS+=(--dry-run)
+          fi
+          if [ -n "$HOTFIX_PRS" ]; then
+            ARGS+=(--hotfix-prs "$HOTFIX_PRS" --hotfix-base "$HOTFIX_BASE")
           fi
           node scripts/release-preflight.mjs "${ARGS[@]}"
 
@@ -592,7 +649,11 @@ jobs:
         run: npm install --ignore-scripts --no-audit --no-fund
 
       - name: Provision ripgrep and fd
-        run: sudo apt-get update && sudo apt-get install -y ripgrep fd-find
+        timeout-minutes: 5
+        run: |
+          options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=30)
+          sudo apt-get "${options[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${options[@]}" install -y ripgrep fd-find
 
       - name: Build all workspaces (so husky pre-commit type check resolves)
         run: npm run build
@@ -687,7 +748,11 @@ jobs:
         run: npm install --ignore-scripts --no-audit --no-fund
 
       - name: Provision ripgrep and fd
-        run: sudo apt-get update && sudo apt-get install -y ripgrep fd-find
+        timeout-minutes: 5
+        run: |
+          options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=30)
+          sudo apt-get "${options[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${options[@]}" install -y ripgrep fd-find
 
       - name: Build all workspaces (so husky pre-commit type check resolves)
         run: npm run build

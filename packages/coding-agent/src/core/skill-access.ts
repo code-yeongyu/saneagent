@@ -45,7 +45,7 @@ export function buildSkillAllowedSet(sources: readonly string[]): SkillAllowedSe
 	const roots = new Set<string>();
 	const files = new Set<string>();
 	// Package resolution retains the selected root on every discovered skill.
-	// Walk each spelling once, without collapsing differently ignored aliases.
+	// Dedupe exact spellings only; distinct aliases are still walked.
 	const realpaths = new Map<string, string>();
 	const realpath = (path: string): string => {
 		let canonical = realpaths.get(path);
@@ -80,19 +80,40 @@ export function buildSkillAllowedSet(sources: readonly string[]): SkillAllowedSe
 			.digest("hex"),
 	};
 }
+function display(value: string): string {
+	const home = homedir();
+	return insideSkillRoot(value, home) ? `~${value.slice(home.length)}` : value;
+}
 export class BlockedSkillLinkError extends Error {
 	readonly diagnostic: ResourceDiagnostic;
 	constructor(path: string, target: string) {
-		const display = (value: string) => {
-			const home = homedir();
-			return insideSkillRoot(value, home) ? `~${value.slice(home.length)}` : value;
-		};
 		super(
 			`Blocked skill link outside the project: ${display(path)} -> ${display(target)}. Add the target folder to your user skills settings to allow it.`,
 		);
 		this.name = "BlockedSkillLinkError";
 		this.diagnostic = { type: "warning", category: "skill-link-blocked", path, message: this.message };
 	}
+}
+/**
+ * A project skill file that is missing or unreadable: the skill does not load, and nothing escaped, so it is a plain
+ * load error naming the path and the errno, not a blocked link (senpi#4035).
+ */
+export class SkillFileLoadError extends Error {
+	readonly path: string;
+	readonly code: string;
+	constructor(path: string, code: string) {
+		super(`Cannot load skill file ${display(path)}: ${code}`);
+		this.name = "SkillFileLoadError";
+		this.path = path;
+		this.code = code;
+	}
+}
+/** Errnos of a file that is gone or unreadable. Anything else, including O_NOFOLLOW's refusal of a link, stays blocked. */
+const LOAD_ERROR_CODES: readonly string[] = ["ENOENT", "ENOTDIR", "EACCES", "EPERM"];
+function readFailure(error: unknown, path: string, target: string): Error {
+	const code = error instanceof Error && "code" in error ? error.code : undefined;
+	if (typeof code === "string" && LOAD_ERROR_CODES.includes(code)) return new SkillFileLoadError(path, code);
+	return error instanceof BlockedSkillLinkError ? error : new BlockedSkillLinkError(path, target);
 }
 /** The project-owned roots a project skill path must stay inside, before the user-granted ones. */
 function projectRoots(provenance: SkillProvenance): string[] {
@@ -120,7 +141,9 @@ export function authorizeSkillPath(
 		canonical = realpathSync.native(path);
 		const roots = projectRoots(provenance).map((root) => realpathSync.native(root));
 		if (contained(canonical, roots, allowed, directory)) return canonical;
-	} catch {
+	} catch (error) {
+		// A directory walk keeps going past an error that is not a blocked link, so only a file read narrows it.
+		if (!directory) throw readFailure(error, path, "unresolvable target");
 		throw new BlockedSkillLinkError(path, "unresolvable target");
 	}
 	throw new BlockedSkillLinkError(path, canonical);
@@ -136,8 +159,8 @@ async function authorizeSkillPathAsync(
 		canonical = await realpath(path);
 		const roots = await Promise.all(projectRoots(provenance).map((root) => realpath(root)));
 		if (contained(canonical, roots, allowed, false)) return canonical;
-	} catch {
-		throw new BlockedSkillLinkError(path, "unresolvable target");
+	} catch (error) {
+		throw readFailure(error, path, "unresolvable target");
 	}
 	throw new BlockedSkillLinkError(path, canonical);
 }
@@ -162,8 +185,8 @@ export function readSkillFileCheckedSync(
 		expected = lstatSync(canonical);
 		if (!expected.isFile()) throw new BlockedSkillLinkError(path, canonical);
 		descriptor = openSync(canonical, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-	} catch {
-		throw new BlockedSkillLinkError(path, canonical);
+	} catch (error) {
+		throw readFailure(error, path, canonical);
 	}
 	try {
 		const opened = fstatSync(descriptor);
@@ -176,6 +199,8 @@ export function readSkillFileCheckedSync(
 			throw new BlockedSkillLinkError(path, canonical);
 		}
 		return readFileSync(descriptor, "utf8");
+	} catch (error) {
+		throw readFailure(error, path, canonical);
 	} finally {
 		closeSync(descriptor);
 	}
@@ -201,8 +226,8 @@ export async function readSkillFileChecked(
 		expected = await lstat(canonical);
 		if (!expected.isFile()) throw new BlockedSkillLinkError(path, canonical);
 		handle = await open(canonical, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-	} catch {
-		throw new BlockedSkillLinkError(path, canonical);
+	} catch (error) {
+		throw readFailure(error, path, canonical);
 	}
 	try {
 		const opened = await handle.stat();
@@ -215,6 +240,8 @@ export async function readSkillFileChecked(
 			throw new BlockedSkillLinkError(path, canonical);
 		}
 		return await handle.readFile("utf8");
+	} catch (error) {
+		throw readFailure(error, path, canonical);
 	} finally {
 		await handle.close();
 	}
