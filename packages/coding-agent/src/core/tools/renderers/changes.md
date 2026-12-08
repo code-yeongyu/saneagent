@@ -1,5 +1,23 @@
 # core/tools/renderers changes
 
+## 2026-12-03 - grep renderer leads an incomplete search with INCOMPLETE (senpi#7252, senpi#8031)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/renderers/grep.ts`: a result with status `partial` starts with the shared `incompleteHeadline` from `grep/format.ts` (why, files searched out of the candidate total, how to continue) instead of "No matches found in searched portion"; a complete search resumed with `resume` and no matches reads "No matches found after <cursor>".
+
+### Why
+
+- A timed-out grep looked like a no-match answer, so readers concluded the pattern was absent when most of the tree was never searched.
+
+### Why an extension could not handle it
+
+- The grep tool and its renderer are core tools; the renderer must show the same first line the model receives from the tool.
+
+### Expected merge conflict zones
+
+- LOW: `noMatchText` and the start of `formatGroupedResult` in `renderers/grep.ts`.
+
 ## 2026-11-15 - Renderers follow the moved bash throttle and edit preview (senpi#6740)
 
 ### What changed

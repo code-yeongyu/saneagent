@@ -197,7 +197,7 @@ describe("RPC interactive login prompts", () => {
 		await handler.dispose();
 	});
 
-	it("maps a select prompt's labels back to option ids", async () => {
+	it.each(["b", "Account B"])("accepts %s for the second advertised login option", async (value) => {
 		const collected = makeSink();
 		const harness = makeHarness(tempDir);
 		cleanup = harness.cleanup;
@@ -221,10 +221,9 @@ describe("RPC interactive login prompts", () => {
 			method: "select",
 			title: "Choose an account",
 			options: ["Account A", "Account B"],
+			optionIds: ["a", "b"],
 		});
-		await handler.handleInputLine(
-			JSON.stringify({ type: "extension_ui_response", id: request.id, value: "Account B" }),
-		);
+		await handler.handleInputLine(JSON.stringify({ type: "extension_ui_response", id: request.id, value }));
 
 		expect(await collected.waitFor((message) => message.type === "auth_login_end")).toMatchObject({ success: true });
 		const stored = JSON.parse(readFileSync(harness.authPath, "utf-8")) as Record<string, { access: string }>;

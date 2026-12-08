@@ -1,13 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { RpcClient } from "../../src/modes/rpc/rpc-client.ts";
 import { attachmentRig } from "./rpc-attachment-support.ts";
 import { attachmentWireResponse } from "./rpc-attachment-wire-schema.ts";
 import { startWorkerHost } from "./rpc-worker-host-support.ts";
-
-const requireAttach = process.env.SENPI_RPC_REQUIRE_ATTACH;
-afterEach(() => {
-	if (requireAttach === undefined) delete process.env.SENPI_RPC_REQUIRE_ATTACH;
-	else process.env.SENPI_RPC_REQUIRE_ATTACH = requireAttach;
-});
 
 // senpi#3814 review H1: every hold the caller owns is its own, however many it opened.
 // unload_session is in-process only; a worker isolate answers it as unsupported.
@@ -32,6 +27,126 @@ describe("unload counts only other connections", () => {
 			await host.dispose();
 		}
 	}, 60_000);
+
+	it("counts a client's own second connection as its own, not as another client (senpi#6443)", async () => {
+		const host = await startWorkerHost(undefined, { socket: true, sessionRuntime });
+		try {
+			const main = await host.connect();
+			const second = await host.connect();
+			for (const connection of [main, second])
+				expect(
+					await connection.request({ type: "set_client_info", width: 80, client_id: "one-client" }),
+				).toMatchObject({ success: true });
+			const opened = await main.request({ type: "open_session", cwd: host.cwd, retain_on_disconnect: true });
+			const sessionId = opened.data?.sessionId;
+			const sessionPath = opened.data?.state?.sessionFile;
+			expect(await second.request({ type: "open_session", cwd: host.cwd, sessionPath })).toMatchObject({
+				success: true,
+				data: { sessionId, attached: true },
+			});
+
+			const dry = await main.request({ type: "unload_session", sessionId, dryRun: true });
+			const unloaded = await main.request({ type: "unload_session", sessionId });
+
+			expect(dry, JSON.stringify(dry)).toMatchObject({ data: { dry_run: true, outcome: "ready", blockers: [] } });
+			expect(unloaded, JSON.stringify(unloaded)).toMatchObject({ data: { outcome: "unloaded" } });
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	// senpi#6443: the name counts on either form of the declaration. A client bound to a session sends its declaration
+	// with that session's id, and with the compact flag off that form goes on to the session, past the router.
+	it("counts a client that named itself on a session-scoped declaration as one client (senpi#6443)", async () => {
+		const host = await startWorkerHost(undefined, { socket: true, sessionRuntime });
+		try {
+			const main = await host.connect();
+			const second = await host.connect();
+			const opened = await main.request({ type: "open_session", cwd: host.cwd, retain_on_disconnect: true });
+			const sessionId = opened.data?.sessionId;
+			await second.request({ type: "open_session", cwd: host.cwd, sessionPath: opened.data?.state?.sessionFile });
+			for (const connection of [main, second])
+				expect(
+					await connection.request({ type: "set_client_info", sessionId, width: 80, client_id: "one-client" }),
+				).toMatchObject({ success: true });
+
+			const dry = await main.request({ type: "unload_session", sessionId, dryRun: true });
+
+			expect(dry, JSON.stringify(dry)).toMatchObject({ data: { dry_run: true, outcome: "ready", blockers: [] } });
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it("counts a client that named itself through RpcClient on a bound connection as one client (senpi#6443)", async () => {
+		const host = await startWorkerHost(undefined, { socket: true, sessionRuntime });
+		const client = new RpcClient({ socketPath: host.socketPath, keyRoot: host.agentDir });
+		try {
+			await client.start();
+			const opened = await client.openSession({ cwd: host.cwd, retain_on_disconnect: true });
+			await client.setClientInfo(80, undefined, "one-client");
+			const second = await host.connect();
+			await second.request({ type: "set_client_info", width: 80, client_id: "one-client" });
+			await second.request({ type: "open_session", cwd: host.cwd, sessionPath: opened.state.sessionFile });
+
+			const dry = await second.request({ type: "unload_session", sessionId: opened.sessionId, dryRun: true });
+
+			expect(dry, JSON.stringify(dry)).toMatchObject({ data: { dry_run: true, outcome: "ready", blockers: [] } });
+		} finally {
+			await client.stop();
+			await host.dispose();
+		}
+	});
+
+	it("keeps a client's name when a later declaration carries none (senpi#6443)", async () => {
+		const host = await startWorkerHost(undefined, { socket: true, sessionRuntime });
+		try {
+			const main = await host.connect();
+			const second = await host.connect();
+			for (const connection of [main, second])
+				await connection.request({ type: "set_client_info", width: 80, client_id: "one-client" });
+			const opened = await main.request({ type: "open_session", cwd: host.cwd, retain_on_disconnect: true });
+			const sessionId = opened.data?.sessionId;
+			await second.request({ type: "open_session", cwd: host.cwd, sessionPath: opened.data?.state?.sessionFile });
+			// A resize: the declaration is sent again with a new width and no name.
+			expect(await second.request({ type: "set_client_info", width: 120 })).toMatchObject({ success: true });
+			expect(await second.request({ type: "set_client_info", sessionId, width: 132 })).toMatchObject({
+				success: true,
+			});
+
+			const dry = await main.request({ type: "unload_session", sessionId, dryRun: true });
+
+			expect(dry, JSON.stringify(dry)).toMatchObject({ data: { dry_run: true, outcome: "ready", blockers: [] } });
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it("counts a connection that named another client, and one that named none, as another client (senpi#6443)", async () => {
+		const host = await startWorkerHost(undefined, { socket: true, sessionRuntime });
+		try {
+			const main = await host.connect();
+			const stranger = await host.connect();
+			const unnamed = await host.connect();
+			await main.request({ type: "set_client_info", width: 80, client_id: "one-client" });
+			await stranger.request({ type: "set_client_info", width: 80, client_id: "another-client" });
+			const opened = await main.request({ type: "open_session", cwd: host.cwd, retain_on_disconnect: true });
+			const sessionId = opened.data?.sessionId;
+			const sessionPath = opened.data?.state?.sessionFile;
+			await stranger.request({ type: "open_session", cwd: host.cwd, sessionPath });
+
+			const named = await main.request({ type: "unload_session", sessionId, dryRun: true });
+			await unnamed.request({ type: "open_session", cwd: host.cwd, sessionPath });
+			const both = await main.request({ type: "unload_session", sessionId, dryRun: true });
+
+			expect(named, JSON.stringify(named)).toMatchObject({
+				data: { dry_run: true, outcome: "refused", reason: "attached", detail: "1 other client(s) attached" },
+			});
+			expect(both, JSON.stringify(both)).toMatchObject({ data: { detail: "2 other client(s) attached" } });
+		} finally {
+			await host.dispose();
+		}
+	});
 
 	it("still refuses unload while another connection holds the session", async () => {
 		const host = await startWorkerHost(undefined, { socket: true, sessionRuntime });
@@ -74,7 +189,6 @@ it("names why an attachment command found no attachment", async () => {
 
 // senpi#3814 review L3: open_session is exempt from the gate, but a sessionId on it routes nothing.
 it("never lets an open_session carrying a foreign sessionId reach that session", async () => {
-	process.env.SENPI_RPC_REQUIRE_ATTACH = "1";
 	await using rig = await attachmentRig();
 	const ref = await rig.session();
 	// open_session declares no sessionId; a client can still put one on the wire.

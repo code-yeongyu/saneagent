@@ -1,5 +1,6 @@
 import { getAgentDir } from "../../../../config.ts";
 import { createSessionLogger, type SessionLogger } from "../../../session-log.ts";
+import type { ContinuityTurnCost } from "./continuity-turn-cost.ts";
 import type { ResumeModeSource } from "./settings.ts";
 
 /**
@@ -56,7 +57,7 @@ export type ContinuityReason =
 	| "timeout_retry"
 	| "other";
 
-export type ContinuityObservation = {
+export type ContinuityObservation = ContinuityTurnCost & {
 	kind: ContinuityKind;
 	reason: ContinuityReason;
 	deltaMessages?: number;
@@ -73,7 +74,18 @@ export type ContinuityObservation = {
 	seatChanged?: boolean;
 	/** senpi#1975: first diverged field path behind an assistant_rewritten decision. Paths only, never values. */
 	divergedPath?: string;
+	/** A flatten the user or session tree asked for (compaction, model switch, navigation), not lost continuity (senpi#1976). */
+	expectedRebuild?: true;
 };
+
+/** Reasons whose flatten is an expected context rebuild; every other flatten reason is lost continuity (senpi#1976). */
+const EXPECTED_REBUILD_REASONS: ReadonlySet<ContinuityReason> = new Set<ContinuityReason>([
+	"tainted_compaction",
+	"model_changed",
+	"branch_diverged",
+	"tainted_fork",
+	"cross_root_unsupported",
+]);
 
 export type ContinuityObservabilityBoundary = {
 	emit: (observation: ContinuityObservation) => void;
@@ -208,7 +220,7 @@ export function recordPendingCloseCause(senpiSessionId: string, reason: unknown)
 }
 
 /** Read the pending close cause WITHOUT consuming it (consumed at emit time). */
-export function peekPendingCloseCause(senpiSessionId: string): ContinuityReason | undefined {
+function peekPendingCloseCause(senpiSessionId: string): ContinuityReason | undefined {
 	return pendingCloseCauses.get(senpiSessionId);
 }
 
@@ -254,6 +266,7 @@ export function observeSessionSyncDecision(input: {
 	return {
 		kind: input.firstTurn && reason === "registry_miss" ? "bootstrap" : "flatten",
 		reason,
+		...(EXPECTED_REBUILD_REASONS.has(reason) ? { expectedRebuild: true as const } : {}),
 		deltaMessages: input.deltaMessages,
 		...(input.payloadBytes !== undefined ? { payloadBytes: input.payloadBytes } : {}),
 		...(input.collapsedDirectives !== undefined ? { collapsedDirectives: input.collapsedDirectives } : {}),
@@ -263,7 +276,7 @@ export function observeSessionSyncDecision(input: {
 
 export type StagedContinuityDecision = {
 	observation: ContinuityObservation;
-	emit: () => void;
+	emit: (cost?: ContinuityTurnCost) => void;
 };
 
 /** Stages an attempt's decision; `emit` fires only when the attempt is retained. */
@@ -276,11 +289,11 @@ export function stageContinuityDecision(
 	let emitted = false;
 	return {
 		observation,
-		emit: () => {
+		emit: (cost) => {
 			if (emitted) return;
 			emitted = true;
 			beforeEmit?.();
-			emitContinuityObservation(observation, sessionId, onDecision);
+			emitContinuityObservation({ ...observation, ...cost }, sessionId, onDecision);
 		},
 	};
 }
@@ -300,6 +313,11 @@ export function emitContinuityObservation(
 		...(observation.seat === undefined ? {} : { seat: observation.seat }),
 		...(observation.seatChanged === undefined ? {} : { seatChanged: observation.seatChanged }),
 		...(observation.divergedPath === undefined ? {} : { divergedPath: observation.divergedPath }),
+		...(observation.expectedRebuild === undefined ? {} : { expectedRebuild: observation.expectedRebuild }),
+		...(observation.cacheRead === undefined ? {} : { cacheRead: observation.cacheRead }),
+		...(observation.cacheWrite === undefined ? {} : { cacheWrite: observation.cacheWrite }),
+		...(observation.inputTokens === undefined ? {} : { inputTokens: observation.inputTokens }),
+		...(observation.numTurns === undefined ? {} : { numTurns: observation.numTurns }),
 		...(sessionId === undefined ? {} : { sessionId }),
 	});
 }

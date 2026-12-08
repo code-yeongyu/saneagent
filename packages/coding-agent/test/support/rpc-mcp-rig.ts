@@ -1,8 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Agent } from "@earendil-works/pi-agent-core";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { vi } from "vitest";
+import { catalogModel } from "../../../ai/test/catalog-model.ts";
 import { ENV_AGENT_DIR } from "../../src/config.ts";
 import { AgentSession } from "../../src/core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../src/core/agent-session-runtime.ts";
@@ -98,8 +98,7 @@ export async function startRig(root: string, servers: Record<string, unknown>): 
 		extensionFactories: [{ name: "mcp-startup-surfaces", factory: createMcpExtension(service) }],
 	});
 	await resourceLoader.reload();
-	const model = getModel("anthropic", "claude-sonnet-4-5");
-	if (!model) throw new Error("model not found");
+	const model = catalogModel("anthropic", "anthropic-messages");
 	const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
 	authStorage.setRuntimeApiKey("anthropic", "test-key");
 	const session = new AgentSession({

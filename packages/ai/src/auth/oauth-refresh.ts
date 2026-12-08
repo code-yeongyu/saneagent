@@ -22,7 +22,7 @@ import { oauthRefreshFailureCause } from "../utils/oauth-refresh-error.ts";
 import { DEFAULT_SLOT_NAME, listSlots, mergeRefreshed, mergeRefreshedSlot, projectSlot } from "./pool/slots.ts";
 import type { Credential, CredentialStore, OAuthAuth, OAuthCredential } from "./types.ts";
 
-export const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 15_000;
+const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 15_000;
 
 export interface OAuthRefreshRequest {
 	credentials: CredentialStore;
@@ -204,8 +204,6 @@ async function exchangeAndStore(
 	try {
 		const exchangeSignal = AbortSignal.any([signal, AbortSignal.timeout(DEFAULT_OAUTH_REFRESH_TIMEOUT_MS)]);
 		refreshed = await oauth.refresh(current, exchangeSignal);
-		// A result that arrives after every owning waiter left is not persisted.
-		if (!oauth.revoke) signal.throwIfAborted();
 	} catch (error) {
 		signal.throwIfAborted();
 		const causeClass = oauthRefreshFailureCause(error);
@@ -225,18 +223,15 @@ async function exchangeAndStore(
 	let discarded = false;
 	let post: Credential | undefined;
 	try {
-		// The write is not cancellable: the exchange consumed `current.refresh`, so
-		// dropping the rotated token here would strand the account.
+		// The write is not cancellable, and neither a caller leaving nor a lost refresh lock (both abort `signal`)
+		// skips it: the exchange consumed `current.refresh`, so the replacement is the only usable token
+		// (senpi#5107). The compare-and-swap still refuses it after a sign-out cleared the slot or another
+		// writer rotated it.
 		post = await credentials.modify(providerId, async (stored) => {
 			const slot = view(stored);
-			if (
-				stored?.type !== "oauth" ||
-				!slot ||
-				slot.refresh !== current.refresh ||
-				(oauth.revoke && signal.aborted)
-			) {
+			if (stored?.type !== "oauth" || !slot || slot.refresh !== current.refresh) {
 				discarded = true;
-				return undefined; // logged out, rotated, or cancelled meanwhile
+				return undefined; // signed out or rotated meanwhile
 			}
 			return slotName === undefined
 				? mergeRefreshed(stored, refreshed)

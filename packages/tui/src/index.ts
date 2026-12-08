@@ -4,6 +4,7 @@ import type { CellDimensions, ImageDimensions } from "./terminal-image.ts";
 import { calculateImageCellSize } from "./terminal-image.ts";
 
 export { Marked, type Token, type Tokens } from "marked";
+export { writeClipboardOsc52 } from "./clipboard.ts";
 // Fullscreen transcript search
 export {
 	AltScreenSearchComponent,
@@ -160,6 +161,7 @@ export {
 	type CursorPosition,
 	isAppleTerminalSession,
 	isWarpWslSession,
+	isWindowsTerminalWslSession,
 	ProcessTerminal,
 	type ProcessTerminalOptions,
 	type Terminal,
@@ -220,6 +222,7 @@ export {
 	type ProgramStatusKind,
 	type ProgramStatusState,
 } from "./program-status.ts";
+export { encodeProgramResume, isProgramResumeToken, type ProgramResumeReport } from "./program-resume.ts";
 export {
 	type Component,
 	CompositeRevision,

@@ -16,12 +16,12 @@ import {
 } from "./session-registry-state.ts";
 
 export const SESSION_REGISTRY_IDLE_TTL_MS = 30 * 60_000;
-export const SESSION_REGISTRY_MAX_ENTRIES = 32;
+const SESSION_REGISTRY_MAX_ENTRIES = 32;
 /** Idle resident processes one senpi process keeps; in-use entries never count against it (senpi#5689). */
-export const SESSION_REGISTRY_MAX_IDLE_ENTRIES = 8;
-export const SESSION_REGISTRY_MAX_IDLE_ENV = "SENPI_CLAUDE_SDK_OAUTH_MAX_IDLE_SESSIONS";
+const SESSION_REGISTRY_MAX_IDLE_ENTRIES = 8;
+const SESSION_REGISTRY_MAX_IDLE_ENV = "SENPI_CLAUDE_SDK_OAUTH_MAX_IDLE_SESSIONS";
 
-export function resolveMaxIdleEntries(env: NodeJS.ProcessEnv = process.env): number {
+function resolveMaxIdleEntries(env: NodeJS.ProcessEnv = process.env): number {
 	const raw = env[SESSION_REGISTRY_MAX_IDLE_ENV]?.trim();
 	const parsed = raw && /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
 	return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : SESSION_REGISTRY_MAX_IDLE_ENTRIES;

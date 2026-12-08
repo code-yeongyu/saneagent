@@ -351,9 +351,9 @@ describe("AgentSession queue characterization", () => {
 				expect(summaryIndex).toBeGreaterThanOrEqual(0);
 				expect(customIndex).toBeGreaterThan(summaryIndex);
 				expect(
-					harness.sessionManager
-						.getEntries()
-						.filter((entry) => entry.type === "custom_message" && entry.content === marker),
+					(await harness.sessionManager.getEntries()).filter(
+						(entry) => entry.type === "custom_message" && entry.content === marker,
+					),
 				).toHaveLength(1);
 			} else {
 				expect(harness.faux.state.callCount).toBe(1);

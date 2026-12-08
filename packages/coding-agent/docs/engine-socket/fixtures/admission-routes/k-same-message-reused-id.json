@@ -77,10 +77,10 @@
 			"runtimeItemKey": "call-2",
 			"callUnknown": true
 		},
-		"settled/message-0000000000000117": {
+		"settled/message-0000000000000105": {
 			"messageId": "00000000-0000-4000-8000-000000000003",
 			"turnId": "00000000-0000-4000-8000-000000000002",
-			"terminalSequence": 117,
+			"terminalSequence": 105,
 			"role": "toolResult",
 			"runtimeItemKey": "call-1",
 			"callUnknown": true,
@@ -141,10 +141,10 @@
 				}
 			}
 		},
-		"settled/message-0000000000000120": {
+		"settled/message-0000000000000108": {
 			"messageId": "00000000-0000-4000-8000-000000000004",
 			"turnId": "00000000-0000-4000-8000-000000000002",
-			"terminalSequence": 120,
+			"terminalSequence": 108,
 			"role": "toolResult",
 			"runtimeItemKey": "call-2",
 			"callUnknown": true,

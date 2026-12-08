@@ -70,8 +70,8 @@ export function writeSession(dir: string, keyed: boolean, name = "session.jsonl"
 }
 
 /** The keys `session` persists on entry `entryId`'s toolCall parts, read through the copy the file holds. */
-export function persistedPartKeys(session: SessionManager, entryId: string): (string | undefined)[] {
-	const entry = session.getEntry(entryId);
+export async function persistedPartKeys(session: SessionManager, entryId: string): Promise<(string | undefined)[]> {
+	const entry = await session.getEntry(entryId);
 	if (entry?.type !== "message" || entry.message.role !== "assistant") return [];
 	const persisted = session.persistedEntry(entry);
 	const content: { type?: string; runtimeItemKey?: string }[] =

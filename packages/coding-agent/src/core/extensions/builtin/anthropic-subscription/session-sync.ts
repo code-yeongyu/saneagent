@@ -70,7 +70,7 @@ export function sentMessages(context: Context): SentMessage[] {
  * context-derived hashes MUST share it: a content-less user message that only one
  * side skips shifts every later index and reports a false divergence.
  */
-export function isTransmittedMessage(message: { role: string }): message is SentMessage {
+function isTransmittedMessage(message: { role: string }): message is SentMessage {
 	if (message.role !== "user" && message.role !== "toolResult") return false;
 	return !isContentlessUserMessage(message as SentMessage);
 }
@@ -175,6 +175,7 @@ export function buildDeltaPromptBlocks(
 	customToolNameToSdk?: ReadonlyMap<string, string>,
 ): ContentBlockParam[] {
 	const blocks: ContentBlockParam[] = [];
+	const hasToolOutput = messages.some((message) => message.role === "toolResult");
 	for (const [index, message] of messages.entries()) {
 		if (index > 0) blocks.push({ type: "text", text: "\n\n" });
 		if (message.role === "toolResult") {
@@ -182,6 +183,11 @@ export function buildDeltaPromptBlocks(
 				type: "text",
 				text: `Tool result (${mapPiToolNameToSdk(message.toolName, customToolNameToSdk)}, id=${message.toolCallId}):\n`,
 			});
+		} else if (hasToolOutput) {
+			// A message the user sent mid-turn rides in the same SDK user message as tool output; unlabeled, the model
+			// reads it as the end of that output and refuses it as untrusted text. neutralizeToolResultText keeps tool
+			// output from forging this label.
+			blocks.push({ type: "text", text: "User message:\n" });
 		}
 		const contentStart = blocks.length;
 		appendContent(blocks, message.content);
