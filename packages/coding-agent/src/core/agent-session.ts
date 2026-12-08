@@ -1070,6 +1070,13 @@ export interface AgentSessionConfig {
 	initialThinkingLevelSource?: ThinkingLevelSource;
 }
 
+/**
+ * What a model switch is charged against its target (senpi#3447, senpi#8411). Only a downswitch carries a fit charge:
+ * its live context, which can measure 0 when the reported usage is no larger than the fixed prefix, plus the first
+ * message every compaction keeps. A switch to a window no smaller charges neither, whatever its token count.
+ */
+type SwitchFitCharge = { readonly downswitch: boolean; readonly liveContextTokens: number };
+
 type SessionModelEntry = {
 	model: Model<any>;
 	thinkingLevel?: ThinkingLevel;
@@ -3698,16 +3705,16 @@ export class AgentSession {
 	): ReturnType<typeof projectModelUsabilityBudget> | undefined {
 		if (model.contextWindow <= 0) return undefined;
 		const compaction = this._getCompactionSettings();
-		const liveContextTokens = this._getDownswitchLiveContextTokens(model);
+		const charge = this._getSwitchFitCharge(model);
 		const projection = projectModelUsabilityBudget({
 			model,
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
-			liveContextTokens,
+			liveContextTokens: charge.liveContextTokens,
 			compaction,
 			includeSpeculationLead: false,
 			admission: this._modelSwitchAdmission(),
-			keptFirstMessageTokens: this._switchKeptFirstMessageTokens(liveContextTokens),
+			keptFirstMessageTokens: this._switchKeptFirstMessageTokens(charge),
 		});
 		if (projection.usable) return undefined;
 		if (compaction.enabled && projection.verdict === "fits-after-compaction") return undefined;
@@ -10293,7 +10300,7 @@ export class AgentSession {
 	 */
 	private _projectSwitchDeferral(
 		model: Model<Api>,
-		liveContextTokens: number,
+		charge: SwitchFitCharge,
 	): ModelUsabilityBudgetProjection | undefined {
 		if (model.contextWindow <= 0) return undefined;
 		const compaction = this._getCompactionSettings();
@@ -10303,11 +10310,11 @@ export class AgentSession {
 			model,
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
-			liveContextTokens,
+			liveContextTokens: charge.liveContextTokens,
 			compaction,
 			includeSpeculationLead: false,
 			admission: "switch",
-			keptFirstMessageTokens: this._switchKeptFirstMessageTokens(liveContextTokens),
+			keptFirstMessageTokens: this._switchKeptFirstMessageTokens(charge),
 		});
 		return projection.verdict === "fits-after-compaction" ? projection : undefined;
 	}
@@ -10353,16 +10360,15 @@ export class AgentSession {
 	 * the deterministic slice is the only reduction that can run. The recorded
 	 * transcript stays intact in the session file.
 	 */
-	private async _reduceForSwitchTarget(model: Model<Api>, liveContextTokens: number): Promise<number> {
-		if (!this._getCompactionSettings().enabled) return liveContextTokens;
+	private async _reduceForSwitchTarget(model: Model<Api>, charge: SwitchFitCharge): Promise<SwitchFitCharge> {
+		if (!this._getCompactionSettings().enabled) return charge;
 		// senpi#3447: on a downswitch the repair decision, the slice and the guard
 		// charge one measure, so the figure handed to the guard is the one the decision
-		// used. A rung that is not a downswitch carries no fit charge
-		// (`_getDownswitchLiveContextTokens` returns 0); it is still repaired on the
-		// plain estimate, and the guard is still handed that 0.
-		const notDownswitch = liveContextTokens <= 0;
-		const tokenScale = notDownswitch ? 1 : this._switchTokenScale(liveContextTokens);
-		const charged = (figure: number) => (notDownswitch ? liveContextTokens : figure);
+		// used. A rung that is not a downswitch carries no fit charge; it is still
+		// repaired on the plain estimate, and the guard is still handed no charge.
+		const tokenScale = charge.downswitch ? this._switchTokenScale(charge.liveContextTokens) : 1;
+		const charged = (figure: number): SwitchFitCharge =>
+			charge.downswitch ? { downswitch: true, liveContextTokens: figure } : charge;
 		const projection = this._projectSwitchFit(model, tokenScale);
 		if (projection.usable || projection.verdict !== "fits-after-compaction")
 			return charged(projection.liveContextTokens);
@@ -10463,12 +10469,11 @@ export class AgentSession {
 	}
 
 	/**
-	 * The kept first message as part of a switch's fit charge (senpi#8411). Only a downswitch carries a fit charge
-	 * (senpi#3447: `_getDownswitchLiveContextTokens` is 0 otherwise), so a rung whose window is no smaller is charged
-	 * neither its live context nor the kept message.
+	 * The kept first message as part of a switch's fit charge (senpi#8411). Only a downswitch carries one, even at 0
+	 * live tokens, so a rung whose window is no smaller is charged neither its live context nor the kept message.
 	 */
-	private _switchKeptFirstMessageTokens(liveContextTokens: number): number {
-		return liveContextTokens > 0 ? this._keptFirstMessageTokens(this._switchTokenScale(liveContextTokens)) : 0;
+	private _switchKeptFirstMessageTokens(charge: SwitchFitCharge): number {
+		return charge.downswitch ? this._keptFirstMessageTokens(this._switchTokenScale(charge.liveContextTokens)) : 0;
 	}
 
 	/**
@@ -10540,7 +10545,8 @@ export class AgentSession {
 				modelSelectSource: "set",
 				invalidateCompaction: true,
 				allowDeferral: false,
-				admittedLiveContextTokens: projection.liveContextTokens,
+				// `_projectSwitchFit` charges the kept first message, so the admitted figure is a downswitch charge.
+				admittedFitCharge: { downswitch: true, liveContextTokens: projection.liveContextTokens },
 				origin: heldSwitchOrigin(pending.origin),
 			});
 		} catch (error) {
@@ -10615,9 +10621,10 @@ export class AgentSession {
 		};
 	}
 
-	private _getDownswitchLiveContextTokens(model: Model<Api>): number {
+	private _getSwitchFitCharge(model: Model<Api>): SwitchFitCharge {
+		const noCharge: SwitchFitCharge = { downswitch: false, liveContextTokens: 0 };
 		const currentModel = this.model;
-		if (!currentModel) return 0;
+		if (!currentModel) return noCharge;
 		const compaction = this._getCompactionSettings();
 		const currentBudget = projectModelUsabilityBudget({
 			model: currentModel,
@@ -10633,14 +10640,14 @@ export class AgentSession {
 		});
 		const currentUsableContext = currentBudget.contextWindow - currentBudget.requiredTokens;
 		const targetUsableContext = targetBudget.contextWindow - targetBudget.requiredTokens;
-		if (targetUsableContext >= currentUsableContext) return 0;
+		if (targetUsableContext >= currentUsableContext) return noCharge;
 		// Reported usage includes the system prompt and tool schemas; a per-message
 		// estimate never did, so only a reported figure has them taken out (senpi#3447).
 		const measured = this._measureContextTokens();
 		const fixedPrefixTokens = measured.reported
 			? currentBudget.systemPromptTokens + currentBudget.activeToolSchemaTokens
 			: 0;
-		return Math.max(0, measured.tokens - fixedPrefixTokens);
+		return { downswitch: true, liveContextTokens: Math.max(0, measured.tokens - fixedPrefixTokens) };
 	}
 
 	/**
@@ -10702,7 +10709,7 @@ export class AgentSession {
 	 * refusal and rethrows the original error unchanged, so no refusal is
 	 * observable on one path and invisible on its sibling.
 	 */
-	private _assertModelUsableForSwitch(model: Model<Api>, liveContextTokens: number): void {
+	private _assertModelUsableForSwitch(model: Model<Api>, charge: SwitchFitCharge): void {
 		const admission = this._modelSwitchAdmission();
 		try {
 			// #1873: a live switch only has to fit the next single request. Speculation
@@ -10710,10 +10717,10 @@ export class AgentSession {
 			// been admitted to yet - the reasoning #1339 applied to resume, which this
 			// extends to the switch path. The cold-start floor (`start`) keeps charging
 			// the lead, because there it is a property of the model, not of a transcript.
-			this.assertModelUsable(model, liveContextTokens, {
+			this.assertModelUsable(model, charge.liveContextTokens, {
 				admission,
 				includeSpeculationLead: admission === "start",
-				keptFirstMessageTokens: admission === "switch" ? this._switchKeptFirstMessageTokens(liveContextTokens) : 0,
+				keptFirstMessageTokens: admission === "switch" ? this._switchKeptFirstMessageTokens(charge) : 0,
 			});
 		} catch (error) {
 			this._recordRejectedModelChange(model, error);
@@ -10726,10 +10733,10 @@ export class AgentSession {
 		updateGlobalDefaults: boolean,
 		origin: ModelChangeOrigin,
 	): Promise<SystemPromptChangeEvent | undefined> {
-		const liveContextTokens = this._getDownswitchLiveContextTokens(model);
-		const deferral = this._projectSwitchDeferral(model, liveContextTokens);
+		const charge = this._getSwitchFitCharge(model);
+		const deferral = this._projectSwitchDeferral(model, charge);
 		if (deferral === undefined) {
-			this._assertModelUsableForSwitch(model, liveContextTokens);
+			this._assertModelUsableForSwitch(model, charge);
 		}
 		if (!(await this._modelRuntime.checkAuth(model.provider))) {
 			const error = new ModelSwitchAuthError(model.provider, model.id);
@@ -10827,7 +10834,7 @@ export class AgentSession {
 			 * pre-slice size of a kept turn, so re-measuring here refused a switch the
 			 * reduction had just made fit.
 			 */
-			admittedLiveContextTokens?: number;
+			admittedFitCharge?: SwitchFitCharge;
 		},
 	): Promise<SystemPromptChangeEvent | undefined> {
 		const previousModel = this.model;
@@ -10841,7 +10848,7 @@ export class AgentSession {
 			this._invalidateCompactionForModelSelection();
 		}
 		const thinking = this._getThinkingForModelSwitch(model, opts.ephemeralThinkingLevel, undefined, true);
-		const liveContextTokens = this._getDownswitchLiveContextTokens(model);
+		const charge = this._getSwitchFitCharge(model);
 		// Snapshot before any mutation: the baseline reset below used to run first, so the
 		// "previous" value captured the already-cleared one and a refused switch restored
 		// `undefined` instead of the baseline the session came in with.
@@ -10880,7 +10887,7 @@ export class AgentSession {
 				? await this._emitModelSelect(model, previousModel, opts.modelSelectSource)
 				: undefined;
 			const deferral =
-				opts.allowDeferral === false ? undefined : this._projectSwitchDeferral(model, liveContextTokens);
+				opts.allowDeferral === false ? undefined : this._projectSwitchDeferral(model, charge);
 			if (deferral !== undefined) {
 				// Roll the in-memory selection back: the switch is held, not applied, so
 				// nothing may observe the target as active until the next send repairs it.
@@ -10895,10 +10902,10 @@ export class AgentSession {
 				this._admitSwitchCompactionRequired(model, deferral, opts.persistDefault, opts.origin);
 				return undefined;
 			}
-			const admittedLiveContextTokens =
-				opts.admittedLiveContextTokens ??
-				(opts.repairWithSlice ? await this._reduceForSwitchTarget(model, liveContextTokens) : liveContextTokens);
-			this._assertModelUsableForSwitch(model, admittedLiveContextTokens);
+			const admittedFitCharge =
+				opts.admittedFitCharge ??
+				(opts.repairWithSlice ? await this._reduceForSwitchTarget(model, charge) : charge);
+			this._assertModelUsableForSwitch(model, admittedFitCharge);
 			if (opts.appendSessionEntry) {
 				this.sessionManager.appendModelChange(
 					model.provider,
@@ -11032,8 +11039,8 @@ export class AgentSession {
 			const alternatives = favoriteModels.filter((entry) => !modelsAreEqual(entry.model, currentModel));
 			const onlyAlternative = alternatives.length === 1 ? alternatives[0] : undefined;
 			if (onlyAlternative) {
-				const onlyLiveContextTokens = this._getDownswitchLiveContextTokens(onlyAlternative.model);
-				const onlyDeferral = this._projectSwitchDeferral(onlyAlternative.model, onlyLiveContextTokens);
+				const onlyCharge = this._getSwitchFitCharge(onlyAlternative.model);
+				const onlyDeferral = this._projectSwitchDeferral(onlyAlternative.model, onlyCharge);
 				if (onlyDeferral !== undefined) {
 					this._admitSwitchCompactionRequired(
 						onlyAlternative.model,
@@ -11042,7 +11049,7 @@ export class AgentSession {
 						cycle.origin,
 					);
 				} else {
-					this._assertModelUsableForSwitch(onlyAlternative.model, onlyLiveContextTokens);
+					this._assertModelUsableForSwitch(onlyAlternative.model, onlyCharge);
 				}
 			}
 			return {
@@ -11053,10 +11060,10 @@ export class AgentSession {
 			};
 		}
 		const next = favoriteModels[selectedIndex];
-		const liveContextTokens = this._getDownswitchLiveContextTokens(next.model);
+		const charge = this._getSwitchFitCharge(next.model);
 		// #1873: the cycle lands on a candidate one compaction would admit instead of
 		// refusing it. Nothing is mutated yet, so holding here needs no rollback.
-		const cycleDeferral = this._projectSwitchDeferral(next.model, liveContextTokens);
+		const cycleDeferral = this._projectSwitchDeferral(next.model, charge);
 		if (cycleDeferral !== undefined) {
 			this._admitSwitchCompactionRequired(next.model, cycleDeferral, cycle.persistDefault, cycle.origin);
 			return {
@@ -11066,7 +11073,7 @@ export class AgentSession {
 				skippedModels,
 			};
 		}
-		this._assertModelUsableForSwitch(next.model, liveContextTokens);
+		this._assertModelUsableForSwitch(next.model, charge);
 		const invalidatesCompaction =
 			this._modelSelectionChangesContext(currentModel, next.model) ||
 			currentModel?.provider !== next.model.provider ||
@@ -11110,7 +11117,7 @@ export class AgentSession {
 			// already uses).
 			// #1873: a prompt that only grew past the budget is held, not refused; the
 			// in-memory selection rolls back exactly as the catch below would.
-			const postHookDeferral = this._projectSwitchDeferral(next.model, liveContextTokens);
+			const postHookDeferral = this._projectSwitchDeferral(next.model, charge);
 			if (postHookDeferral !== undefined) {
 				rollback();
 				this._admitSwitchCompactionRequired(next.model, postHookDeferral, cycle.persistDefault, cycle.origin);
@@ -11121,7 +11128,7 @@ export class AgentSession {
 					skippedModels,
 				};
 			}
-			this._assertModelUsableForSwitch(next.model, liveContextTokens);
+			this._assertModelUsableForSwitch(next.model, charge);
 			// The setter writes to the session journal, so only apply thinking after admission.
 			this._setThinkingLevel(thinking.level, false, thinking.selection, cycle.origin);
 			if (modelIdentityChanged) this.agent.state.reasoningBaseline = undefined;
