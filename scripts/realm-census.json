@@ -9170,6 +9170,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/host-stalled-evidence.ts#unknownChildren": {
+			"class": "per-copy-safe",
+			"reason": "bounded warn-once diagnostic history; a split only repeats a diagnostic, never changes liveness"
+		},
 		"packages/coding-agent/src/modes/rpc/host-stop-intent.ts#SENDER_KINDS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"

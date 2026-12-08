@@ -26,6 +26,7 @@ import {
 	hostDaemonDirectoryPaths,
 } from "./host-daemon-paths.ts";
 import { HOST_INSTANCE_ID_ENV } from "./host-identity-env.ts";
+import { observeProcess } from "./host-child-identity.ts";
 import { parseIdleExitMs } from "./host-lifecycle-policy.ts";
 import { ageOf, readJsonObject, writeJsonAtomic } from "./host-state-json.ts";
 import { supervisorLog } from "./host-supervisor-log.ts";
@@ -159,6 +160,10 @@ export async function holderGenerationEnded(
 	);
 }
 
+// Process-local diagnostic budget, never liveness evidence. Bound history for long-lived ensure/GC callers.
+const unknownChildren = new Set<string>();
+const UNKNOWN_CHILD_LOG_LIMIT = 1_024;
+
 /**
  * Whether the generation's host CHILD is running, from its own pid record; `undefined` when unrecorded.
  *
@@ -171,20 +176,40 @@ export async function holderGenerationEnded(
 export async function hostChildAlive(generation: HostGenerationPaths): Promise<boolean | undefined> {
 	const record = await readJsonObject(generation.childPidFile);
 	const pid = record?.pid;
-	if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return undefined;
+	if (record === undefined || typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return undefined;
 	if (!processIsLive(pid)) return false;
-	const observed = await readProcessIdentity(pid, process.platform, 1_000, processIsLive, "UTC");
-	// `absent` includes an exited, unreaped child (state Z), read in the same async snapshot (senpi#4119).
-	if (observed.kind === "absent" || !processIsLive(pid)) return false;
-	const recordedMs =
-		typeof record?.processStartTime === "string" ? processStartTimeMs(record.processStartTime) : undefined;
-	const observedMs = observed.kind === "present" ? processStartTimeMs(observed.identity) : undefined;
-	if (recordedMs !== undefined && observedMs !== undefined) return sameProcessStartMs(recordedMs, observedMs);
+	let same: boolean | undefined;
+	if (process.platform === "linux") {
+		const observed = await observeProcess(pid);
+		if (observed.kind === "gone") return false;
+		// osStart is field 22 captured from the supervisor's child handle. Legacy wall times cannot prove reuse:
+		// procps derives them through btime, which shifts with the wall clock (senpi#3067 L2).
+		if (typeof record.osStart === "string" && /^\d+$/.test(record.osStart) && observed.kind === "present")
+			same = record.osStart === observed.osStart;
+	} else {
+		const observed = await readProcessIdentity(pid, process.platform, 1_000, processIsLive, "UTC");
+		// `absent` includes an exited, unreaped child (state Z), read in the same async snapshot (senpi#4119).
+		if (observed.kind === "absent") return false;
+		const recordedMs =
+			typeof record.processStartTime === "string" ? processStartTimeMs(record.processStartTime) : undefined;
+		const observedMs = observed.kind === "present" ? processStartTimeMs(observed.identity) : undefined;
+		if (recordedMs !== undefined && observedMs !== undefined) same = sameProcessStartMs(recordedMs, observedMs);
+	}
+	if (!processIsLive(pid)) return false;
+	if (same !== undefined) return same;
 	if (await generationHeartbeatStopped(generation)) {
 		supervisorLog(`host child pid ${pid} start time unreadable and its heartbeat stopped; releasing generation`);
 		return false;
 	}
-	supervisorLog(`host child pid ${pid} start time unreadable; preserving generation`);
+	const key = `${generation.childPidFile}:${pid}`;
+	if (!unknownChildren.has(key)) {
+		unknownChildren.add(key);
+		if (unknownChildren.size > UNKNOWN_CHILD_LOG_LIMIT) {
+			const oldest = unknownChildren.values().next().value;
+			if (oldest !== undefined) unknownChildren.delete(oldest);
+		}
+		supervisorLog(`host child pid ${pid} start time unreadable; preserving generation`);
+	}
 	return true;
 }
 
