@@ -197,8 +197,8 @@ export class ModelUsabilityBudgetError extends Error {
 				: projection.admission === "switch" && projection.keptFirstMessageOutgrowsWindow
 					? `Model "${projection.model}" cannot switch: the session's first user message (${projection.keptFirstMessageTokens} tokens) is kept verbatim through every compaction, so target context window ${projection.contextWindow} tokens cannot hold it beside the ${projection.requiredTokens - projection.liveContextTokens}-token fixed requirement (${breakdown}). Compacting cannot make this model fit; choose a model with a larger context window.`
 					: projection.admission === "switch"
-					? `Model "${projection.model}" cannot switch: target context window ${projection.contextWindow} tokens is ${projection.shortfallTokens} tokens short of the ${projection.requiredTokens}-token requirement (live context ${projection.liveContextTokens}, ${breakdown}). Compact the session, then revalidate and retry the model switch.`
-					: `Model "${projection.model}" cannot start: context window ${projection.contextWindow} tokens is ${projection.shortfallTokens} tokens short of the ${projection.requiredTokens}-token minimum (${breakdown}).`;
+						? `Model "${projection.model}" cannot switch: target context window ${projection.contextWindow} tokens is ${projection.shortfallTokens} tokens short of the ${projection.requiredTokens}-token requirement (live context ${projection.liveContextTokens}, ${breakdown}). Compact the session, then revalidate and retry the model switch.`
+						: `Model "${projection.model}" cannot start: context window ${projection.contextWindow} tokens is ${projection.shortfallTokens} tokens short of the ${projection.requiredTokens}-token minimum (${breakdown}).`;
 		super(message);
 		this.name = "ModelUsabilityBudgetError";
 		this.projection = projection;
