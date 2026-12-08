@@ -1,3 +1,291 @@
+## 2026-11-05 - Epoch fence on the loop-hook lane (senpi#5916)
+
+### What changed
+
+- `packages/agent/src/execution/loop-hook-host-protocol.ts`: `hook.call` carries an optional `epoch`; new `hook.refused` (including the epoch-less `epoch_missing` / unfenced `callId_taken` shape) and `hook.restarted` messages with total decoders.
+- `packages/agent/src/execution/loop-hook-host-hand.ts`: fence check against the tool scope's floor that refuses an epoch-less call (`epoch_missing`) on new and known calls, sender-keyed replay before the floor check, `callId_taken` for any other sender (never a replay), refusals never recorded, `hook.restarted` for records started by another process; options `fence`, `sender`, `ownerOf`, `records`.
+- `packages/agent/src/execution/loop-hook-host.ts`: `epoch: () => number` stamped per transmission, one re-issue per epoch on a stale refusal (a refusal echoing no epoch ends the call), `LoopHookRefusedError`, `hook.restarted` handling.
+- `packages/agent/src/execution/remote-epoch.ts`: `HandEpochFence.floorOf(scope)`.
+- `packages/agent/src/index.ts`: exports `LoopHookRefusedError`, `LoopHookRecord` and `LoopHookRefusal`.
+
+### Why
+
+S35 fenced the tool lanes only; the loop-hook lane had no epoch and no floor check, so after a move the old owner's late hook call ran the user's hooks (senpi#5916, found by the hosted-hooks design review).
+
+### Why an extension could not handle it
+
+The check must run on the hand's own hook lane before any hook starts, with the same fence the tool lanes use.
+
+### Expected merge conflict zones
+
+`loop-hook-host-hand.ts` `serve`; `loop-hook-host.ts` frame dispatch and `send`; `loop-hook-host-protocol.ts` decoder; `remote-epoch.ts` fence interface; `src/index.ts` exports.
+
+## 2026-12-08 - providerTools is exported for admission estimates (senpi#3159)
+
+### What changed
+
+- `packages/agent/src/agent-loop.ts`: `providerTools` is exported and takes only the `tools` and `declaredTools` fields of the context, so coding-agent admission counts exactly the tool list a request sends.
+
+### Why
+
+- One rule decides which tool schemas a request carries; the admission estimate reads it instead of a copy.
+
+### Why an extension could not handle it
+
+- The tool selection is internal to the agent loop and session admission.
+
+### Expected merge conflict zones
+
+- LOW: the `providerTools` signature in `agent-loop.ts`.
+
+## 2026-12-08 - Compaction aborts are owned by `abortSource: "compaction"` (senpi#4172)
+
+### What changed
+
+- `packages/agent/src/agent.ts`: the thrown-run terminal message takes its owner from `ownedAbortSource(error)` instead of testing `ProviderRetryWatchdogAbortError` inline.
+- `packages/agent/src/index.ts`: exports `CompactionAbortError`.
+- `packages/agent/src/assistant-terminal-state.ts`: `CompactionAbortError` and `ownedAbortSource` (provider watchdog -> `provider`, compaction -> `compaction`).
+
+### Why
+
+A compaction that stops the running turn to rebuild the context is an intentional, self-recovering pause; rendering it as `System operation aborted` and, after a transcript rebuild, `The operation was aborted` read as failures (#4172).
+
+### Why an extension could not handle it
+
+The terminal assistant message is built inside the agent loop; no extension sees the abort reason there.
+
+### Expected merge conflict zones
+
+- `packages/agent/src/agent.ts`: the terminal failure message literal.
+- `packages/agent/src/index.ts`: the `assistant-terminal-state.ts` export list.
+
+## 2026-12-08 - Harness compaction pins the session's first user message (senpi#8307)
+
+### What changed
+
+- `packages/agent/src/harness/session/types.ts`: `CompactionEntry` and the durable compaction preparation gain optional `firstUserMessage`.
+- `packages/agent/src/harness/compaction/session-brief.ts` (new): `findSessionBrief` and `sameMessage`.
+- `packages/agent/src/harness/compaction/compaction.ts`: `prepareCompaction` records the brief when it lies before the retained tail (carried forward from a previous pin) and moves the window past a brief that alone fills `keepRecentTokens`.
+- `packages/agent/src/harness/session/context.ts`: a compaction projects `firstUserMessage`, then its summary, then its retained tail.
+- `packages/agent/src/harness/runtime/drive/structural.ts`: the durable preparation carries the pin, the published entry writes it (hook results included), and overflow recovery is refused when the brief alone reaches the context window.
+
+### Why
+
+- The harness's own compaction summarized the brief away, so a task lost its brief after compaction; an oversized brief must stay whole rather than be compacted out for a retry.
+
+### Why an extension could not handle it
+
+- The compaction entry shape and its context projection are harness core; hooks only supply summaries.
+
+### Expected merge conflict zones
+
+- LOW: `CompactionEntry`, `DurableStructuralPreparation`, `prepareCompaction`'s cut-point lines, the compaction branch of `sessionEntryToContextMessages`, and `prepareOverflowCompaction`.
+
+## 2026-12-08 - A device authority for hand links keyed by an authenticated device (senpi#5924)
+
+### What changed
+
+- `packages/agent/src/execution/grant-verify.ts`: `HandAuthority` gains `{ kind: "device", device }`, a device the hand's local endpoint authenticated by its signed device key. `authorize` checks no grant for it, as for `self`; `fenceSender` names the sender the epoch fence sees for each authority kind.
+- `packages/agent/src/execution/remote-executor.ts`: the executor's fence sender comes from `fenceSender`, so a device link's frames are fenced by its authenticated device.
+
+### Why
+
+- The production `--hand` had no authenticated sender for its epoch fence. A roster id that a frame or a connection names is an assertion, not an authentication, so the fence must key on the identity the hand verified itself.
+
+### Why an extension could not handle it
+
+- The remote executor and its authority type are agent-core execution internals; no extension API reaches them.
+
+### Expected merge conflict zones
+
+- LOW: the `HandAuthority` union and `authorize` in `grant-verify.ts`; the `sender` line in `createRemoteExecutor`.
+
+## 2026-12-08 - The ui-dialog nested plane: a hand's dialog is asked by the owning loop (senpi#5823)
+
+### What changed
+
+- `packages/agent/src/index.ts`: exports the `ui-dialog` plane (`UI_DIALOG_PLANE`, `askRemoteDialog`, `serveDialogPlane`) from `execution/remote-ui.ts`.
+- The invoke carries the nested planes the session serves to the call (`planes`), sent only when there is one, through the remote link, protocol and executor; the conformance registry gains `DIALOG_CASES` / `DIALOG_DECLARATIONS`.
+
+### Why
+
+- A dialog raised by a tool on a hand had no UI to answer it and resolved to its no-UI default.
+
+### Why an extension could not handle it
+
+- The remote execution protocol and its nested planes are owned by the agent package.
+
+### Expected merge conflict zones
+
+- LOW: the remote execution exports in `index.ts`; the invoke fields and their validation in `remote-protocol.ts`.
+
+## 2026-12-08 - An answer the agent asked for can queue ahead of earlier input (senpi#3785)
+
+### What changed
+
+- `packages/agent/src/agent.ts`: `Agent.steer` and `Agent.followUp` take `{ ahead?: boolean }`; `ahead` prepends the message to its queue instead of appending it.
+
+### Why
+
+- An asynchronous ask-user answer was appended behind messages the user queued before it, so the model received those messages first.
+
+### Why an extension could not handle it
+
+- The steering and follow-up queues are private to `Agent`; only it can place a message ahead of the queued ones.
+
+### Expected merge conflict zones
+
+- LOW: the `steer` / `followUp` method bodies in `agent.ts`.
+
+## 2026-12-07 - Re-land bounded raw subscriber waits with emit-time usage snapshots (senpi#4054)
+
+### What changed
+
+- `packages/agent/src/agent.ts`: re-land the per-subscriber deadline and run-owned abort/release race of #4080 (reverted in #8231). A timeout identifies the listener, marks a local failure, aborts the run, and retires that listener only for the current run.
+- `packages/agent/src/local-failure.ts`: share the local-failure marker with subscriber deadline errors so they cannot enter provider fallback.
+- `packages/agent/src/agent-loop.ts`: build the `message_start` and `message_update` message from the usage recorded when the provider pushed the event (`usageAtPush`), not from the live partial.
+
+### Why
+
+A raw `Agent.subscribe` promise was awaited without a bound, so a stuck subscriber kept the run busy forever. Re-landing it exposed a race: the provider keeps writing usage into the one shared partial while the loop awaits subscribers, so an event emitted later carried a later chunk's usage. The extra microtasks of the bounded wait changed which value leaked through (senpi#8230).
+
+### Why an extension could not handle it
+
+Subscriber dispatch and assistant event construction are core loop code below the extension lifecycle.
+
+### Expected merge conflict zones
+
+`AgentOptions`, subscriber dispatch and run finalization in `agent.ts`; the `start` and content-event cases of `streamAssistantResponse` in `agent-loop.ts`.
+
+## 2026-12-06 - Transport-silence bound and provider-wait status (senpi#4608)
+
+### What changed
+
+- `packages/agent/src/transport-silence.ts` (new): `watchTransportSilence` arms a bound on a provider request that receives no bytes at all, re-armed by every transport byte and assistant event, and reports `TransportSilenceStatus` (`silentSince` after 15 s without bytes, `undefined` once bytes resume or the request ends). Expiry ends the request with `StreamTransportSilentError` ("Provider transport went silent and timed out after Nms ...").
+- `packages/agent/src/agent-loop.ts`: `streamAssistantResponse` starts the watch before the stream function runs, feeds it from `onTransportActivity` and from each read event, enforces the bound only when `sendsTransportKeepAlives(model)`, aborts the request with the error on expiry, counts that error with the other bounds when a caller abort follows, and disposes the watch in `finally`.
+- `packages/agent/src/types.ts`: `AgentLoopConfig.transportSilenceTimeoutMs` and `onTransportSilence`.
+- `packages/agent/src/agent.ts`: `AgentOptions.transportSilenceTimeoutMs`, `Agent.transportSilenceTimeoutMs`, and `Agent.onTransportSilence(listener)`, forwarded into the loop config.
+- `packages/agent/src/index.ts`: exports `StreamTransportSilentError`, `TRANSPORT_SILENCE_NOTICE_MS` and `TransportSilenceStatus`.
+
+### Why
+
+- A connection that accepted a request and then delivered nothing (no events, no `ping`, no `:` keep-alives) held the turn until the long start bound, with nothing on screen. Routes that send keep-alives while the model thinks do not go a minute without bytes, so silence that long is a dead attempt.
+
+### Why an extension could not handle it
+
+- The bound has to see transport bytes of the loop's own provider request and abort that request; extensions see neither.
+
+### Expected merge conflict zones
+
+- MEDIUM: `agent-loop.ts` `streamAssistantResponse` (before the stream function call, its `onTransportActivity`, the event loop head, `callerAbortedPastBound`, `finally`).
+- LOW: the keep-alive neighbourhood of `types.ts` and `agent.ts`, and the export list in `index.ts`.
+
+## 2026-12-06 - Revert bounded raw subscriber waits (senpi#8230)
+
+### What changed
+
+- `packages/agent/src/agent.ts`, `packages/agent/src/local-failure.ts`: restored to their state before #4080 (`git revert -m 1 5a291df8d5`). The "Bound raw subscriber waits without losing ordering (senpi#4054)" entry is withdrawn until #4054 relands.
+
+### Why
+
+After #4080, a pre-settlement draft committed by an `agent_before_settle` hook during an abort was lost (`agent-session-boundaries.test.ts`). It also put `usage` 0 -> 1/1/2 on a `toolcall_delta` message update in every fused-equivalence case. Both turned `main` red (senpi#8230).
+
+### Why an extension could not handle it
+
+This is a revert of core event dispatch, which sits below the extension lifecycle.
+
+### Expected merge conflict zones
+
+The same zones #4080 touched in `agent.ts` (subscriber dispatch, run finalization) and `local-failure.ts`.
+
+## 2026-12-05 - A session opens a scope's epoch floor before its first call (#8146)
+
+### What changed
+- `packages/agent/src/execution/remote-link.ts`: `HandLink.openScope(scopeId, signal?)` sends `floor` on the scope's lane and resolves `{ kind: "open" }` only on the hand's `floor_ack` at exactly this epoch, else `{ kind: "refused", reason }` with the lazy path's refusal strings, or `aborted` when the signal fires first. A closed link answers `{ kind: "refused", reason: "hand_closed" }` without sending a floor, and `close()` settles every `openScope` still waiting the same way (its abort listener removed). The first-dispatch open (`whenOpen`) goes through it; `createEpochGate` stays private.
+- `packages/agent/src/execution/remote-tool-host.ts`: `createRemoteToolHost(...)` exposes `openScope`.
+- `packages/agent/src/index.ts`: exports the `OpenScopeResult` type.
+- `packages/agent/src/execution/testing/epoch-harness.ts`: the epoch rig gains `openScope(brain, scope, signal?)`.
+
+### Why
+- senpi#5932: loop hooks run before a scope's first tool call, and the floor opened only at that first call, so a fresh or just-moved session left the hand without a floor while hooks ran, and an old owner's late call was still admitted.
+
+### Why an extension could not handle it
+- The floor gate and the transport's only frame receiver (which routes `floor_ack`) are private to the hand link; no extension can send a floor or observe its answer.
+
+### Expected merge conflict zones
+- LOW: `packages/agent/src/execution/remote-link.ts` (`HandLink` interface, `whenOpen`), `packages/agent/src/index.ts` (one type export next to `createRemoteToolHost`).
+
+## 2026-11-22 - show_html_page reports an inline display from the client's inline_html capability (senpi#6346)
+
+### What changed
+
+- `packages/agent/src/execution/remote-protocol.ts`
+- `packages/agent/src/execution/remote-tool-host.ts`
+- `packages/agent/src/execution/remote-executor.ts`: a `RemoteInvoke` carries the optional boolean `inlineHtml` (validated on decode), the remote tool host reads it per batch from its new `inlineHtml` option, and the executor hands it to the hand's `HandCall`.
+
+### Why
+
+- show_html_page read the `app` prompt surface as "this host renders the page inline", but the prompt surface only says how replies are formatted, so a client that opens with `app` and renders no pages got a result claiming the reader saw the page (senpi#6346).
+
+### Why an extension could not handle it
+
+- The tool's result depends on what the connected RPC client declared in the handshake, and only the RPC connection handler, the extension runner's tool context and the brain/hand call wire carry that to the tool.
+
+### Expected merge conflict zones
+
+- LOW: the touched spots are fork-only additions next to the senpi#6921 `promptSurface` plumbing.
+
+## 2026-11-05 - Durable remote call and loop-hook call ids (senpi#5867)
+
+### What changed
+
+- `packages/agent/src/execution/tool-host.ts`: `ToolHostCall` carries an optional durable `turn` key.
+- `packages/agent/src/agent-loop.ts`: each tool batch passes `turn` (the assistant message's `timestamp:responseId`).
+- `packages/agent/src/execution/remote-tool-host.ts`: `remoteExecutionId(scope, turn, index, toolCallId)` replaces the per-dispatch random id for turn-bound calls; `mintId` stays for device-file operations.
+- `packages/agent/src/execution/loop-hook-host.ts`: `loopHookCallKey`, an optional `callKey` on `run`, and `LoopHookClosedError` on close.
+- `packages/agent/src/execution/testing/hand-harness.ts`, `testing/epoch-harness.ts`: the harnesses dispatch with a turn and can replace the brain with a fresh instance.
+- `packages/agent/src/index.ts`: exports `remoteExecutionId`, `loopHookCallKey` and `LoopHookClosedError`.
+- `packages/agent/src/execution/remote-tool-host.ts`: the execution id also carries the call's block index, so two calls a provider gave one id stay two calls; a result is acknowledged to the hand only after the session durably recorded its result message (`AgentLoopConfig.messageRecorded`, set by `agent-session.ts`; `remote-link.ts` hands the receiver an `ack` and no longer acknowledges an outcome nobody took; `remote-device-files.ts` acks a file outcome when its caller takes it).
+- `packages/agent/src/execution/loop-hook-host.ts`: a hook call issued again under the same durable key while it waits joins the first caller's waiter; `loopHookCallKey` defines its `ordinal` (the call's position among the turn's calls of that event).
+- `packages/agent/src/execution/loop-hook-host-hand.ts`: a repeated hook call this process started and has not answered is told `hook.started`, so a fresh loop host that joined it rejects with `LoopHookRestartedError` on a hand restart instead of sending the call again.
+- `packages/agent/src/execution/remote-hand-ledger.ts`, `remote-executor.ts`: the ledger keeps each running call's outcome, and an invoke admitted `in_flight` on another link's executor (a successor brain after a move) waits on it and gets the result on its own link instead of no answer. Only an invoke of the same request (name, arguments and scope) joins; another scope naming that execution id is refused `identity_conflict`, as after the call settled, and a joiner whose sender the fence no longer admits once it waited is refused `epoch_fenced` instead of getting the outcome.
+- `packages/agent/src/execution/testing/epoch-harness.ts`: the epoch rig can hold tool bodies.
+- `packages/agent/src/types.ts`: `AgentLoopConfig.messageRecorded`, the durable-record hook a remote host waits on before acknowledging an outcome.
+- `packages/agent/src/agent.ts`: `Agent.messageRecorded`, passed to the loop config.
+- `packages/agent/src/execution/remote-tool-host.ts`: `remoteExecutionId` documents its precondition: the id is only as durable as `scope.id`.
+- `packages/coding-agent/src/core/execution/pipeline-witness.ts`: the execution scope id is derived from the durable session id (a hash, never the id itself), per root, so a re-opened session's re-dispatch names the scope the hand recorded and an allowed cwd override starts a fresh scope.
+
+### Why
+
+The brain minted a new random id per dispatch, so a restarted or moved brain re-dispatching the same call reached the hand as a new call and ran it again (senpi#5867, found by the session-move and hosted-hooks design reviews).
+
+### Why an extension could not handle it
+
+The id is minted inside the agent loop's dispatch and the loop-hook link, before any extension sees the call.
+
+### Expected merge conflict zones
+
+`agent-loop.ts` tool batch dispatch; `remote-tool-host.ts` invoke construction; `loop-hook-host.ts` `run` and `close`; `src/index.ts` exports; `AgentLoopConfig` in `types.ts` and the `Agent` fields and loop config in `agent.ts`.
+
+## 2026-10-23 - Bound raw subscriber waits without losing ordering (senpi#4054)
+
+### What changed
+
+- `packages/agent/src/agent.ts`: give each asynchronous subscriber a configurable finite deadline and a run-owned abort/release race. Keep registration-order awaits inside the budget. A timeout identifies the listener, marks a local failure, aborts the run, and retires that listener only from the current run's remaining events. Later rejection stays observed. The core still owns finalization and the next run retains the subscription.
+- `packages/agent/src/local-failure.ts`: share the existing local-failure marker with subscriber deadline errors so they cannot enter provider fallback.
+
+### Why
+
+A raw `Agent.subscribe` promise was awaited without a bound. The core never reached `finishRun`, session settlement stayed busy, and neither queued input nor Escape could recover it. The existing extension-handler budget did not cover raw core listeners.
+
+### Why an extension could not handle it
+
+The wait is inside core event dispatch, below extension lifecycle budgets. Releasing it must retain core ownership, error classification and event ordering.
+
+### Expected merge conflict zones
+
+`AgentOptions`, subscriber registration/dispatch, run creation/finalization and abort handling in `agent.ts`; local error classification in `local-failure.ts`.
+
 ## 2026-11-06 - Session listing skips files that vanish mid-list; listDir fails when its directory is removed (senpi#5621)
 
 ### What changed

@@ -5351,17 +5351,13 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#ACTIONS": {
+		"packages/coding-agent/src/core/untrusted-project-skills.ts#TEXT_EXTENSIONS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#RESTRICTIVENESS": {
+		"packages/coding-agent/src/core/untrusted-project-skills.ts#IGNORE_FILES": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
-		},
-		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#narrowOnlyRules": {
-			"class": "per-copy-safe",
-			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#presetRules": {
 			"class": "per-copy-safe",
@@ -10966,6 +10962,14 @@
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
+		"packages/senpi-codemode/src/kernels/js/permission-runtime.js#MessageChannel": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
+		},
+		"packages/senpi-codemode/src/kernels/js/permission-runtime.js#parentPort": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
+		},
 		"packages/senpi-codemode/src/kernels/js/permission-slots.mjs#STRIDE": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
@@ -10977,6 +10981,10 @@
 		"packages/senpi-codemode/src/kernels/js/permission-slots.mjs#encoder": {
 			"class": "constant",
 			"reason": "stateless helper instance; holds no mutable state"
+		},
+		"packages/senpi-codemode/src/kernels/js/process-control-channel.js#Worker": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
 		"packages/senpi-codemode/src/kernels/js/process-entry.js#DRAINER": {
 			"class": "per-copy-safe",
@@ -11102,6 +11110,10 @@
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
+		"packages/senpi-codemode/src/kernels/js/process-entry.js#Worker": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
+		},
 		"packages/senpi-codemode/src/kernels/js/process-tree.js#cleanupExecFile": {
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
@@ -11143,6 +11155,10 @@
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
 		"packages/senpi-codemode/src/kernels/js/worker-cwd.js#FS_PATH_ARGS": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
+		},
+		"packages/senpi-codemode/src/kernels/js/worker-cwd.js#isMainThread": {
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
@@ -12498,6 +12514,22 @@
 		"packages/coding-agent/src/core/extensions/user-facing-error.ts#CONTROL_CHARACTERS": {
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/modes/interactive/session-control-method-exclusions.ts#TUI_METHOD_CLASS_EXCLUSIONS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#ACTIONS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#RESTRICTIVENESS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#narrowOnlyRules": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		}
 	}
 }

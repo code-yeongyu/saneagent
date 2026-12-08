@@ -1,3 +1,21 @@
+## 2026-12-05 - Arm the native bypass for the session that decided it (senpi#5674)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/openai-image-gen/index.ts`: `refresh` and `session_shutdown` set and clear the bypass for `ctx.sessionManager` instead of the whole process.
+
+### Why
+
+- senpi#5674: the arbitration `state` was already per session, but the bypass it published was process-global, so one session's model disabled `generate_image` for another.
+
+### Why an extension could not handle it
+
+- The arbitration and the bypass it publishes belong to this builtin.
+
+### Expected merge conflict zones
+
+- LOW: the two `setNativeBypass` calls.
+
 ## 2026-09-30 - Native images on ChatGPT subscriptions
 
 ### What changed

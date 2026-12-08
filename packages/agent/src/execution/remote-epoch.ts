@@ -1,6 +1,6 @@
 import type { AdmissionLine } from "../durable/store-admission.ts";
 import type { DurableStore, StoreValue } from "../durable/store.ts";
-import type { EpochRefusal, RemoteHandMessage } from "./remote-protocol.ts";
+import type { EpochRefusal, RemoteHandMessage, RemoteInvoke, RemoteRefused } from "./remote-protocol.ts";
 
 /** A raise moves a scope's floor by at most one epoch, counted from 0 (relay design 4.4, SP6 `EPOCH_FLOOR_MAX_STEP`). */
 export const EPOCH_FLOOR_MAX_STEP = 1;
@@ -119,4 +119,30 @@ export async function answerFloor(
 	return raised.kind === "acked"
 		? { kind: "floor_ack", floor: raised.floor }
 		: { kind: "floor_refused", reason: raised.reason };
+}
+
+/**
+ * The hand's `epoch_fenced` refusal of `call` on `scope`: it echoes the call's epoch and the floor in force
+ * (senpi#6034), so a session that owns the scope at a newer epoch re-issues the call there. It is only a reply: nothing
+ * about it is recorded.
+ */
+export function fencedRefusal(fence: HandEpochFence | undefined, scope: string, call: RemoteInvoke): RemoteRefused {
+	const floor = fence?.floorOf(scope);
+	return {
+		kind: "refused",
+		executionId: call.executionId,
+		reason: "epoch_fenced",
+		...(call.epoch === undefined ? {} : { epoch: call.epoch }),
+		...(floor === undefined ? {} : { floor }),
+	};
+}
+
+/** A ledger reply for `call`, with the echo added when it is an `epoch_fenced` refusal (see {@link fencedRefusal}). */
+export function echoFloor(
+	fence: HandEpochFence | undefined,
+	scope: string,
+	call: RemoteInvoke,
+	message: RemoteHandMessage,
+): RemoteHandMessage {
+	return message.kind === "refused" && message.reason === "epoch_fenced" ? fencedRefusal(fence, scope, call) : message;
 }
