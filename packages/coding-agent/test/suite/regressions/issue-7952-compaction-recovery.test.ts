@@ -215,6 +215,7 @@ describe("issue #7952: fitting suffix recovery", () => {
 	it("backtracks from the latest user to a fitting declaring assistant", async () => {
 		// Given: prepared history is too large; the latest user interrupts a tool pair.
 		const manager = SessionManager.inMemory();
+		manager.appendMessage({ role: "user", content: "session brief", timestamp: 0 });
 		const prepared = manager.appendMessage({ role: "user", content: "old ".repeat(20_000), timestamp: 1 });
 		const safeBoundary = appendCall(manager, "read-1");
 		manager.appendMessage({ role: "user", content: "Keep this steering request", timestamp: 2 });

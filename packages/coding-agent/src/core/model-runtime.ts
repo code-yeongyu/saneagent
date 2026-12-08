@@ -1069,16 +1069,17 @@ export class ModelRuntime implements Models {
 		}
 		const provider = this.models.getProvider(model.provider);
 		if (!provider) throw new ModelsError("provider", `Unknown provider: ${model.provider}`);
+		const slotName = slotAuth?.slotName ?? options?.slotName;
 		const resolution = await this.getAuth(model, {
 			apiKey: slotAuth?.apiKey ?? options?.apiKey,
 			env: options?.env,
 			signal: options?.signal,
-			...(slotAuth?.slotName === undefined ? {} : { slotName: slotAuth.slotName }),
+			...(slotName === undefined ? {} : { slotName }),
 			...(slotAuth?.rejectedAccess === undefined ? {} : { rejectedAccess: slotAuth.rejectedAccess }),
 		});
 		if (!resolution) throw new ModelsError("auth", providerNotConfiguredMessage(model.provider));
 
-		const { transformHeaders, ...rawProviderOptions } = options ?? {};
+		const { transformHeaders, slotName: _slotName, ...rawProviderOptions } = options ?? {};
 		const providerOptions = rawProviderOptions as Omit<TOptions, "transformHeaders"> &
 			ProviderRequestOptions<TModel> & { extraBody?: Record<string, unknown> };
 		let headers = mergeHeaders(resolution.auth.headers, providerOptions.headers);

@@ -6,6 +6,11 @@
 
 import Type, { type TSchema } from "typebox";
 import { Check, Errors } from "typebox/value";
+import {
+	MCP_FORM_CONTENT_MAX_BYTES,
+	MCP_FORM_CONTENT_MAX_DEPTH,
+	mcpFormContentWithinLimits,
+} from "../../core/extensions/builtin/mcp/modern/form-schema.ts";
 import type { RpcInboundValidation } from "./method-classes-schema.ts";
 import { Id, literals, Opt, OptBool, OptId } from "./method-classes-schema-fields.ts";
 import { parseSealedAnswer } from "./secret-sealed-answers.ts";
@@ -58,7 +63,15 @@ export function validatePresenterRecord(record: Record<string, unknown>, type: s
 		return parseSealedAnswer(record) ? { ok: true } : { ok: false, reason: `${type}: does not match its schema.` };
 	const schema = Object.hasOwn(PRESENTER_RECORD_SCHEMAS, type) ? PRESENTER_RECORD_SCHEMAS[type] : undefined;
 	if (!schema) return { ok: false, reason: `unknown record type: ${JSON.stringify(type.slice(0, 64))}.` };
-	if (Check(schema, record)) return { ok: true };
+	if (Check(schema, record)) {
+		// senpi#8337: the answer is bounded here, before the handler; its schema check needs the form it answers.
+		if (type === "mcp_form_response" && !mcpFormContentWithinLimits(record.content))
+			return {
+				ok: false,
+				reason: `${type}: content exceeds ${MCP_FORM_CONTENT_MAX_DEPTH} levels or ${MCP_FORM_CONTENT_MAX_BYTES} bytes.`,
+			};
+		return { ok: true };
+	}
 	const [first] = Errors(schema, record);
 	const at = first?.instancePath ? ` at ${first.instancePath.slice(0, 64)}` : "";
 	return { ok: false, reason: `${type}: does not match its schema${at}${first ? `: ${first.message}` : ""}.` };
