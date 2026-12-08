@@ -56,6 +56,7 @@ describe("#4711 deferred terminal persistence readers", () => {
 					digestSlot: createDigestSlot(),
 					generation: 0,
 					restoreInFlight: Promise.resolve(),
+					onMonitorDurability: () => {},
 				};
 				const gate = Promise.withResolvers<manifestLease.AcquireTerminalLeaseResult>();
 				const acquire = vi.spyOn(manifestLease, "acquireTerminalLease").mockReturnValue(gate.promise);

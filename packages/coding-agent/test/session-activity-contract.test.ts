@@ -65,6 +65,18 @@ describe("session activity contract", () => {
 		expect(tracker.hasActive).toBe(true);
 	});
 
+	test("lists as unrestorable only the sources holding more live work than they re-arm on a reopen (senpi#3872)", () => {
+		const tracker = new WakeSourceTracker();
+		tracker.observe({ source: "terminal-monitors", activeCount: 2, restorableCount: 2 });
+		tracker.observe({ source: "terminal-background-sessions", activeCount: 1 });
+		tracker.observe({ source: "partly", activeCount: 3, restorableCount: 1 });
+		tracker.observe({ source: "overclaimed", activeCount: 1, restorableCount: 5 });
+		tracker.observe({ source: "malformed", activeCount: 1, restorableCount: "1" });
+
+		expect(tracker.hasActive).toBe(true);
+		expect(tracker.unrestorableSources).toEqual(["terminal-background-sessions", "partly", "malformed"]);
+	});
+
 	test("counts child work separately when legacy background publishers remain active", () => {
 		// Given a legacy background publisher with no kind.
 		const tracker = new WakeSourceTracker();
@@ -101,6 +113,22 @@ describe("session activity contract", () => {
 		// Then background custody alone keeps the session busy.
 		expect(tracker.activeCounts).toEqual({ children: 0, background: 1 });
 		expect(tracker.hasActive).toBe(true);
+	});
+
+	// senpi#4335: the background set reads named items through `itemsOf`, so the tracker itself must prefer a
+	// producer's `items` over its legacy `monitors` list, and fall back to `monitors` only when `items` is absent.
+	test("keeps a source's items in preference to its legacy monitors list", () => {
+		const tracker = new WakeSourceTracker();
+		tracker.observe({
+			source: "terminal-monitors",
+			activeCount: 1,
+			items: [{ id: "mon_new" }],
+			monitors: [{ id: "mon_legacy" }],
+		});
+		tracker.observe({ source: "legacy-monitors", activeCount: 1, monitors: [{ id: "mon_only" }] });
+
+		expect(tracker.itemsOf("terminal-monitors")?.items).toEqual([{ id: "mon_new" }]);
+		expect(tracker.itemsOf("legacy-monitors")?.items).toEqual([{ id: "mon_only" }]);
 	});
 });
 

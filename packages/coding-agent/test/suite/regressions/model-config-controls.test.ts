@@ -83,7 +83,7 @@ describe("model configuration controls", () => {
 				{
 					disabledProviders: ["openai"],
 					providers: {
-						anthropic: { whitelist: ["claude-sonnet-4-5"] },
+						anthropic: { whitelist: [ANTHROPIC_FAVORITE] },
 						openrouter: { disabled: true },
 					},
 				},
@@ -99,7 +99,7 @@ describe("model configuration controls", () => {
 		expect(allModels.some((model) => model.provider === "openai")).toBe(false);
 		expect(allModels.some((model) => model.provider === "openrouter")).toBe(false);
 		expect(allModels.filter((model) => model.provider === "anthropic").map((model) => model.id)).toEqual([
-			"claude-sonnet-4-5",
+			ANTHROPIC_FAVORITE,
 		]);
 	});
 

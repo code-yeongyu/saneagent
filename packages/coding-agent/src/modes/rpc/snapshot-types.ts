@@ -1,5 +1,6 @@
 import type { SessionEntry } from "../../core/session-manager.ts";
 import type { RpcExtensionUIRequest } from "./rpc-question-types.ts";
+import type { RpcRemoteOrigin } from "./remote-origin.ts";
 import type { RpcSessionState } from "./rpc-session-state-types.ts";
 
 export type RpcSnapshot = {
@@ -27,6 +28,8 @@ export type UiRequestChange =
 			readonly type: "ui_request_settled";
 			readonly uiRequestId: string;
 			readonly disposition: "answered" | "cancelled";
+			/** The answering connection's declared origin, only when an answer from such a connection settled it (senpi#5638). */
+			readonly answeredBy?: RpcRemoteOrigin;
 	  };
 
 export type RpcUiRequestEvent = UiRequestChange & { readonly sessionId: string };
