@@ -103,14 +103,21 @@ export async function attachHost() {
 	const replacementPoint = holdPoint();
 	// What the session's last turn ran with: the surface its prompt was built for and its browser engine.
 	let lastTurn: { promptSurface?: string; browserEngine?: string } | undefined;
+	// Every extension runner the factory loaded gets the next generation number; a reload's session_shutdown records
+	// the generation it retired (#2852).
+	let loadedGenerations = 0;
+	const reloadRetired: number[] = [];
 	const realFactory = createCliRuntimeFactory(
 		{ parsed, cwd, agentDir, appMode: "rpc" },
 		{
 			extensionFactories: [
 				(pi) => {
+					const generation = loadedGenerations++;
 					pi.registerProvider(faux.provider);
 					pi.on("session_shutdown", async (event) => {
-						if (event.reason === "reload") await reloadPoint.pass();
+						if (event.reason !== "reload") return;
+						reloadRetired.push(generation);
+						await reloadPoint.pass();
 					});
 					pi.on("before_agent_start", (event, ctx) => {
 						lastTurn = { promptSurface: event.systemPromptOptions.surface, browserEngine: ctx.browserEngine };
@@ -156,6 +163,8 @@ export async function attachHost() {
 		otherPath: join(scratch, "other.jsonl"),
 		/** The prompt surface and browser engine the last turn of any session ran with. */
 		lastTurnSettings: () => lastTurn,
+		/** How many extension runners were loaded, and which of them a reload retired, in retirement order. */
+		runnerGenerations: () => ({ loaded: loadedGenerations, retiredByReload: [...reloadRetired] }),
 		/** Arms a pause inside the next reload's `session_shutdown`. */
 		holdNextReload: (): Hold => reloadPoint.arm("the reload's session_shutdown"),
 		/** Arms a pause inside the next runtime the factory builds, after its launch profile was read. */

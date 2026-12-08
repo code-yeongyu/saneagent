@@ -1654,6 +1654,8 @@ export class AgentSession {
 	private _sessionStartDispatching = false;
 	/** Waiters for the moment no prompt start is pending and no session start is dispatching (applyProjectTrustChange). */
 	private _admissionIdleWaiters: Array<() => void> = [];
+	/** The last runtime rebuild (reload or trust change) queued; the next one starts after it settles (senpi#2852). */
+	private _reloadRebuildTail: Promise<unknown> = Promise.resolve();
 	/** User-abort generation at the start of an idle trigger turn's awaited admission hooks. */
 	private _triggerTurnAdmissionAbortGeneration: number | undefined;
 	private _pendingCustomTurnHeaders = 0;
@@ -14130,7 +14132,24 @@ export class AgentSession {
 		for (const resolve of waiters) resolve();
 	}
 
-	private async _rebuildRuntimeForReload(options?: {
+	/**
+	 * One rebuild at a time per session (senpi#2852): a rebuild that overlapped another took the runner both started
+	 * from, so the runner the earlier one installed was replaced without a session_shutdown - leaked, with its
+	 * session "Always" answers unsaved. A later rebuild waits and retires the runner the earlier one installed.
+	 */
+	private _rebuildRuntimeForReload(options?: {
+		beforeSessionStart?: () => void | Promise<void>;
+	}): Promise<{ cancelled: false }> {
+		// A rebuild queued behind another must not run on a session disposed while it waited: nothing would ever retire
+		// the runner it installed (senpi#2852 review).
+		const rebuild = this._reloadRebuildTail.then(() =>
+			this._disposed ? { cancelled: false as const } : this._rebuildRuntimeNow(options),
+		);
+		this._reloadRebuildTail = rebuild.catch(() => undefined);
+		return rebuild;
+	}
+
+	private async _rebuildRuntimeNow(options?: {
 		beforeSessionStart?: () => void | Promise<void>;
 	}): Promise<{ cancelled: false }> {
 		resetTimings("reload");
