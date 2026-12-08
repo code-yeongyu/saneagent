@@ -1,10 +1,17 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { MessageChannel } from "node:worker_threads";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../../../src/core/auth-storage.ts";
 import { CredentialSlotRepository } from "../../../src/core/credential-pool/state-store.ts";
 import { subscriptionLimits } from "../../../src/core/subscription-limits/limit-store.ts";
-import { serveSubscriptionUsageRefresh } from "../../../src/core/subscription-limits/usage-poller.ts";
+import { USAGE_TIMEOUT_MS } from "../../../src/core/subscription-limits/usage-endpoints.ts";
+import {
+	serveSubscriptionUsageRefresh,
+	type UsageRefreshOutcome,
+} from "../../../src/core/subscription-limits/usage-poller.ts";
+import type { HostToSessionWorker, SessionWorkerToHost } from "../../../src/modes/rpc/session-worker-protocol.ts";
+import { WorkerUsageRefresh } from "../../../src/modes/rpc/session-worker-usage-refresh.ts";
 import { workerAcceptanceHost } from "./4272-worker-acceptance-support.ts";
 
 // senpi#3803 (review of #8276, finding 2): `/gpt-account try` in an RPC session worker must re-read usage. The poller
@@ -66,4 +73,65 @@ it("a worker session's `/gpt-account try` re-reads usage through the host and li
 		stopServing();
 		await host.dispose();
 	}
+});
+
+// senpi#8341: the isolate's request to its host had no deadline, so `/gpt-account try` (and a turn's re-read) hung
+// when the host never answered. It now ends as `timed_out` after the usage read budget the host's own pass works under.
+describe("the isolate's usage_refresh request is bounded (#8341)", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("a host that never answers ends the request as timed_out at the usage read budget, and a late answer is ignored", async () => {
+		vi.useFakeTimers();
+		const sent: SessionWorkerToHost[] = [];
+		const refresh = new WorkerUsageRefresh((message) => sent.push(message));
+		let outcome: UsageRefreshOutcome | undefined;
+		const request = refresh.request(PROVIDER).then((settled) => {
+			outcome = settled;
+		});
+		expect(sent).toEqual([{ type: "usage_refresh", id: 0, provider: PROVIDER }]);
+
+		await vi.advanceTimersByTimeAsync(USAGE_TIMEOUT_MS - 1);
+		expect(outcome).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(1);
+		await request;
+		expect(outcome).toBe("timed_out");
+
+		refresh.settle(0, "refreshed");
+		await Promise.resolve();
+		expect(outcome).toBe("timed_out");
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("an answer in time settles the request and clears its deadline", async () => {
+		vi.useFakeTimers();
+		const refresh = new WorkerUsageRefresh(() => {});
+		const request = refresh.request(PROVIDER);
+		expect(vi.getTimerCount()).toBe(1);
+
+		refresh.settle(0, "refreshed");
+		expect(await request).toBe("refreshed");
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("the host goes away after receiving the request: the request still ends as timed_out", async () => {
+		vi.useFakeTimers();
+		const { port1: isolate, port2: host } = new MessageChannel();
+		const received = new Promise<SessionWorkerToHost>((resolve) => host.once("message", resolve));
+		const refresh = new WorkerUsageRefresh((message) => isolate.postMessage(message));
+		isolate.on("message", (message: HostToSessionWorker) => {
+			if (message.type === "usage_refreshed") refresh.settle(message.id, message.outcome);
+		});
+		try {
+			const request = refresh.request(PROVIDER);
+			expect(await received).toEqual({ type: "usage_refresh", id: 0, provider: PROVIDER });
+			host.close();
+
+			await vi.advanceTimersByTimeAsync(USAGE_TIMEOUT_MS);
+			expect(await request).toBe("timed_out");
+		} finally {
+			isolate.close();
+		}
+	});
 });
