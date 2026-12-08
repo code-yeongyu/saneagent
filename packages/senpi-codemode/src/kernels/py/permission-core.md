@@ -137,6 +137,30 @@ decision after such a period; a cell that tampers with the real dict before its
 first decision in the first enforced cell after rules were turned on is
 therefore not caught.
 
+Admission rests on that recording load being the one the interpreter calls, so
+the ledger also pins, by identity and whether or not anything is enforced, the
+`_find_and_load` binding and the class of `importlib._bootstrap`, the code,
+defaults and closure contents of each of its functions (the original loader,
+the record and the names loading included), every global or builtin they read,
+the three `sys` registry attributes and the entries of `sys.meta_path` and
+`sys.path_hooks`. A change to any of them is refused as tampering (`rebound`,
+`replaced` or `changed`). A rebound recording load or a changed hook list is
+reported at every later enforced decision, even once undone, because while it
+stood the machinery could admit modules the record can no longer vouch for; a
+change to the module dict or a `sys` registry attribute refuses while it stands,
+and the restored registry decides again (senpi#4392). The contents of the
+ledger's own containers are trusted like the layer's other private state.
+
+A cell may still decide where one of its own imports is served from (a finder in
+`sys.path_importer_cache`, a directory on `sys.path`), and the machinery then
+records that module legitimately. That never reaches a guarded path: measured
+under enforcement with an import audit hook over every guarded path, none
+imports anything after install once `FIRST_USE_IMPORTS` is loaded (without it,
+`importlib.resources.files` loads `importlib.readers`), every module the guards
+and the authorized implementations use is held by a reference taken at install,
+and code a fake module runs inside an authorized spawn is not trusted code, so
+the spawn's own operations are checked again (`trusted_region.py`).
+
 This is API interposition, not a sandbox against deliberate introspection or
 already-loaded native code.
 
