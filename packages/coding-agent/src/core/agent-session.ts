@@ -492,6 +492,7 @@ import {
 	type SessionRecoveryCause,
 	sessionEntryToContextMessages,
 } from "./session-manager.ts";
+import { findSessionBrief } from "./session-brief.ts";
 import { PAGE_ID_MARK } from "./session-resident-store.ts";
 import { SessionThinkingMemory, type ThinkingLevelSource } from "./session-thinking-memory.ts";
 import { restoreMovedState } from "./session-move/extension-state.ts";
@@ -3697,14 +3698,16 @@ export class AgentSession {
 	): ReturnType<typeof projectModelUsabilityBudget> | undefined {
 		if (model.contextWindow <= 0) return undefined;
 		const compaction = this._getCompactionSettings();
+		const liveContextTokens = this._getDownswitchLiveContextTokens(model);
 		const projection = projectModelUsabilityBudget({
 			model,
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
-			liveContextTokens: this._getDownswitchLiveContextTokens(model),
+			liveContextTokens,
 			compaction,
 			includeSpeculationLead: false,
 			admission: this._modelSwitchAdmission(),
+			keptFirstMessageTokens: this._keptFirstMessageTokens(this._switchTokenScale(liveContextTokens)),
 		});
 		if (projection.usable) return undefined;
 		if (compaction.enabled && projection.verdict === "fits-after-compaction") return undefined;
@@ -10227,7 +10230,11 @@ export class AgentSession {
 	assertModelUsable(
 		model: Model<Api> | undefined = this.model,
 		liveContextTokens = 0,
-		options?: { includeSpeculationLead?: boolean; admission?: ModelUsabilityAdmission },
+		options?: {
+			includeSpeculationLead?: boolean;
+			admission?: ModelUsabilityAdmission;
+			keptFirstMessageTokens?: number;
+		},
 	): void {
 		if (!model || model.contextWindow <= 0) return;
 		const projection = projectModelUsabilityBudget({
@@ -10238,6 +10245,7 @@ export class AgentSession {
 			compaction: this._getCompactionSettings(),
 			includeSpeculationLead: options?.includeSpeculationLead,
 			admission: options?.admission,
+			keptFirstMessageTokens: options?.keptFirstMessageTokens,
 		});
 		if (!projection.usable) throw new ModelUsabilityBudgetError(projection);
 	}
@@ -10270,6 +10278,7 @@ export class AgentSession {
 			compaction,
 			includeSpeculationLead: false,
 			admission: "switch",
+			keptFirstMessageTokens: this._keptFirstMessageTokens(this._switchTokenScale(liveContextTokens)),
 		});
 		return projection.verdict === "fits-after-compaction" ? projection : undefined;
 	}
@@ -10420,7 +10429,24 @@ export class AgentSession {
 			compaction: this._getCompactionSettings(),
 			includeSpeculationLead: false,
 			admission: "switch",
+			keptFirstMessageTokens: this._keptFirstMessageTokens(tokenScale),
 		});
+	}
+
+	/**
+	 * The session's first user message as the switch charges it: every compaction keeps it verbatim (#8305), so no
+	 * reduction can take the context below it (senpi#8411). Found the way compaction finds it, then measured on the
+	 * runtime's copy at the switch's token scale.
+	 */
+	private _keptFirstMessageTokens(tokenScale: number): number {
+		const located = findSessionBrief(
+			buildSessionProjection(this.sessionManager.getBranchStructure(), this.sessionManager.getLeafId()).entries,
+		);
+		if (!located) return 0;
+		const brief = this._switchContextMessages().find(
+			(message) => message.role === "user" && getSessionContextEntryId(message) === located.holder.id,
+		);
+		return brief ? chargeContextTokens([brief], tokenScale) : 0;
 	}
 
 	/**
@@ -10649,6 +10675,8 @@ export class AgentSession {
 			this.assertModelUsable(model, liveContextTokens, {
 				admission,
 				includeSpeculationLead: admission === "start",
+				keptFirstMessageTokens:
+					admission === "switch" ? this._keptFirstMessageTokens(this._switchTokenScale(liveContextTokens)) : 0,
 			});
 		} catch (error) {
 			this._recordRejectedModelChange(model, error);
