@@ -104,6 +104,8 @@ export function stripScripts(html: string, url: string): string {
  * Whether static HTML is a client-rendered app shell: it runs scripts, shows almost no text before they run, and
  * carries a shell signal: a framework mount point, a noscript notice, or nothing visible at all. A short page that
  * redirects (`meta refresh`), shows media, or shows its own text beside a tracking script is static (senpi#6048).
+ * A mount point or noscript notice outranks media (a shell's loading logo); the notice is looked up across the whole
+ * document because the parser moves a leading body `noscript` into the head.
  * Such a shell needs a rendered read.
  */
 export function looksLikeAppShell(html: string, url: string): boolean {
@@ -113,12 +115,12 @@ export function looksLikeAppShell(html: string, url: string): boolean {
 	);
 	if (!runsScripts) return false;
 	if (document.querySelector('meta[http-equiv="refresh" i]')) return false;
-	const noscript = document.body.querySelector("noscript") !== null;
 	const body = document.importNode(document.body, true);
 	for (const element of body.querySelectorAll("script, style, noscript, template, svg")) element.remove();
 	const text = normalizePlainText(body.textContent ?? "");
-	if (text.length >= APP_SHELL_MAX_TEXT_LENGTH || body.querySelector(STATIC_CONTENT_SELECTOR)) return false;
-	return noscript || text.length === 0 || body.querySelector(MOUNT_POINT_SELECTOR) !== null;
+	if (text.length >= APP_SHELL_MAX_TEXT_LENGTH) return false;
+	if (document.querySelector("noscript") || body.querySelector(MOUNT_POINT_SELECTOR)) return true;
+	return text.length === 0 && !body.querySelector(STATIC_CONTENT_SELECTOR);
 }
 
 function htmlFragmentToPlainText(root: HTMLElement): string {

@@ -199,6 +199,18 @@ describe("webfetch app-shell detection", () => {
 			'<html><body><div id="app">Loading...</div><script type="module" src="/main.js"></script></body></html>',
 			true,
 		],
+		// A mount point outranks the media exclusion: the image is the shell's loading logo.
+		[
+			"mount point holding a loading image",
+			'<html><body><div id="root"><img src="/logo.png"><p>Loading...</p></div><script type="module" src="/main.js"></script></body></html>',
+			true,
+		],
+		// The parser moves a leading body noscript into the head; the notice still counts.
+		[
+			"leading noscript notice the parser moves into the head",
+			'<html><body><noscript>Please enable JavaScript to use this app.</noscript><custom-app>Loading...</custom-app><script type="module" src="/main.js"></script></body></html>',
+			true,
+		],
 	])("%s -> %s", (_name, html, expected) => {
 		expect(looksLikeAppShell(html, "https://example.test/")).toBe(expected);
 	});
