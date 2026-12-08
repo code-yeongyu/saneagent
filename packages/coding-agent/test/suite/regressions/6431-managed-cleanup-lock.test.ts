@@ -1,48 +1,34 @@
 // senpi#6431: the managed-install cleanup must not delete the updater's lock. Its lock used to be a lockSync with the
 // library's 10 s stale bound and no refresh, around a recursive delete of the staging trees, released by path.
 import * as fs from "node:fs";
+import * as fsp from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PACKAGE_NAME, VERSION } from "../../../src/config.ts";
 import { cleanupManagedInstall } from "../../../src/package-manager-cli.ts";
 
-// node:fs exports are not spy-able in ESM. The hook runs at the cleanup's first staging delete, whichever fs entry
-// point it deletes through; the real delete follows.
-const hooks = vi.hoisted(() => ({ onStagingDelete: undefined as (() => void) | undefined }));
-const stagingDelete = (path: fs.PathLike): void => {
-	if (!String(path).includes(join("staging", "update-"))) return;
-	const hook = hooks.onStagingDelete;
-	hooks.onStagingDelete = undefined;
-	hook?.();
-};
-vi.mock("node:fs", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("node:fs")>();
-	return {
-		...actual,
-		rmSync: (path: fs.PathLike, options?: fs.RmOptions) => {
-			stagingDelete(path);
-			actual.rmSync(path, options);
-		},
-	};
-});
-vi.mock("node:fs/promises", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("node:fs/promises")>();
-	return {
-		...actual,
-		rm: (path: fs.PathLike, options?: fs.RmOptions) => {
-			stagingDelete(path);
-			return actual.rm(path, options);
-		},
-	};
-});
+// node:fs/promises exports are not spy-able in ESM without spy mode. The hook runs at the cleanup's first staging
+// delete; the real delete follows.
+vi.mock("node:fs/promises", { spy: true });
+const actual = await vi.importActual<typeof fsp>("node:fs/promises");
+const hooks: { onStagingDelete: (() => void) | undefined } = { onStagingDelete: undefined };
 
 let root: string;
 beforeEach(() => {
 	root = fs.mkdtempSync(join(tmpdir(), "senpi-6431-managed-"));
+	vi.spyOn(fsp, "rm").mockImplementation(async (path, options) => {
+		if (String(path).includes(join("staging", "update-"))) {
+			const hook = hooks.onStagingDelete;
+			hooks.onStagingDelete = undefined;
+			hook?.();
+		}
+		return actual.rm(path, options);
+	});
 });
 afterEach(() => {
 	hooks.onStagingDelete = undefined;
+	vi.restoreAllMocks();
 	vi.unstubAllEnvs();
 	fs.rmSync(root, { recursive: true, force: true });
 });

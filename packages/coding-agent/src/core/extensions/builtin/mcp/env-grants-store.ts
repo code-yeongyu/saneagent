@@ -354,7 +354,8 @@ function ownerCheckedFs(ownToken: () => string | undefined, onForeign: () => voi
 async function lockGrantsFile(path: string): Promise<{ release: () => Promise<void>; lost: () => Error | undefined }> {
 	let lost: Error | undefined;
 	let token: string | undefined;
-	const lockDir = `${path}.lock`;
+	// The library locks `${resolve(path)}.lock` (realpath: false); the owner token sits beside that same directory.
+	const lockDir = `${resolve(path)}.lock`;
 	const release = await lockfile.lock(path, {
 		realpath: false,
 		stale: 30_000,
