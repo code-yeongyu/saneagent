@@ -1,18 +1,22 @@
+import { parse, stringValues } from "./js-ast.ts";
 import { codeOnly, withoutComments } from "./js-literal-tokenizer.ts";
+import { lossHandlingUses } from "./loss-handling-calls.ts";
 
 const SYNC_ONLY_IMPORT = /^\s*import\s+(\w+)\s+from\s+["']proper-lockfile["'];?\s*$/m;
 
 /** A lockSync-only file may hold one default import and use it only for the sync calls. */
-export function referenceViolations(source: string, lockSyncOnly: boolean): string[] {
-	// Tokenizing only removes text, so a file that never spells the name has nothing to find (and is not parsed).
-	if (!source.includes("proper-lockfile")) return [];
-	const code = withoutComments(source);
-	if (!code.includes("proper-lockfile")) return [];
+export function referenceViolations(source: string, lockSyncOnly: boolean, fileName?: string): string[] {
+	// Strings are read by value (senpi#8321), so an escaped or concatenated specifier names the package too.
+	const named = stringValues(parse(source, fileName).program).filter((value) =>
+		value.includes("proper-lockfile"),
+	).length;
+	const code = withoutComments(source, fileName);
+	if (named === 0 && !code.includes("proper-lockfile")) return [];
 	if (!lockSyncOnly) return ["references proper-lockfile"];
 	const [importLine, binding] = code.match(SYNC_ONLY_IMPORT) ?? [];
 	if (!importLine || !binding) return ["lockSync-only file must use one plain default import"];
 	const rest = code.replace(importLine, "");
-	if (rest.includes("proper-lockfile")) return ["second proper-lockfile reference"];
+	if (named > 1 || rest.includes("proper-lockfile")) return ["second proper-lockfile reference"];
 	const uses = [
 		...rest.matchAll(new RegExp(`(?<![\\w.$/-])${binding}\\b(?![-.]\\w*\\.ts)(\\s*\\.\\s*\\w+\\s*\\()?`, "g")),
 	];
@@ -90,12 +94,13 @@ export function lockSiteProblems(
 	const problems: string[] = [];
 	const unlistedCalls = new Map<string, number>();
 	for (const [file, source] of sources) {
-		if (!source.includes("lockWithLossHandling")) continue;
-		const code = codeOnly(source);
-		const spans = functionSpans(code);
-		for (const call of code.matchAll(/\blockWithLossHandling\s*\(/g)) {
-			const at = call.index ?? 0;
-			if (/\bonLost\b/.test(callArguments(code, at + call[0].length - 1))) continue;
+		// Every file is parsed (senpi#8443): a joined or escaped string can name the helper with no `\u` and no plain spelling.
+		const { calls, misuses } = lossHandlingUses(source, file);
+		problems.push(...misuses.map((misuse) => `${file}: ${misuse}`));
+		const withoutOnLost = calls.filter((call) => !call.passesOnLost);
+		if (withoutOnLost.length === 0) continue;
+		const spans = functionSpans(codeOnly(source, file));
+		for (const { at } of withoutOnLost) {
 			const enclosing = spans.filter((span) => span.start <= at && at < span.end).at(-1)?.name ?? "<module>";
 			const site = `${file}#${enclosing}`;
 			unlistedCalls.set(site, (unlistedCalls.get(site) ?? 0) + 1);
@@ -162,9 +167,12 @@ const VENDORED_ALLOWED_MODULES = new Set([
 /** Ways to load a module without an import or require of a literal specifier. */
 const MODULE_LOADER =
 	/\b(?:createRequire|getBuiltinModule|dlopen)\b|\bprocess\s*\.\s*binding\b|\bmodule\s*\.\s*require\b/;
-/** An `onCompromised` value that is a function or a named handler; `undefined` and `null` restore the throwing default. */
+/**
+ * An `onCompromised` value that is a function or a named handler; `undefined` and `null` restore the throwing default,
+ * in parentheses too (senpi#8443).
+ */
 const OWN_ON_COMPROMISED =
-	/\bonCompromised\s*:\s*(?!(?:undefined|null|void)\b)(?:\(|async\b|function\b|[A-Za-z_$][\w$]*\s*[,}\n])/;
+	/\bonCompromised\s*:\s*(?![(\s]*(?:undefined|null|void)\b)(?:\(|async\b|function\b|[A-Za-z_$][\w$]*\s*[,}\n])/;
 const DEFAULT_LOCKFILE_IMPORT = /^\s*import\s+(\w+)\s+from\s+["']proper-lockfile["'];?\s*$/m;
 
 /**
