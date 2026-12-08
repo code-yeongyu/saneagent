@@ -977,9 +977,10 @@ export function markOpenAiRemoteReplayBoundary(
 	if (!remote?.details.origin || !matchesOpenAiRemoteCompactionIdentity(options.model, remote.details)) {
 		return messages;
 	}
-	const entryIds = checkpointContextEntries(options.branchEntries, remote)
-		.filter((entry) => sessionEntryToContextMessages(entry).length > 0)
-		.map((entry) => entry.id);
+	// One id per message: a compaction entry contributes its pinned first user message beside its summary.
+	const entryIds = checkpointContextEntries(options.branchEntries, remote).flatMap((entry) =>
+		sessionEntryToContextMessages(entry).map(() => entry.id),
+	);
 	if (
 		entryIds.length === 0 ||
 		messages.length < entryIds.length ||
