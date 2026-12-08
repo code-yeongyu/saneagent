@@ -32,7 +32,7 @@ type ToolCall = EvalToolDetails["toolCalls"] extends readonly (infer Item)[] ? I
 
 export interface CellState {
 	readonly input: EvalToolInput;
-	readonly runtime?: EvalRuntimeInfo;
+	runtime?: EvalRuntimeInfo;
 	readonly startedAt: number;
 	runStartedAt?: number | undefined;
 	queuedBehind?: readonly string[] | undefined;

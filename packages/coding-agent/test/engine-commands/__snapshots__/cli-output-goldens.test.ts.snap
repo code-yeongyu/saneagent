@@ -185,7 +185,7 @@ exports[`engine-forwarded command output (senpi#7450 parity baseline) > models >
 exports[`engine-forwarded command output (senpi#7450 parity baseline) > models > discover unknown provider 1`] = `
 {
   "status": 1,
-  "stderr": "Error: Cannot read <TMP>/agent/models.json: ENOENT: no such file or directory, open '<TMP>/agent/models.json'
+  "stderr": "Error: Provider "no-such-provider" is not declared in <TMP>/agent/models.json. models discover fills the "models" list of an OpenAI-compatible provider declared there with "baseUrl", "api" and "apiKey"; see "Discovering Models From an Endpoint" in docs/models.md.
 ",
   "stdout": "",
 }
