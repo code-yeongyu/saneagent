@@ -3070,7 +3070,9 @@ reaches the wire.
 In classic `--mode rpc` (one client over stdio), `SENPI_RPC_CLIENT_CAPABILITIES` is the initial set and a
 `set_client_info` that carries `capabilities` replaces it, after the `interactive_user` role check; one without
 `capabilities` keeps it. Withdrawing `question` settles each pending structured question once as `question_resolved` with
-outcome `cancelled`, and withdrawing or declaring `extension_events` stops or starts extension events.
+outcome `cancelled`; the withdraw passes no abort signal, so a question whose own extension signal aborts with `timed_out`
+in the same tick settles `timed_out` instead. A second withdraw finds nothing pending, and a question asked after the
+withdraw degrades to `select`. Withdrawing or declaring `extension_events` stops or starts extension events.
 
 ### Session kind and context (`open_session`)
 
@@ -5283,7 +5285,7 @@ cannot run one. The `error` text is the same guidance the TUI shows; the `errorC
 {"type": "response", "command": "prompt", "success": false, "error": "No API key found for openai. ...", "errorCode": "provider_credentials_missing", "errorData": {"provider": "openai"}}
 ```
 
-**Sealed session**: A `prompt`, `steer` or `follow_up` into a session file that is read-only because it was moved away or revoked (see [Moving a session to another device](#moving-a-session-to-another-device-move_session)) is refused with `errorCode: "session_moved_away"` and `errorData.state`: `moving` while the move is still in flight, `moved` once it finished or the copy was revoked. Nothing is written; the session stays readable, and a copy under a new session id is writable.
+**Sealed session**: A `prompt`, `steer` or `follow_up` into a session file that is read-only because it was moved away or revoked (see [Moving a session to another device](#moving-a-session-to-another-device-move_session)) is refused with `errorCode: "session_moved_away"` and `errorData.state`: `moving` while the move is still in flight, `moved` once it finished or the copy was revoked. Nothing is written; the session stays readable, and a copy under a new session id is writable. The refusal comes before anything else the input would do: an extension command (`prompt "/cmd"`) is refused too, read-only ones included, and input from a connection without `interactive_user` that a Stop would otherwise hold as a notice (`heldAsNotice`) is refused rather than held.
 
 ```json
 {"type": "response", "command": "prompt", "success": false, "error": "This session was moved to another device; it is read-only here. ...", "errorCode": "session_moved_away", "errorData": {"state": "moved"}}
@@ -5787,7 +5789,7 @@ Each gated decision picks its preset in this order:
 
 The `model` field is a full [Model](#model) object or `null`. `pendingModelSwitch` is always present: `null` means no held switch, while an object with `provider` and `id` identifies a switch that applies after the next compaction. The `sessionName` field is the display name set via `set_session_name`, or omitted if not set.
 
-`pendingDialogs` contains the live `extension_ui_request` frames for select, confirm, input and editor dialogs, or `[]` when none await an answer. Still-open dialogs remain listed after session replacement; resolved, cancelled and timed-out requests are removed. Use these frames to reconcile dialogs during event recovery, separately from `pendingQuestions`.
+`pendingDialogs` contains the session's live `extension_ui_request` frames for select, confirm, input and editor dialogs, regardless of which binding raised them. It is `[]` when none await an answer. Still-open dialogs remain listed after session replacement; resolved, cancelled and timed-out requests are removed. Use these frames to reconcile dialogs during event recovery, separately from `pendingQuestions`.
 
 Each model keeps its own thinking level per session. `sessionModelThinkingLevels` maps `provider/id` to the level that model last ran at in this session, rebuilt from the session file on resume. A model switch (`set_model`, `cycle_model`, the TUI's `/model`) restores, in order: this session's level for the model, a favorite's `:level`, the model's last level in any session (`modelThinkingLevels` in settings), the model's own default, then the configured default, always clamped to the levels the model supports. `thinkingLevelSource` says which one applies: `explicit` (set directly), `session`, `global`, `model-default`, `default`, `fallback` (a retry fallback's temporary level) or `clamped` (a requested or restored level the model cannot run, replaced by the nearest one it can). Hosts before this change omit both fields.
 
@@ -7604,6 +7606,7 @@ Events are streamed to stdout as JSON lines during agent operation. Events do no
 | `compaction_end` | Compaction completes |
 | `auto_retry_start` | Auto-retry begins (after transient error) |
 | `auto_retry_end` | Auto-retry completes (success or final failure) |
+| `provider_wait` | The active provider request received no bytes for 15 s (`silentSince`, epoch ms of the last byte), or bytes resumed or the request ended (no `silentSince`) |
 | `retry_fallback_applied` | The turn moved to a fallback model after an outage (`from`, `to`, `chainKey`, `reason`: `transient` \| `hard-error` \| `billing`, `scope`, optional `limit`). `scope: "turn"` means the next turn starts on the chosen model again (the default `retry.fallbackRevertPolicy: "turn"`); `"session"` means an opted-in revert policy keeps it. A policy refusal never produces this event |
 | `retry_fallback_exhausted` | Every model in the fallback chain failed this turn (`chainKey`, `lastError`, optional `primaryError`, `failures`) |
 | `summarization_retry_scheduled` | Retry scheduled for a transient compaction or branch-summary summarization error |
@@ -8226,6 +8229,17 @@ On final failure (max retries exceeded):
 }
 ```
 
+### provider_wait
+
+Emitted when the active provider request has received no bytes at all (no events, no keep-alives) for 15 seconds, and again without `silentSince` when bytes resume or the request ends. A client shows `waiting for provider · Ns silent`, counting from `silentSince`. On routes known to send keep-alives, `retry.provider.transportSilenceTimeoutMs` (default 60000) then ends the attempt with `Provider transport went silent and timed out after 60000ms ...`, which the provider-timeout retry takes over; steering queued meanwhile stays queued.
+
+```json
+{
+  "type": "provider_wait",
+  "silentSince": 1796587949540
+}
+```
+
 ### retry_fallback_exhausted
 
 Emitted when the turn's model fallback chain runs out: the primary and every fallback rung failed.
@@ -8535,6 +8549,12 @@ separately from `--launch-spec`. Add `--mcp-presenter-fd 4` with a live inherite
 channel to enroll the launch owner of a new host. The runtime-selecting CLI re-exec,
 supervisor and host child preserve that channel. The option alone enables enforcement,
 not a presenter; fd 4 alone does not enable enforcement.
+
+When a fresh `host ensure` starts a presenter exchange, its JSON result includes
+`presenterEnrollment`: `enrolled` for a confirmed enrollment, `unavailable` for an
+explicit refusal, or `closed` if the channel ended without either answer. A usable
+RPC host can therefore return exit code 0 with `presenterEnrollment: "closed"`.
+Reuse and launches without an exchange omit this field.
 
 An enforcing predecessor keeps enforcement in its successor, including when an older
 handoff caller omits the option. Conditional `handoff --when idle` carries the non-secret
@@ -9079,7 +9099,7 @@ a terminal outcome while detached is published once through the next bound exten
 
 `RpcSessionState.pendingQuestions` (returned by `open_session` and `get_state`) lists any questions still waiting for an answer. Connections that attach after the question was asked receive the pending record immediately.
 
-`RpcSessionState.pendingDialogs` lists the still-open select, confirm, input and editor request frames, including requests that remain live across `new_session`, `switch_session`, `fork`, `clone` and `import_jsonl`. The array is empty once all dialogs are resolved, cancelled or timed out. Clients recovering from a gap can restore these dialogs and remove dialogs absent from this authoritative snapshot.
+`RpcSessionState.pendingDialogs` lists the session's still-open select, confirm, input and editor request frames, including dialogs raised through an earlier binding and requests that remain live across `new_session`, `switch_session`, `fork`, `clone` and `import_jsonl`. The array is empty once all dialogs are resolved, cancelled or timed out. Clients recovering from a gap can restore these dialogs and remove dialogs absent from this authoritative snapshot.
 
 Clients without the `question` capability get a sequential fallback: one `select` per question (options plus "Other (type an answer)", which asks one `input` for that question's typed answer). No comment prompt follows the last question. The result maps back to the same `QuestionResponse` without a `comment`: `answered` when at least one question was answered (the others listed in `unanswered`), `cancelled` when none was. An abort of the question's signal opens no further dialog and settles `cancelled` (or `timed_out` when the abort reason is `"timed_out"`), never `answered`, keeping the answers given before it.
 

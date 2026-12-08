@@ -329,6 +329,7 @@ import {
 	ProviderErrorPresentation,
 } from "./provider-error-presentation.ts";
 import { providerErrorReason } from "./provider-error-reason.ts";
+import { ProviderWaitStatus } from "./provider-wait-status.ts";
 import { replayAssistantTools } from "./replay-assistant-tools.ts";
 import { interactiveErrorText } from "./required-compaction-wording.ts";
 import { allScopeSessions, chooseResumePath, currentScopeSessions } from "./resume-rebind.ts";
@@ -1237,6 +1238,10 @@ export class InteractiveMode {
 	private providerErrors: ProviderErrorPresentation | undefined;
 	private fallbackAppliedBeforeRetryStart = false;
 	private pendingZeroDelayRetryIndicator: PendingZeroDelayRetryIndicator | undefined = undefined;
+	private readonly providerWait = new ProviderWaitStatus((text) => {
+		if (text === undefined) this.updateWorkingIndicatorMessage();
+		else if (this.activeStatusIndicator?.kind === "working") this.activeStatusIndicator.setMessage(text);
+	});
 
 	// Messages queued while compaction is running
 	private compactionQueuedMessages: CompactionQueuedMessage[] = [];
@@ -3149,9 +3154,13 @@ export class InteractiveMode {
 		this.assistantTextSegments.clear();
 		this.clearPendingTools();
 		this.clearToolHookStatuses();
-		// Queued, so the events the new subscription delivers render after the transcript they follow.
+		// Queued, so the events the new subscription delivers render after the transcript they follow. Input the session
+		// still holds queued stays visible as queued after the repaint, not lost from view (senpi#6425).
 		const session = this.session;
-		void applyInOrder(this, () => this.renderInitialMessages()).catch((error: unknown) => {
+		void applyInOrder(this, async () => {
+			await this.renderInitialMessages();
+			this.updatePendingMessagesDisplay();
+		}).catch((error: unknown) => {
 			if (this.session === session) this.showError(error instanceof Error ? error.message : String(error));
 		});
 	}
@@ -6241,6 +6250,10 @@ export class InteractiveMode {
 				}
 				break;
 			}
+
+			case "provider_wait":
+				this.providerWait.update(event.silentSince);
+				break;
 
 			case "auto_retry_end": {
 				this.pendingZeroDelayRetryIndicator = undefined;
@@ -10790,6 +10803,7 @@ export class InteractiveMode {
 		const fullscreenExitOutput = typeof options === "string" ? options : undefined;
 		const restoreStderr = typeof options === "string" || options?.restoreStderr !== false;
 		InteractiveMode.restoreCompactionEscapeOverride(this);
+		this.providerWait.dispose();
 		this.streamingReveal.stop();
 		this.toolResultReveal.stop();
 		this.disposeActiveSelector();

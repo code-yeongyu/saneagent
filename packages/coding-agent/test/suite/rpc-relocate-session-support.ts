@@ -7,6 +7,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/compat
 import type { AgentSession } from "../../src/core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../src/core/agent-session-runtime.ts";
 import relocateSessionExtension from "../../src/core/extensions/builtin/relocate-session/index.ts";
+import type { ExtensionFactory } from "../../src/core/extensions/types.ts";
 import { createRpcConnectionHandler, type RpcConnectionHandler } from "../../src/modes/rpc/connection-handler.ts";
 import { createHarness, getToolResult, type Harness } from "./harness.ts";
 
@@ -36,8 +37,13 @@ export interface RelocationRig {
 export async function relocationRig(options: {
 	readonly capabilities?: readonly string[];
 	readonly host?: HostScript;
+	/** Extensions loaded beside relocate_session (a held settle handler, for instance). */
+	readonly extensionFactories?: readonly ExtensionFactory[];
 }): Promise<RelocationRig> {
-	const harness = await createHarness({ extensionFactories: [relocateSessionExtension], persistSession: true });
+	const harness = await createHarness({
+		extensionFactories: [relocateSessionExtension, ...(options.extensionFactories ?? [])],
+		persistSession: true,
+	});
 	const records: WireRecord[] = [];
 	let handler: RpcConnectionHandler | undefined;
 	let buffer = "";

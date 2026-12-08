@@ -26,6 +26,7 @@ import {
 } from "./internal-events.ts";
 import { isLocalFailure, localFailurePort, markLocalFailure } from "./local-failure.ts";
 import { getDefaultStreamFn } from "./stream-fn.ts";
+import type { TransportSilenceStatus } from "./transport-silence.ts";
 import type {
 	AfterToolCallContext,
 	AfterToolCallResult,
@@ -167,6 +168,7 @@ export interface AgentOptions {
 	/** Maximum time to await each raw subscriber; defaults to 60 seconds. */
 	listenerTimeoutMs?: number;
 	streamKeepAliveTimeoutMs?: number;
+	transportSilenceTimeoutMs?: number;
 	maxRetryDelayMs?: number;
 	toolExecution?: ToolExecutionMode;
 	toolHost?: AgentLoopConfig["toolHost"];
@@ -361,7 +363,10 @@ export class Agent {
 	public readonly listenerTimeoutMs: number;
 	/** Optional bound on how long keep-alives alone may hold a provider request without content. */
 	public streamKeepAliveTimeoutMs?: number;
+	/** Optional bound on a provider request that receives no bytes at all, on routes that send keep-alives. */
+	public transportSilenceTimeoutMs?: number;
 	private readonly transportActivityListeners = new Set<() => void>();
+	private readonly transportSilenceListeners = new Set<(status: TransportSilenceStatus) => void>();
 	/** Optional cap for provider-requested retry delays. */
 	public maxRetryDelayMs?: number;
 	/** Tool execution strategy for assistant messages that contain multiple tool calls. */
@@ -421,6 +426,7 @@ export class Agent {
 			throw new RangeError("listenerTimeoutMs must be positive and finite");
 		}
 		this.streamKeepAliveTimeoutMs = runtimeOptions.streamKeepAliveTimeoutMs;
+		this.transportSilenceTimeoutMs = runtimeOptions.transportSilenceTimeoutMs;
 		this.maxRetryDelayMs = runtimeOptions.maxRetryDelayMs;
 		this.toolExecution = runtimeOptions.toolExecution ?? "parallel";
 		this.toolHost = runtimeOptions.toolHost;
@@ -453,6 +459,12 @@ export class Agent {
 	onTransportActivity(listener: () => void): () => void {
 		this.transportActivityListeners.add(listener);
 		return () => this.transportActivityListeners.delete(listener);
+	}
+
+	/** The provider-wait status of the active request (senpi#4608). Returns the unsubscribe. */
+	onTransportSilence(listener: (status: TransportSilenceStatus) => void): () => void {
+		this.transportSilenceListeners.add(listener);
+		return () => this.transportSilenceListeners.delete(listener);
 	}
 
 	subscribe(listener: (event: AgentEvent, signal: AbortSignal) => Promise<void> | void): () => void {
@@ -861,6 +873,10 @@ export class Agent {
 			streamKeepAliveTimeoutMs: this.streamKeepAliveTimeoutMs,
 			onTransportActivity: () => {
 				for (const listener of this.transportActivityListeners) listener();
+			},
+			transportSilenceTimeoutMs: this.transportSilenceTimeoutMs,
+			onTransportSilence: (status) => {
+				for (const listener of this.transportSilenceListeners) listener(status);
 			},
 			initialRequestTimeoutMs: options.initialRequestTimeoutMs,
 			initialRequestStreamStartTimeoutMs: options.initialRequestStreamStartTimeoutMs,

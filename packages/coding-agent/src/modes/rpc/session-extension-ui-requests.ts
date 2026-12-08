@@ -7,9 +7,45 @@ type PendingRequest = {
 	frame?: RpcExtensionUIRequest;
 };
 
-export const sessionDialogRequests = new WeakMap<object, SessionExtensionUiRequests>();
+type DialogBinding = {
+	readonly dialogs: SessionExtensionUiRequests;
+	readonly grantRequests: ReadonlyMap<string, string | undefined>;
+};
 
-/** Per-session extension UI request state; never share this map between bindings. */
+class SessionDialogRequests {
+	private readonly bindings = new Set<DialogBinding>();
+
+	register(binding: DialogBinding): () => void {
+		this.bindings.add(binding);
+		return () => {
+			this.bindings.delete(binding);
+		};
+	}
+
+	snapshot(): RpcExtensionUIRequest[] {
+		return [...this.bindings].flatMap(({ dialogs }) => dialogs.snapshot());
+	}
+
+	find(id: string): DialogBinding | undefined {
+		for (const binding of this.bindings) {
+			if (binding.dialogs.has(id)) return binding;
+		}
+		return undefined;
+	}
+}
+
+export const sessionDialogRequests = new WeakMap<object, SessionDialogRequests>();
+
+export function registerSessionDialogBinding(session: object, binding: DialogBinding): () => void {
+	let requests = sessionDialogRequests.get(session);
+	if (!requests) {
+		requests = new SessionDialogRequests();
+		sessionDialogRequests.set(session, requests);
+	}
+	return requests.register(binding);
+}
+
+/** Binding-owned request lifecycle; the session index exposes the live tables without copying requests. */
 export class SessionExtensionUiRequests {
 	private readonly pending = new Map<string, PendingRequest>();
 	private readonly claimed = new Set<string>();
@@ -30,6 +66,10 @@ export class SessionExtensionUiRequests {
 	delete(id: string): void {
 		if (this.pending.delete(id))
 			this.changed?.({ type: "ui_request_settled", uiRequestId: id, disposition: "cancelled" });
+	}
+
+	has(id: string): boolean {
+		return this.pending.has(id);
 	}
 
 	snapshot(): RpcExtensionUIRequest[] {
