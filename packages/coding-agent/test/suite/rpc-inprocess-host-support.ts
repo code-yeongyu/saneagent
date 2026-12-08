@@ -211,6 +211,12 @@ export function inProcessRuntimeFactory(): {
 					state.aborted = true;
 					state.isStreaming = false;
 				},
+				// A host stop ends a running turn like the real `abortForHostShutdown`; an idle session is left alone.
+				abortForHostShutdown: async () => {
+					if (!state.isStreaming) return;
+					state.aborted = true;
+					state.isStreaming = false;
+				},
 				holdAutomaticTurns: () => {
 					state.automaticTurnHolds++;
 				},

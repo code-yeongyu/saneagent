@@ -1,12 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { QueuedInputPort } from "@earendil-works/pi-agent-core";
+import type { AgentMessage, QueuedInputPort } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { SessionPendingInputJournal } from "./pending-input-journal.ts";
 import type { PendingInputProjection } from "./pending-input-projection.ts";
-import { createSessionQueuedInputPort } from "./pending-input-session-port.ts";
-import { PENDING_INPUT_TRANSITION, type PendingInputJournal, PendingInputStore } from "./pending-input-store.ts";
+import { createSessionQueuedInputPort, type SessionQueuedInputPort } from "./pending-input-session-port.ts";
+import {
+	isUncertainAppend,
+	PENDING_INPUT_TRANSITION,
+	type PendingInputJournal,
+	PendingInputStore,
+} from "./pending-input-store.ts";
 import type {
 	OperationOutcome,
+	PendingInput,
 	PendingInputEvent,
 	PendingInputMode,
 	PendingInputOperationResult,
@@ -21,6 +27,20 @@ export interface IdentifiedInput {
 	readonly mode: PendingInputMode;
 }
 
+/**
+ * The client message id namespace of input a session move put back (`requeueInput`, senpi#6481). No client's
+ * admission ledger holds these ids, so the session itself restores them to its queue when its journal opens.
+ */
+export const MOVE_REQUEUE_ID_PREFIX = "move:";
+
+/** A still-queued input a move put back, as the session's queue takes it. */
+export interface RequeuedInput {
+	readonly clientMessageId: string;
+	readonly text: string;
+	readonly mode: PendingInputMode;
+	readonly queuedId: string;
+}
+
 export interface SessionPendingInputsOptions {
 	readonly sessionManager: ConstructorParameters<typeof SessionPendingInputJournal>[0] &
 		Pick<SessionManager, "peekHistory">;
@@ -30,6 +50,11 @@ export interface SessionPendingInputsOptions {
 	readonly onChange?: (update: PendingInputUpdate) => void;
 	/** Defaults to the session JSONL; injectable so tests can fail an append. */
 	readonly journal?: PendingInputJournal;
+	/**
+	 * Puts the still-queued inputs a move put back into the session's native queue. Called once, as the journal opens
+	 * and before anything awaiting the store runs, so no drain, edit or listing can see the journal without them.
+	 */
+	readonly restoreRequeued?: (inputs: readonly RequeuedInput[]) => void;
 }
 
 export interface PendingInputUpdate {
@@ -87,10 +112,21 @@ export class SessionPendingInputs {
 	readonly lifetimeId = randomUUID();
 	private readonly options: SessionPendingInputsOptions;
 	private storeOpening: Promise<PendingInputStore> | undefined;
-	private port: QueuedInputPort | undefined;
+	private port: SessionQueuedInputPort | undefined;
 	private attempts = 0;
 	/** Bumped synchronously by every clear, so a change can tell a clear it raced from a real divergence. */
 	private clears = 0;
+	/**
+	 * Moved inputs the store did not restore because a clear ran while it was opening: they never reached the native
+	 * queue, so that clear retires them in the journal instead (senpi#6481).
+	 */
+	private unrestoredRequeued: readonly string[] = [];
+	private nativeRecovery:
+		| {
+				readonly clientMessageId: string;
+				readonly finish: (inputs: readonly PendingInput[], refuseTurn: (id: string) => void) => void;
+		  }
+		| undefined;
 
 	constructor(options: SessionPendingInputsOptions) {
 		this.options = options;
@@ -108,9 +144,12 @@ export class SessionPendingInputs {
 	 */
 	async restoreHandle(clientMessageId: string): Promise<{ readonly queuedId: string } | "retired" | undefined> {
 		if (this.storeOpening === undefined) return undefined;
-		const input = (await this.storeOpening).current(clientMessageId);
-		if (input === undefined) return undefined;
-		return input.phase === "queued" ? { queuedId: input.handle.queuedId } : "retired";
+		const store = await this.storeOpening;
+		return store.transaction(async (tx) => {
+			const input = tx.current(clientMessageId);
+			if (input === undefined) return undefined;
+			return input.phase === "queued" ? { queuedId: input.handle.queuedId } : "retired";
+		});
 	}
 
 	/**
@@ -132,13 +171,29 @@ export class SessionPendingInputs {
 		return store.transaction(async (tx) => {
 			const early = refusal?.();
 			if (early !== undefined) throw early;
-			const result = await tx.submit({
-				clientMessageId: input.clientMessageId,
-				fingerprint: admissionFingerprint(input),
-				text: input.text,
-				attachments: (input.images ?? []).map(attachmentFingerprint),
-				requestedMode: input.mode,
-			});
+			const clearsAtStart = this.clears;
+			let result: PendingInputOperationResult | undefined;
+			try {
+				result = await tx.submit({
+					clientMessageId: input.clientMessageId,
+					fingerprint: admissionFingerprint(input),
+					text: input.text,
+					attachments: (input.images ?? []).map(attachmentFingerprint),
+					requestedMode: input.mode,
+				});
+			} catch (error) {
+				if (isUncertainAppend(error))
+					this.nativeRecovery = {
+						clientMessageId: input.clientMessageId,
+						finish: (recovered, refuseTurn) => {
+							const admitted = recovered.find((entry) => entry.clientMessageId === input.clientMessageId);
+							if (admitted?.phase !== "queued" || this.clears !== clearsAtStart) return;
+							if (refusal?.() !== undefined) refuseTurn(input.clientMessageId);
+							else enqueue(admitted.handle.queuedId);
+						},
+					};
+				throw error;
+			}
 			if (result?.outcome === "client_message_id_conflict")
 				throw new ClientMessageIdConflictError(input.clientMessageId);
 			const admitted = tx.current(input.clientMessageId);
@@ -148,7 +203,21 @@ export class SessionPendingInputs {
 				enqueue(admitted.handle.queuedId);
 				return result;
 			}
-			await tx.apply(input.clientMessageId, { type: "cancel", cause: "turn_conflict", consumerFenced: true });
+			try {
+				await tx.apply(input.clientMessageId, { type: "cancel", cause: "turn_conflict", consumerFenced: true });
+			} catch (error) {
+				// An uncertain cancel is retired by recovery like an uncertain admission, so the refused input never
+				// stays queued in the journal to resurface on retry or reopen.
+				if (isUncertainAppend(error))
+					this.nativeRecovery = {
+						clientMessageId: input.clientMessageId,
+						finish: (recovered, refuseTurn) => {
+							const stale = recovered.find((entry) => entry.clientMessageId === input.clientMessageId);
+							if (stale?.phase === "queued" && this.clears === clearsAtStart) refuseTurn(input.clientMessageId);
+						},
+					};
+				throw error;
+			}
 			throw refused;
 		});
 	}
@@ -173,15 +242,32 @@ export class SessionPendingInputs {
 				handle: current.handle,
 				expectedRevision: request.expectedRevision ?? current.revision,
 			};
-			const result =
-				request.text === undefined
-					? await tx.apply(request.clientMessageId, { type: "remove", ...target })
-					: await tx.apply(request.clientMessageId, {
-							type: "edit",
-							...target,
-							text: request.text,
-							attachments: current.attachments,
-						});
+			let result: PendingInputOperationResult | undefined;
+			try {
+				result =
+					request.text === undefined
+						? await tx.apply(request.clientMessageId, { type: "remove", ...target })
+						: await tx.apply(request.clientMessageId, {
+								type: "edit",
+								...target,
+								text: request.text,
+								attachments: current.attachments,
+							});
+			} catch (error) {
+				if (isUncertainAppend(error))
+					this.nativeRecovery = {
+						clientMessageId: request.clientMessageId,
+						finish: (recovered) => {
+							const input = recovered.find((entry) => entry.clientMessageId === request.clientMessageId);
+							const outcome = input?.operations[target.effectId]?.result.outcome;
+							if (this.clears !== clearsAtStart || (outcome !== "edited" && outcome !== "removed")) return;
+							const native = applyNative();
+							if (native !== outcome)
+								throw new PendingInputDivergenceError(request.clientMessageId, outcome, native);
+						},
+					};
+				throw error;
+			}
 			const outcome = legacyOutcome(result?.outcome);
 			if (outcome !== "edited" && outcome !== "removed") return outcome;
 			const native = applyNative();
@@ -196,22 +282,38 @@ export class SessionPendingInputs {
 
 	/**
 	 * Records an explicit clear (Stop, `clear_queue`, unload with clearQueue) of identified inputs that just left the
-	 * native queue: each still-queued one is removed by `stop`, so a reopen never queues it again.
+	 * native queue: each still-queued one is removed by `stop`, so a reopen never queues it again. Inputs a failed
+	 * claim or release still holds are cleared too, even when their reservation landed (`sending`): no turn consumes
+	 * them, and a reopen would otherwise queue the cleared input again.
 	 */
 	async recordCleared(clientMessageIds: readonly string[]): Promise<void> {
 		this.clears += 1;
-		if (this.storeOpening === undefined || clientMessageIds.length === 0) return;
+		const ids = [
+			...clientMessageIds,
+			...(this.nativeRecovery ? [this.nativeRecovery.clientMessageId] : []),
+			...(this.port?.retainedClientMessageIds() ?? []),
+		];
+		// Even with nothing native to clear, a clear that raced the opening store waits for it: the moved inputs that
+		// opening withheld are retired before the clear is acknowledged.
+		if (this.storeOpening === undefined) return;
 		const store = await this.storeOpening;
+		ids.push(...this.unrestoredRequeued);
+		if (ids.length === 0) return;
 		// One record for the whole clear: it lands or not as a unit, never split around a later entry.
 		await store.transaction(async (tx) => {
-			const queued = clientMessageIds.filter((clientMessageId) => tx.current(clientMessageId)?.phase === "queued");
-			if (queued.length === 0) return;
+			const held = new Set(this.port?.retainedClientMessageIds() ?? []);
+			const cleared = [...new Set([...ids, ...held])].filter((clientMessageId) => {
+				const phase = tx.current(clientMessageId)?.phase;
+				return phase === "queued" || (phase === "sending" && held.has(clientMessageId));
+			});
+			if (cleared.length === 0) return;
 			await tx.applyAll(
-				queued.map((clientMessageId) => ({
+				cleared.map((clientMessageId) => ({
 					clientMessageId,
 					event: { type: "cancel", cause: "stop", consumerFenced: true },
 				})),
 			);
+			this.port?.dropRetained(new Set(cleared));
 		});
 	}
 
@@ -238,6 +340,15 @@ export class SessionPendingInputs {
 	 */
 	async snapshot(knownClientMessageIds: readonly string[] = []): Promise<PendingInputSnapshot> {
 		const store = this.storeOpening === undefined ? undefined : await this.storeOpening;
+		return store === undefined
+			? this.snapshotOf(undefined, knownClientMessageIds)
+			: store.transaction(async () => this.snapshotOf(store, knownClientMessageIds));
+	}
+
+	private snapshotOf(
+		store: PendingInputStore | undefined,
+		knownClientMessageIds: readonly string[],
+	): PendingInputSnapshot {
 		const inputs = (store?.snapshot() ?? []).filter(
 			(input) => input.state !== "delivered" && input.state !== "removed",
 		);
@@ -248,6 +359,22 @@ export class SessionPendingInputs {
 				: { clientMessageId, status: "not_admitted" as const };
 		});
 		return { lifetimeId: this.lifetimeId, throughCursor: store?.throughCursor ?? 0, inputs, outcomes };
+	}
+
+	/**
+	 * Whether a failed claim or release holds this exact message until the next claim: the native queue no longer
+	 * has it, so an edit or removal of a still-queued input applies to that copy instead (senpi#4045).
+	 */
+	holdsRetained(message: AgentMessage): boolean {
+		return this.port?.holdsRetained(message) ?? false;
+	}
+
+	replaceRetained(message: AgentMessage, next: AgentMessage): boolean {
+		return this.port?.replaceRetained(message, next) ?? false;
+	}
+
+	removeRetained(message: AgentMessage): boolean {
+		return this.port?.removeRetained(message) ?? false;
 	}
 
 	/** The agent's queue port. Before the store opens nothing identified is queued, so it drains natively. */
@@ -264,14 +391,25 @@ export class SessionPendingInputs {
 	}
 
 	private store(): Promise<PendingInputStore> {
-		this.storeOpening ??= PendingInputStore.open({
+		if (this.storeOpening !== undefined) return this.storeOpening;
+		const clearsAtOpen = this.clears;
+		this.storeOpening = PendingInputStore.open({
 			journal: this.options.journal ?? new SessionPendingInputJournal(this.options.sessionManager),
 			lifetimeId: this.lifetimeId,
 			nextQueuedId: this.options.nextQueuedId,
 			// The agent port commits consumption before any provider sees an input, so an attempt left `sending` by a
 			// crash was never sent and returns to the queue under its id (T28).
 			uncommittedAttemptsAreUnsent: true,
+			onRecovered: (inputs, refuseTurn) => {
+				const native = this.nativeRecovery;
+				this.nativeRecovery = undefined;
+				native?.finish(inputs, refuseTurn);
+			},
 		}).then((store) => {
+			const requeued = requeuedInputs(store);
+			// A clear acknowledged while the journal was opening covers these too: they are retired, never queued.
+			if (this.clears === clearsAtOpen) this.options.restoreRequeued?.(requeued);
+			else this.unrestoredRequeued = requeued.map((input) => input.clientMessageId);
 			const onChange = this.options.onChange;
 			if (onChange !== undefined)
 				store.subscribe((projections, cursor) =>
@@ -282,7 +420,7 @@ export class SessionPendingInputs {
 		return this.storeOpening;
 	}
 
-	private async openPort(): Promise<QueuedInputPort | undefined> {
+	private async openPort(): Promise<SessionQueuedInputPort | undefined> {
 		if (this.storeOpening === undefined) return undefined;
 		const store = await this.storeOpening;
 		this.port ??= createSessionQueuedInputPort({
@@ -290,9 +428,20 @@ export class SessionPendingInputs {
 			ownerId: `${process.pid}:${this.lifetimeId}`,
 			writerGeneration: 1,
 			nextAttemptId: () => `${this.lifetimeId}:${++this.attempts}`,
+			clearGeneration: () => this.clears,
 		});
 		return this.port;
 	}
+}
+
+function requeuedInputs(store: PendingInputStore): RequeuedInput[] {
+	return store.snapshot().flatMap((projection) => {
+		if (!projection.clientMessageId.startsWith(MOVE_REQUEUE_ID_PREFIX)) return [];
+		const input = store.current(projection.clientMessageId);
+		if (input?.phase !== "queued") return [];
+		const { clientMessageId, text, requestedMode: mode } = input;
+		return [{ clientMessageId, text, mode, queuedId: input.handle.queuedId }];
+	});
 }
 
 function admissionFingerprint(input: IdentifiedInput): string {

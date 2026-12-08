@@ -190,14 +190,12 @@ it("signs two validated SIWC accounts into the existing provider and replaces a 
 			expect(authorize.searchParams.get("client_id")).toBe("dynamic_agent_client");
 			const redirectUri = authorize.searchParams.get("redirect_uri");
 			if (!redirectUri) throw new Error("redirect_uri not found");
+			const state = authorize.searchParams.get("state");
+			if (!state) throw new Error("state not found");
 			const callback = new URL(redirectUri);
 			callback.search = new URLSearchParams({
 				code: "synthetic-code",
-				state: (() => {
-					const s = authorize.searchParams.get("state");
-					if (!s) throw new Error("state not found");
-					return s;
-				})(),
+				state,
 				client_id: `oaiapp_${subject}`,
 			}).toString();
 			return callback.toString();

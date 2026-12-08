@@ -5,6 +5,14 @@ import { isAbsolute, join, resolve as nodeResolvePath, relative, sep } from "nod
 import { fileURLToPath } from "node:url";
 import { spawnProcessSync } from "./child-process.ts";
 
+/**
+ * Shared key for the test preload's path canonicalization hook (senpi#6246). Keep it on this existing
+ * config dependency: a separate key module adds a load to the budgeted supervisor graph. This module
+ * does not import config.ts, so installing the hook cannot evaluate config before env quarantine.
+ * The synchronous canonicalization itself stays in test/support/agent-dir-guard-path-forms.ts.
+ */
+export const AGENT_DIR_GUARD_PATH_FORMS_KEY = Symbol.for("senpi.test.agentDirGuard.pathForms");
+
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
 export interface PathInputOptions {

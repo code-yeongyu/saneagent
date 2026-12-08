@@ -15,7 +15,12 @@ const DENY_BASH: Ruleset = [{ permission: "bash", pattern: "rm *", action: "deny
 const APPROVE_BASH: Ruleset = [{ permission: "bash", pattern: "rm *", action: "allow" }];
 
 function service(staticRuleset: Ruleset, approved: Ruleset, preset?: "full-access" | "ask"): PermissionService {
-	return new PermissionService(staticRuleset, approved, createLocalEventEmitter(), preset);
+	return new PermissionService(
+		staticRuleset,
+		approved,
+		createLocalEventEmitter(),
+		preset && { name: preset, layer: "cli" },
+	);
 }
 
 describe("HIGH 2: a settings deny beats an approved allow", () => {

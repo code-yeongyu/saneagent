@@ -22,7 +22,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent } from "@earendil-works/pi-agent-core";
-import { type AssistantMessage, type AssistantMessageEvent, EventStream, getModel } from "@earendil-works/pi-ai/compat";
+import { type AssistantMessage, type AssistantMessageEvent, EventStream } from "@earendil-works/pi-ai/compat";
 import { AgentSession } from "../../src/core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../src/core/agent-session-runtime.ts";
 import { AuthStorage } from "../../src/core/auth-storage.ts";
@@ -31,6 +31,7 @@ import { SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { createRpcConnectionHandler, type RpcConnectionSink } from "../../src/modes/rpc/connection-handler.ts";
 import { createTestResourceLoader } from "../utilities.ts";
+import { catalogModel } from "../../../ai/test/catalog-model.ts";
 
 const sandbox = process.env.SENPI_CODING_AGENT_DIR ?? join(tmpdir(), `t13-qa-${Date.now()}`);
 mkdirSync(sandbox, { recursive: true });
@@ -67,7 +68,7 @@ function assistantMessage(text: string): AssistantMessage {
 }
 
 const authPath = join(sandbox, "auth.json");
-const model = getModel("anthropic", "claude-sonnet-4-5");
+const model = catalogModel("anthropic", "anthropic-messages");
 if (!model) throw new Error("model not found");
 const agent = new Agent({
 	getApiKey: () => "test-key",

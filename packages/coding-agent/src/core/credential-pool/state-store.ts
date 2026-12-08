@@ -24,6 +24,7 @@ const slotStateSchema = z.looseObject({
 	stateVersion: z.number().int().nonnegative(),
 	blockedUntil: z.number().int().positive().optional(),
 	blockReason: z.enum(["auth_error", "rate_limit", "account_disabled"]).optional(),
+	blockedAt: z.number().int().positive().optional(),
 	refusedGrant: z.literal(true).optional(),
 	usageLimit: z.literal(true).optional(),
 	failureCount: z.number().int().nonnegative().optional(),
@@ -48,6 +49,8 @@ export type CredentialSlotState = Readonly<{
 	stateVersion: number;
 	blockedUntil?: number;
 	blockReason?: "auth_error" | "rate_limit" | "account_disabled";
+	/** Epoch ms an account-level rate-limit block was recorded; usage read after it can lift the block (senpi#3803). */
+	blockedAt?: number;
 	refusedGrant?: true;
 	/** SIWC usage-limit pause; it has no known reset time, so the cooldown is only a probe interval. */
 	usageLimit?: true;
