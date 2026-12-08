@@ -22,7 +22,6 @@ import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
 	EventStream,
-	getModel,
 	type Model,
 } from "@earendil-works/pi-ai/compat";
 import { vi } from "vitest";
@@ -33,6 +32,7 @@ import { SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { createAuthenticatedModelRegistry, createModelRegistry, getModelRuntime } from "../model-runtime-test-utils.ts";
 import { createTestResourceLoader } from "../utilities.ts";
+import { catalogModel } from "../../../ai/test/catalog-model.ts";
 
 /** Captured wire state shared between the mocked modules and the test. */
 export interface FakeRpcIo {
@@ -157,7 +157,7 @@ export async function createFakeRuntimeHost(options: CreateHostOptions): Promise
 	const tempDir = join(tmpdir(), `pi-rpc-classic-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 	mkdirSync(tempDir, { recursive: true });
 
-	const model = options.model ?? getModel("anthropic", "claude-sonnet-4-5");
+	const model = options.model ?? catalogModel("anthropic", "anthropic-messages");
 	if (!model) throw new Error("Test model not found");
 
 	const authStorage = AuthStorage.create(join(tempDir, "auth.json"));

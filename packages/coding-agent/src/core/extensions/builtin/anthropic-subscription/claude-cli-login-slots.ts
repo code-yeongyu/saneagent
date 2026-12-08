@@ -97,3 +97,27 @@ export function storedSubscription(value: unknown): AnthropicSubscriptionCredent
 		? (value as AnthropicSubscriptionCredential)
 		: undefined;
 }
+
+/** The same Claude account: one email (case-insensitive) in one organization, by id when both slots have it. */
+function sameClaudeAccount(a: ClaudeCliProfile, b: ClaudeCliProfile): boolean {
+	if (a.email === undefined || b.email === undefined || a.email.toLowerCase() !== b.email.toLowerCase()) return false;
+	return a.orgId !== undefined && b.orgId !== undefined ? a.orgId === b.orgId : a.orgName === b.orgName;
+}
+
+/**
+ * The name of another slot that already holds the account a login under `name` signed in as (senpi#3928). A slot
+ * without a known email never matches, so an unproven identity never refuses a login.
+ */
+export function connectedAs(
+	accounts: readonly AccountSlot[],
+	name: string,
+	profile: ClaudeCliProfile,
+): string | undefined {
+	return accounts.find(
+		(slot) =>
+			slot.name !== name &&
+			slot.store === "claude-cli" &&
+			slot.profile !== undefined &&
+			sameClaudeAccount(slot.profile, profile),
+	)?.name;
+}

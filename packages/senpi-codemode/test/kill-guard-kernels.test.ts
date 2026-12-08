@@ -2,7 +2,7 @@
 // `pkill`, `kill`, `killall` and `sudo` resolve to recording fakes on PATH, and the protected pid every direct signal
 // targets is a sleeper the test owns, so no test here can signal anything else (or elevate) even without the guard.
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { closeSync, constants, mkdtempSync, openSync, readSync, rmSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -50,45 +50,45 @@ function errorText(result: { ok: boolean; error?: { message: string } }): string
 
 type Sleeper = { readonly pid: number; readonly alive: () => boolean; readonly stop: () => void };
 
-/** A test-owned sleeper in its own process group, made protected by the test; it stands in for pid 1. */
+/**
+ * A test-owned sleeper in its own process group, made protected by the test; it stands in for pid 1.
+ *
+ * Liveness reads a FIFO whose only write end is the sleeper's stdout (senpi#5367). The kernel closes a process's
+ * descriptors when it exits, before its parent reaps it, so a non-blocking read answers EAGAIN while the sleeper runs
+ * and end-of-file once it has exited, an unreaped zombie included. No `ps` and no `/proc` are needed, so the probe
+ * answers the same on Linux and macOS, including where setuid `ps` is blocked.
+ */
 function startSleeper(): Sleeper {
-	const child = spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
+	const dir = mkdtempSync(join(tmpdir(), "senpi-kill-guard-sleeper-"));
+	const fifo = join(dir, "alive");
+	const made = spawnSync("mkfifo", [fifo], { encoding: "utf8" });
+	if (made.status !== 0)
+		throw new Error(`mkfifo failed: status=${made.status} ${made.stderr ?? made.error?.message ?? ""}`);
+	const reader = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+	const writer = openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK);
+	const child = spawn("sleep", ["600"], { detached: true, stdio: ["ignore", writer, "ignore"] });
+	closeSync(writer);
 	const pid = child.pid;
 	if (pid === undefined) throw new Error("the sleeper did not start");
+	let stopped = false;
 	return {
 		pid,
-		// A signalled sleeper is gone or a zombie until the runner reaps it, and
-		// kill(pid, 0) still succeeds for an unreaped zombie (macOS included), so
-		// the probe alone can never prove the sleeper alive. Read its state from
-		// /proc/<pid>/stat where it exists (Linux, which may have no `ps`), else
-		// from `ps -o stat=` (always present on macOS); state Z is dead. When
-		// neither answers, liveness is unknown and the probe throws, so the
-		// assertion fails instead of passing on an unreadable state.
 		alive: () => {
-			if (child.exitCode !== null || child.signalCode !== null) return false;
 			try {
-				process.kill(pid, 0);
+				// `sleep` writes nothing, so a read only ends with end-of-file: the sleeper's write end closed.
+				return readSync(reader, Buffer.alloc(1)) !== 0;
 			} catch (error) {
-				if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
+				if (error instanceof Error && "code" in error && error.code === "EAGAIN") return true;
 				throw error;
 			}
-			try {
-				const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-				const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
-				return state !== "Z";
-			} catch {
-				// No readable /proc entry: ask the process table instead.
-			}
-			const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
-			const state = ps.stdout?.trim() ?? "";
-			if (ps.status === 0 && state !== "") return !state.startsWith("Z");
-			// `ps -p` exits 1 with no row once the pid has left the process table.
-			if (ps.status === 1 && state === "") return false;
-			throw new Error(
-				`sleeper ${pid} liveness unknown: no /proc entry and ps answered status=${ps.status} error=${ps.error?.message ?? "none"}`,
-			);
 		},
-		stop: () => child.kill("SIGKILL"),
+		stop: () => {
+			if (stopped) return;
+			stopped = true;
+			child.kill("SIGKILL");
+			closeSync(reader);
+			rmSync(dir, { recursive: true, force: true });
+		},
 	};
 }
 
