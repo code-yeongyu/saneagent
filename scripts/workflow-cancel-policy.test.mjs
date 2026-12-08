@@ -27,7 +27,7 @@ function concurrencyBlocks(workflow) {
  * cancels only a pull request run; `true` is allowed only in a workflow that a pull request alone can start.
  * Anything else (another expression) is refused, so a new form has to be reviewed against this rule first.
  */
-export function cancelVerdict(cancel, events) {
+function cancelVerdict(cancel, events) {
 	if (cancel === undefined || cancel === false || cancel === "false") return "never";
 	if (cancel === PULL_REQUEST_ONLY) return "pull_request";
 	if ((cancel === true || cancel === "true") && events.length > 0 && events.every((event) => event === "pull_request")) {
