@@ -78,6 +78,8 @@ export class SourceLineReader {
 			if (lineEnd === null) text = "";
 			else {
 				text = text.slice(lineEnd.index + lineEnd[0].length);
+				// The break the torn line ended with decides what follows it, as for any line.
+				this.#partialAfterCr = lineEnd[0] === "\r";
 				this.#torn = false;
 			}
 		}
