@@ -143,6 +143,7 @@ import {
 	estimateTokens,
 	generateBranchSummary,
 	prepareCompaction,
+	type RequestPrefix,
 	resolveThresholdContextTokens,
 	shouldCompact,
 } from "./compaction/index.ts";
@@ -12374,8 +12375,9 @@ export class AgentSession {
 		const estimate = estimateContextTokens(messages);
 		const usageMessage = estimate.lastUsageIndex === null ? undefined : messages[estimate.lastUsageIndex];
 		const usageEntryId = usageMessage ? getSessionContextEntryId(usageMessage) : undefined;
-		let needsProjection = false;
-		for (let i = branch.length - 1; i >= 0; i--) {
+		// No trusted usage measures the request prefix: project it (senpi#3159).
+		let needsProjection = estimate.lastUsageIndex === null;
+		for (let i = branch.length - 1; i >= 0 && !needsProjection; i--) {
 			const entry = branch[i];
 			if (usageEntryId !== undefined && entry.id === usageEntryId) break;
 			if (entry.type === "compaction" || entry.type === "context_edit") {
@@ -12386,7 +12388,12 @@ export class AgentSession {
 		if (!needsProjection) return estimate.tokens;
 
 		const projection = buildSessionProjection(branch, this.sessionManager.getLeafId());
-		return estimateProjectedContextTokens({ ...projection, messages }, branch).tokens;
+		return estimateProjectedContextTokens({ ...projection, messages }, branch, this._requestPrefix()).tokens;
+	}
+
+	/** The system prompt and tool schemas the next provider request carries ahead of the transcript. */
+	private _requestPrefix(): RequestPrefix {
+		return { systemPrompt: this.agent.state.systemPrompt, tools: this.agent.state.tools };
 	}
 
 	/**
@@ -12659,7 +12666,7 @@ export class AgentSession {
 		} else {
 			const directContextTokens = assistantMessage.usage ? calculateContextTokens(assistantMessage.usage) : 0;
 			if (!usageScope.usageMatchesProjection) {
-				contextTokens = estimateProjectedContextTokens(buildProjection(), branch).tokens;
+				contextTokens = estimateProjectedContextTokens(buildProjection(), branch, this._requestPrefix()).tokens;
 			} else if (assistantMessage.stopReason !== "error" && directContextTokens !== 0) {
 				contextTokens = this._resolveThresholdContextTokens(directContextTokens);
 			} else {
