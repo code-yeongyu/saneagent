@@ -12,6 +12,7 @@ import type { PresenterAccountAuthority } from "./modes/rpc/mcp-presenter-accoun
  */
 
 export type PresenterAuthorityRegistrationRefusal =
+	| "presenter_authority_invalid"
 	| "presenter_authority_already_registered"
 	| "presenter_authority_sealed";
 
@@ -36,6 +37,7 @@ function createSlot(sealedEmpty = false): Slot {
 	let sealed = sealedEmpty;
 	return Object.freeze({
 		register(next: PresenterAccountAuthority) {
+			if (!isAuthority(next)) throw new PresenterAuthorityRegistrationError("presenter_authority_invalid");
 			if (sealed) throw new PresenterAuthorityRegistrationError("presenter_authority_sealed");
 			if (authority) throw new PresenterAuthorityRegistrationError("presenter_authority_already_registered");
 			authority = next;
@@ -46,6 +48,14 @@ function createSlot(sealedEmpty = false): Slot {
 		},
 	});
 }
+
+/** The public boundary's shape check (senpi#5901): anything else, `null` and `undefined` included, is refused. */
+const isAuthority = (value: unknown): value is PresenterAccountAuthority =>
+	typeof value === "object" &&
+	value !== null &&
+	typeof Reflect.get(value, "hostAccount") === "function" &&
+	typeof Reflect.get(value, "verify") === "function" &&
+	typeof Reflect.get(value, "onAccountChange") === "function";
 
 const isSlot = (value: unknown): value is Slot =>
 	typeof value === "object" && value !== null && "register" in value && "take" in value;
@@ -65,14 +75,18 @@ function slot(): Slot {
 }
 
 /**
- * @public package entry `@code-yeongyu/senpi/presenter-authority`, called by an embedding distribution before it loads
- * the CLI. Throws once a registration exists or main() has started.
+ * Fills the slot; re-exported as the public package entry `@code-yeongyu/senpi/presenter-authority`
+ * (`presenter-authority.ts`), which an embedding distribution calls before it loads the CLI. Throws a typed refusal for
+ * a value that is not an authority, once a registration exists, or once main() has started.
  */
 export function registerPresenterAccountAuthority(authority: PresenterAccountAuthority): void {
 	slot().register(authority);
 }
 
-/** Seals the slot and returns its authority; later calls return the same value. Called first thing by `main()`. */
+/**
+ * Seals the slot and returns its authority; later calls return the same value. Called first thing by `main()`, through
+ * this internal module only: the public entry does not export it (senpi#5901).
+ */
 export function takePresenterAccountAuthority(): PresenterAccountAuthority | undefined {
 	return slot().take();
 }

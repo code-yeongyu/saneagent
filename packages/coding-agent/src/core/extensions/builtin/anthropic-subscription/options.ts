@@ -4,9 +4,10 @@ import { grantHolds, SESSION_GRANT, sessionGrantSet } from "../../../session-gra
 import { claudeSettingSources } from "./claude-setting-sources.ts";
 import { sdkModelId } from "./context-window.ts";
 import { presetAppendDeprecationGuidance } from "./guidance.ts";
-import { extractAgentsAppend, extractProjectRulesAppend, extractSkillsAppend } from "./preset-append.ts";
+import { extractAgentsAppend, extractProjectRulesAppend } from "./preset-append.ts";
 import { claudeCodeInlineSettings, claudeCodeQueryEnvironment } from "./query-environment.ts";
 import { requireAnthropicSubscriptionCwd } from "./session-cwd.ts";
+import { extractSkillsAppend } from "./skill-locations.ts";
 import type { EffortLevel, Options, ThinkingConfig } from "./sdk-boundary.ts";
 import {
 	type AnthropicSubscriptionProviderSettings,
@@ -141,7 +142,7 @@ export function buildAnthropicSubscriptionQueryOptions(input: AnthropicSubscript
 		mode === "preset-append"
 			? [
 					grantHolds(grants, SESSION_GRANT.contextFiles) ? extractAgentsAppend(cwd, scope) : undefined,
-					extractSkillsAppend(input.context.systemPrompt, cwd),
+					extractSkillsAppend(input.context.systemPrompt, cwd, input.sessionId),
 					extractProjectRulesAppend(input.context.systemPrompt),
 				].filter((part): part is string => part !== undefined)
 			: [];

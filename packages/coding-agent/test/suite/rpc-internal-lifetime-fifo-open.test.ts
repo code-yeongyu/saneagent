@@ -1,16 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { armLifetimeBinding } from "../../src/modes/rpc/host-lifetime-binding.ts";
 
 const roots: string[] = [];
 afterEach(() => {
+	vi.restoreAllMocks();
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 function hopDir(): string {
-	const dir = mkdtempSync(join(process.env.TMPDIR ?? "/Users/Shared", "fifo-open-"));
+	const dir = mkdtempSync(join(tmpdir(), "fifo-open-"));
 	chmodSync(dir, 0o700);
 	roots.push(dir);
 	return dir;
@@ -28,10 +30,14 @@ describe("lifetime FIFO open", () => {
 			symlinkSync(join(dir, "real.fifo"), path);
 		} else execFileSync("mkfifo", ["-m", "644", path]);
 		const gone = vi.fn();
+		const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 		const stop = armLifetimeBinding({ lifetimeFifo: path }, gone, vi.fn(), "linux");
 		stop?.();
 		expect(stop).toBeUndefined();
 		expect(gone).not.toHaveBeenCalled();
+		// senpi#4170: a refused binding is visible, so a misconfigured or tampered hop does not fall back silently.
+		const lines = stderr.mock.calls.map(([chunk]) => String(chunk)).filter((line) => line.includes(path));
+		expect(lines).toEqual([expect.stringMatching(/lifetime FIFO .* refused \(.+\)/)]);
 	});
 
 	it("accepts this user's 0600 FIFO", () => {

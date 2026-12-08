@@ -50,7 +50,7 @@ describe("MEDIUM 3: the shutdown append tracks this session's answers by identit
 			[{ permission: "*", pattern: "*", action: "ask" }],
 			[],
 			createLocalEventEmitter(),
-			"ask",
+			{ name: "ask", layer: "cli" },
 			projectDir,
 			agentDir,
 		);
@@ -73,7 +73,7 @@ describe("MEDIUM 3: the shutdown append tracks this session's answers by identit
 			[{ permission: "*", pattern: "*", action: "ask" }],
 			[],
 			createLocalEventEmitter(),
-			"ask",
+			{ name: "ask", layer: "cli" },
 			projectDir,
 			agentDir,
 		);

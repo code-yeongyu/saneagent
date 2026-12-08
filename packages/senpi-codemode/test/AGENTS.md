@@ -20,8 +20,9 @@ Earned by score 15 — contract layer and fixture hub (95 code files, ~12k LOC).
 ## CONVENTIONS
 
 - Import `describe`/`it`/`expect`/`vi` explicitly; no ambient globals.
-- Source imports are direct relative `.ts` paths; test-only fixtures live in
-  `test/eval/` and `eval-render-fixtures.ts`.
+- Source imports are direct relative `.ts` paths; test-only fakes live in
+  `test/eval/` and `eval-render-fixtures.ts`, and fixture modules shared across test
+  directories live under `test/fixtures/<name>/` (e.g. `task-fixture/`).
 - Async behavior is asserted via promise resolution/rejection and fake timers
   (`vi.useFakeTimers`, `advanceTimersByTime`); `setTimeout` appears only in
   intentional crash/deadline fixtures; `vi.waitFor` stays event/state based.
