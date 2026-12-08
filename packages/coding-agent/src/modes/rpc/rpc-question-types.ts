@@ -48,6 +48,8 @@ export type RpcExtensionUIRequest =
 			type: "extension_ui_request";
 			id: string;
 			method: "select";
+			/** The connection whose command raised the dialog, or `"agent"` (senpi#5703); as on a `question` frame. */
+			raisedBy?: string;
 			remoteOrigin?: RpcRemoteOrigin;
 			/** Permanent MCP env grant; only a grant_select presentation may answer. */
 			grantSelect?: boolean;
@@ -67,12 +69,16 @@ export type RpcExtensionUIRequest =
 			title: string;
 			message: string;
 			timeout?: number;
+			/** The connection whose command raised the dialog, or `"agent"` (senpi#5703); as on a `question` frame. */
+			raisedBy?: string;
 			remoteOrigin?: RpcRemoteOrigin;
 	  }
 	| {
 			type: "extension_ui_request";
 			id: string;
 			method: "input";
+			/** The connection whose command raised the dialog, or `"agent"` (senpi#5703); as on a `question` frame. */
+			raisedBy?: string;
 			remoteOrigin?: RpcRemoteOrigin;
 			secret?: boolean;
 			deadlineAtMs?: number;
@@ -88,6 +94,8 @@ export type RpcExtensionUIRequest =
 			method: "editor";
 			title: string;
 			prefill?: string;
+			/** The connection whose command raised the dialog, or `"agent"` (senpi#5703); as on a `question` frame. */
+			raisedBy?: string;
 			remoteOrigin?: RpcRemoteOrigin;
 	  }
 	| {

@@ -705,7 +705,12 @@ export function createRpcConnectionHandler(
 		if (opts?.signal?.aborted) return Promise.resolve(defaultValue);
 
 		const id = crypto.randomUUID();
-		const raised = { ...request, ...remoteOriginField(raiserOrigin()) };
+		// Every dialog names the connection whose command raised it, as a question does (senpi#5703).
+		const raised = {
+			...request,
+			raisedBy: options.clientInfo?.connectionId() ?? "agent",
+			...remoteOriginField(raiserOrigin()),
+		};
 		return new Promise((resolve, reject) => {
 			let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
@@ -940,34 +945,11 @@ export function createRpcConnectionHandler(
 			return "";
 		},
 
-		async editor(title: string, prefill?: string, opts?: ExtensionUIDialogOptions): Promise<string | undefined> {
-			const id = crypto.randomUUID();
-			const frame: RpcExtensionUIRequest = {
-				type: "extension_ui_request",
-				id,
-				method: "editor",
-				title,
-				prefill,
-				...dialogCall(opts),
-				...remoteOriginField(raiserOrigin()),
-			};
-			return new Promise((resolve, reject) => {
-				pendingExtensionRequests.set(id, {
-					frame,
-					resolve: (response: RpcExtensionUIResponse) => {
-						if ("cancelled" in response && response.cancelled) {
-							resolve(undefined);
-						} else if ("value" in response) {
-							resolve(response.value);
-						} else {
-							resolve(undefined);
-						}
-					},
-					reject,
-				});
-				output(frame);
-			});
-		},
+		// Like every other dialog: its signal and timeout settle it with `undefined` (senpi#5703).
+		editor: (title, prefill, opts) =>
+			createDialogPromise(opts, undefined, { method: "editor", title, prefill, ...dialogCall(opts) }, (r) =>
+				"cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined,
+			),
 
 		addAutocompleteProvider(): void {
 			// Autocomplete provider composition is not supported in RPC mode
