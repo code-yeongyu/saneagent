@@ -77,15 +77,18 @@ describe("Python permission core: the whole import registry is checked (senpi#45
 		],
 		["replaced", "json", "raw['json'] = types.ModuleType('json')"],
 		["removed", "json", "del raw['json']"],
-	])("an entry %s through the real registry (%s) refuses the next decision and every later one", async (kind, key, code) => {
-		const h = await enforcingKernel();
-		try {
-			expect(await h.run(RAW + code + CHECKED)).toMatchObject(tampered(kind, key));
-			expect(await h.run("open('other').read()")).toMatchObject(tampered(kind, key));
-		} finally {
-			await h.close();
-		}
-	});
+	])(
+		"an entry %s through the real registry (%s) refuses the next decision and every later one",
+		async (kind, key, code) => {
+			const h = await enforcingKernel();
+			try {
+				expect(await h.run(RAW + code + CHECKED)).toMatchObject(tampered(kind, key));
+				expect(await h.run("open('other').read()")).toMatchObject(tampered(kind, key));
+			} finally {
+				await h.close();
+			}
+		},
+	);
 
 	it("changes made while nothing is enforced are the session's own; a later enforced cell still catches its own", async () => {
 		const state = { active: false };

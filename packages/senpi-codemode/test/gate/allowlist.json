@@ -8438,6 +8438,18 @@
 			],
 			"reason": "senpi#8317 (Fixes #6592): the Python permission core's check-then-run classes are closed; adds the synthetic contract file test/py-kernel-permission-check-run.test.ts (a rebinding sweep over the helpers an authorized spawn reaches, a lying-argument row per wrapped entry and argument position, mode subclasses, and two cell-thread races). No prompt, schema or import changes.",
 			"changes": []
+		},
+		"senpi#8364": {
+			"additions": [
+				"legacyContracts/test/py-kernel-permission-registry.test.ts/Python permission core: the whole import registry is checked (senpi#4507) an entry added through the real registry (senpi_injected) refuses the next decision and every later one",
+				"legacyContracts/test/py-kernel-permission-registry.test.ts/Python permission core: the whole import registry is checked (senpi#4507) an entry added through the real registry (senpi_laundered) refuses the next decision and every later one",
+				"legacyContracts/test/py-kernel-permission-registry.test.ts/Python permission core: the whole import registry is checked (senpi#4507) an entry replaced through the real registry (json) refuses the next decision and every later one",
+				"legacyContracts/test/py-kernel-permission-registry.test.ts/Python permission core: the whole import registry is checked (senpi#4507) an entry removed through the real registry (json) refuses the next decision and every later one",
+				"legacyContracts/test/py-kernel-permission-registry.test.ts/Python permission core: the whole import registry is checked (senpi#4507) changes made while nothing is enforced are the session's own; a later enforced cell still catches its own",
+				"legacyContracts/test/py-kernel-permission-registry.test.ts/Python permission core: the whole import registry is checked (senpi#4507) the engine's own first-use imports after install are admitted: spawns, fresh modules, C-level imports"
+			],
+			"reason": "senpi#8364 (Fixes #4507): every enforced Python decision compares the whole module registry with what the import machinery built; adds the synthetic contract file test/py-kernel-permission-registry.test.ts (added, laundered, replaced and removed entries refused with ImportRegistryTamperError; first-use spawns and imports admitted; an unenforced period re-recorded). No prompt, schema or import changes.",
+			"changes": []
 		}
 	}
 }
