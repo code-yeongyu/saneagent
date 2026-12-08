@@ -2660,7 +2660,7 @@ export class SessionManager {
 	 */
 	private _briefBeforeKeptWindow(firstKeptEntryId: string | null): SessionBrief | undefined {
 		const path = this._structuralBranch();
-		const located = findSessionBrief(path);
+		const located = findSessionBrief(this._structuralProjection().entries);
 		if (!located) return undefined;
 		if (located.holder.type === "message" && firstKeptEntryId !== null) {
 			const keptIndex = path.findIndex((entry) => entry.id === firstKeptEntryId);
