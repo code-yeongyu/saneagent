@@ -97,6 +97,47 @@ Ruby and Julia refuse each enforcing cell before posting it to the interpreter,
 including queued cells whose policy changed before execution. Inactive cells
 retain their existing execution path.
 
+What is checked is what runs (senpi#6592). Each cell argument is converted once,
+by the conversion the primitive itself uses (`exact_arguments.py`: `os.fspath`
+then an exact `str`/`bytes` copy, `int.__index__`, `bool`), and that exact value
+is both checked and passed to the original; an open mode or `os.open` flags are
+judged from that exact value. Lists the cell holds (argv, `posix_spawn` file
+actions, whose OPEN paths are checked with their flags' modes) are copied before
+the host is asked. `os.chdir`/`os.fchdir` take a lock that every enforced
+operation holds from its check until its original returns, so a relative path or
+a spawned program resolves against the directory that was asked about. An
+authorized implementation (Popen, `os.spawn*`, `pty.spawn`, the bytecode writer)
+runs its own operations unchecked only when every frame between the guarded
+primitive and the region's entry is one of its own code objects (captured before
+interposition) or the layer's, and only while every code-bearing name that code
+reads is still bound as recorded at install (`trusted_region.py`). Cell code
+reached inside that region, and everything it calls (an implementation entry
+point such as `subprocess.run` included), is checked as usual, and a rebound
+helper refuses the operation. A spawn's environment, standard handles and
+`pass_fds` are copied to plain values before the region is entered, so none of
+their methods runs inside it. On POSIX, a bare program name is looked up once
+on the PATH the primitive would use, and that absolute path runs
+(`program_path.py`); the host is shown the name the cell wrote while it finds
+the same file on the kernel's own PATH, and the found path otherwise. A shell
+Popen finds elsewhere on PATH is refused. Windows (`os.name == "nt"`) Popen
+does not yet pin that PATH resolution; Windows parity is tracked in #8370.
+
+The PATH pin fixes the pathname, not the file's identity or contents. A file
+replaced between the lookup's `isfile`/`X_OK` checks and exec is not caught.
+The class-4 working-directory lock stabilizes the directory from check to run;
+it does not lock the executable file or prevent another actor from replacing
+it. These checks do not provide filesystem-level atomic check-and-exec.
+The executed path string never changes, so a path rule still matches what the
+OS is asked to run; a rule matched on the resolved canonical identity can be
+outrun by swapping a symlink in one of the path's directories. The window is
+accepted because it is bounded: a swap is a write to the path or one of its
+ancestors, and a cell's own writes, renames and symlinks are checked like any
+other operation, so only an actor that already holds that write authority (an
+authorized child, or a process outside the kernel) can use it. Closing it would
+mean executing from a held descriptor (`fexecve`), which `posix_spawn`, Popen
+and Windows do not offer and macOS does not have. Every path the layer checks
+before handing it to its original has the same window.
+
 This is API interposition, not a sandbox against deliberate introspection or
 already-loaded native code.
 

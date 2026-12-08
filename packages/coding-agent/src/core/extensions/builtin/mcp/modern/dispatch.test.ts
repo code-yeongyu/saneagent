@@ -81,7 +81,8 @@ describe("dual-era factory dispatch", () => {
 		expect(methods).toEqual(["server/discover", "tools/list"]);
 	});
 
-	// senpi#4402: the real SDK must negotiate an advertised legacy version after the probe selects legacy.
+	// senpi#4402: after the probe selects legacy, the real SDK accepts the server's counter-offer of a legacy version it
+	// advertised (the fixture answers 2025-06-18 to the client's newer request).
 	it.each([400, 404, -32022])(
 		"keeps legacy requests byte-identical after an HTTP %s discovery rejection",
 		async (status) => {

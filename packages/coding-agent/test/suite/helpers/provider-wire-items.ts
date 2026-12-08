@@ -4,8 +4,9 @@
  * `onPayload` before any network I/O, so the real serializer runs and nothing leaves the process.
  */
 
-import { type Context, getModel, type Model, streamSimple } from "@earendil-works/pi-ai/compat";
+import { type Context, type Model, streamSimple } from "@earendil-works/pi-ai/compat";
 import { expect } from "vitest";
+import { catalogModel } from "../../../../ai/test/catalog-model.ts";
 
 export type WireItem =
 	| { kind: "toolResult"; text: string; message: number }
@@ -85,6 +86,13 @@ function withBaseUrl<M extends { baseUrl: string }>(model: M, baseUrl: string): 
 	return { ...model, baseUrl };
 }
 
+// Gemini 3+ replays a tool call without its thought signature as text, so these unsigned fixtures would put no
+// functionResponse on the wire. The Google targets keep a Gemini 2 id over a catalog-picked row, since the
+// catalog refresh retires Gemini 2 rows (senpi#2584).
+function asGemini2<M extends { id: string }>(model: M): M {
+	return { ...model, id: "gemini-2.5-flash" };
+}
+
 export interface WireTarget {
 	name: string;
 	model: () => Model<string>;
@@ -96,56 +104,56 @@ export interface WireTarget {
 export const WIRE_TARGETS: WireTarget[] = [
 	{
 		name: "anthropic-messages",
-		model: () => getModel("anthropic", "claude-haiku-4-5"),
+		model: () => catalogModel("anthropic", "anthropic-messages"),
 		items: anthropicItems,
 		sameMessage: true,
 	},
 	{
 		name: "bedrock-converse-stream",
-		model: () => getModel("amazon-bedrock", "anthropic.claude-haiku-4-5-20251001-v1:0"),
+		model: () => catalogModel("amazon-bedrock", "bedrock-converse-stream"),
 		items: bedrockItems,
 		sameMessage: true,
 	},
 	{
 		name: "google-generative-ai",
-		model: () => getModel("google", "gemini-2.5-flash"),
+		model: () => asGemini2(catalogModel("google", "google-generative-ai")),
 		items: googleItems,
 		sameMessage: true,
 	},
 	{
 		name: "google-vertex",
-		model: () => getModel("google-vertex", "gemini-2.5-flash"),
+		model: () => asGemini2(catalogModel("google-vertex", "google-vertex")),
 		items: googleItems,
 		sameMessage: true,
 	},
 	{
 		name: "openai-completions",
-		model: () => getModel("deepseek", "deepseek-v4-pro"),
+		model: () => catalogModel("deepseek", "openai-completions"),
 		items: chatItems,
 		sameMessage: false,
 	},
 	{
 		name: "mistral-conversations",
-		model: () => getModel("mistral", "mistral-large-2512"),
+		model: () => catalogModel("mistral", "mistral-conversations"),
 		items: chatItems,
 		sameMessage: false,
 	},
 	{
 		name: "openai-responses",
-		model: () => getModel("openai", "gpt-5-mini"),
+		model: () => catalogModel("openai", "openai-responses"),
 		items: responsesItems,
 		sameMessage: false,
 	},
 	{
 		name: "openai-codex-responses",
-		model: () => getModel("chatgpt-subscription", "gpt-5.5"),
+		model: () => catalogModel("chatgpt-subscription", "openai-codex-responses"),
 		items: responsesItems,
 		sameMessage: false,
 	},
 	{
 		name: "azure-openai-responses",
 		model: () =>
-			withBaseUrl(getModel("azure-openai-responses", "gpt-4.1"), "https://example.openai.azure.com/openai/v1"),
+			withBaseUrl(catalogModel("azure-openai-responses", "azure-openai-responses"), "https://example.openai.azure.com/openai/v1"),
 		items: responsesItems,
 		sameMessage: false,
 	},
