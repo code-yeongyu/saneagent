@@ -8385,6 +8385,13 @@
 			],
 			"reason": "senpi#8154 (fixes #4930): an unquoted heredoc body is charged once against the group-signal scan budget; adds one regression contract in test/group-signal-notice.test.ts. No prompt, schema or import changes.",
 			"changes": []
+		},
+		"senpi#7472": {
+			"additions": [
+				"legacyContracts/test/py-kernel.test.ts/PythonKernel live a held interpreter past the stall threshold gets exactly one diagnostic bundle and keeps running"
+			],
+			"reason": "senpi#7472 (senpi#3600 diagnostics): the new live test drives the test-only stall watch (test/py-kernel/stall-diagnostics.ts) with a held interpreter past a 300 ms threshold and asserts exactly one bundle with the event history, the stdio record, the thread state and the py-spy attempt. It runs in the Windows kernel job, where the bundle is uploaded as the py-kernel-stall-diagnostics artifact. No product module and no prompt cell change.",
+			"changes": []
 		}
 	}
 }

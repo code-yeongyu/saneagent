@@ -6,7 +6,8 @@
 import { randomUUID } from "node:crypto";
 import { MAX_HELD_PEER_DELIVERIES } from "../../core/engine-turn-hold-notices.ts";
 import type { ExternalAdmissionResult, ExternalDeliverAs } from "../../core/extensions/session-control-types.ts";
-import { refusal } from "../rpc/session-status-commands.ts";
+import { movedAwayError } from "../../core/session-move/ownership.ts";
+import { movedAwayRefusal, refusal } from "../rpc/session-status-commands.ts";
 import type { TerminalInputReceipt } from "./session-control-attach.ts";
 import type { RpcCommandContext } from "./session-control-rpc-commands.ts";
 import type { ControlCommand } from "./session-control-server.ts";
@@ -95,6 +96,10 @@ export function admitInput(
 			admission: prior.admission,
 		});
 	}
+	// A session this process no longer owns refuses new input before it enters admission (senpi#6074); a receipt above
+	// was admitted while the file was writable, so its replay stays answered.
+	const movedAway = movedAwayError(context.session.sessionManager);
+	if (movedAway !== undefined) return movedAwayRefusal(id, command.type, movedAway);
 	const expected = typeof command.expected_turn_id === "number" ? command.expected_turn_id : admission.turnEpoch;
 	const result = admission.admit({
 		delivery_id: clientMessageId ?? `tui-rpc-${randomUUID()}`,

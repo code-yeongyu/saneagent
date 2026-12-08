@@ -109,8 +109,8 @@ export function settleExtensionUiResponse(
 		targets.ledger?.record(requestId, response.answerId);
 		return { ...reply(response.id), success: true, disposition: "applied" };
 	}
-	// A routed binding owns exactly one session's request map: an unmatched response is a protocol
-	// error for its sender, never a cross-session match.
+	// A routed binding only answers requests from its own session. An unmatched response is a
+	// protocol error for its sender, never a cross-session match.
 	return targets.routed || response.answerId !== undefined
 		? refusedExtensionUiResponse(response.id, "unknown_extension_ui_request")
 		: undefined;

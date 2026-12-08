@@ -73,8 +73,14 @@ export function mergeStopOutcomes(...outcomes: readonly (RunBackgroundStopOutcom
 	} satisfies BackgroundStopOutcome;
 }
 
-/** Stops every background bash session and detached eval cell of `session` at once. */
-export async function stopBackgroundSet(session: AgentSession): Promise<BackgroundStopOutcome> {
-	const [bash, cells] = await Promise.all([session.stopAllRunBackgroundJobs(), stopEvalCells(session)]);
+/**
+ * Stops every background bash session and detached eval cell of `session` at once. A recorded job in `tried` already
+ * failed to stop earlier in the same interrupt and is not tried again until the next one (senpi#6712).
+ */
+export async function stopBackgroundSet(
+	session: AgentSession,
+	tried?: readonly StoppedBackgroundWork[],
+): Promise<BackgroundStopOutcome> {
+	const [bash, cells] = await Promise.all([session.stopAllRunBackgroundJobs(tried), stopEvalCells(session)]);
 	return mergeStopOutcomes(bash, cells);
 }
