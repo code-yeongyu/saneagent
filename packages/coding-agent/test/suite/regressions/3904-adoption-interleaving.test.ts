@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import fsPromises, { type FileHandle, open } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 
@@ -16,6 +16,8 @@ const probe: {
 	/** Refuses the write that follows a torn one: the device stays full. */
 	failRest: NodeJS.ErrnoException | undefined;
 	refuseNext: NodeJS.ErrnoException | undefined;
+	/** Runs once, as that refusal is delivered: after the torn bytes landed, before the adoption ends their line. */
+	beforeRefusal: (() => void) | undefined;
 	/** Runs once, at the adopting manager's next truncate or close: the moment it used to cut its own bytes. */
 	atCut: (() => void) | undefined;
 } = {
@@ -25,6 +27,7 @@ const probe: {
 	torn: false,
 	failRest: undefined,
 	refuseNext: undefined,
+	beforeRefusal: undefined,
 	atCut: undefined,
 };
 
@@ -54,6 +57,9 @@ beforeAll(async () => {
 		if (probe.refuseNext) {
 			const refusal = probe.refuseNext;
 			probe.refuseNext = undefined;
+			const before = probe.beforeRefusal;
+			probe.beforeRefusal = undefined;
+			before?.();
 			return Promise.reject(refusal);
 		}
 		// A short write: the kernel takes half the bytes and reports the count.
@@ -105,6 +111,7 @@ afterEach(() => {
 		torn: false,
 		failRest: undefined,
 		refuseNext: undefined,
+		beforeRefusal: undefined,
 		atCut: undefined,
 	});
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -204,6 +211,31 @@ it("a torn adoption write never cuts an entry another manager appends while the 
 	expect(after.startsWith(committed)).toBe(true);
 	expect(after.startsWith(header)).toBe(true);
 	expect(contentsOf(path)).toContain("committed while the adoption recovered");
+});
+
+it("an entry another manager appends between a torn adoption write and its line end still loads", async () => {
+	const { adopting, other, path, header } = adoptingAndOtherManager();
+	let committed = "";
+	Object.assign(probe, {
+		armed: true,
+		torn: true,
+		failRest: Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }),
+		beforeRefusal: () => {
+			other.appendMessage({ role: "user", content: "committed after the torn bytes", timestamp: 1 });
+			committed = readFileSync(path, "utf8");
+		},
+	});
+	adopting.appendMessage({ role: "user", content: "adopting", timestamp: 2 });
+	await expect(adopting.transcriptCommitted()).rejects.toThrow("transcript_not_committed");
+	// The other manager's entry landed right after the adoption's fragment, before the adoption ended that line.
+	expect(committed.startsWith(header)).toBe(true);
+	expect(committed.endsWith("\n")).toBe(true);
+	expect(readFileSync(path, "utf8").startsWith(committed)).toBe(true);
+	const reopened = SessionManager.open(path, dirname(path), dirname(path));
+	const contents = (await reopened.getEntries()).flatMap((entry) =>
+		entry.type === "message" && "content" in entry.message ? [entry.message.content] : [],
+	);
+	expect(contents).toEqual(["committed after the torn bytes"]);
 });
 
 it("a write that landed after another manager's entry is never cut while that manager appends again", async () => {
