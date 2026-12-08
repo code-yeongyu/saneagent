@@ -1,6 +1,6 @@
 import { resolveDetection } from "./coordinator.ts";
 import { collapseDetector, createCollapseState } from "./detectors/collapse.ts";
-import { corroboratesControlLeak, createControlLeakDetector } from "./detectors/control-leak.ts";
+import { corroboratesControlLeak, createControlLeakDetector, evidenceAt } from "./detectors/control-leak.ts";
 import type { TtsrManager } from "./manager.ts";
 import { COLLAPSE_RULE_NAME, CONTROL_LEAK_RULE_NAME } from "./prompts.ts";
 import type { DetectionResolution, DetectorContext, TtsrRule } from "./types.ts";
@@ -48,11 +48,13 @@ export class StreamWatcher {
 		const collapseMatch = this.#disabledBuiltin.has(COLLAPSE_RULE_NAME)
 			? null
 			: collapseDetector.checkDelta(track.collapse, delta, detectorCtx);
-		const evidence = track.leak.pendingEvidence;
+		// Judge the evidence the stream held at the collapse event, not whatever the rest of this delta left (senpi#3883).
+		const eventOffset = track.collapse.latchedAt;
+		const evidence = collapseMatch === null ? undefined : evidenceAt(track.leak, eventOffset);
 		const corroborated =
 			collapseMatch !== null &&
 			evidence !== undefined &&
-			corroboratesControlLeak(evidence, collapseMatch.anomalyStartOffset, track.leak.currentOffset)
+			corroboratesControlLeak(evidence, collapseMatch.anomalyStartOffset, eventOffset)
 				? collapseMatch
 				: null;
 		const resolution = resolveDetection(leakMatch, collapseMatch, corroborated);

@@ -50,6 +50,8 @@ export interface ControlLeakState {
 	whitespaceOnlySinceToken: boolean;
 	whitespaceSinceToken: number;
 	pendingEvidence: PendingControlEvidence | undefined;
+	/** Every evidence pending at some point of the current delta, oldest first, so a collapse can see its own (senpi#3883). */
+	deltaEvidence: PendingControlEvidence[];
 	latched: DetectorMatch | null;
 	currentOffset: number;
 	openMarkup: Map<string, number[]>;
@@ -66,14 +68,17 @@ function thresholdFor(context: LeakContextKind): number {
 	return RUN_THRESHOLD_NORMAL;
 }
 
+function setEvidence(state: ControlLeakState, evidence: PendingControlEvidence, replacesPending: boolean): void {
+	state.pendingEvidence = evidence;
+	if (replacesPending && state.deltaEvidence.length > 0)
+		state.deltaEvidence[state.deltaEvidence.length - 1] = evidence;
+	else state.deltaEvidence.push(evidence);
+}
+
 function noteNonWhitespace(state: ControlLeakState, offset: number): void {
 	const evidence = state.pendingEvidence;
 	if (evidence !== undefined && evidence.firstPayloadOffset === NO_PAYLOAD_OFFSET) {
-		state.pendingEvidence = {
-			...evidence,
-			gapLength: state.whitespaceSinceToken,
-			firstPayloadOffset: offset,
-		};
+		setEvidence(state, { ...evidence, gapLength: state.whitespaceSinceToken, firstPayloadOffset: offset }, true);
 	}
 }
 
@@ -149,16 +154,20 @@ function processToken(state: ControlLeakState, token: ControlToken): void {
 			count: 1,
 		};
 	}
-	state.pendingEvidence = {
-		tokenId: token.tokenId,
-		family: token.family,
-		startOffset: token.startOffset,
-		endOffset: token.endOffset,
-		quotationLike: context === "quotation",
-		gapLength: 0,
-		firstPayloadOffset: NO_PAYLOAD_OFFSET,
-		expiresAtOffset: token.endOffset + EVIDENCE_TTL_CHARS,
-	};
+	setEvidence(
+		state,
+		{
+			tokenId: token.tokenId,
+			family: token.family,
+			startOffset: token.startOffset,
+			endOffset: token.endOffset,
+			quotationLike: context === "quotation",
+			gapLength: 0,
+			firstPayloadOffset: NO_PAYLOAD_OFFSET,
+			expiresAtOffset: token.endOffset + EVIDENCE_TTL_CHARS,
+		},
+		false,
+	);
 	state.whitespaceSinceToken = 0;
 	state.whitespaceOnlySinceToken = true;
 	state.tracker.observeText(token.text);
@@ -183,12 +192,25 @@ function processToken(state: ControlLeakState, token: ControlToken): void {
 	}
 }
 
+/** The evidence that was pending when the stream reached `offset` (a collapse event inside the current delta). */
+export function evidenceAt(state: ControlLeakState, offset: number): PendingControlEvidence | undefined {
+	return state.deltaEvidence.findLast((evidence) => evidence.endOffset <= offset);
+}
+
+/**
+ * Whether control evidence makes a collapse a control-token leak. Only unquoted angle-bracket control tokens count: a
+ * bracket label (`[MASK]`) or a token quoted in code is an annotation or an example, not a leak (senpi#3883). The
+ * evidence age is judged at the collapse event, so every split of the same text gets the same answer.
+ */
 export function corroboratesControlLeak(
 	evidence: PendingControlEvidence,
 	collapseMatchAnomalyStartOffset: number,
-	currentOffset: number,
+	collapseEventOffset: number,
 ): boolean {
-	if (currentOffset > evidence.expiresAtOffset) {
+	if (evidence.quotationLike || evidence.family === "bracket") {
+		return false;
+	}
+	if (collapseEventOffset > evidence.expiresAtOffset) {
 		return false;
 	}
 	if (evidence.firstPayloadOffset === NO_PAYLOAD_OFFSET) {
@@ -210,6 +232,7 @@ export function createControlLeakDetector(): StreamDetector<ControlLeakState> {
 			whitespaceOnlySinceToken: true,
 			whitespaceSinceToken: 0,
 			pendingEvidence: undefined,
+			deltaEvidence: [],
 			latched: null,
 			currentOffset: 0,
 			openMarkup: new Map(),
@@ -219,6 +242,7 @@ export function createControlLeakDetector(): StreamDetector<ControlLeakState> {
 			if (state.latched !== null) {
 				return state.latched;
 			}
+			state.deltaEvidence = state.pendingEvidence === undefined ? [] : [state.pendingEvidence];
 			for (const entry of state.scanner.push(delta)) {
 				for (const outcome of state.parser.feed(entry.value, entry.startOffset)) {
 					if (outcome.kind === "ground") {
