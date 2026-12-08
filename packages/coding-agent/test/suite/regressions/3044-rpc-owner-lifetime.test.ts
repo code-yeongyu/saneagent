@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { Socket } from "node:net";
 import { join } from "node:path";
 import { mock } from "node:test";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHostDaemonPaths, generationPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
 import { readHostRegistration } from "../../../src/modes/rpc/host-daemon-registration.ts";
 import { STOP_WAIT_BUDGET_MS } from "../../../src/modes/rpc/host-ensure-stop.ts";
@@ -40,6 +40,9 @@ const TEST_MARGIN_MS = EXIT_BOUND_MS;
 // Readiness includes arming the native waiter; allGone waits for owners, then supervisors.
 const CALLER_BOUND_MS = CALLER_READINESS_MS + EXIT_BOUND_MS;
 const ALL_GONE_BOUND_MS = 2 * EXIT_BOUND_MS;
+// senpi#8442: the warm-up's caller pays the file's cold start, so its readiness gets twice a case's own deadline.
+const WARM_UP_READINESS_MS = 2 * CALLER_READINESS_MS;
+const RELEASE_BOUND_MS = STOP_WAIT_BUDGET_MS + 30_000;
 const BUN_EXIT_BOUND_MS = EXIT_BOUND_MS + STOP_WAIT_BUDGET_MS;
 // #4874: outer deadlines include every sequential bounded wait, then a scheduling margin.
 const TEST_TIMEOUT_MS = {
@@ -65,6 +68,7 @@ async function caller(
 	ownership = "caller",
 	failure?: string,
 	runtime: "node" | "bun" = "node",
+	readinessMs = CALLER_READINESS_MS,
 ): Promise<ChildProcess> {
 	const args = [fixture, qa.socket, qa.agentDir, ownership];
 	if (runtime === "bun") args.push("", String(DEFAULT_HOST_IDLE_EXIT_MS));
@@ -76,7 +80,7 @@ async function caller(
 	const output = captureStderr(child);
 	processes.owner(child);
 	// A caller that dies before reporting fails here with its exit status and stderr, not after the whole bound.
-	const ready = await processes.callerReport(child, { timeoutMs: CALLER_READINESS_MS, output }, runtime !== "bun");
+	const ready = await processes.callerReport(child, { timeoutMs: readinessMs, output }, runtime !== "bun");
 	if (failure) {
 		expect(ready).toMatchObject({ type: "failure", error: expect.stringContaining(failure) });
 		return child;
@@ -98,18 +102,20 @@ async function rememberHost(qa: GenerationScratch): Promise<void> {
 	processes.remember(record.pid);
 }
 
-afterEach(async ({ task }) => {
+async function release(primaryFailure?: { message?: string }): Promise<void> {
 	for (const peer of peers.splice(0)) peer.destroy();
 	for (const model of models.splice(0)) {
 		model.release();
 		await model.close();
 	}
 	try {
-		await processes.cleanup(task.result?.errors?.[0]);
+		await processes.cleanup(primaryFailure);
 	} finally {
 		for (const qa of roots.splice(0)) await rm(qa.root, { recursive: true, force: true });
 	}
-}, STOP_WAIT_BUDGET_MS + 30_000);
+}
+
+afterEach(({ task }) => release(task.result?.errors?.[0]), RELEASE_BOUND_MS);
 
 async function exitOwner(owner: ChildProcess, signal?: "SIGKILL"): Promise<void> {
 	const exited = once(owner, "exit", { signal: AbortSignal.timeout(EXIT_BOUND_MS) });
@@ -138,6 +144,27 @@ async function survivesOwnerGrace(connection: JsonlPeer): Promise<void> {
 // #3044: the real detached supervisor and real in-process host must not wait out the 15-minute idle policy.
 // POSIX process-table assertions follow the existing supervised lifecycle harness.
 describe.skipIf(process.platform === "win32")("RPC owner lifetime", () => {
+	// senpi#8442: a file's first caller paid the cold start of the caller fixture, its supervisor and its host (module
+	// graph, source compile cache, OS file cache) inside its 30 s readiness deadline, and a slow runner crossed it.
+	// One owned lifetime runs here first, under its own bound, so each case's own fresh caller starts warm.
+	beforeAll(
+		async () => {
+			const qa = generationScratch("warm");
+			roots.push(qa);
+			let failure: Error | undefined;
+			try {
+				await exitOwner(await caller(qa, "caller", undefined, "node", WARM_UP_READINESS_MS));
+				await processes.allGone();
+			} catch (error) {
+				failure = error instanceof Error ? error : new Error(String(error));
+				throw error;
+			} finally {
+				await release(failure);
+			}
+		},
+		WARM_UP_READINESS_MS + EXIT_BOUND_MS + ALL_GONE_BOUND_MS + RELEASE_BOUND_MS,
+	);
+
 	// #3289: a startup failure must remain visible even when PID identity changed before cleanup.
 	it.each([false, true])("preserves startup failure during changed-process cleanup (failed=%s)", async (failed) => {
 		const tracked = new RpcOwnerProcesses();
