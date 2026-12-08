@@ -241,7 +241,10 @@ describe("senpi#2982 a rebuilt Anthropic Subscription prompt is append-only up t
 		storage.withLock("project", () => JSON.stringify({ claudeSdkOauthProvider: project }));
 
 		// when the provider settings load
-		const settings = loadAnthropicSubscriptionProviderSettings(SettingsManager.fromStorage(storage), environment);
+		const settings = loadAnthropicSubscriptionProviderSettings(
+			SettingsManager.fromStorage(storage, { projectTrusted: true }),
+			environment,
+		);
 
 		// then the source of the value is known
 		expect(settings.resumeMode).toBe("off");

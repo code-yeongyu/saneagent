@@ -94,6 +94,7 @@ async function runCursorAccountCommand(storage: AuthStorage, args: string): Prom
 				if (type === "error" || type === "warning") errors.push(message);
 			},
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionCommandContext;
 	await registered?.handler(args, ctx);
 	expect(errors).toEqual([]);

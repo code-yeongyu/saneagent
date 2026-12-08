@@ -112,6 +112,7 @@ function generation(dir: string): Generation {
 			getSessionFile: () => join(dir, "session.jsonl"),
 			getBranch: () => [],
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 	return {
 		tools,

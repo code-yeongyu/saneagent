@@ -34,6 +34,8 @@ import { reserveSessionWrite, unregisterSessionWriter } from "./session-write-re
 import type { SettingsManager } from "./settings-manager.ts";
 import { resetTimings, time } from "./timings.ts";
 import { getSavedProjectTrust, ProjectTrustStore } from "./trust-manager.ts";
+import { listTrustGatedProjectContentAsync } from "./trust-gated-content.ts";
+import { DefaultResourceLoader } from "./resource-loader.ts";
 
 /**
  * Result returned by runtime creation.
@@ -329,11 +331,20 @@ export class AgentSessionRuntime {
 				);
 				// The session may have been retired while the decision was read; a retired session is never rebuilt.
 				if (session === this._disposedSession) return;
-				if (preset !== "full-access" && settings.isTrustFromFullAccess() && saved !== true)
+				// The trust always follows the preset. The session is rebuilt only when that can change what it loads: a
+				// session whose loader never saw gated content under trust, in a folder that has none now, has nothing to
+				// load or unload either way, and a rebuild would only race the prompt that follows the preset change.
+				const loader = session.resourceLoader;
+				const nothingToRebuild = async (): Promise<boolean> =>
+					loader instanceof DefaultResourceLoader &&
+					!loader.hasLoadedProjectContent() &&
+					(await listTrustGatedProjectContentAsync(session.sessionManager.getCwd())).length === 0;
+				if (preset !== "full-access" && settings.isTrustFromFullAccess() && saved !== true) {
 					settings.setProjectTrusted(false);
-				else if (preset === "full-access" && settings.canRestoreFullAccessTrust() && saved !== false)
+				} else if (preset === "full-access" && settings.canRestoreFullAccessTrust() && saved !== false) {
 					settings.setProjectTrusted(true);
-				else return;
+				} else return;
+				if (await nothingToRebuild()) return;
 				await session.applyProjectTrustChange().catch((error: unknown) => {
 					this._trustChangeDiagnostics = [
 						...this._trustChangeDiagnostics,

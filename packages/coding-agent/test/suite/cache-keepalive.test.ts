@@ -87,6 +87,7 @@ function harness(
 		},
 		sessionManager: { getSessionId: () => "session-1", buildSessionContext: () => ({ messages: [] }) },
 		ui: { notify: (message: string) => notifications.push(message) },
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 	async function fire(event: string, data: any = { type: event }) {
 		for (const handler of handlers.get(event) ?? []) await handler(data, ctx);

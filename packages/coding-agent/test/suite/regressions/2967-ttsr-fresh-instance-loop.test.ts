@@ -64,6 +64,7 @@ function context(cwd: string, entries: Entry[]): ExtensionContext {
 			reduceHistory: <S>(reducer: HistoryReducer<S>) =>
 				entries.reduce((state, entry) => reducer.add(state, entry as unknown as SessionEntry), reducer.initial()),
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 

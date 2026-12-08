@@ -121,8 +121,7 @@ describe("project config that appears during a session that made no decision wai
 	it("reloads no project settings that appeared during the session", async () => {
 		const folder = emptyRepo();
 		const settings = SettingsManager.create(folder.cwd, folder.agentDir, {
-			projectTrusted: true,
-			trustLapsesWithProjectResources: true,
+			projectTrustVacuous: true,
 		});
 		mkdirSync(folder.configDir, { recursive: true });
 		writeFileSync(join(folder.configDir, "settings.json"), JSON.stringify({ hideThinkingBlock: true }));
@@ -133,8 +132,7 @@ describe("project config that appears during a session that made no decision wai
 	it("keeps a decision made during the session, such as switching to Full access, when content appears later", () => {
 		const folder = emptyRepo();
 		const settings = SettingsManager.create(folder.cwd, folder.agentDir, {
-			projectTrusted: true,
-			trustLapsesWithProjectResources: true,
+			projectTrustVacuous: true,
 		});
 		settings.setProjectTrusted(true);
 		addTrustedPromptHook(folder);

@@ -7251,6 +7251,14 @@
 			"class": "per-copy-safe",
 			"reason": "promise chain or queue ordering this copy's own async work; a split only loses ordering between copies, holds no A1-A3 asset"
 		},
+		"packages/coding-agent/src/core/session-project-trust.ts#launchProjectTrustOverride": {
+			"class": "per-copy-safe",
+			"reason": "set once by this copy's main() from its own argv; another copy that never set it falls back to the saved decision, never to trusted"
+		},
+		"packages/coding-agent/src/core/session-project-trust.ts#sessionTrust": {
+			"class": "per-copy-safe",
+			"reason": "keyed by session ids this copy's AgentSession registers and this copy's provider streams look up; a copy that misses a session falls back to the launch flag or the saved decision, never to trusted"
+		},
 		"packages/coding-agent/src/core/session-recovery-identity.ts#carriers": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -7758,6 +7766,10 @@
 		"packages/coding-agent/src/core/trust-store-write-log.ts#writeLog": {
 			"class": "realm-registry",
 			"reason": "trust-store-write-log/v1: a Do not trust saved by any copy must withdraw the cached project trust of every copy's settings managers of that folder at their next read. Copies older than this registry neither record into it nor read it, and keep a trust until their own next decision or reload"
+		},
+		"packages/coding-agent/src/core/trust-gated-content.ts#TRUST_GATED_PROJECT_CONTENT": {
+			"class": "constant",
+			"reason": "frozen lookup data literal; never written after load"
 		},
 		"packages/coding-agent/src/core/turn-origin.ts#continuingTurns": {
 			"class": "per-copy-safe",

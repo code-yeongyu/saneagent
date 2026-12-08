@@ -69,6 +69,7 @@ export function createHarness(options: {
 		ui: {
 			notify: (message: string, type?: Notice["type"]) => notices.push({ message, type }),
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 
 	const emitModelSelect = async (nextModel: Model<Api>, source: "set" | "cycle" | "fallback"): Promise<void> => {

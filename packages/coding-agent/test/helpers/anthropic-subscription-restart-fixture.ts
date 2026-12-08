@@ -123,6 +123,7 @@ export function context(sessionFile: string, branch: BranchEntry[]): ExtensionCo
 			getLeafId: () => branch[branch.length - 1]?.id ?? null,
 			buildSessionContext: async () => buildSessionContext(entries(), branch[branch.length - 1]?.id ?? null),
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 

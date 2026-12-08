@@ -211,7 +211,11 @@ describe("eval foreground window", () => {
 			await mkdir(join(projectDir, ".senpi"), { recursive: true });
 			await writeFile(join(projectDir, ".senpi", "codemode.json"), JSON.stringify({ foregroundWindowSeconds: 42 }));
 
-			const loaded = await loadCodemodeSettings({ cwd: projectDir, homeDir: join(root, "home") });
+			const loaded = await loadCodemodeSettings({
+				projectTrusted: true,
+				cwd: projectDir,
+				homeDir: join(root, "home"),
+			});
 
 			expect(loaded.warnings).toEqual([]);
 			expect(loaded.settings).toMatchObject({ foregroundWindowSeconds: 42, cellTimeoutSeconds: 30 });

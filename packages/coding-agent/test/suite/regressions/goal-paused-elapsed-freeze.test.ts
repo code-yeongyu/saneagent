@@ -82,6 +82,7 @@ async function heldGoalSession(threadId: string, options: { initialHolds?: Sessi
 			getEntries: () => entries,
 			reduceHistory: <S>(reducer: HistoryReducer<S>) => entries.reduce(reducer.add, reducer.initial()),
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 	const fire = async (event: string, payload: unknown) => {
 		for (const handler of handlers.get(event) ?? []) await handler(payload, ctx);

@@ -13,6 +13,7 @@ interface HeaderContext {
 	model: { id: string; provider: string; api: string };
 	cwd: string;
 	getSystemPromptOptions(): { cwd: string; customPrompt?: string };
+	isProjectTrusted(): boolean;
 	ui: {
 		setHeader(factory: ((tui: never, theme: never) => Component & { dispose?(): void }) | undefined): void;
 	};
@@ -55,6 +56,7 @@ function createHeaderContext(
 			model: { id: modelId, provider: "chatgpt-subscription", api: "openai-codex-responses" },
 			cwd: "/repo",
 			getSystemPromptOptions: () => ({ cwd: "/repo", customPrompt: options?.customPrompt }),
+			isProjectTrusted: () => true,
 			ui: {
 				setHeader(factory) {
 					headerFactory = factory;

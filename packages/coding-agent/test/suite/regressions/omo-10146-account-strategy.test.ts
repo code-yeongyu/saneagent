@@ -42,7 +42,7 @@ function settings(global: unknown, project: unknown = {}): SettingsManager {
 	const storage = new InMemorySettingsStorage();
 	storage.withLock("global", () => JSON.stringify({ anthropicSubscriptionProvider: global }));
 	storage.withLock("project", () => JSON.stringify({ anthropicSubscriptionProvider: project }));
-	return SettingsManager.fromStorage(storage);
+	return SettingsManager.fromStorage(storage, { projectTrusted: true });
 }
 
 describe("account strategy settings", () => {

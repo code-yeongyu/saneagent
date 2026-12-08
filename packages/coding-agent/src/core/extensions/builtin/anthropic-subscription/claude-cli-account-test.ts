@@ -12,6 +12,7 @@ import {
 } from "./claude-cli-connection-test.ts";
 import { defaultExecutableDeps, resolveClaudeCodeExecutable } from "./executable.ts";
 import { loadAnthropicSubscriptionProviderSettingsFromDisk } from "./settings.ts";
+import { projectTrustFor } from "../../../session-project-trust.ts";
 
 export type ProviderAccountTestErrorCode =
 	| "unsupported_provider"
@@ -30,8 +31,8 @@ export class ProviderAccountTestError extends Error {
 	}
 }
 
-export function claudeCliDefaultModel(cwd: string): DefaultModelSelection {
-	const settings = SettingsManager.create(cwd, getAgentDir());
+export function claudeCliDefaultModel(cwd: string, projectTrusted: boolean): DefaultModelSelection {
+	const settings = SettingsManager.create(cwd, getAgentDir(), { projectTrusted });
 	return { provider: settings.getDefaultProvider(), model: settings.getDefaultModel() };
 }
 
@@ -75,13 +76,16 @@ export async function testClaudeCliAccount(input: ClaudeCliAccountTestInput): Pr
 	if (before.signInRequired !== undefined) throw new ProviderAccountTestError("needs_sign_in");
 
 	const env = activeBoundary.env();
-	const model = connectionTestModel(claudeCliDefaultModel(input.cwd));
+	const model = connectionTestModel(claudeCliDefaultModel(input.cwd, projectTrustFor({ cwd: input.cwd })));
 	const check = await (input.connectionTest ?? runClaudeCliConnectionTest)({
 		name: input.name,
 		model,
 		executable: resolveClaudeCodeExecutable({ ...defaultExecutableDeps(), env: (key) => env[key] }),
 		cwd: input.cwd,
-		providerSettings: loadAnthropicSubscriptionProviderSettingsFromDisk(input.cwd),
+		providerSettings: loadAnthropicSubscriptionProviderSettingsFromDisk(
+			input.cwd,
+			projectTrustFor({ cwd: input.cwd }),
+		),
 		...(input.signal === undefined ? {} : { signal: input.signal }),
 		now: activeBoundary.now,
 	});

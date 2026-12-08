@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { access } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	activeKillGuardEnvironment,
@@ -84,7 +85,8 @@ export async function createRuntime(
 	options: RuntimeFactoryOptions,
 	handles?: HandleRegistry,
 ): Promise<SessionRuntime> {
-	const loaded = await loadCodemodeSettings({ cwd: ctx.cwd });
+	const projectTrusted = typeof ctx.isProjectTrusted === "function" ? ctx.isProjectTrusted() : false;
+	const loaded = await loadCodemodeSettings({ cwd: ctx.cwd, projectTrusted });
 	const trusted = withoutUntrustedInterpreter(
 		loaded.settings,
 		loaded.source,
@@ -107,9 +109,14 @@ export async function createRuntime(
 				}
 			: peeked;
 	const pyReason = availability.py.detected.ok ? undefined : availability.py.detected.reason;
+	// An untrusted project's codemode file is never read; when one exists the user is told it was ignored.
+	const ignoredProjectFile = projectTrusted ? undefined : await untrustedProjectCodemodeFile(ctx.cwd);
 	reportSettingsProblems(ctx, [
 		...loaded.warnings,
 		...(trusted.warning === undefined ? [] : [trusted.warning]),
+		...(ignoredProjectFile === undefined
+			? []
+			: [`${ignoredProjectFile} is ignored because this project is not trusted; it was not run`]),
 		...(pyReason === undefined ? [] : [pyReason]),
 	]);
 	const enabledLanguages = enabledLanguagesFrom(settings, availability);
@@ -212,6 +219,14 @@ export async function createRuntime(
 		writtenFiles,
 		...(pythonEnvironments === undefined ? {} : { pythonEnvironments }),
 	};
+}
+
+async function untrustedProjectCodemodeFile(cwd: string): Promise<string | undefined> {
+	const projectFile = join(cwd, ".senpi", "codemode.json");
+	return access(projectFile).then(
+		() => projectFile,
+		() => undefined,
+	);
 }
 
 /** Settings problems reach the user: a notice with a UI, otherwise stderr (print and RPC runs). */

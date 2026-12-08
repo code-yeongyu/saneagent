@@ -55,6 +55,8 @@ export interface PermissionHostSetup {
 	readonly presetFlag?: string;
 	/** More CLI arguments for the host, e.g. the explicit project trust flag `--approve`. */
 	readonly cliArgs?: readonly string[];
+	/** True launches the host with `--approve`; absent or false leaves the project undecided. */
+	readonly projectTrusted?: boolean;
 }
 
 export async function createPermissionP0Host(
@@ -100,6 +102,7 @@ export async function createPermissionP0Host(
 		...(permissionFlag ? ["--permission", permissionFlag] : []),
 		...(setup.presetFlag ? ["--permission-preset", setup.presetFlag] : []),
 		...(setup.cliArgs ?? []),
+		...(setup.projectTrusted === true ? ["--approve"] : []),
 	]);
 	const registry = new RpcSessionRegistry({
 		agentDir,

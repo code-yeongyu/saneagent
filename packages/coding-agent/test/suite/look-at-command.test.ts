@@ -71,6 +71,7 @@ async function createCommandHarness(options: { models?: string[]; enabled?: bool
 				},
 				modelRegistry: { getAvailable: () => available },
 				getLookAtSettings: () => settings,
+				isProjectTrusted: () => true,
 			} as unknown as ExtensionCommandContext;
 			await command.handler(args, ctx);
 			return ctx;

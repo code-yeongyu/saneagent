@@ -133,6 +133,7 @@ function captureTodoTool(initialPhases: readonly TodoPhase[]) {
 		getAppendCalls: () => appendCalls,
 		context: {
 			sessionManager: { getSessionFile: () => undefined, getBranch: () => [] },
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext,
 	};
 }

@@ -22,9 +22,9 @@ describe("a root .mcp.json asks for a decision only when the Claude import would
 		addRootMcpJson(folder);
 		const { context, prompts } = answeringTrustContext(folder.cwd, "decline");
 		const session = await openSession(folder, { trustContext: context });
-		expect({ prompts: prompts.length, trusted: session.settingsManager.isProjectTrusted() }).toEqual({
+		expect({ prompts: prompts.length, basis: session.settingsManager.getProjectTrustBasis() }).toEqual({
 			prompts: 0,
-			trusted: true,
+			basis: "vacuous",
 		});
 	});
 

@@ -240,13 +240,19 @@ describe("Cursor CLI OAuth provider settings", () => {
 			settingsPath,
 			JSON.stringify({ cursorCliOauthProvider: { enabled: false, pinnedAccount: "first" } }),
 		);
-		expect(loadCursorCliOauthProviderSettingsFromDisk(cwd)).toMatchObject({ enabled: false, pinnedAccount: "first" });
+		expect(loadCursorCliOauthProviderSettingsFromDisk(cwd, true)).toMatchObject({
+			enabled: false,
+			pinnedAccount: "first",
+		});
 
 		writeFileSync(
 			settingsPath,
 			JSON.stringify({ cursorCliOauthProvider: { enabled: true, pinnedAccount: "second" } }),
 		);
-		expect(loadCursorCliOauthProviderSettingsFromDisk(cwd)).toMatchObject({ enabled: true, pinnedAccount: "second" });
+		expect(loadCursorCliOauthProviderSettingsFromDisk(cwd, true)).toMatchObject({
+			enabled: true,
+			pinnedAccount: "second",
+		});
 	});
 });
 
@@ -278,7 +284,9 @@ describe("persisting the Cursor CLI OAuth no-approval acknowledgement", () => {
 			pinnedAccount: "work",
 			noApprovalAcknowledgedAt: "2026-08-17T12:00:00.000Z",
 		});
-		expect(loadCursorCliOauthProviderSettingsFromDisk(cwd).noApprovalAcknowledgedAt).toBe("2026-08-17T12:00:00.000Z");
+		expect(loadCursorCliOauthProviderSettingsFromDisk(cwd, true).noApprovalAcknowledgedAt).toBe(
+			"2026-08-17T12:00:00.000Z",
+		);
 	});
 
 	it("creates the provider block when the settings file does not exist yet", () => {

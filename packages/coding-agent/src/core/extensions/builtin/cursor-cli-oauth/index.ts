@@ -18,6 +18,7 @@ import {
 	persistCursorCliOauthEnabled,
 } from "./settings.ts";
 import { streamCursorCliOauth } from "./stream.ts";
+import { projectTrustFor } from "../../../session-project-trust.ts";
 
 export { CURSOR_CLI_OAUTH_PROVIDER_ID } from "./oauth-login.ts";
 export type { CursorCliStreamDeps } from "./stream.ts";
@@ -45,6 +46,12 @@ const defaultResolveExecutable = (settings: { executablePath?: string }): string
  */
 export function registerCursorCliOauthExtension(pi: ExtensionAPI, deps: CursorCliOauthExtensionDeps = {}): void {
 	const cwd = deps.cwd ?? process.cwd();
+	// The bound session's decided trust, looked up by its id (never through a context a disposed session leaves behind);
+	// before a session binds, or after it is gone, the launch flag or the saved decision.
+	let sessionId: string | undefined;
+	pi.on("session_start", (_event, ctx) => {
+		sessionId = ctx.sessionManager.getSessionId();
+	});
 	const agentDir = deps.agentDir ?? getAgentDir();
 	const store = deps.store ?? AuthStorage.create();
 	const readCurrent =
@@ -65,7 +72,9 @@ export function registerCursorCliOauthExtension(pi: ExtensionAPI, deps: CursorCl
 				}
 			},
 		});
-	const loadSettings = deps.loadSettings ?? loadCursorCliOauthProviderSettingsFromDisk;
+	const loadSettings =
+		deps.loadSettings ??
+		((cwd: string) => loadCursorCliOauthProviderSettingsFromDisk(cwd, projectTrustFor({ sessionId, cwd, agentDir })));
 	const resolveExecutable = deps.resolveExecutable ?? defaultResolveExecutable;
 
 	// Todo 21: /cursor-account command plus the reload/shutdown teardown for

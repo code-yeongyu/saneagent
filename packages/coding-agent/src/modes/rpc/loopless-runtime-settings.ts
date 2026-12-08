@@ -1,5 +1,5 @@
 import type { AgentSessionRuntimeDiagnostic } from "../../core/agent-session-services.ts";
-import { presetTrustsProject, resolveProjectTrusted } from "../../core/project-trust.ts";
+import { presetTrustsProject, projectTrustBasisOf, resolveProjectTrusted } from "../../core/project-trust.ts";
 import type { ResourceLoaderReloadOptions } from "../../core/resource-loader.ts";
 import { sessionExtensionFlagValues } from "../../core/session-extension-flags.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
@@ -46,24 +46,23 @@ export async function resolveLooplessSettings(
 		parsed.projectTrustOverride === undefined && !fullAccessTrust && hasTrustRequiringResources;
 	const projectTrusted = shouldResolveProjectTrust
 		? false
-		: (parsed.projectTrustOverride ?? (fullAccessTrust || !hasTrustRequiringResources || savedProjectTrust === true));
+		: (parsed.projectTrustOverride ?? (fullAccessTrust || savedProjectTrust === true));
+	// Nothing gated at open, so nothing was asked and nothing project-scoped is read: gated content that appears later
+	// asks for a decision at the next load.
+	const trustIsVacuous =
+		projectTrustBasisOf({
+			trusted: projectTrusted,
+			nothingGated: !hasTrustRequiringResources,
+			savedProjectTrust,
+			explicit: parsed.projectTrustOverride !== undefined,
+		}) === "vacuous";
 	const trustFromFullAccess =
-		fullAccessTrust &&
-		hasTrustRequiringResources &&
-		parsed.projectTrustOverride === undefined &&
-		savedProjectTrust !== true;
-	// Trusted only because nothing in the folder asked for a decision: content that does withdraws it, and the next load
-	// asks for a decision.
-	const trustLapsesWithProjectResources =
-		!hasTrustRequiringResources &&
-		parsed.projectTrustOverride === undefined &&
-		!fullAccessTrust &&
-		savedProjectTrust !== true;
+		fullAccessTrust && parsed.projectTrustOverride === undefined && savedProjectTrust !== true;
 	const settingsManager = SettingsManager.create(cwd, agentDir, {
 		projectTrusted,
+		projectTrustVacuous: trustIsVacuous,
 		trustFromFullAccess,
 		projectTrustLocked: parsed.projectTrustOverride !== undefined,
-		trustLapsesWithProjectResources,
 		projectTrustBasis: savedProjectTrust,
 	});
 	const askProjectTrust: NonNullable<ResourceLoaderReloadOptions["resolveProjectTrust"]> = ({ extensionsResult }) =>
@@ -84,7 +83,7 @@ export async function resolveLooplessSettings(
 		});
 	const reloadOptions: ResourceLoaderReloadOptions | undefined = shouldResolveProjectTrust
 		? { resolveProjectTrust: askProjectTrust }
-		: trustLapsesWithProjectResources
+		: trustIsVacuous
 			? { resolveLapsedProjectTrust: askProjectTrust }
 			: undefined;
 	return { settingsManager, flagValues, reloadOptions };

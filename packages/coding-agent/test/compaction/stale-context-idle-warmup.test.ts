@@ -158,6 +158,7 @@ function createStaleContextHarness(): StaleContextHarness {
 		endCompaction: vi.fn(),
 		updateCompaction: vi.fn(),
 		getSystemPrompt: () => "TEST AGENT SYSTEM PROMPT",
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 
 	return {

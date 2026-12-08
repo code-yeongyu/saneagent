@@ -45,6 +45,7 @@ function fakeExtension(): { api: ExtensionAPI; handlers: Map<string, EventHandle
 function context(sessionId: string): ExtensionContext {
 	return {
 		sessionManager: { getSessionId: () => sessionId },
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 

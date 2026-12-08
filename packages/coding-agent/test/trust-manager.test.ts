@@ -172,7 +172,7 @@ describe("ProjectTrustStore", () => {
 		}
 	});
 
-	it("asks for trust when a project codemode file sets an executable-naming setting, and only then", () => {
+	it("asks for trust for any project codemode file, whatever it sets (reading it needs a decided trust)", () => {
 		const originalHome = process.env.HOME;
 		process.env.HOME = tempDir;
 		try {
@@ -181,7 +181,7 @@ describe("ProjectTrustStore", () => {
 			const codemode = join(configDir, "codemode.json");
 
 			writeFileSync(codemode, JSON.stringify({ languages: { js: true, py: true } }));
-			expect(hasTrustRequiringProjectResources(cwd)).toBe(false);
+			expect(hasTrustRequiringProjectResources(cwd)).toBe(true);
 
 			writeFileSync(codemode, JSON.stringify({ languages: { py: true, pyInterpreter: "/opt/repo/python" } }));
 			expect(hasTrustRequiringProjectResources(cwd)).toBe(true);

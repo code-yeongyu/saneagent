@@ -105,6 +105,7 @@ function createGeneration(cwd: string, sessionId: string): Generation {
 			getSessionDir: () => cwd,
 			getBranch: () => [],
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 
 	return {
