@@ -188,13 +188,6 @@
 // (`requiresTool`) and renders only when the session has one of them. `## Scope and Recovery`
 // now opens with `root-cause`: recall what the user is after, diagnose why the problem happens,
 // and fix that cause rather than layering a patch over it.
-//
-// 2026-12-08 (senpi#5161): a session survey found this preset re-reading a path it had already
-// read at several times the rate of the other presets on the same read tool, mostly as windows
-// of 40 lines or fewer over a region an earlier call had returned. Nothing here said how to read a
-// file, and the read tool's description invites offset/limit paging. `read-wide-once` sits next to
-// "Read a file before claiming what it contains": read the region once, wide, work from that
-// copy, and re-read only after the file changed.
 
 import { APP_NAME } from "../../../../config.ts";
 import {
@@ -221,7 +214,6 @@ export type Gpt6AstraRuleId =
 	| "perceived-state-loop"
 	| "bun-runtime"
 	| "stay-direct-exceptions"
-	| "read-wide-once"
 	| "lsp-symbol-routing"
 	| "delegation"
 	| "legible-messages"
@@ -301,9 +293,6 @@ const BUN_RUNTIME = "Default to js on Bun; reach for Bun builtins before adding 
 
 const STAY_DIRECT_EXCEPTIONS =
 	"Skip the cell when it buys nothing: a lone call, an already-small result, a result you must read before choosing the next call, a judgment between steps, or an action that needs approval.";
-
-const READ_WIDE_ONCE =
-	"Read the whole region a question touches in one call - the whole file when it fits the read limit - and work from that copy; re-read a file only after it changed, never page back through it a few dozen lines at a time.";
 
 const LSP_SYMBOL_ROUTING =
 	"Ask the language server symbol questions - a definition, its callers, a rename's blast radius, diagnostics on a file you touched. Text search is for literal strings, filenames, and commit history.";
@@ -387,7 +376,6 @@ export const GPT6_ASTRA_RULES = [
 		directive: STAY_DIRECT_EXCEPTIONS,
 		requiresTool: ["eval"],
 	},
-	{ id: "read-wide-once", concern: "tool-orchestration", directive: READ_WIDE_ONCE },
 	{ id: "lsp-symbol-routing", concern: "symbol-routing", directive: LSP_SYMBOL_ROUTING, requiresTool: LSP_TOOLS },
 	{ id: "delegation", concern: "delegation", directive: DELEGATION },
 	{ id: "legible-messages", concern: "delegation", directive: LEGIBLE_MESSAGES },
@@ -512,7 +500,6 @@ ${joinSentences(
 
 ${joinSentences(
 	"Read a file before claiming what it contains.",
-	READ_WIDE_ONCE,
 	rule("lsp-symbol-routing"),
 	"Stop searching once a wave answers the question or two waves add nothing new.",
 )}
