@@ -156,6 +156,8 @@ export async function importMovedSession(
 		sessionDir,
 		options.probeNameFolding,
 	);
+	// A move this device never readied is declined as such before the bundle or the folder is judged (senpi#3680).
+	await options.ledger.refuseUnreadied(manifest.moveId);
 	try {
 		// Two different files staged under one name can be imported nowhere, so unlike names that only fold here this
 		// settles the move: the sender takes the session back.

@@ -14,7 +14,11 @@ type Options = Parameters<NonNullable<ExtensionUIContext["question"]>>[1];
 type Pending = {
 	frame: RpcQuestionUiRequest;
 	progress: (draft: RpcExtensionUIProgress) => "applied" | "question_already_resolved";
-	respond: (response: RpcExtensionUIResponse, beforeAnswer?: () => void) => boolean | "question_already_resolved";
+	respond: (
+		response: RpcExtensionUIResponse,
+		beforeAnswer?: () => void,
+		answeredBy?: RpcRemoteOrigin,
+	) => boolean | "question_already_resolved";
 	cancel: () => void;
 };
 export const sessionQuestionBridges = new WeakMap<object, ConnectionQuestionBridge>();
@@ -73,16 +77,19 @@ export class ConnectionQuestionBridge {
 				status: QuestionResponse["status"],
 				resolvedBy?: QuestionResponse["resolvedBy"],
 				cancelOrigin?: QuestionCancelOrigin,
+				answeredBy?: RpcRemoteOrigin,
 			) => {
 				if (finished) return;
 				finished = true;
 				clearTimeout(timer);
 				opts?.signal?.removeEventListener("abort", cancel);
 				this.pending.delete(id);
+				const answered = status === "answered" || status === "comment-submitted";
 				this.changed?.({
 					type: "ui_request_settled",
 					uiRequestId: id,
-					disposition: status === "answered" || status === "comment-submitted" ? "answered" : "cancelled",
+					disposition: answered ? "answered" : "cancelled",
+					...(answered && answeredBy !== undefined ? { answeredBy } : {}),
 				});
 				this.resolved.add(id);
 				const result: QuestionResponse = {
@@ -148,7 +155,7 @@ export class ConnectionQuestionBridge {
 						});
 					return "applied";
 				},
-				respond: (response, beforeAnswer) => {
+				respond: (response, beforeAnswer, answeredBy) => {
 					// The first answer wins: one that arrives while the winner's `beforeAnswer` runs settles nothing.
 					if (claimed) return "question_already_resolved";
 					// The client's cancel is the user's; a closed connection or an abort is a lifecycle cancel.
@@ -173,7 +180,7 @@ export class ConnectionQuestionBridge {
 						// A cancel or abort that ran inside `beforeAnswer` settled the question first.
 						if (finished) return "question_already_resolved";
 					}
-					finish(status, "rpc_connection");
+					finish(status, "rpc_connection", undefined, answeredBy);
 					return true;
 				},
 			});
@@ -187,10 +194,11 @@ export class ConnectionQuestionBridge {
 	respond(
 		response: RpcExtensionUIResponse,
 		beforeAnswer?: () => void,
+		answeredBy?: RpcRemoteOrigin,
 	): boolean | "question_incomplete" | "question_already_resolved" {
 		const pending = this.pending.get(response.id);
 		if (pending) {
-			const result = pending.respond(response, beforeAnswer);
+			const result = pending.respond(response, beforeAnswer, answeredBy);
 			return result === false ? "question_incomplete" : result;
 		}
 		return this.resolved.has(response.id) ? "question_already_resolved" : false;
