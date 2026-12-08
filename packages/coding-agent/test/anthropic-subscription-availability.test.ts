@@ -44,6 +44,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	resetExecutableDeps();
+	vi.unstubAllEnvs();
 });
 
 describe("readAmbientClaudeAuthStatus", () => {
@@ -52,9 +53,36 @@ describe("readAmbientClaudeAuthStatus", () => {
 
 		await expect(probeAmbientClaudeAuthStatus()).resolves.toBe(true);
 		expect(spawnMock).toHaveBeenCalledWith(executable, ["auth", "status"], {
+			env: expect.any(Object),
 			stdio: "ignore",
 			windowsHide: true,
 		});
+	});
+
+	// senpi#1195: a host key would make the probe report the key as a login, and the turn lane drops it.
+	it("probes with the ambient lane's environment, without the host API and gateway auth", async () => {
+		vi.stubEnv("ANTHROPIC_API_KEY", "dummy-api-key");
+		vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "dummy-auth-token");
+		vi.stubEnv("ANTHROPIC_BASE_URL", "https://gateway.invalid");
+		vi.stubEnv("ANTHROPIC_CUSTOM_HEADERS", "x-gateway-key: dummy-header");
+		vi.stubEnv("SENPI_SEED", "dummy-seed");
+		vi.stubEnv("CLAUDE_CODE_USE_BEDROCK", "1");
+		spawnMock.mockReturnValue(fakeChild(0));
+
+		await probeAmbientClaudeAuthStatus();
+
+		const env = spawnMock.mock.calls[0]?.[2]?.env ?? {};
+		for (const name of [
+			"ANTHROPIC_API_KEY",
+			"ANTHROPIC_AUTH_TOKEN",
+			"ANTHROPIC_BASE_URL",
+			"ANTHROPIC_CUSTOM_HEADERS",
+			"SENPI_SEED",
+		]) {
+			expect(env).not.toHaveProperty(name);
+		}
+		expect(env.CLAUDE_CODE_USE_BEDROCK).toBe("1");
+		expect(env.PATH).toBe(process.env.PATH);
 	});
 
 	// readAmbientClaudeAuthStatus memoises its result for 30s, so the outcome cases probe directly:

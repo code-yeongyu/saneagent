@@ -16,13 +16,14 @@ import {
 	createAgentSessionServices,
 } from "../../src/core/agent-session-runtime.ts";
 import { AuthStorage } from "../../src/core/auth-storage.ts";
-import type { ExtensionFactory } from "../../src/core/extensions/types.ts";
+import type { ExtensionFactory, InlineExtension, LoadExtensionsResult } from "../../src/core/extensions/types.ts";
 import { ModelRuntime } from "../../src/core/model-runtime.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import type { RpcCommand } from "../../src/modes/rpc/rpc-types.ts";
 import { createHostDaemonPaths } from "../../src/modes/rpc/host-daemon-paths.ts";
 import { SessionCommandRouter } from "../../src/modes/rpc/session-command-router.ts";
 import { SessionEventWriter } from "../../src/modes/rpc/session-event-writer.ts";
+import { ATTACH_GATE_EXEMPT } from "../../src/modes/rpc/session-attachment-gate.ts";
 import { RpcSessionRegistry } from "../../src/modes/rpc/session-registry.ts";
 import { SESSION_RELEASED_ENTRY_TYPE } from "../../src/modes/rpc/session-release.ts";
 
@@ -46,6 +47,12 @@ export interface ReleaseHostOptions {
 	readonly capabilities?: readonly string[];
 	/** Every record, with the connection whose socket received it (`undefined`: the host's default output). */
 	readonly onRecord?: (record: WireRecord, connection: string | undefined) => void;
+	/** More inline extensions every session loads. */
+	readonly extensions?: readonly InlineExtension[];
+	/** Applied to each session's loaded extensions as it is built: a test drops one from the sessions built later. */
+	readonly extensionsOverride?: (base: LoadExtensionsResult) => LoadExtensionsResult;
+	/** Awaited before each session is built: a test holds a replacement after the old session was disposed. */
+	readonly beforeBuild?: () => Promise<void>;
 	/** Keep the endpoint's handover-parked record in its daemon directory, as a daemon does (senpi#3282). */
 	readonly handoverParked?: boolean;
 }
@@ -74,12 +81,14 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 		sessionManager,
 		sessionStartEvent,
 	}) => {
+		await options.beforeBuild?.();
 		const services = await createAgentSessionServices({
 			agentDir,
 			cwd: sessionCwd,
 			modelRuntime,
 			resourceLoaderOptions: {
-				extensionFactories: [registerFaux, extension],
+				extensionFactories: [registerFaux, extension, ...(options.extensions ?? [])],
+				...(options.extensionsOverride === undefined ? {} : { extensionsOverride: options.extensionsOverride }),
 				noSkills: true,
 				noPromptTemplates: true,
 				noThemes: true,
@@ -119,12 +128,31 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 	let serial = 0;
 
 	const connections = new Set(["driver"]);
+	const attached = new Set<string>();
+	// senpi#6245: a connection sends session commands only for a session it is attached to. Another client of the
+	// suites attaches on its first such command, after whatever the test already started on the session.
+	const attachOnFirstUse = (command: RpcCommand, connection: string): Promise<void> | undefined => {
+		if (connection === "driver" || ATTACH_GATE_EXEMPT.has(command.type)) return undefined;
+		const sessionId = "sessionId" in command && typeof command.sessionId === "string" ? command.sessionId : undefined;
+		if (sessionId === undefined || attached.has(`${connection}\0${sessionId}`)) return undefined;
+		attached.add(`${connection}\0${sessionId}`);
+		const durableSessionId = registry.peek(sessionId)?.runtime?.session.sessionId;
+		if (durableSessionId === undefined) return undefined;
+		return writer
+			.withConnection(connection, () =>
+				router.handle({ type: "attach_session", id: `attach-${++serial}`, sessionId, durableSessionId }),
+			)
+			.then(() => writer.flush());
+	};
 	// A connection's commands are handled in order: a command held in preflight holds back later ones on it.
 	const send = async (command: RpcCommand & { id: string }, connection = "driver"): Promise<WireRecord> => {
 		if (!connections.has(connection)) {
 			connections.add(connection);
 			writer.registerConnection(connection, sink(connection));
 		}
+		// Only a command that attaches first waits: every other one reaches the router in the turn it was sent.
+		const attaching = attachOnFirstUse(command, connection);
+		if (attaching !== undefined) await attaching;
 		const answered = new Promise<WireRecord>((resolve) => answerWaiters.set(command.id, resolve));
 		const direct = await writer.withConnection(connection, () => router.handle(command));
 		await writer.flush();
@@ -204,6 +232,10 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 			await writer.flush();
 			const answer = records.find((record) => record.id === id) ?? (await answered);
 			answerWaiters.delete(id);
+			// This open_session attached the connection: its later session commands must not attach it a second time,
+			// or one close_session would leave it holding the session (senpi#6245).
+			const sessionId = (answer.data as { sessionId?: unknown } | undefined)?.sessionId;
+			if (answer.success === true && typeof sessionId === "string") attached.add(`${connection}\0${sessionId}`);
 			return answer;
 		},
 		/** The seeding driver lets go of `sessionId`, so the clients a test attaches are its only holders. */
