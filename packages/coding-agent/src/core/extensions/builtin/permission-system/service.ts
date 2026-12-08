@@ -26,6 +26,7 @@ import { RuleIdentityCache, type RuleIdentityEntry } from "./rule-identity-cache
 import { approvedFileVersion, approvedStoreRealPath, loadApproved } from "./storage.ts";
 import {
 	DeniedError,
+	type PermissionPresetLayer,
 	type PermissionPresetName,
 	type ReplyInput,
 	type Request,
@@ -68,11 +69,13 @@ export class PermissionService {
 		projectDir?: string,
 		agentDir?: string,
 		resolver?: PathIdentityResolver,
+		presetLayer?: PermissionPresetLayer,
 	) {
 		this.staticRuleset = [...staticRuleset];
 		this.approved = [...approved];
 		this.emitter = emitter;
 		this.preset = preset;
+		this.presetLayer = presetLayer;
 		this.resolver = resolver;
 		this.mountRewrite = createMountRewrite(readFirmlinks());
 		this.ruleIdentities = new RuleIdentityCache(resolver, projectDir, () => this.pathRules(), emitter);
@@ -96,6 +99,7 @@ export class PermissionService {
 	}
 
 	private readonly preset?: PermissionPresetName;
+	private readonly presetLayer?: PermissionPresetLayer;
 	private readonly projectDir?: string;
 	private readonly agentDir?: string;
 	private readonly protectedStorePath?: string;
@@ -259,6 +263,7 @@ export class PermissionService {
 			staticRuleset: this.staticRuleset,
 			approved,
 			preset: this.preset,
+			presetLayer: this.presetLayer,
 			protectedStorePath: this.protectedStorePath,
 			identityMatcher: (candidate: string, identity: IdentityInput | undefined) =>
 				this.identityMatcher(candidate, identity),

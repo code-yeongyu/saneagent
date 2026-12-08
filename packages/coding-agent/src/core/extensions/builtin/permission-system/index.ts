@@ -272,6 +272,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 			cwd,
 			agentDir,
 			sharedPathIdentityResolver(),
+			loadedSettings.presetLayer,
 		);
 		previous?.dispose();
 		if (cellSession) updateCellEnforcement(cellSession, staticRuleset, activePreset);
