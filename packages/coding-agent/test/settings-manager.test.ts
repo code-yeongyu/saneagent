@@ -525,6 +525,21 @@ describe("SettingsManager", () => {
 			expect(whenManager.getAgentStreamKeepAliveTimeoutMs()).toBe(expected);
 		});
 
+		it.each([
+			[undefined, 60_000],
+			[30_000, 30_000],
+			[0, undefined],
+		])("should read retry.provider.transportSilenceTimeoutMs %s as a bound of %s", (configured, expected) => {
+			writeFileSync(
+				join(agentDir, "settings.json"),
+				JSON.stringify({ retry: { provider: { transportSilenceTimeoutMs: configured } } }),
+			);
+
+			const whenManager = SettingsManager.create(projectDir, agentDir);
+
+			expect(whenManager.getAgentTransportSilenceTimeoutMs()).toBe(expected);
+		});
+
 		it("should prefer retry.provider.streamStartTimeoutMs for the agent stream start timeout", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ retry: { provider: { streamStartTimeoutMs: 30_000 } } }));

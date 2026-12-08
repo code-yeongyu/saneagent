@@ -69,7 +69,12 @@ export const RPC_INBOUND_SCHEMAS = agreeingSchemas({
 
 export type RpcInboundValidation = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
-const MAX_REASON_TYPE_CHARACTERS = 64;
+/** A caller-chosen string a refusal repeats (an unknown type, a failing field path): its first 64 characters. */
+const MAX_REASON_ECHO_CHARACTERS = 64;
+
+function echoed(text: string): string {
+	return text.length > MAX_REASON_ECHO_CHARACTERS ? `${text.slice(0, MAX_REASON_ECHO_CHARACTERS)}...` : text;
+}
 
 function refuse(reason: string): RpcInboundValidation {
 	return { ok: false, reason };
@@ -120,13 +125,13 @@ export function validateRpcInboundRecord(record: unknown): RpcInboundValidation 
 	const type = value.type;
 	if (typeof type !== "string") return refuse("type must be a string.");
 	if (!Object.hasOwn(RPC_INBOUND_SCHEMAS, type)) {
-		const shown = type.length > MAX_REASON_TYPE_CHARACTERS ? `${type.slice(0, MAX_REASON_TYPE_CHARACTERS)}...` : type;
-		return refuse(`unknown record type: ${JSON.stringify(shown)}.`);
+		return refuse(`unknown record type: ${JSON.stringify(echoed(type))}.`);
 	}
 	const schema: TSchema = RPC_INBOUND_SCHEMAS[type as RpcMethodType];
 	if (!Check(schema, record)) {
 		const [first] = Errors(schema, record);
-		const at = first?.instancePath ? ` at ${first.instancePath}` : "";
+		// The path names caller-chosen property names (a context or answer key), so it is capped like a type (senpi#5328).
+		const at = first?.instancePath ? ` at ${echoed(first.instancePath)}` : "";
 		return refuse(`${type}: does not match its schema${at}${first ? `: ${first.message}` : ""}.`);
 	}
 	const bounds = fieldBoundsError(value);

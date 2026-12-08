@@ -455,6 +455,7 @@ import {
 	type RunBackgroundJob,
 	RunBackgroundJobs,
 	type RunBackgroundStopOutcome,
+	type StoppedRunBackgroundJob,
 } from "./run-background-jobs.ts";
 import { type InheritResult, type ReleaseInheritedResult, RunHolds, type RunRef } from "./run-holds.ts";
 import { HOST_DRAIN_HOLD_KEY, restartHoldData, restartRelease } from "./host-restart-continuation.ts";
@@ -846,6 +847,11 @@ export type AgentSessionEvent =
 			success: boolean;
 			attempt: number;
 			finalError?: string;
+	  }
+	| {
+			/** The active provider request received no bytes since `silentSince` (epoch ms), or resumed (`undefined`) (senpi#4608). */
+			type: "provider_wait";
+			silentSince: number | undefined;
 	  }
 	| {
 			type: "retry_fallback_applied";
@@ -1591,6 +1597,7 @@ export class AgentSession {
 
 	// Event subscription state
 	private _unsubscribeAgent?: () => void;
+	private _unsubscribeTransportSilence?: () => void;
 	/** The last repair of the session file, replayed to surfaces that attach before the next prompt (senpi#4295). */
 	private _standingRecovery: Extract<AgentSessionEvent, { type: "session_recovered" }> | undefined;
 	private _unsubscribeRecovery: (() => void) | undefined;
@@ -2337,6 +2344,9 @@ export class AgentSession {
 		}
 
 		this._unsubscribeAgent = this.agent.subscribe(this._handleAgentEvent);
+		this._unsubscribeTransportSilence = this.agent.onTransportSilence(({ silentSince }) =>
+			this._emit({ type: "provider_wait", silentSince }),
+		);
 		this._installAgentToolHooks();
 		this._installAgentNextTurnRefresh();
 		this._installAgentRequestProjection();
@@ -5318,6 +5328,8 @@ export class AgentSession {
 			this._unsubscribeAgent();
 			this._unsubscribeAgent = undefined;
 		}
+		this._unsubscribeTransportSilence?.();
+		this._unsubscribeTransportSilence = undefined;
 	}
 
 	/**
@@ -5598,9 +5610,9 @@ export class AgentSession {
 		return this._runBackgroundJobs.stop(turnId);
 	}
 
-	/** Stop every recorded background job, whichever turn (or none) started it (senpi#7862). */
-	stopAllRunBackgroundJobs(): Promise<RunBackgroundStopOutcome> {
-		return this._runBackgroundJobs.stopAll();
+	/** Stop every recorded background job, whichever turn (or none) started it, except those in `tried` (senpi#7862). */
+	stopAllRunBackgroundJobs(tried?: readonly StoppedRunBackgroundJob[]): Promise<RunBackgroundStopOutcome> {
+		return this._runBackgroundJobs.stopAll(tried);
 	}
 
 	/** The live background set: detached eval cells and background bash sessions (senpi#7862). */
