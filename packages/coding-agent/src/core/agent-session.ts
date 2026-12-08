@@ -14139,7 +14139,11 @@ export class AgentSession {
 	private _rebuildRuntimeForReload(options?: {
 		beforeSessionStart?: () => void | Promise<void>;
 	}): Promise<{ cancelled: false }> {
-		const rebuild = this._reloadRebuildTail.then(() => this._rebuildRuntimeNow(options));
+		// A rebuild queued behind another must not run on a session disposed while it waited: nothing would ever retire
+		// the runner it installed (senpi#2852 review).
+		const rebuild = this._reloadRebuildTail.then(() =>
+			this._disposed ? { cancelled: false as const } : this._rebuildRuntimeNow(options),
+		);
 		this._reloadRebuildTail = rebuild.catch(() => undefined);
 		return rebuild;
 	}

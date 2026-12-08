@@ -43,7 +43,7 @@ it("two overlapping reloads retire each runner exactly once, and an attach betwe
 		retiredByReload: [current, current + 1],
 	});
 	expect(await host.runBash(sessionId)).toMatchObject({ asked: 1, ran: false });
-}, 120_000);
+});
 
 it("a resent attach repairs a live session whose prompt surface and browser engine drifted from the record (#2852)", async () => {
 	const host = await attachHost();
@@ -69,7 +69,7 @@ it("a resent attach repairs a live session whose prompt surface and browser engi
 	expect((await open("second"))?.data).toMatchObject({ sessionId, attached: true });
 	await host.runBash(sessionId);
 	expect(host.lastTurnSettings()).toEqual({ promptSurface: "app", browserEngine: "builtin" });
-}, 120_000);
+});
 
 it("an open of a just-created replacement's path attaches to it before its file has entries (#2852)", async () => {
 	const host = await attachHost();
@@ -80,4 +80,28 @@ it("an open of a just-created replacement's path attaches to it before its file 
 	expect(replacementPath).toEqual(expect.any(String));
 
 	expect((await host.open("second", "ask", replacementPath))?.data).toMatchObject({ sessionId, attached: true });
-}, 120_000);
+});
+
+it("a reload queued behind another does not rebuild a session disposed while it waited (#2852)", async () => {
+	const host = await attachHost();
+	const sessionId = sessionIdOf(await host.open("first", "full-access"));
+	const session = host.registry.peek(sessionId)?.runtime?.session;
+	if (session === undefined) throw new Error("no live session");
+	const opened = host.runnerGenerations();
+
+	const hold = host.holdNextReload();
+	const reloads: Promise<unknown>[] = [session.reload()];
+	try {
+		await hold.reached;
+		// Queued behind the parked reload, then the session is disposed (a runtime dispose or a session replacement
+		// does not wait for settled session work): nothing would ever retire a runner the queued reload built.
+		reloads.push(session.reload());
+		session.dispose();
+	} finally {
+		hold.release();
+	}
+	await Promise.allSettled(reloads);
+
+	// Only the in-flight reload loaded a runner; the queued one saw the disposed session and built none.
+	expect(host.runnerGenerations().loaded).toBe(opened.loaded + 1);
+});
