@@ -7,7 +7,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { SessionMovedAwayError } from "../../src/core/session-move/ownership.ts";
 import type { RpcCommand } from "../../src/modes/rpc/rpc-types.ts";
@@ -18,6 +18,7 @@ import { createInProcessRig, type FakeTurn } from "./rpc-inprocess-host-support.
 const scratches: string[] = [];
 
 afterEach(async () => {
+	vi.restoreAllMocks();
 	await Promise.all(scratches.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -133,8 +134,41 @@ describe("release_session", () => {
 
 		const reply = await release(rig, session.sessionId, { reason: "move", moveId: "move-8", target: "laptop" });
 
-		expect(reply).toMatchObject({ success: false, error: "release_unsupported" });
+		expect(reply).toMatchObject({
+			success: false,
+			error: "release_unsupported",
+			errorData: { detail: "session_id_not_plain" },
+		});
 		expect((await rig.list()).map((row) => row.sessionId)).toContain(session.sessionId);
+		expect(
+			(await standaloneEntries(sessionPath)).some(
+				(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
+			),
+		).toBe(false);
+	});
+
+	// senpi#3680: the seal names the session id read after the interrupt's awaits, so that is the one checked.
+	it("#given a move release that interrupts #when the session id stops being plain during the interrupt #then nothing seals the file", async () => {
+		const dir = await rigDir();
+		await using rig = createInProcessRig(dir);
+		const { sessionId, sessionPath, turn } = await openExchange(rig, dir, "id-change");
+		await rig.drop("conn-a");
+		turn.start();
+		const manager = rig.registry.peek(sessionId)?.runtime?.session.sessionManager;
+		if (!manager) throw new Error("no session manager for the opened session");
+
+		const settling = rig.teardown.hold();
+		const replying = release(rig, sessionId, { reason: "move", moveId: "move-9", target: "laptop", interrupt: true });
+		await settling;
+		vi.spyOn(manager, "getSessionId").mockReturnValue("a".repeat(129));
+		rig.teardown.release();
+		const reply = await replying;
+
+		expect(reply).toMatchObject({
+			success: false,
+			error: "release_unsupported",
+			errorData: { detail: "session_id_not_plain", interrupted: true },
+		});
 		expect(
 			(await standaloneEntries(sessionPath)).some(
 				(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,

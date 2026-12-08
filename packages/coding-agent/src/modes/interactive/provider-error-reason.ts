@@ -1,4 +1,4 @@
-import { stripTurnRetrySuppressionPrefix } from "@earendil-works/pi-ai";
+import { formatStallDuration, stripTurnRetrySuppressionPrefix } from "@earendil-works/pi-ai";
 
 const STATUS_PHRASES: Readonly<Record<number, string>> = {
 	408: "request timeout",
@@ -41,6 +41,8 @@ export function providerErrorReason(errorMessage: string | undefined): string | 
 		const phrase = STATUS_PHRASES[status] ?? (status >= 500 ? "server error" : "request failed");
 		return `${status} ${phrase}`;
 	}
+	const silentMs = /^Provider transport went silent and timed out after (\d+)ms/i.exec(raw)?.[1];
+	if (silentMs !== undefined) return `provider silent ${formatStallDuration(Number(silentMs))}`;
 	if (/rate.?limit|too many requests|throttl/i.test(raw)) return "rate limited";
 	if (/overloaded/i.test(raw)) return "overloaded";
 	if (/service unavailable/i.test(raw)) return "service unavailable";

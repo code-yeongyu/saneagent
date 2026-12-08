@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import { clampThinkingLevel, getModel, getSupportedThinkingLevels, supportsMax, supportsXhigh } from "../src/compat.ts";
 import type { Model } from "../src/model.ts";
@@ -8,6 +9,46 @@ import {
 	FIXTURE_NO_MAX_MODEL_ID,
 	installMaxEffortFixtureCatalog,
 } from "./fixture-model-catalog.ts";
+import { catalogModel } from "./catalog-model.ts";
+
+type ThinkingLevelMap = NonNullable<Model<Api>["thinkingLevelMap"]>;
+
+const PRO_LEVEL_MAP: ThinkingLevelMap = {
+	off: null,
+	minimal: null,
+	low: null,
+	medium: "medium",
+	high: "high",
+	xhigh: "xhigh",
+	max: null,
+};
+
+// Generated-catalog models are picked by the thinking-level metadata each case exercises, not by id,
+// so the daily catalog refresh can retire ids without breaking the suite (senpi#2584).
+const mapIs = (expected: ThinkingLevelMap) => (model: Model<Api>) =>
+	isDeepStrictEqual(model.thinkingLevelMap, expected);
+
+const anthropic = (where: (model: Model<"anthropic-messages">) => boolean, need: string) =>
+	catalogModel("anthropic", "anthropic-messages", where, need);
+const adaptive = (model: Model<"anthropic-messages">) => model.compat?.forceAdaptiveThinking === true;
+const maxOnlyAdaptive = (family: string) =>
+	anthropic(
+		(m) =>
+			m.id.includes(family) &&
+			adaptive(m) &&
+			m.thinkingLevelMap?.max === "max" &&
+			m.thinkingLevelMap.xhigh === undefined,
+		`adaptive ${family} without native xhigh`,
+	);
+const managedEffort = (family: string) =>
+	anthropic(
+		(m) =>
+			m.id.includes(family) &&
+			m.compat?.supportsMidConvoEffort === true &&
+			m.compat.supportsDisabledThinking === false &&
+			m.thinkingLevelMap?.low === "low",
+		`managed-effort ${family}`,
+	);
 
 installMaxEffortFixtureCatalog();
 
@@ -31,64 +72,117 @@ function maplessModel<TApi extends Api>(api: TApi, id: string, overrides: Partia
 describe("getSupportedThinkingLevels", () => {
 	it.each<[title: string, model: Model<Api>, includes: ModelThinkingLevel[], excludes: ModelThinkingLevel[]]>([
 		[
-			"includes max but not xhigh for Anthropic Opus 4.6 on anthropic-messages API",
-			getModel("anthropic", "claude-opus-4-6"),
+			"includes max but not xhigh for an adaptive Opus without native xhigh (Opus 4.6)",
+			maxOnlyAdaptive("opus"),
 			["max"],
 			["xhigh"],
 		],
 		[
-			"includes xhigh and max for Anthropic Opus 4.8 on anthropic-messages API",
-			getModel("anthropic", "claude-opus-4-8"),
+			"includes xhigh and max for a native-xhigh Opus (Opus 4.7/4.8)",
+			anthropic(
+				(m) =>
+					m.id.includes("opus") &&
+					adaptive(m) &&
+					m.thinkingLevelMap?.xhigh === "xhigh" &&
+					!("off" in m.thinkingLevelMap),
+				"native-xhigh Opus",
+			),
 			["xhigh", "max"],
 			[],
 		],
 		[
-			"includes xhigh and max for Anthropic Opus 5 on anthropic-messages API",
-			getModel("anthropic", "claude-opus-5"),
+			"includes xhigh and max for a native-xhigh Opus with off vetoed in its map (Opus 5)",
+			anthropic(
+				(m) =>
+					m.id.includes("opus") &&
+					adaptive(m) &&
+					m.thinkingLevelMap?.xhigh === "xhigh" &&
+					m.thinkingLevelMap.off === null &&
+					m.thinkingLevelMap.low === undefined,
+				"native-xhigh Opus vetoing off",
+			),
 			["xhigh", "max"],
 			[],
 		],
 		[
-			"includes max but not xhigh for Anthropic Sonnet 4.6 on anthropic-messages API",
-			getModel("anthropic", "claude-sonnet-4-6"),
+			"includes max but not xhigh for an adaptive Sonnet without native xhigh (Sonnet 4.6)",
+			maxOnlyAdaptive("sonnet"),
 			["max"],
 			["xhigh"],
 		],
 		[
-			"includes xhigh and max for Anthropic Sonnet 5 on anthropic-messages API",
-			getModel("anthropic", "claude-sonnet-5"),
+			"includes xhigh and max for a native-xhigh Sonnet (Sonnet 5)",
+			anthropic(
+				(m) =>
+					m.id.includes("sonnet") &&
+					adaptive(m) &&
+					m.thinkingLevelMap?.xhigh === "xhigh" &&
+					m.thinkingLevelMap.low === undefined,
+				"native-xhigh Sonnet",
+			),
 			["xhigh", "max"],
 			[],
 		],
 		// Fable 5 rejects `thinking.type: "disabled"`, but "off" is still a real user choice:
 		// the Messages provider pins the cheapest effort instead of sending a thinking block.
 		[
-			"includes off, xhigh and max for Anthropic Claude Fable 5 on anthropic-messages API",
-			getModel("anthropic", "claude-fable-5"),
+			"includes off, xhigh and max for a model that rejects disabled thinking without vetoing off (Fable 5)",
+			anthropic(
+				(m) =>
+					m.compat?.supportsDisabledThinking === false &&
+					m.thinkingLevelMap?.xhigh === "xhigh" &&
+					!("off" in m.thinkingLevelMap),
+				"disabled-thinking-rejecting model with off left open",
+			),
 			["xhigh", "max", "off"],
 			[],
 		],
 		[
-			"does not include xhigh or max for Claude Sonnet 4.5",
-			getModel("anthropic", "claude-sonnet-4-5"),
+			"does not include xhigh or max for a model on budget-based thinking (Sonnet 4.5)",
+			anthropic(
+				(m) => m.reasoning && m.thinkingLevelMap === undefined && m.compat?.forceAdaptiveThinking === undefined,
+				"reasoning model on budget-based thinking",
+			),
 			[],
 			["xhigh", "max"],
 		],
 		[
-			"includes max but not xhigh for OpenRouter Opus 4.6 (openai-completions API)",
-			getModel("openrouter", "anthropic/claude-opus-4.6"),
+			"includes max but not xhigh for an OpenRouter Opus with xhigh vetoed (anthropic-messages API)",
+			catalogModel(
+				"openrouter",
+				"anthropic-messages",
+				(m) =>
+					m.id.includes("claude-opus") && m.thinkingLevelMap?.max === "max" && m.thinkingLevelMap.xhigh === null,
+				"Opus with max and xhigh vetoed",
+			),
 			["max"],
 			["xhigh"],
 		],
 		[
-			"includes xhigh and max for Bedrock Claude Opus 5",
-			getModel("amazon-bedrock", "global.anthropic.claude-opus-5"),
+			"includes xhigh and max for a Bedrock global Claude Opus with native xhigh",
+			catalogModel(
+				"amazon-bedrock",
+				"bedrock-converse-stream",
+				(m) =>
+					m.id.startsWith("global.anthropic.claude-opus") &&
+					m.thinkingLevelMap?.xhigh === "xhigh" &&
+					!("off" in m.thinkingLevelMap),
+				"global Opus with native xhigh",
+			),
 			["xhigh", "max"],
 			[],
 		],
 		[
-			"includes xhigh and max but not off for Bedrock Claude Fable 5",
-			getModel("amazon-bedrock", "global.anthropic.claude-fable-5"),
+			"includes xhigh and max but not off for a Bedrock global Claude Fable",
+			catalogModel(
+				"amazon-bedrock",
+				"bedrock-converse-stream",
+				(m) =>
+					m.id.startsWith("global.anthropic.claude-fable") &&
+					m.thinkingLevelMap?.xhigh === "xhigh" &&
+					m.thinkingLevelMap.off === null,
+				"global Fable vetoing off",
+			),
 			["xhigh", "max"],
 			["off"],
 		],
@@ -99,38 +193,35 @@ describe("getSupportedThinkingLevels", () => {
 		for (const level of excludes) expect(levels).not.toContain(level);
 	});
 
-	it("includes Claude Opus 5.5 with its always-on effort levels and official pricing", () => {
-		const model = getModel("anthropic", "claude-opus-5-5");
-		expect(model).toMatchObject({
-			cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-			contextWindow: 1_000_000,
-			maxTokens: 128_000,
-			compat: {
-				forceAdaptiveThinking: true,
-				supportsMidConvoEffort: true,
-				supportsMidConvoSystemMessages: true,
-				supportsMidConvoToolChanges: true,
-			},
-		});
-		expect(getSupportedThinkingLevels(model)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-	});
-
-	it("includes Claude Sonnet 5.5 with managed effort levels and official pricing", () => {
-		const model = getModel("anthropic", "claude-sonnet-5-5");
-		expect(model).toMatchObject({
-			cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-			contextWindow: 1_000_000,
-			maxTokens: 128_000,
-			compat: {
-				forceAdaptiveThinking: true,
-				supportsMidConvoEffort: true,
-				supportsMidConvoSystemMessages: true,
-				supportsMidConvoToolChanges: true,
-				supportsTemperature: false,
-			},
-		});
-		expect(getSupportedThinkingLevels(model)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-	});
+	// Managed-effort Claude 5.5 models (always-on effort, per-message effort) share one price structure:
+	// output 5x input, cache reads 1/20 of input, cache writes 1.25x input.
+	it.each([
+		["Opus", "opus", {}],
+		["Sonnet", "sonnet", { supportsTemperature: false }],
+	] as const)(
+		"includes a managed-effort Claude %s with its always-on effort levels and official pricing",
+		(_name, family, extraCompat) => {
+			const model = managedEffort(family);
+			expect(model).toMatchObject({
+				contextWindow: 1_000_000,
+				maxTokens: 128_000,
+				compat: {
+					forceAdaptiveThinking: true,
+					supportsMidConvoEffort: true,
+					supportsMidConvoSystemMessages: true,
+					supportsMidConvoToolChanges: true,
+					...extraCompat,
+				},
+			});
+			expect(model.cost.input).toBeGreaterThan(0);
+			expect(model.cost).toMatchObject({
+				output: model.cost.input * 5,
+				cacheRead: model.cost.input / 20,
+				cacheWrite: model.cost.input * 1.25,
+			});
+			expect(getSupportedThinkingLevels(model)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+		},
+	);
 
 	it.each([
 		"gpt-5.5",
@@ -225,40 +316,94 @@ describe("getSupportedThinkingLevels", () => {
 
 	it.each<[title: string, model: Model<Api>, levels: ModelThinkingLevel[]]>([
 		[
-			"includes only medium/high/xhigh for OpenAI GPT-5.5 Pro",
-			getModel("openai", "gpt-5.5-pro"),
+			"includes only medium/high/xhigh for an OpenAI Pro model",
+			catalogModel("openai", "openai-responses", mapIs(PRO_LEVEL_MAP), "medium/high/xhigh-only map"),
 			["medium", "high", "xhigh"],
 		],
 		[
-			"includes only medium/high/xhigh for OpenRouter GPT-5.5 Pro",
-			getModel("openrouter", "openai/gpt-5.5-pro"),
+			"includes only medium/high/xhigh for an OpenRouter OpenAI Pro model",
+			catalogModel(
+				"openrouter",
+				"openai-completions",
+				(m) => m.id.startsWith("openai/") && mapIs(PRO_LEVEL_MAP)(m),
+				"OpenAI model with a medium/high/xhigh-only map",
+			),
 			["medium", "high", "xhigh"],
 		],
 		[
-			"includes low/high/max plus off for DeepSeek V4.1 Flash on the DeepSeek provider",
-			getModel("deepseek", "deepseek-flash"),
+			"includes low/high/max plus off for a DeepSeek-provider model that leaves off open",
+			catalogModel(
+				"deepseek",
+				"openai-completions",
+				(m) =>
+					m.thinkingLevelMap?.low === "low" && m.thinkingLevelMap.max === "max" && !("off" in m.thinkingLevelMap),
+				"low/high/max with off left open",
+			),
 			["off", "low", "high", "max"],
 		],
 		[
-			"preserves low/high/max metadata for DeepSeek V4.1 Flash on OpenRouter",
-			getModel("openrouter", "deepseek/deepseek-v4.1-flash"),
+			"preserves low/high/max metadata for a DeepSeek model on OpenRouter",
+			catalogModel(
+				"openrouter",
+				"openai-completions",
+				(m) =>
+					m.id.startsWith("deepseek/") &&
+					m.thinkingLevelMap?.low === "low" &&
+					m.thinkingLevelMap.max === "max" &&
+					m.thinkingLevelMap.off === "none",
+				"DeepSeek with low/high/max",
+			),
 			["off", "low", "high", "max"],
 		],
 		[
-			"preserves low/high/max metadata for DeepSeek V4.1 Flash on opencode-go",
-			getModel("opencode-go", "deepseek-v4.1-flash"),
+			"preserves low/high/max metadata for a DeepSeek model on opencode-go",
+			catalogModel(
+				"opencode-go",
+				"openai-completions",
+				(m) =>
+					m.id.startsWith("deepseek") &&
+					m.thinkingLevelMap?.low === "low" &&
+					m.thinkingLevelMap.max === "max" &&
+					m.thinkingLevelMap.off === null,
+				"DeepSeek with low/high/max and off vetoed",
+			),
 			["low", "high", "max"],
 		],
 		["includes only low, high, max for Kimi Coding K3", getModel("kimi-coding", "k3"), ["low", "high", "max"]],
-		["includes only high for OpenCode Grok Build", getModel("opencode", "grok-build-0.1"), ["high"]],
 		[
-			"includes only high/xhigh plus off for DeepSeek V4 Flash on OpenRouter",
-			getModel("openrouter", "deepseek/deepseek-v4-flash"),
+			"includes only high for an OpenCode model that vetoes every lower level (Grok Build)",
+			catalogModel(
+				"opencode",
+				"openai-responses",
+				mapIs({ off: null, minimal: null, low: null, medium: null }),
+				"off..medium vetoed",
+			),
+			["high"],
+		],
+		[
+			"includes only high/xhigh plus off for a DeepSeek model on OpenRouter",
+			catalogModel(
+				"openrouter",
+				"openai-completions",
+				(m) =>
+					m.id.startsWith("deepseek/") &&
+					m.thinkingLevelMap?.xhigh === "xhigh" &&
+					m.thinkingLevelMap.off === "none",
+				"DeepSeek with high/xhigh",
+			),
 			["off", "high", "xhigh"],
 		],
 		[
-			"includes xhigh but not off or max for xAI Grok 4.6",
-			getModel("xai", "grok-4.6"),
+			"includes xhigh but not off or max for an xAI model",
+			catalogModel(
+				"xai",
+				"openai-responses",
+				(m) =>
+					m.thinkingLevelMap?.xhigh === "xhigh" &&
+					m.thinkingLevelMap.max === null &&
+					m.thinkingLevelMap.off === null,
+				"xhigh with off and max vetoed",
+			),
 			["low", "medium", "high", "xhigh"],
 		],
 	])("%s", (_title, model, levels) => {
@@ -274,26 +419,34 @@ describe("getSupportedThinkingLevels", () => {
 		expect(getSupportedThinkingLevels(model!)).toEqual(["low", "medium", "high"]);
 	});
 
-	it("excludes thinking off for Moonshot Kimi K2.7 Code models", () => {
-		const cases = [getModel("moonshotai", "kimi-k2.7-code"), getModel("moonshotai-cn", "kimi-k2.7-code")];
+	it.each(["moonshotai", "moonshotai-cn"] as const)(
+		"excludes thinking off for a %s Kimi model that vetoes only off (Kimi K2.7 Code)",
+		(provider) => {
+			const model = catalogModel(provider, "openai-completions", mapIs({ off: null }), "only off vetoed");
+			expect(getSupportedThinkingLevels(model)).toEqual(["minimal", "low", "medium", "high"]);
+		},
+	);
 
-		for (const model of cases) {
-			expect(model).toBeDefined();
-			expect(getSupportedThinkingLevels(model!)).toEqual(["minimal", "low", "medium", "high"]);
-		}
-	});
-
-	it.each(["moonshotai", "moonshotai-cn"] as const)("uses the verified effort options for %s Kimi K3", (provider) => {
-		const model = getModel(provider, "kimi-k3");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toEqual(["low", "high", "max"]);
-	});
+	it.each(["moonshotai", "moonshotai-cn"] as const)(
+		"uses the verified effort options for a %s Kimi K3-class model",
+		(provider) => {
+			const model = catalogModel(
+				provider,
+				"openai-completions",
+				(m) =>
+					m.thinkingLevelMap?.low === "low" &&
+					m.thinkingLevelMap.max === "max" &&
+					m.thinkingLevelMap.medium === null,
+				"low/high/max ladder",
+			);
+			expect(getSupportedThinkingLevels(model)).toEqual(["low", "high", "max"]);
+		},
+	);
 });
 
 describe("supportsXhigh tier detection for map-less models", () => {
 	function maplessWithId(id: string) {
-		const base = getModel("anthropic", "claude-opus-4-8");
-		if (!base) throw new Error("fixture model missing");
+		const base = catalogModel("anthropic", "anthropic-messages");
 		const { thinkingLevelMap: _thinkingLevelMap, ...rest } = base;
 		return { ...rest, id };
 	}

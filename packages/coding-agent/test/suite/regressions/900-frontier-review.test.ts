@@ -6,7 +6,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { reduceContextWithFrontier } from "../../../src/core/extensions/builtin/compaction/context-reduction-frontier.ts";
 import { createContextReductionState } from "../../../src/core/extensions/builtin/compaction/context-reduction-state.ts";
-import { estimateTotalTokens } from "../../../src/core/extensions/builtin/compaction/overflow-retry.ts";
+import { estimateTotalTokens } from "../../../src/core/compaction/overflow-retry.ts";
 import { migrateSessionEntries, parseSessionEntries, SessionManager } from "../../../src/core/session-manager.ts";
 import {
 	appendReduction,

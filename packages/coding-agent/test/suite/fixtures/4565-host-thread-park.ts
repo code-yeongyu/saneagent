@@ -96,7 +96,7 @@ const service = new PermissionService(
 	[{ permission: "*", pattern: "*", action: "ask" }],
 	[],
 	createLocalEventEmitter(),
-	"full-access",
+	{ name: "full-access", layer: "cli" },
 	projectDir,
 	agentDir,
 );

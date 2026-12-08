@@ -3,7 +3,6 @@ import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
 import {
 	type AssistantMessage,
 	createAssistantMessageEventStream,
-	getModel,
 	wrapStreamWithInvokeRecovery,
 } from "@earendil-works/pi-ai/compat";
 import { Type } from "typebox";
@@ -14,6 +13,7 @@ import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import { createModelRegistry, getModelRuntime } from "./model-runtime-test-utils.ts";
 import { createTestResourceLoader } from "./utilities.ts";
+import { catalogModel } from "../../ai/test/catalog-model.ts";
 
 function message(text: string, stopReason: AssistantMessage["stopReason"]): AssistantMessage {
 	return {
@@ -69,7 +69,7 @@ export function registerAgentSessionRecoveryRetryBoundaryCase(
 	setSession: (session: AgentSession) => void,
 ): void {
 	it("creates a fresh recovery wrapper when AgentSession auto-retry re-invokes streamFn", async () => {
-		const selected = getModel("anthropic", "claude-sonnet-4-5");
+		const selected = catalogModel("anthropic", "anthropic-messages");
 		if (!selected) throw new Error("Claude retry fixture model is unavailable");
 		const executeArgs: string[] = [];
 		const echoTool: AgentTool = {

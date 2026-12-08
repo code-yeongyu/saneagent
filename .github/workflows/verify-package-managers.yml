@@ -1,0 +1,46 @@
+name: Verify package managers
+
+# The pre-commit hook runs `npm run verify:pms` when package-manager files change, and SENPI_SKIP_PM_VERIFY=1
+# skips it locally. This nightly run is where a skipped verify is caught: npm, bun and pnpm each install and build a
+# snapshot of main (scripts/verify-package-managers.mjs). It is not a pull request check (senpi#5355).
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-package-managers
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: npm, bun and pnpm install + build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+
+      - name: Install pnpm
+        run: npm install --global --ignore-scripts pnpm@12.26.0
+
+      # --ignore-scripts skips pnpm's own install step that swaps in its native binary; prove the command runs before
+      # the long verify, so a broken shim fails here in seconds.
+      - name: Check pnpm runs
+        run: pnpm --version
+
+      - name: Verify npm, bun and pnpm install + build
+        run: node scripts/verify-package-managers.mjs
