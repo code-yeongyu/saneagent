@@ -72,7 +72,8 @@ export async function readClaudeCliLogin(accountDir: string, now: number): Promi
 		if (!dirStats.isDirectory() || !fileStats.isFile()) return { kind: "unreadable" };
 		// Checked, then read: a link swapped in between must not be followed. The open refuses a final link where the
 		// platform can (O_NOFOLLOW; Windows has none), and the opened handle must be the very file that was checked.
-		const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+		// O_NONBLOCK keeps a FIFO swapped in from blocking the open, so the handle check refuses it (senpi#5768).
+		const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
 		try {
 			const opened = await handle.stat();
 			if (!opened.isFile() || opened.ino !== fileStats.ino || opened.dev !== fileStats.dev)
