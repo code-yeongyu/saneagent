@@ -25,9 +25,8 @@ import { PendingRequests } from "./pending-requests.ts";
 import { RuleIdentityCache, type RuleIdentityEntry } from "./rule-identity-cache.ts";
 import { approvedFileVersion, approvedStoreRealPath, loadApproved } from "./storage.ts";
 import {
+	type ActivePermissionPreset,
 	DeniedError,
-	type PermissionPresetLayer,
-	type PermissionPresetName,
 	type ReplyInput,
 	type Request,
 	type Rule,
@@ -65,17 +64,15 @@ export class PermissionService {
 		staticRuleset: Ruleset,
 		approved: Ruleset,
 		emitter: PermissionEventEmitter = createLocalEventEmitter(),
-		preset?: PermissionPresetName,
+		preset?: ActivePermissionPreset,
 		projectDir?: string,
 		agentDir?: string,
 		resolver?: PathIdentityResolver,
-		presetLayer?: PermissionPresetLayer,
 	) {
 		this.staticRuleset = [...staticRuleset];
 		this.approved = [...approved];
 		this.emitter = emitter;
 		this.preset = preset;
-		this.presetLayer = presetLayer;
 		this.resolver = resolver;
 		this.mountRewrite = createMountRewrite(readFirmlinks());
 		this.ruleIdentities = new RuleIdentityCache(resolver, projectDir, () => this.pathRules(), emitter);
@@ -98,8 +95,7 @@ export class PermissionService {
 		this.releaseResolverState = resolver?.onState((event) => this.emitter.emitResolverState(event)) ?? (() => {});
 	}
 
-	private readonly preset?: PermissionPresetName;
-	private readonly presetLayer?: PermissionPresetLayer;
+	private readonly preset?: ActivePermissionPreset;
 	private readonly projectDir?: string;
 	private readonly agentDir?: string;
 	private readonly protectedStorePath?: string;
@@ -262,8 +258,9 @@ export class PermissionService {
 		const context = {
 			staticRuleset: this.staticRuleset,
 			approved,
-			preset: this.preset,
-			presetLayer: this.presetLayer,
+			preset: this.preset?.name,
+			// No preset: nothing collapses, and the layer is the most restrictive one (senpi#6918).
+			presetLayer: this.preset?.layer ?? "project",
 			protectedStorePath: this.protectedStorePath,
 			identityMatcher: (candidate: string, identity: IdentityInput | undefined) =>
 				this.identityMatcher(candidate, identity),

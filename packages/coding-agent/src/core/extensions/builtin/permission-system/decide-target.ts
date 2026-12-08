@@ -31,7 +31,7 @@ export interface DecisionContext {
 	readonly approved: Ruleset;
 	readonly preset: PermissionPresetName | undefined;
 	/** Where `preset` came from; a project's own Full access never collapses the user's asks (senpi#6918). */
-	readonly presetLayer?: PermissionPresetLayer | undefined;
+	readonly presetLayer: PermissionPresetLayer;
 	readonly protectedStorePath: string | undefined;
 	identityMatcher(permission: string, identity: IdentityInput | undefined): IdentityMatcher | undefined;
 }
@@ -102,7 +102,10 @@ export function decideTarget(
 		const userAsk = userRules.includes(userRule) && userRule.action === "ask";
 		const decided = userAsk ? userRule : configured;
 		const approvable = decided.action === "ask" && options.autoApproveAsk === true && !userAsk;
-		const fullAccess = context.preset === "full-access" && context.presetLayer !== "project";
+		// An allowlist of the layers a person chooses: any other value, a missing one included, fails closed.
+		const userChosen =
+			context.presetLayer === "cli" || context.presetLayer === "global" || context.presetLayer === "default";
+		const fullAccess = context.preset === "full-access" && userChosen;
 		const action = (fullAccess && decided.action === "ask") || approvable ? "allow" : decided.action;
 		return { action, rules: [{ ...decided }] };
 	}

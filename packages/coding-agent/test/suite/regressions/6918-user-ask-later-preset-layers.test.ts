@@ -10,6 +10,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { rulesForPreset } from "../../../src/core/extensions/builtin/permission-system/config.ts";
+import {
+	type DecisionContext,
+	decideTarget,
+} from "../../../src/core/extensions/builtin/permission-system/decide-target.ts";
 import { createDispatchAuthorizer } from "../../../src/core/extensions/builtin/permission-system/dispatch-policy.ts";
 import { createLocalEventEmitter } from "../../../src/core/extensions/builtin/permission-system/events.ts";
 import { createBuiltinParserRegistry } from "../../../src/core/extensions/builtin/permission-system/parsers.ts";
@@ -26,7 +30,7 @@ type Action = "ask" | "deny";
 type Loaded = {
 	readonly staticRuleset: Ruleset;
 	readonly preset: PermissionPresetName;
-	readonly presetLayer: PermissionPresetLayer | undefined;
+	readonly presetLayer: PermissionPresetLayer;
 };
 interface Layers {
 	readonly user: Action;
@@ -70,16 +74,10 @@ function load(layers: Layers): Loaded {
 }
 
 function serviceFor(loaded: Loaded, emitter = createLocalEventEmitter()): PermissionService {
-	return new PermissionService(
-		loaded.staticRuleset,
-		[],
-		emitter,
-		loaded.preset,
-		undefined,
-		undefined,
-		undefined,
-		loaded.presetLayer,
-	);
+	return new PermissionService(loaded.staticRuleset, [], emitter, {
+		name: loaded.preset,
+		layer: loaded.presetLayer,
+	});
 }
 
 /** The tool_call path: whether `ask` with autoApproveAsk prompted, and how it settled (a prompt is rejected). */
@@ -187,6 +185,19 @@ describe("Full access collapses a user's ask only when the person chose it (#691
 
 	it("dispatch: a project's Full access preset does not silence a global user ask", () => {
 		expect(nestedCall(load({ user: "ask", projectPreset: "full-access" }))).toBe("ask");
+	});
+
+	it("a decision whose preset layer is missing never collapses the user's ask (fails closed)", () => {
+		const userAsk = { permission: "thread_close", pattern: "*", action: "ask" as const };
+		const withoutLayer = {
+			staticRuleset: [...rulesForPreset("full-access"), userAsk],
+			approved: [],
+			preset: "full-access",
+			protectedStorePath: undefined,
+			identityMatcher: () => undefined,
+		} as unknown as DecisionContext;
+		const decision = decideTarget(withoutLayer, "thread_close", "t-1", { autoApproveAsk: true });
+		expect(decision.action).toBe("ask");
 	});
 
 	for (const [layer, layers] of [
