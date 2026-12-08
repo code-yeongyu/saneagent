@@ -364,8 +364,12 @@ describe("AgentSession compaction characterization", () => {
 		expect(statsAfter.tokens.cacheRead).toBe(statsBefore.tokens.cacheRead + summaryUsage.cacheRead);
 		expect(statsAfter.tokens.cacheWrite).toBe(statsBefore.tokens.cacheWrite + summaryUsage.cacheWrite);
 		expect(statsAfter.cost).toBe(statsBefore.cost + summaryUsage.cost.total);
-		// C-AG-4: the fork keeps the prompt in agent state, so the compacted transcript leads with the summary.
-		expect(harness.session.messages[0]?.role).toBe("compactionSummary");
+		// C-AG-4: the fork keeps the prompt in agent state, so the compacted transcript leads with the pinned first
+		// user message (oh-my-openagent#9570), then the summary.
+		expect(harness.session.messages.slice(0, 2).map((message) => message.role)).toEqual([
+			"user",
+			"compactionSummary",
+		]);
 		expect(harness.session.messages.some((message) => message.role === "system")).toBe(false);
 	});
 
@@ -405,7 +409,7 @@ describe("AgentSession compaction characterization", () => {
 		harness.sessionManager.appendCompaction("compacted", firstKeptEntryId, 100);
 
 		const messages = (await harness.sessionManager.buildSessionContext()).messages;
-		expect(messages.map((message) => message.role)).toEqual(["system", "compactionSummary", "user", "user"]);
+		expect(messages.map((message) => message.role)).toEqual(["system", "user", "compactionSummary", "user", "user"]);
 		const checkpoint = messages[0];
 		if (checkpoint?.role !== "system") throw new Error("expected checkpoint system message");
 		expect(checkpoint.content).toBe("summarized instruction\n\nretained instruction");
@@ -1065,6 +1069,7 @@ describe("AgentSession compaction characterization", () => {
 		// schema (~3.3k tokens at the time of writing), so the seed only tops the context up: it
 		// must leave call 1 under the threshold while the 300-repeat tool result alone carries the
 		// assembled context over it. Keep the seed well clear of the boundary; the prompt grows.
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
 		harness.sessionManager.appendMessage({
 			role: "user",
 			content: [{ type: "text", text: "prior context ".repeat(100) }],
@@ -1145,6 +1150,7 @@ describe("AgentSession compaction characterization", () => {
 		});
 		harnesses.push(harness);
 		const seedTimestamp = Date.now() - 2_000;
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
 		harness.sessionManager.appendMessage({
 			role: "user",
 			content: [{ type: "text", text: "prior terminating context ".repeat(220) }],
@@ -1293,6 +1299,7 @@ describe("AgentSession compaction characterization", () => {
 		});
 		harnesses.push(harness);
 		const seedTimestamp = Date.now() - 2_000;
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
 		harness.sessionManager.appendMessage({
 			role: "user",
 			content: [{ type: "text", text: "callback prior context ".repeat(220) }],
@@ -1834,6 +1841,8 @@ describe("AgentSession compaction characterization", () => {
 			fauxAssistantMessage("partial response", { stopReason: "length" }),
 			fauxAssistantMessage("completed response"),
 		]);
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 		await harness.session.prompt("x".repeat(5000));
 

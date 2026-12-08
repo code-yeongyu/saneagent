@@ -72,6 +72,8 @@ export type RunCredentialFailoverOptions<TEvent, TSlot extends RunSlot> = {
 	 * nor a persisted block (an abort, a request-scoped failure, exhausted same-slot retries, or the
 	 * caller stopping the stream). A lane hands back what it reserved for the attempt, such as a
 	 * half-open probe lease, so the slot is not stranded until that reservation expires (senpi#4094).
+	 * Also called for every slot a listing returned that the request did not select: the listing may
+	 * have reserved it, and a slot this request never tries must not stay reserved (senpi#5894).
 	 */
 	releaseSlot?: (slot: TSlot) => void | Promise<void>;
 	now?: () => number;
@@ -255,6 +257,25 @@ async function settle<TEvent>(stream: AsyncIterable<TEvent>): Promise<void> {
  * no tool runs before the message completes, so nothing here needs the
  * `senpi:no-turn-retry:` marker; the Claude SDK lane keeps its own.
  */
+/**
+ * Hands back every probe lease in `slots`. A failing release does not strand the rest: each one is attempted, then the
+ * first failure is rethrown.
+ */
+async function releaseEach<TSlot>(
+	releaseSlot: ((slot: TSlot) => void | Promise<void>) | undefined,
+	slots: readonly TSlot[],
+): Promise<void> {
+	let failure: { error: unknown } | undefined;
+	for (const slot of slots) {
+		try {
+			await releaseSlot?.(slot);
+		} catch (error) {
+			failure ??= { error };
+		}
+	}
+	if (failure) throw failure.error;
+}
+
 export async function* runCredentialFailover<TEvent, TSlot extends RunSlot>(
 	options: RunCredentialFailoverOptions<TEvent, TSlot>,
 ): AsyncGenerator<TEvent> {
@@ -274,6 +295,8 @@ export async function* runCredentialFailover<TEvent, TSlot extends RunSlot>(
 			const slots = await options.listSlots();
 			const candidates = attemptCandidates(slots, attempted, now());
 			if (candidates.length === 0) {
+				// The listing leased every slot it returned, attempted ones included; none of them is used now.
+				await releaseEach(options.releaseSlot, slots);
 				// Only a refusal that is itself a limit is the pool's rate limit: a probe refused for auth, billing
 				// or a missing model keeps its own classification, which the goal's auth block reads (senpi#3975).
 				const limitedRetryAt =
@@ -298,7 +321,12 @@ export async function* runCredentialFailover<TEvent, TSlot extends RunSlot>(
 					: attachProviderDiagnostic(refusal, credentialPoolBlockedDiagnostic(limitedRetryAt));
 			}
 			const slot = options.select(candidates);
+			// Owned before the others are handed back, so a failing release still settles this one in `finally`.
 			unsettled = slot;
+			await releaseEach(
+				options.releaseSlot,
+				slots.filter((listed) => listed !== slot),
+			);
 			let committedOutput = false;
 			let terminalEvent: TEvent | undefined;
 			let attemptStream: AsyncIterable<TEvent> | undefined;
