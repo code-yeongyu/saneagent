@@ -16,6 +16,8 @@ export interface HookStateStorage {
 export type FileHookStateStorageOptions = {
 	readonly agentDir?: string;
 	readonly cwd: string;
+	/** Takes the cross-process state lock for `path` and returns its release; the real lock unless a test observes it. */
+	readonly acquireLock?: (path: string) => () => void;
 };
 
 /**
@@ -27,8 +29,10 @@ export type FileHookStateStorageOptions = {
 export class FileHookStateStorage implements HookStateStorage {
 	private readonly globalStatePath: string;
 	private readonly projectStatePath: string;
+	private readonly acquireLock: (path: string) => () => void;
 
 	constructor(options: FileHookStateStorageOptions) {
+		this.acquireLock = options.acquireLock ?? acquireHookStateLockSync;
 		const agentDir = options.agentDir ?? getAgentDir();
 		this.globalStatePath = join(agentDir, "hooks-state.json");
 		this.projectStatePath = join(options.cwd, CONFIG_DIR_NAME, "hooks-state.json");
@@ -64,7 +68,7 @@ export class FileHookStateStorage implements HookStateStorage {
 
 		let release: () => void;
 		try {
-			release = acquireHookStateLockSync(path);
+			release = this.acquireLock(path);
 		} catch (error) {
 			const code = errorCode(error);
 			// Sandboxed/read-only children cannot mkdir the lock dir; fail open on read.
@@ -79,7 +83,8 @@ export class FileHookStateStorage implements HookStateStorage {
 	}
 
 	update(scope: HookTrustStorageScope, updater: (current: HookTrustState) => HookTrustState): HookTrustState {
-		return withHookStateFileLock(statePathForScope(scope, this.globalStatePath, this.projectStatePath), (path) => {
+		const path = statePathForScope(scope, this.globalStatePath, this.projectStatePath);
+		return runWithHookStateLockRelease(this.acquireLock(path), () => {
 			const stateExists = existsSync(path);
 			const current = readHookTrustStateJson(stateExists ? readFileSync(path, "utf-8") : undefined);
 			const mode = stateExists ? statSync(path).mode & 0o777 : 0o600;
@@ -180,10 +185,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function withHookStateFileLock<T>(path: string, fn: (path: string) => T): T {
-	const release = acquireHookStateLockSync(path);
-	return runWithHookStateLockRelease(release, () => fn(path));
-}
 
 function runWithHookStateLockRelease<T>(release: () => void, operation: () => T): T {
 	let result: T;
