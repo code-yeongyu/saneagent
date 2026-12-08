@@ -32,9 +32,9 @@ it.skipIf(process.platform === "win32")(
 			open_session: (stream, request) => answer(stream, request, { sessionId: "upstream-1" }),
 		});
 
-		expect(await host.send({ type: "set_client_info", id: "name", width: 80, client_id: "one-client" })).toMatchObject(
-			{ success: true },
-		);
+		expect(
+			await host.send({ type: "set_client_info", id: "name", width: 80, client_id: "one-client" }),
+		).toMatchObject({ success: true });
 		const opened = await host.send({ type: "open_session", id: "routed", sessionPath: host.heldPath });
 
 		expect(opened, JSON.stringify(opened)).toMatchObject({ success: true });
