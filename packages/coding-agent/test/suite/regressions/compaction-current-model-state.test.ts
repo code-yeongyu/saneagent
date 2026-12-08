@@ -52,6 +52,9 @@ async function seedLargeContext(harness: Harness): Promise<void> {
 	const model = harness.getModel("faux-1");
 	if (!model) throw new Error("Primary model was not registered");
 	const now = Date.now();
+	// The large history is what compaction summarizes, not the session's brief: compaction pins the first user
+	// message verbatim (oh-my-openagent#9570), so a small brief leads.
+	harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: now - 1500 });
 	harness.sessionManager.appendMessage({
 		role: "user",
 		content: [{ type: "text", text: "history ".repeat(22_000) }],

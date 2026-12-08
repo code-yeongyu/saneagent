@@ -404,7 +404,9 @@ describe("AgentSession.editUserMessage", () => {
 
 		expect(compaction.summary).toBe("summary of the abandoned work");
 		const afterCompaction = (await harness.sessionManager.buildSessionContext()).messages;
-		expect(afterCompaction.map((message) => message.role)).toEqual(["compactionSummary", "user"]);
+		// The session's first user message is pinned verbatim ahead of the summary (oh-my-openagent#9570).
+		expect(afterCompaction.map((message) => message.role)).toEqual(["user", "compactionSummary", "user"]);
+		expect(getMessageText(afterCompaction[0])).toBe("first");
 		expect(getMessageText(afterCompaction[afterCompaction.length - 1])).toBe("second, edited");
 		expect(harness.session.messages.map((message) => message.role)).toEqual(
 			afterCompaction.map((message) => message.role),
