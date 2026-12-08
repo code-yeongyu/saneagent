@@ -1,73 +1,63 @@
 // senpi#3904 adoption against a second writer of the same file: the first write the adopting manager attempts is
 // intercepted, so another manager's append (or an injected failure) lands at exactly that point, with no timing.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import fsPromises, { type FileHandle, open } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 
-const probe = vi.hoisted(
-	() =>
-		({ path: undefined, beforeWrite: undefined, fail: undefined, torn: false }) as {
-			path: string | undefined;
-			beforeWrite: (() => void) | undefined;
-			fail: NodeJS.ErrnoException | undefined;
-			torn: boolean;
-		},
-);
+const probe: {
+	armed: boolean;
+	beforeWrite: (() => void) | undefined;
+	fail: NodeJS.ErrnoException | undefined;
+	torn: boolean;
+} = { armed: false, beforeWrite: undefined, fail: undefined, torn: false };
 
-const interceptedFsPromises = vi.hoisted(
-	() => async (importOriginal: () => Promise<typeof import("node:fs/promises")>) => {
-		const actual = await importOriginal();
-		const intercept = (path: unknown): boolean => {
-			if (probe.path === undefined || path !== probe.path) return false;
-			probe.path = undefined;
-			probe.beforeWrite?.();
-			if (probe.fail) throw probe.fail;
-			return true;
-		};
-		const appendFile: typeof actual.appendFile = async (path, data, options) => {
-			if (intercept(path) && probe.torn && typeof data === "string") {
-				// A write that stops part-way: half the bytes land, then the device refuses the rest.
-				await actual.appendFile(path, data.slice(0, Math.floor(data.length / 2)), options);
-				throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-			}
-			return actual.appendFile(path, data, options);
-		};
-		const open = (async (...args: Parameters<typeof actual.open>) => {
-			const handle = await actual.open(...args);
-			const path = args[0];
-			return new Proxy(handle, {
-				get(target, key) {
-					if (key === "write") {
-						return async (
-							buffer: Buffer,
-							offset = 0,
-							length = buffer.length - offset,
-							position?: number | null,
-						) => {
-							// A short write: the kernel takes half the bytes and reports the count.
-							if (intercept(path) && probe.torn) {
-								const { bytesWritten } = await target.write(buffer, offset, Math.floor(length / 2), position);
-								return { bytesWritten, buffer };
-							}
-							return target.write(buffer, offset, length, position);
-						};
-					}
-					const value = Reflect.get(target, key, target);
-					return typeof value === "function" ? value.bind(target) : value;
-				},
-			});
-		}) as typeof actual.open;
-		return { ...actual, default: { ...actual, appendFile, open }, appendFile, open };
-	},
-);
-vi.mock("node:fs/promises", interceptedFsPromises);
-vi.mock("fs/promises", interceptedFsPromises);
+function intercept(): boolean {
+	if (!probe.armed) return false;
+	probe.armed = false;
+	probe.beforeWrite?.();
+	if (probe.fail) throw probe.fail;
+	return true;
+}
+
+beforeAll(async () => {
+	const dir = mkdtempSync(join(tmpdir(), "adoption-handle-"));
+	const handle = await open(join(dir, "probe"), "w");
+	const prototype = Object.getPrototypeOf(handle) as FileHandle;
+	await handle.close();
+	rmSync(dir, { recursive: true, force: true });
+	const write = prototype.write;
+	vi.spyOn(prototype, "write").mockImplementation(function (this: FileHandle, ...args: unknown[]) {
+		const call = write as (...a: unknown[]) => ReturnType<FileHandle["write"]>;
+		// A short write: the kernel takes half the bytes and reports the count.
+		if (intercept() && probe.torn && Buffer.isBuffer(args[0])) {
+			const [buffer, offset = 0, length = args[0].length, position] = args as [Buffer, number?, number?, number?];
+			return call.call(this, buffer, offset, Math.floor((length - offset) / 2), position);
+		}
+		return call.apply(this, args);
+	} as FileHandle["write"]);
+	const appendFile = fsPromises.appendFile;
+	vi.spyOn(fsPromises, "appendFile").mockImplementation(async (path, data, options) => {
+		if (intercept() && probe.torn && typeof data === "string") {
+			// A write that stops part-way: half the bytes land, then the device refuses the rest.
+			await appendFile(path, data.slice(0, Math.floor(data.length / 2)), options);
+			throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+		}
+		return appendFile(path, data, options);
+	});
+	syncBuiltinESMExports();
+	return () => {
+		vi.restoreAllMocks();
+		syncBuiltinESMExports();
+	};
+});
 
 const dirs: string[] = [];
 afterEach(() => {
-	Object.assign(probe, { path: undefined, beforeWrite: undefined, fail: undefined, torn: false });
+	Object.assign(probe, { armed: false, beforeWrite: undefined, fail: undefined, torn: false });
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -85,7 +75,7 @@ it("does not append after an entry another manager committed once the header was
 	const { adopting, other, path, header } = adoptingAndOtherManager();
 	let theirs = "";
 	Object.assign(probe, {
-		path,
+		armed: true,
 		beforeWrite: () => {
 			other.appendMessage({ role: "user", content: "committed by the other manager", timestamp: 1 });
 			theirs = readFileSync(path, "utf8");
@@ -103,7 +93,7 @@ it("a failed adoption append never removes another manager's committed entry", a
 	const { adopting, other, path, header } = adoptingAndOtherManager();
 	let theirs = "";
 	Object.assign(probe, {
-		path,
+		armed: true,
 		beforeWrite: () => {
 			other.appendMessage({ role: "user", content: "committed by the other manager", timestamp: 1 });
 			theirs = readFileSync(path, "utf8");
@@ -118,7 +108,7 @@ it("a failed adoption append never removes another manager's committed entry", a
 
 it("a torn adoption append is cut back to the header, and the next entry lands everything once", async () => {
 	const { adopting, path, header } = adoptingAndOtherManager();
-	Object.assign(probe, { path, torn: true });
+	Object.assign(probe, { armed: true, torn: true });
 	adopting.appendMessage({ role: "user", content: "first", timestamp: 1 });
 	await expect(adopting.transcriptCommitted()).rejects.toThrow("transcript_not_committed");
 	expect(readFileSync(path, "utf8")).toBe(header);
