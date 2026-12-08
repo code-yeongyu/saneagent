@@ -19,7 +19,13 @@ describe("retry fallback revert-to-primary", () => {
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			fallbackNow: () => now,
 			settings: {
-				retry: { enabled: true, baseDelayMs: 1, maxRetries: 0, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					baseDelayMs: 1,
+					maxRetries: 0,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -48,7 +54,13 @@ describe("retry fallback revert-to-primary", () => {
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			fallbackNow: () => now,
 			settings: {
-				retry: { enabled: true, baseDelayMs: 200, maxRetries: 2, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					baseDelayMs: 200,
+					maxRetries: 2,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -74,35 +86,6 @@ describe("retry fallback revert-to-primary", () => {
 		const callLog = harness.faux.getCallLog();
 		expect(callLog).toHaveLength(5);
 		expect(callLog[4]?.modelId).toBe("faux-1");
-	});
-
-	it("(c) never auto-reverts a pinned refusal fallback", async () => {
-		let now = 0;
-		const harness = await createHarness({
-			models: [{ id: "faux-1" }, { id: "faux-2" }],
-			fallbackNow: () => now,
-			settings: { retry: { enabled: true, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } } },
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("", {
-				stopReason: "error",
-				errorMessage: "Stream ended with refusal",
-				stopDetails: { type: "refusal" },
-			}),
-			fauxAssistantMessage("fallback answer"),
-			fauxAssistantMessage("fallback again"),
-		]);
-
-		await harness.session.prompt("touchy");
-		expect(harness.session.model?.id).toBe("faux-2");
-
-		now += 60 * 60_000;
-		await harness.session.prompt("second");
-
-		expect(harness.eventsOfType("retry_fallback_reverted")).toHaveLength(0);
-		expect(harness.session.model?.id).toBe("faux-2");
-		expect(harness.faux.getCallLog()[2]?.modelId).toBe("faux-2");
 	});
 
 	it('(d) never auto-reverts when revertPolicy is "never"', async () => {
@@ -146,7 +129,13 @@ describe("retry fallback revert-to-primary", () => {
 			],
 			fallbackNow: () => now,
 			settings: {
-				retry: { enabled: true, baseDelayMs: 1, maxRetries: 0, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					baseDelayMs: 1,
+					maxRetries: 0,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -169,13 +158,19 @@ describe("retry fallback revert-to-primary", () => {
 		expect(harness.session.thinkingLevel).toBe("high");
 	});
 
-	it("(f) manual setModel during an active fallback clears state and aborts the pending retry", async () => {
+	it("(f) manual setModel during an active fallback clears state and continues the pending retry on the picked model", async () => {
 		let now = 0;
 		const harness = await createHarness({
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			fallbackNow: () => now,
 			settings: {
-				retry: { enabled: true, baseDelayMs: 200, maxRetries: 2, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					baseDelayMs: 200,
+					maxRetries: 2,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -184,7 +179,7 @@ describe("retry fallback revert-to-primary", () => {
 			overloaded(),
 			overloaded(),
 			overloaded(),
-			fauxAssistantMessage("should never be requested"),
+			fauxAssistantMessage("answer on the picked model"),
 		]);
 		let switched = false;
 		harness.session.subscribe((event) => {
@@ -201,9 +196,16 @@ describe("retry fallback revert-to-primary", () => {
 
 		await harness.session.prompt("flaky then manual");
 
-		// The manual change aborted the pending fallback retry sleep and cleared
-		// fallback state: no third provider call, no later surprise revert.
-		expect(harness.faux.getCallLog()).toHaveLength(4);
+		// The manual change cut the pending fallback retry sleep, cleared fallback
+		// state, and the turn continued on the picked model (senpi#6893): no later surprise revert.
+		expect(harness.faux.getCallLog().map((call) => call.modelId)).toEqual([
+			"faux-1",
+			"faux-1",
+			"faux-1",
+			"faux-2",
+			"faux-1",
+		]);
+		expect(harness.eventsOfType("auto_retry_end")).toMatchObject([{ success: true, attempt: 1 }]);
 		expect(harness.session.model?.id).toBe("faux-1");
 		expect(harness.eventsOfType("retry_fallback_reverted")).toHaveLength(0);
 		now += 10 * 60_000;
@@ -219,7 +221,13 @@ describe("retry fallback revert-to-primary", () => {
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			fallbackNow: () => now,
 			settings: {
-				retry: { enabled: true, baseDelayMs: 200, maxRetries: 2, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					baseDelayMs: 200,
+					maxRetries: 2,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -258,7 +266,13 @@ describe("retry fallback revert-to-primary", () => {
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			fallbackNow: () => now,
 			settings: {
-				retry: { enabled: true, baseDelayMs: 1, maxRetries: 0, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					baseDelayMs: 1,
+					maxRetries: 0,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);

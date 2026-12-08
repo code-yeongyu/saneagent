@@ -51,8 +51,7 @@ describe("AgentSession scoped settings", () => {
 		expect(harness.settingsManager.getDefaultProvider()).toBe("global-provider");
 		expect(harness.settingsManager.getDefaultModel()).toBe("global-model");
 		expect(
-			harness.sessionManager
-				.getEntries()
+			(await harness.sessionManager.getEntries())
 				.filter((entry) => entry.type === "model_change")
 				.map((entry) => `${entry.provider}/${entry.modelId}`),
 		).toEqual([`${nextModel.provider}/${nextModel.id}`]);
@@ -73,8 +72,7 @@ describe("AgentSession scoped settings", () => {
 		expect(harness.session.thinkingLevel).toBe("high");
 		expect(harness.settingsManager.getDefaultThinkingLevel()).toBe("low");
 		expect(
-			harness.sessionManager
-				.getEntries()
+			(await harness.sessionManager.getEntries())
 				.filter((entry) => entry.type === "thinking_level_change")
 				.map((entry) => entry.thinkingLevel),
 		).toEqual(["high"]);

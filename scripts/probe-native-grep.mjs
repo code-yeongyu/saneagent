@@ -18,8 +18,8 @@ if (positionals.length !== 1 || !Number.isSafeInteger(probeFiles) || probeFiles 
 
 const require = createRequire(import.meta.url);
 const native = require(resolve(positionals[0]));
-const sentinel = typeof native.__senpiGrepAbi1 === "function" ? native.__senpiGrepAbi1() : undefined;
-assert.equal(sentinel, "1", "sentinel mismatch: expected __senpiGrepAbi1() === '1'");
+const sentinel = typeof native.__senpiGrepAbi2 === "function" ? native.__senpiGrepAbi2() : undefined;
+assert.equal(sentinel, "2", "sentinel mismatch: expected __senpiGrepAbi2() === '2'");
 assert.equal(typeof native.grep, "function", "native binding missing grep()");
 
 const root = mkdtempSync(join(tmpdir(), "senpi-native-grep-probe-"));

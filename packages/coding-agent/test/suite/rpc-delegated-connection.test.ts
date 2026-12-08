@@ -1,3 +1,4 @@
+// allow: SIZE_OK - One exhaustive method/grant corpus compares delegated replies against the same local baseline.
 /**
  * senpi#5632: a connection that proved the endpoint's launch key may declare, before its first ordinary record, that
  * it acts for a principal with a set of granted method classes (`declare_delegation`). From then on the ENGINE checks
@@ -39,7 +40,17 @@ import {
  * Delegated connections add methods outside the table, never a table entry.
  */
 // senpi#6344 adds two cwd-naming device_admin commands: park_session and claim_session.
-const DIGEST_ON_BASE = "bca41dd6cac2eff3dc82c24d763e4143d90f44ee75920da9bca1c2c8a98c5156";
+// senpi#6485 adds get_project_mcp_servers, set_project_mcp_servers, read_project_skill_file and write_project_skill_file (device_admin).
+// set_session_archived (drive) writes a session's archived flag; set_session_settled (drive) its Done flag.
+// omo-desktop-app#7981 adds read_user_skill_file and write_user_skill_file (device_admin).
+// senpi#6429 adds one device_admin command to the table, find_session, which moves the digest.
+// senpi#7446 adds one thread command, set_telemetry_consent, which moves the digest.
+// oh-my-openagent#15268 adds one thread command, retire_session, which moves the digest.
+// senpi#6819 adds drain_if_idle (device_admin).
+// senpi#7085 moves open_session's rule to version 3 (forkFrom makes an open device_admin), which moves it again.
+// senpi#7107 adds one observe command, read_extension_state, which moves the digest.
+// senpi#7862 adds one observe command, list_background, which moves the digest.
+const DIGEST_ON_BASE = "f277c98063a8749d039ea2a94d881ca2b57b6acd8f41ab714e687b8ac3837c7f";
 const FORWARDABLE = [
 	"observe",
 	"drive",
@@ -50,6 +61,7 @@ const FORWARDABLE = [
 /** The `connection_local` methods that reach beyond the asking connection: they need `device_admin`. */
 /** DS2b section 2c: the `connection_local` records that need a grant on a delegated connection; the rest act on it alone. */
 const CONNECTION_LOCAL_NEEDS: Partial<Record<RpcMethodType, RpcMethodClass>> = {
+	drain_if_idle: "device_admin",
 	subscribe_sessions: "observe",
 	record_user_activity: "drive",
 	release_session: "device_admin",
@@ -60,10 +72,11 @@ const CONNECTION_LOCAL_NEEDS: Partial<Record<RpcMethodType, RpcMethodClass>> = {
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
 /**
- * The three inbound types that are not `RpcCommand`s answer a request by its `id`; each gets a record here, typed so a
+ * Inbound types outside `RpcCommand` each get a record here, typed so a
  * new non-command inbound type fails tsc until it has one.
  */
 const NON_COMMAND: { readonly [K in Exclude<RpcMethodType, RpcCommand["type"]>]: (sessionId: string) => WireRecord } = {
+	drain_if_idle: () => ({ instanceId: NO_ID }),
 	extension_ui_response: (sessionId) => ({ sessionId, uiRequestId: NO_ID, value: "x" }),
 	extension_ui_progress: (sessionId) => ({ sessionId, answers: {} }),
 	host_response: (sessionId) => ({ sessionId, data: {} }),
@@ -111,6 +124,9 @@ const VALIDATOR_REFUSED: ReadonlySet<RpcMethodType> = new Set<RpcMethodType>([
 	"set_retry_fallback",
 ]);
 
+/** For a test that opens several sessions or starts a host of its own: such a test took up to 21 s on a busy machine. */
+const SEVERAL_OPENS_MS = 120_000;
+
 let host: DelegatedHost;
 
 function sendFor(peer: Peer, type: RpcMethodType, record: WireRecord): Promise<WireRecord | undefined> {
@@ -126,11 +142,10 @@ async function recordFor(type: RpcMethodType): Promise<WireRecord> {
 }
 
 // vitest restores stubbed env before every test (`unstubEnvs`), so the host behaviour this suite compares against X14
-// is pinned per test: attach grace (not SENPI_RPC_REQUIRE_ATTACH), no ambient socket, memory reports off.
+// is pinned per test: no ambient socket, memory reports off.
 beforeEach(() => {
 	for (const name of ["OMO_RPC_SOCKET_PATH", "OMO_RPC_SOCKET", "SENPI_RPC_SOCKET", "PI_RPC_SOCKET"])
 		vi.stubEnv(name, undefined);
-	vi.stubEnv("SENPI_RPC_REQUIRE_ATTACH", undefined);
 	for (const brand of ["SENPI", "OMO", "PI"])
 		for (const name of ["MEMORY_REPORT", "MEMORY_REPORT_SNAPSHOT"]) vi.stubEnv(`${brand}_${name}`, "0");
 });
@@ -148,50 +163,81 @@ describe("senpi#5632: delegated connections are decided by the engine's own clas
 		expect(RPC_METHOD_CLASSES_DIGEST).toBe(DIGEST_ON_BASE);
 	});
 
-	it("runs every permitted type of the table as on a local connection and refuses the rest, for each grant set", async () => {
-		const local = await host.proven();
-		const grantSets: ReadonlyArray<readonly RpcMethodClass[]> = [...FORWARDABLE.map((c) => [c]), FORWARDABLE];
-		const delegated = await Promise.all(
-			grantSets.map(async (granted) => {
-				const peer = await host.proven();
-				expect(await declare(peer, granted)).toMatchObject({ success: true, data: { granted } });
-				return { granted: new Set<RpcMethodClass>(granted), peer };
-			}),
-		);
-		const mismatches: string[] = [];
-		const types = Object.keys(RPC_METHOD_CLASS) as RpcMethodType[];
-		expect(types.length).toBeGreaterThan(100);
-		for (const type of VALIDATOR_REFUSED)
-			expect(validateRpcInboundRecord({ ...(await recordFor(type)), id: "x" }).ok, type).toBe(false);
-		for (const type of types) {
-			// A refused record never reaches a session, so it reuses the record the local connection ran; only a dispatched
-			// one gets a fresh session. Grant sets run one after another: device-wide writers (credentials, settings) share
-			// state across sessions, so running them concurrently would compare contention, not delegation.
-			const shared = await recordFor(type);
-			const required = requirement(type, shared);
-			const expected = signature(await sendFor(local, type, shared), type, host.scratch);
-			for (const { granted, peer } of delegated) {
-				const refusal = required === "self" || granted.has(required.needs) ? undefined : required;
-				const answer = await sendFor(peer, type, refusal === undefined ? await recordFor(type) : shared);
-				const label = `${type} on [${[...granted].join(",")}]`;
-				if (refusal === undefined) {
-					const actual = signature(answer, type, host.scratch);
-					if (actual !== expected) mismatches.push(`${label}: ran as ${actual}, local ${expected}`);
-				} else if (
-					answer === undefined ||
-					answer.success !== false ||
-					answer.command !== type ||
-					answer.errorCode !== refusal.refusal ||
-					(answer.errorData as WireRecord | undefined)?.class !== refusal.needs
-				) {
-					mismatches.push(
-						`${label}: expected ${refusal.refusal}(${refusal.needs}), got ${JSON.stringify(answer)}`,
-					);
+	// senpi#6534: the sweep runs the whole method table once on a local connection and once per grant set. As one test
+	// it took most of a 400 s bound, and on a busy machine it timed out. It is cut into ranges of the table, in the
+	// table's own order, so no single test carries it. Every range makes the same comparison, and one more test holds
+	// that the ranges cover the table.
+	const TYPES = Object.keys(RPC_METHOD_CLASS) as RpcMethodType[];
+	const RANGES = 4;
+	const RANGE_SIZE = Math.ceil(TYPES.length / RANGES);
+	const ranges = Array.from({ length: RANGES }, (_, index) => {
+		const types = TYPES.slice(index * RANGE_SIZE, (index + 1) * RANGE_SIZE);
+		return [`${index + 1} of ${RANGES}, ${types[0]} to ${types[types.length - 1]}`, types] as const;
+	});
+	/**
+	 * Measured alone on a busy machine, the slowest range took 178 s and the four together 476 s. The single test they
+	 * replace took 368 s of a 400 s bound on the same machine.
+	 */
+	const RANGE_BOUND_MS = 300_000;
+
+	it("cuts the table into ranges that cover every type once, in the table's order", () => {
+		expect(TYPES.length).toBeGreaterThan(100);
+		expect(ranges.flatMap(([, types]) => types)).toEqual(TYPES);
+	});
+
+	it(
+		"builds, for each record the validator must refuse, a record it refuses",
+		async () => {
+			for (const type of VALIDATOR_REFUSED)
+				expect(validateRpcInboundRecord({ ...(await recordFor(type)), id: "x" }).ok, type).toBe(false);
+		},
+		SEVERAL_OPENS_MS,
+	);
+
+	it.each(ranges)(
+		"runs every permitted type of the table as on a local connection and refuses the rest, for each grant set (range %s)",
+		async (_range, types) => {
+			const local = await host.proven();
+			const grantSets: ReadonlyArray<readonly RpcMethodClass[]> = [...FORWARDABLE.map((c) => [c]), FORWARDABLE];
+			const delegated = await Promise.all(
+				grantSets.map(async (granted) => {
+					const peer = await host.proven();
+					expect(await declare(peer, granted)).toMatchObject({ success: true, data: { granted } });
+					return { granted: new Set<RpcMethodClass>(granted), peer };
+				}),
+			);
+			const mismatches: string[] = [];
+			for (const type of types) {
+				// A refused record never reaches a session, so it reuses the record the local connection ran; only a dispatched
+				// one gets a fresh session. Grant sets run one after another: device-wide writers (credentials, settings) share
+				// state across sessions, so running them concurrently would compare contention, not delegation.
+				const shared = await recordFor(type);
+				const required = requirement(type, shared);
+				const expected = signature(await sendFor(local, type, shared), type, host.scratch);
+				for (const { granted, peer } of delegated) {
+					const refusal = required === "self" || granted.has(required.needs) ? undefined : required;
+					const answer = await sendFor(peer, type, refusal === undefined ? await recordFor(type) : shared);
+					const label = `${type} on [${[...granted].join(",")}]`;
+					if (refusal === undefined) {
+						const actual = signature(answer, type, host.scratch);
+						if (actual !== expected) mismatches.push(`${label}: ran as ${actual}, local ${expected}`);
+					} else if (
+						answer === undefined ||
+						answer.success !== false ||
+						answer.command !== type ||
+						answer.errorCode !== refusal.refusal ||
+						(answer.errorData as WireRecord | undefined)?.class !== refusal.needs
+					) {
+						mismatches.push(
+							`${label}: expected ${refusal.refusal}(${refusal.needs}), got ${JSON.stringify(answer)}`,
+						);
+					}
 				}
 			}
-		}
-		expect(mismatches).toEqual([]);
-	}, 400_000);
+			expect(mismatches).toEqual([]);
+		},
+		RANGE_BOUND_MS,
+	);
 
 	it("refuses an unclassified type and a record that is not an object with a string type", async () => {
 		const peer = await host.proven();
@@ -318,6 +364,10 @@ describe("senpi#5632: delegated connections are decided by the engine's own clas
 		const request = await asked;
 		const delegated = await host.proven();
 		expect(await declare(delegated, FORWARDABLE)).toMatchObject({ success: true });
+		// senpi#6245: attached, so the refusal below is the secret rule's, not the attachment gate's.
+		expect(await delegated.send({ type: "open_session", sessionPath: opened.state.sessionFile })).toMatchObject({
+			success: true,
+		});
 		const answer = {
 			type: "extension_ui_response",
 			sessionId,
@@ -337,6 +387,19 @@ describe("senpi#5632: delegated connections are decided by the engine's own clas
 			success: true,
 			data: { class: "device_admin", version: 1, digest: RPC_METHOD_CLASSES_DIGEST },
 		});
+		// senpi#6318: a single-field rule is answered as data a forwarder can apply itself; any other rule is not.
+		const setModel = await peer.send({ type: "classify_record", record: { type: "set_model", scope: "session" } });
+		expect(setModel).toMatchObject({
+			success: true,
+			data: {
+				class: "drive",
+				static: false,
+				rule: 1,
+				rule_data: { version: 1, field: "scope", map: { session: "drive" }, default: "device_admin" },
+			},
+		});
+		const prompt = await peer.send({ type: "classify_record", record: { type: "prompt", message: "hi" } });
+		expect(prompt.data).not.toHaveProperty("rule_data");
 		expect(await peer.send({ type: "classify_record", record: { type: "x5632_not_a_method" } })).toMatchObject({
 			success: true,
 			data: { class: null },
@@ -397,26 +460,40 @@ describe("senpi#5808: a session opened over a delegated connection outlives that
 			});
 	});
 
-	it("decides at line receipt: an open whose delegated connection ends before it is dispatched is retained", async () => {
-		const id = "x5808-ends-before-dispatch";
-		host.writer.registerConnection(
-			id,
-			{ writeRaw: () => {}, waitForBackpressure: async () => {} },
-			{ launchProof: "proven" },
-		);
-		const line = (record: WireRecord) =>
-			host.writer.withConnection(id, () => host.core.handle(JSON.stringify(record)));
-		await line({ type: "declare_delegation", principal: PRINCIPAL, granted: FORWARDABLE });
-		const before = new Set((await rows()).map((row) => row.sessionId));
-		// handle() reads the line synchronously up to its first await; the connection ends right behind that.
-		const opening = line({ type: "open_session" });
-		host.writer.unregisterConnection(id);
-		await opening;
-		await host.core.router.releaseConnection(id);
-		const opened = (await rows()).filter((row) => !before.has(row.sessionId));
-		expect(opened).toHaveLength(1);
-		expect(opened[0]).toMatchObject({ attachments: 0, retain_on_disconnect: true });
-	});
+	it(
+		"decides at line receipt: an open whose delegated connection ends before it is dispatched is retained",
+		async () => {
+			// Its own host (senpi#6534): the test counts the sessions that appear, so nothing else may open one beside it. On
+			// the shared host a sweep cut off at its bound left an open in flight, and this test counted that one too.
+			const own = await startHost();
+			try {
+				const lister = await own.proven();
+				const listed = async () =>
+					((await lister.send({ type: "list_sessions" })).data as { sessions: Row[] }).sessions;
+				const id = "x5808-ends-before-dispatch";
+				own.writer.registerConnection(
+					id,
+					{ writeRaw: () => {}, waitForBackpressure: async () => {} },
+					{ launchProof: "proven" },
+				);
+				const line = (record: WireRecord) =>
+					own.writer.withConnection(id, () => own.core.handle(JSON.stringify(record)));
+				await line({ type: "declare_delegation", principal: PRINCIPAL, granted: FORWARDABLE });
+				const before = new Set((await listed()).map((row) => row.sessionId));
+				// handle() reads the line synchronously up to its first await; the connection ends right behind that.
+				const opening = line({ type: "open_session" });
+				own.writer.unregisterConnection(id);
+				await opening;
+				await own.core.router.releaseConnection(id);
+				const opened = (await listed()).filter((row) => !before.has(row.sessionId));
+				expect(opened).toHaveLength(1);
+				expect(opened[0]).toMatchObject({ attachments: 0, retain_on_disconnect: true });
+			} finally {
+				await own.dispose();
+			}
+		},
+		SEVERAL_OPENS_MS,
+	);
 
 	it("keeps a connection that never declared on today's rule: closed with it unless it asked to be retained", async () => {
 		const local = await host.proven();

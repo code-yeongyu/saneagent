@@ -1,11 +1,13 @@
 import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFailed, onTestFinished, vi } from "vitest";
 import * as cache from "../../src/core/extensions/builtin/mcp/catalog-cache.ts";
-import type { ServerConnection } from "../../src/core/extensions/builtin/mcp/connection.ts";
 import { HostMcpRegistry } from "../../src/core/extensions/builtin/mcp/host-registry.ts";
 import { McpService } from "../../src/core/extensions/builtin/mcp/service.ts";
 import { SharedMcpLease } from "../../src/core/extensions/builtin/mcp/shared-lease.ts";
-import { attach, cleanupRoots, fakePi, makeRoot, setConfig } from "./fixtures/service-lifecycle.ts";
+import { waitForReconnect } from "./fixtures/reconnect.ts";
+import { createMcpResourceTools } from "../../src/core/extensions/builtin/mcp/resources.ts";
+import { testContext, textContent } from "./fixtures/register-call.ts";
+import { attach, cleanupRoots, fakePi, makeRoot, setConfig, waitForCondition } from "./fixtures/service-lifecycle.ts";
 import { sharingHttpFixture } from "./fixtures/sharing-http.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
@@ -43,10 +45,11 @@ async function pair(overrides: Record<string, unknown> = {}) {
 
 // senpi#1921: owner policy must not become physical transport identity.
 describe("shared MCP ownership boundaries", () => {
+	// senpi#7186: await both owners' transitions without a second deadline.
 	it.each(["ECONNRESET", "ECONNREFUSED", "UND_ERR_SOCKET"])("renews once for bundled fetch cause %s", async (code) => {
 		const { ac, bc, fixture } = await pair();
 		if (!(ac instanceof SharedMcpLease)) throw new Error("expected shared lease");
-		const recovered = Promise.all([recovery(ac), recovery(bc)]);
+		const recovered = Promise.all([waitForReconnect(ac), waitForReconnect(bc)]);
 		ac.shared.connection.client.onerror?.(
 			new TypeError("fetch failed", { cause: Object.assign(new Error(code), { code }) }),
 		);
@@ -73,7 +76,7 @@ describe("shared MCP ownership boundaries", () => {
 		"reconnects once after %s transport loss and broadcasts both transitions to every owner",
 		async (kind) => {
 			const { ac, bc, fixture } = await pair();
-			const recovered = Promise.all([recovery(ac), recovery(bc)]);
+			const recovered = Promise.all([waitForReconnect(ac), waitForReconnect(bc)]);
 			if (kind === "abrupt") fixture.dropTransports();
 			else await fixture.endStreams();
 			await recovered;
@@ -98,15 +101,29 @@ describe("shared MCP ownership boundaries", () => {
 		expect(b.getLogLines("fx", 20).join("\n")).toContain("shared-log-marker");
 	});
 
-	it("multicasts resource_updated to both session registration handlers", async () => {
-		const { a, b, ac, bc, fixture } = await pair();
-		const initial = Promise.all([registered(a), registered(b)]);
-		ac.markToolsChanged();
-		bc.markToolsChanged();
-		await initial;
-		const changed = Promise.all([registered(a), registered(b)]);
+	// D-46: an update for a resource one session read reaches every session sharing the connection as a mark.
+	it("multicasts resources/updated for a read resource to both sessions", async () => {
+		const { a, b, fixture } = await pair();
+		const servers = (service: McpService) => () => service.getMcpResourceServers();
+		const [, readA] = createMcpResourceTools(servers(a));
+		if (!readA) throw new Error("missing mcp_read_resource");
+		await readA.execute(
+			"read",
+			{ server: "fx", uri: "test://changed" },
+			undefined,
+			undefined,
+			testContext() as never,
+		);
+		await waitForCondition(() => fixture.subscribed.includes("test://changed"), 5000);
 		await fixture.resourceUpdated();
-		await changed;
+		const marked = async (service: McpService) => {
+			const [list] = createMcpResourceTools(servers(service));
+			if (!list) throw new Error("missing mcp_list_resources");
+			const result = await list.execute("list", {}, undefined, undefined, testContext() as never);
+			return textContent(result).includes("[updated]");
+		};
+		await waitForCondition(async () => (await marked(a)) && (await marked(b)), 5000);
+		expect(fixture.subscribed).toEqual(["test://changed"]);
 		expect(fixture.connects).toBe(1);
 	});
 
@@ -232,33 +249,16 @@ describe("shared MCP ownership boundaries", () => {
 });
 
 function registered(service: McpService): Promise<void> {
-	return new Promise((resolve, reject) => {
-		const timer = setTimeout(() => {
-			off();
-			reject(new Error("registration missing"));
-		}, 5000);
+	return new Promise((resolve) => {
+		let registered = false;
 		const off = service.onMcpRegistrationChanged(() => {
-			clearTimeout(timer);
+			registered = true;
 			off();
 			resolve();
 		});
-	});
-}
-
-function recovery(connection: ServerConnection): Promise<void> {
-	return new Promise((resolve, reject) => {
-		let disconnected = false;
-		const timer = setTimeout(() => {
-			off();
-			reject(new Error("shared reconnect missing"));
-		}, 5000);
-		const off = connection.onStateChange((event) => {
-			if (event.state === "degraded") disconnected = true;
-			if (disconnected && event.state === "connected") {
-				clearTimeout(timer);
-				off();
-				resolve();
-			}
+		onTestFinished(off);
+		onTestFailed(() => {
+			if (!registered) throw new Error("MCP registration change missing");
 		});
 	});
 }

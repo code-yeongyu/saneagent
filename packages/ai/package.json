@@ -1,6 +1,6 @@
 {
 	"name": "@earendil-works/pi-ai",
-	"version": "2026.11.12",
+	"version": "2026.12.6",
 	"description": "Unified LLM API with automatic model discovery and provider configuration",
 	"type": "module",
 	"main": "./dist/index.js",
@@ -34,6 +34,14 @@
 		"./oauth": {
 			"types": "./dist/oauth.d.ts",
 			"import": "./dist/oauth.js"
+		},
+		"./oauth/load": {
+			"types": "./dist/auth/oauth/load.d.ts",
+			"import": "./dist/auth/oauth/load.js"
+		},
+		"./oauth/chatgpt-subscription": {
+			"types": "./dist/auth/oauth/chatgpt-subscription.d.ts",
+			"import": "./dist/auth/oauth/chatgpt-subscription.js"
 		},
 		"./auth/pool/*": {
 			"types": "./dist/auth/pool/*.d.ts",
@@ -88,7 +96,8 @@
 	"dependencies": {
 		"@anthropic-ai/sdk": "0.127.0",
 		"@aws-sdk/client-bedrock-runtime": "3.1136.0",
-		"@earendil-works/pi-telemetry": "^2026.11.12",
+		"@earendil-works/pi-realm-registry": "^2026.12.6",
+		"@earendil-works/pi-telemetry": "^2026.12.6",
 		"@google/genai": "2.23.0",
 		"@smithy/node-http-handler": "4.12.1",
 		"google-auth-library": "10.6.2",

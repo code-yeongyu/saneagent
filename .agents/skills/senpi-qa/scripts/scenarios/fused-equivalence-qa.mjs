@@ -5,6 +5,8 @@
 //
 //   node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --compare \
 //     --placement fused [--cases E01,E02] [--surface rpc] [--repeat N] [--child node|binary:<path>] --evidence <slug>
+// The console previews mismatches. For full values and rows, read results[].diffs and results[].repeatDiffs
+// in the evidence directory's receipt.json (`--evidence eq-ci` in CI).
 //
 // `--surface tui` (EQ.tui, plan P0-05c) runs the cases that list O8 through the real interactive TUI instead
 // (lib/equivalence-tui-cases.mjs) and compares their TUI captures against `golden-tui/<platform>`.
@@ -17,7 +19,7 @@
 // without a gondolin image store) unless `--leave-unrecorded <ids>` names it: a partial re-record is said out loud
 // (senpi#5189).
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { cases } from "../../scenarios/fused-equivalence/cases/index.mjs";
 import { deferredGoldens } from "../../scenarios/fused-equivalence/deferred-goldens.mjs";
@@ -26,6 +28,7 @@ import { baselineManifest, goldenDir, observe } from "../../scenarios/fused-equi
 import { ownTsxCache } from "../../scenarios/fused-equivalence/cases/support/tsx-cache.mjs";
 import { readWitness, witnessOk } from "../../scenarios/fused-equivalence/cases/support/witness.mjs";
 import { goldenPlatform } from "../../scenarios/fused-equivalence/cases/support/host.mjs";
+import { goldenLeaks, recordHostProblems, writeIfClean } from "../lib/equivalence-record-guard.mjs";
 import { childRuntime, evidenceDir, guardRealAuth, installCleanupHooks, repoRoot } from "../lib/common.mjs";
 import {
 	finishRecord,
@@ -35,6 +38,7 @@ import {
 	validateDeferredList,
 } from "../lib/equivalence-deferred.mjs";
 import { diffNormalized } from "../lib/equivalence-normalize.mjs";
+import { summarizeDiffs } from "../lib/equivalence-diff-summary.mjs";
 import { tuiCaptureHash, tuiGoldenDir } from "../lib/equivalence-tui-capture.mjs";
 import { diffTuiObservations, tuiVerdictLine } from "../lib/equivalence-tui-compare.mjs";
 import { runTuiCase, TUI_CASE_IDS } from "../lib/equivalence-tui-cases.mjs";
@@ -118,15 +122,6 @@ async function runCaseWithWitness(testCase, { surface }, witnessFile) {
 	}
 }
 
-function summarizeDiffs(diffs) {
-	return diffs
-		.slice(0, 12)
-		.map(
-			(row) =>
-				`    ${row.path}: golden=${JSON.stringify(row.golden)?.slice(0, 160)} actual=${JSON.stringify(row.actual)?.slice(0, 160)}`,
-		);
-}
-
 async function main() {
 	installCleanupHooks();
 	const options = parseArgs(process.argv.slice(2));
@@ -140,6 +135,16 @@ async function main() {
 	// Read before any golden is written: the manifest names the tree the goldens were recorded from, so a record run's own
 	// output must not mark that tree dirty.
 	const manifest = baselineManifest({ repo: repoRoot(), childRuntime: childRuntime().label, command });
+	const hostProblems =
+		options.mode === "record"
+			? [
+					...recordHostProblems({ temp: tmpdir(), home: homedir() }),
+					...goldenLeaks(JSON.stringify(manifest), homedir()).map(
+						(l) => `the baseline manifest would carry ${l.marker} x${l.count} (command or child runtime path)`,
+					),
+				]
+			: [];
+	if (hostProblems.length) throw new Error(`refusing to record on this host:\n${hostProblems.join("\n")}`);
 	const problems = validateDeferredList(
 		deferredGoldens,
 		cases.map((c) => c.id),
@@ -189,14 +194,14 @@ async function main() {
 			result.witnessOk = runs.every((r) => witnessOk(r.witness));
 			if (options.mode === "record") {
 				// A golden is written only from runs that agreed with each other: a nondeterministic case is a FAIL, never a golden.
+				// A golden that carries host-private text (a project-rules block, a real home path) is never written.
+				const serialized = `${JSON.stringify({ id: testCase.id, title: testCase.title, observations: first }, null, 1)}\n`;
 				if (result.repeatDiffs.length === 0) {
 					mkdirSync(dir, { recursive: true });
-					writeFileSync(
-						goldenPath,
-						`${JSON.stringify({ id: testCase.id, title: testCase.title, observations: first }, null, 1)}\n`,
-					);
-					result.written = true;
+					error = writeIfClean(goldenPath, serialized);
+					result.written = !error;
 				}
+				result.error = error;
 				result.diffs = [];
 			} else {
 				const golden = existsSync(goldenPath)

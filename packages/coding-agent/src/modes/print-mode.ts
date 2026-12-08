@@ -140,7 +140,7 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 		unsubscribe = session.subscribe((event) => {
 			if (event.type === "retry_fallback_applied") {
 				console.error(
-					`Model fallback: ${event.from} -> ${event.to} (${usageLimitCause(event.from, event.limit) ?? event.reason})`,
+					`Model fallback: ${event.from} -> ${event.to} (${usageLimitCause(event.from, event.limit) ?? event.reason}${event.scope === "turn" ? ", this turn only" : ""})`,
 				);
 			} else if (event.type === "retry_fallback_exhausted") {
 				console.error(

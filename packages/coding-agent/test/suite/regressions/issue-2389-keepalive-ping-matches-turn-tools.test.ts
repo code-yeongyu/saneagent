@@ -2,10 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { catalogModel } from "../../../../ai/test/catalog-model.ts";
+import { supportsAnthropicNativeToolSearch } from "../../../src/core/extensions/builtin/tool-search/native-support.ts";
 import { emitSessionShutdownEvent } from "../../../src/core/extensions/runner.ts";
+import { DefaultResourceLoader } from "../../../src/core/resource-loader.ts";
 import { createAgentSession } from "../../../src/core/sdk.ts";
+import { builtInExtensions } from "../../../src/extensions/index.ts";
 
 type Body = Record<string, unknown>;
 
@@ -133,10 +136,17 @@ describe("cache keep-alive ping matches the turn's tools (#2389)", () => {
 			return new Response("{}", { status: 404 });
 		});
 
+		const resourceLoader = new DefaultResourceLoader({ cwd, agentDir, extensionFactories: builtInExtensions });
+		await resourceLoader.reload();
+		// The turn's tool list carries native tool search only for a model that supports it, and the ping must
+		// match that list; a model without it (Haiku) would not exercise the native-search path.
+		const model = catalogModel("anthropic", "anthropic-messages", supportsAnthropicNativeToolSearch);
+		expect(supportsAnthropicNativeToolSearch(model)).toBe(true);
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
-			model: getModel("anthropic", "claude-sonnet-4-5"),
+			resourceLoader,
+			model,
 			thinkingLevel: "off",
 		});
 		try {

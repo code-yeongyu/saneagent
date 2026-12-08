@@ -1,6 +1,5 @@
 import { releaseQuestionInput } from "../../../question-input.ts";
 import type { ExtensionAPI, ExtensionContext, QuestionCancelOrigin, ToolDefinition } from "../../types.ts";
-import { WAKE_SOURCE_STATE_EVENT, type WakeSourceStateEvent } from "../monitor-state-event.ts";
 import {
 	AskUserEscapeResidueError,
 	type EscapeResidueRetry,
@@ -25,6 +24,7 @@ import {
 	emitAskUserClosed,
 	emitAskUserNotification,
 } from "./notify.ts";
+import { emitQuestionBlocked, emitWake } from "./open-state.ts";
 import { createPendingQuestion } from "./pending.ts";
 import {
 	getPendingQuestions,
@@ -42,6 +42,7 @@ import {
 	type QuestionResponse,
 	toCanonical,
 } from "./schema.ts";
+import { IMAGE_ONLY_ANSWER, QuestionAnsweredByMessage, TYPED_MESSAGE, typedMessageImages } from "./typed-message.ts";
 
 export interface AskUserState {
 	timedOut: boolean;
@@ -66,6 +67,7 @@ function result(
 					text ??
 					formatModelAnswer(response, request.requestId, request.questions, request.required === true).text,
 			},
+			...(typedMessageImages.get(response) ?? []),
 		],
 		details: formatResultDetails(variant, response, request.requestId, request.questions, request.required === true),
 	};
@@ -93,19 +95,6 @@ export function deliverAnswer(
 	pi.sendUserMessage(content, options);
 	if (response.status === "cancelled") return;
 	void emitAskUserNotification(pi, ctx, request, response, variant);
-}
-function emitWake(pi: Pick<ExtensionAPI, "events">, sessionId: string) {
-	const entries = getPendingQuestions(sessionId).filter((e) => !e.request.waitForAnswer);
-	const event: WakeSourceStateEvent = {
-		source: "ask-user",
-		activeCount: entries.length,
-		items: entries.map((e) => ({
-			id: e.request.requestId,
-			deadlineAtMs: e.pending.deadlineAtMs,
-			description: e.request.questions.map((q) => q.header).join(", "),
-		})),
-	};
-	pi.events.emit(WAKE_SOURCE_STATE_EVENT, event);
 }
 export function startQuestion(
 	initialPi: Pick<ExtensionAPI, "sendUserMessage" | "events" | "appendEntry">,
@@ -174,7 +163,9 @@ export function startQuestion(
 		// bridge that is still waiting learns the outcome only from this abort.
 		// Carry the resolved status as the abort reason: a bare abort reads as a
 		// dismissal, and the RPC bridge would broadcast a timeout as "cancelled".
-		const abortReason: QuestionResponse["status"] = response.status;
+		// A typed message answered without the UI, so the UI gets the whole response.
+		const abortReason: QuestionResponse["status"] | QuestionAnsweredByMessage =
+			response.resolvedBy === TYPED_MESSAGE ? new QuestionAnsweredByMessage(response) : response.status;
 		controller.abort(abortReason);
 	};
 	const pending = createPendingQuestion({
@@ -217,7 +208,20 @@ export function startQuestion(
 			if (attached || settled) return;
 			attached = true;
 			controller = new AbortController();
+			// A reload gives listeners a fresh bus view: re-publish what this question holds open (senpi#1146).
+			if (!request.waitForAnswer) emitWake(pi, sessionId);
+			emitQuestionBlocked(pi, request);
 			attach();
+		},
+		answerWithMessage(text, images) {
+			if (settled || !request.waitForAnswer) return false;
+			const comment = text.trim() || (images?.length ? IMAGE_ONLY_ANSWER : "");
+			if (!comment) return false;
+			const response = pending.submit(draft.answers, comment, TYPED_MESSAGE);
+			if (response === false || response.resolvedBy !== TYPED_MESSAGE) return false;
+			if (images?.length) typedMessageImages.set(response, images);
+			finish(response);
+			return true;
 		},
 	});
 	pi.appendEntry<AskUserQuestionEntry>(ASK_USER_QUESTION_ENTRY, {
@@ -226,13 +230,7 @@ export function startQuestion(
 	});
 	if (!request.waitForAnswer) emitWake(pi, sessionId);
 	pi.events.emit(ASK_USER_ASKED_EVENT, { ctx, request, variant } satisfies AskUserAskedEvent);
-	const first = request.questions[0];
-	pi.events.emit("herdr:blocked", {
-		active: true,
-		label: first ? `${first.header} - ${first.question}` : "Question",
-		id: request.requestId,
-		kind: "question",
-	});
+	emitQuestionBlocked(pi, request);
 	signal?.addEventListener("abort", abort, { once: true });
 	let draft: { answers: QuestionResponse["answers"]; comment?: string } = { answers: {} };
 	const opts: QuestionDialogOptions = {

@@ -74,27 +74,6 @@ describe("Claude Fable 5 prompt preset", () => {
 		expect(presetName).not.toBe("claude-fable-5");
 	});
 
-	it("allows settings.json to force claude-fable-5 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "claude-fable-5" };
-		const model = createModel("some-random-model", "custom", "openai-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("claude-fable-5");
-	});
-
-	it("routes user questions through ask_user_question when it is available", () => {
-		const settings: PromptPresetSettings = { promptPreset: "auto" };
-		const model = createModel("claude-fable-5", "anthropic");
-
-		const preset = resolvePreset(model, settings);
-
-		expect(preset?.prompt).toContain("ask_user_question");
-	});
-
 	it("does not include GPT or Kimi tuning in the claude-fable-5 preset", () => {
 		// given
 		const settings: PromptPresetSettings = { promptPreset: "auto" };

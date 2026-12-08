@@ -16,7 +16,7 @@ import { repoRoot } from "./common.mjs";
 // share ONE race-a-promise-against-a-timer implementation instead of drifting copies.
 export { withTimeout } from "./with-timeout.mjs";
 
-export const LIVE_GATE = "SENPI_LIVE_CLAUDE_SDK_OAUTH";
+const LIVE_GATE = "SENPI_LIVE_CLAUDE_SDK_OAUTH";
 
 /** Print SKIPPED + exit 0 unless the live gate is set. Keeps default suites token-free. */
 export function requireLiveGate() {
@@ -56,7 +56,7 @@ export function safeSignal(value) {
  * production OAuth lane, which never forwards senpi internals either.
  * Callers re-add exactly what the child needs via the `extra` argument.
  */
-export function stripCredentialEnvironment(env) {
+function stripCredentialEnvironment(env) {
 	delete env.ANTHROPIC_API_KEY;
 	delete env.ANTHROPIC_AUTH_TOKEN;
 	delete env.ANTHROPIC_OAUTH_TOKEN;
@@ -183,7 +183,7 @@ export function assistantText(message) {
  * credential material and generated recall tokens survive it. Any error text
  * that could echo a prompt or a credential must pass through here first.
  */
-export function redactSecrets(text, secrets = []) {
+function redactSecrets(text, secrets = []) {
 	let out = String(text ?? "");
 	for (const secret of secrets) {
 		// Every non-empty secret is redacted — a length cutoff would let short

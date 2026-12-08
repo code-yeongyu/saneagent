@@ -4,11 +4,13 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import { bundleRequiredInputs, lazyEntryPoints } from "./bundle-entry-points.mjs";
+import { bundleRequiredInputs, exportEntryPoints, lazyEntryPoints } from "./bundle-entry-points.mjs";
 import { fileAttributePlugin } from "./bundle-file-attribute-plugin.mjs";
 import { assertRedactionRegistryCopies } from "./bundle-redaction-registry-guard.mjs";
+import { assertBundleZodCores } from "./bundle-zod-core-guard.mjs";
+import { zodSingleCopyPlugin } from "./bundle-zod-single-copy-plugin.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, "..");
@@ -53,13 +55,13 @@ const allowedExternalPackages = new Set([
 
 // Only standalone Bun isolates register these modules. esbuild follows the worker's
 // literal import even behind isBunBinary; keep that unreachable graph out of Node.
+// The `./bun-runtime` export's own entry is the module itself and keeps its real contents.
 const bunRuntimeModulesPlugin = {
 	name: "omit-bun-runtime-modules",
 	setup(build) {
-		build.onResolve({ filter: /[/\\\\]bun[/\\\\]runtime-modules\.(ts|js)$/ }, (args) => ({
-			namespace: "bun-runtime-modules",
-			path: args.path,
-		}));
+		build.onResolve({ filter: /[/\\\\]bun[/\\\\]runtime-modules\.(ts|js)$/ }, (args) =>
+			args.kind === "entry-point" ? undefined : { namespace: "bun-runtime-modules", path: args.path },
+		);
 		build.onLoad({ filter: /.*/, namespace: "bun-runtime-modules" }, () => ({
 			contents: "export {};",
 			loader: "js",
@@ -117,7 +119,7 @@ export function commonBuildOptions() {
 		minifySyntax: true,
 		minifyWhitespace: true,
 		platform: "node",
-		plugins: [httpsProxyAgentNamedExportPlugin, bunRuntimeModulesPlugin, fileAttributePlugin],
+		plugins: [httpsProxyAgentNamedExportPlugin, bunRuntimeModulesPlugin, fileAttributePlugin, zodSingleCopyPlugin()],
 		sourcemap: false,
 		target: "node22.19",
 		// Do not apply the monorepo's source-oriented path aliases while bundling
@@ -160,18 +162,34 @@ export function collectExternalPackages(metafiles) {
 }
 
 /**
+ * The module specifiers the extension loader serves to extensions as the host's own instances: the keys of its
+ * `VIRTUAL_MODULES` table, read from the compiled loader itself so the manifest cannot drift from it.
+ */
+async function readExtensionModules(distDir = codingAgentDistDir) {
+	const loaderUrl = pathToFileURL(join(distDir, "core", "extensions", "loader.js")).href;
+	const { VIRTUAL_MODULES } = await import(loaderUrl);
+	return Object.keys(VIRTUAL_MODULES).sort();
+}
+
+/**
  * `runtime-manifest.json` names this exact build (a content hash of every emitted file) for the
  * CLI's runtime snapshot (`packages/coding-agent/src/runtime-snapshot/`), which keeps a running
- * session on its own build when a package manager rewrites the install (#2358).
+ * session on its own build when a package manager rewrites the install (#2358). `extensionModules`
+ * lists what the extension loader serves, so an embedder staging an extension's dependencies (oh-my-openagent's
+ * compiled binary) skips exactly those without reading the loader's source.
  */
-function writeRuntimeManifest(metafiles) {
+function writeRuntimeManifest(metafiles, extensionModules) {
 	const hash = createHash("sha256");
 	for (const file of readdirSync(bundleDir, { recursive: true }).map(String).sort()) {
 		const path = join(bundleDir, file);
 		if (!statSync(path).isFile()) continue;
 		hash.update(file.replaceAll("\\", "/")).update("\0").update(readFileSync(path));
 	}
-	const manifest = { buildId: hash.digest("hex").slice(0, 16), externals: collectExternalPackages(metafiles) };
+	const manifest = {
+		buildId: hash.digest("hex").slice(0, 16),
+		externals: collectExternalPackages(metafiles),
+		extensionModules,
+	};
 	writeFileSync(join(bundleDir, "runtime-manifest.json"), `${JSON.stringify(manifest)}\n`);
 }
 
@@ -205,12 +223,8 @@ async function buildBundle() {
 	const mainResult = await build({
 		...commonBuildOptions(),
 		entryNames: "[name]",
-		entryPoints: {
-			cli: join(codingAgentDistDir, "cli.js"),
-			client: join(codingAgentDistDir, "client", "index.js"),
-			index: join(codingAgentDistDir, "index.js"),
-			"rpc-entry": join(codingAgentDistDir, "rpc-entry.js"),
-		},
+		// Every `exports` subpath beside the CLI, so each subpath shares the CLI's module instances.
+		entryPoints: { cli: join(codingAgentDistDir, "cli.js"), ...exportEntryPoints({ codingAgentDistDir }) },
 		outdir: bundleDir,
 		chunkNames: "chunks/[name]-[hash]",
 		splitting: true,
@@ -272,9 +286,11 @@ async function buildBundle() {
 	const metafiles = [mainResult.metafile, lazyResult.metafile, supervisorResult.metafile];
 	validateExternalImports(metafiles);
 	assertRedactionRegistryCopies(bundleDir);
+	// senpi#6497: no emitted file may carry a zod core older than 4.6.6 beyond the pinned Claude agent SDK copies.
+	assertBundleZodCores(bundleDir);
 	chmodSync(join(bundleDir, "cli.js"), 0o755);
 	chmodSync(join(bundleDir, "rpc-entry.js"), 0o755);
-	writeRuntimeManifest(metafiles);
+	writeRuntimeManifest(metafiles, await readExtensionModules());
 
 	const files = new Set(metafiles.flatMap((metafile) => Object.keys(metafile.outputs))).size;
 	const mib = outputBytes(metafiles) / (1024 * 1024);

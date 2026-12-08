@@ -27,11 +27,11 @@ interface RejectedImage {
 	source: string;
 }
 
-export function isProviderImageRejection(errorMessage: string | undefined): boolean {
+function isProviderImageRejection(errorMessage: string | undefined): boolean {
 	return errorMessage !== undefined && PROVIDER_IMAGE_REJECTION_PATTERN.test(errorMessage);
 }
 
-export function rejectedImagePlaceholder(source: string): string {
+function rejectedImagePlaceholder(source: string): string {
 	return `[Image omitted: the provider rejected this image (${source}) as invalid, so it is no longer sent with the conversation.]`;
 }
 
@@ -77,8 +77,10 @@ function scanRejectedImages(messages: readonly TurnMessage[]): Map<number, Rejec
 			}
 			const stopReason = field(message, "stopReason");
 			const errorMessage = field(message, "errorMessage");
+			// A local failure (senpi#3866) carries an OS error, never a provider's verdict on an image (senpi#3890).
 			if (
 				stopReason === "error" &&
+				field(message, "failureSource") !== "local" &&
 				isProviderImageRejection(typeof errorMessage === "string" ? errorMessage : undefined)
 			) {
 				if (unconfirmed.length > 0) rejections.set(messageIndex, unconfirmed);

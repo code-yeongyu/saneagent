@@ -1,7 +1,12 @@
 import type { Api, Context, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { initializationOrAbort } from "./auth-attempt.ts";
 import { type AuthenticatedAttemptInput, queryWithAuthLane } from "./auth-lane.ts";
-import { coldSeedCalibration, coldSeedOverflow, estimateColdSeedTokens } from "./cold-seed-budget.ts";
+import {
+	coldSeedCalibration,
+	coldSeedOverflow,
+	estimateColdSeedTokens,
+	fixedOverheadOverflow,
+} from "./cold-seed-budget.ts";
 import { buildPromptBlocks } from "./prompt-bridge.ts";
 import { dedupeUltraworkBlocks, serializedPayloadBytes } from "./prompt-directive-dedupe.ts";
 import type { SDKMessage, SDKUserMessage } from "./sdk-boundary.ts";
@@ -40,6 +45,7 @@ export type ResidentSessionStreamInput = {
 	model: Model<Api>;
 	context: Context;
 	streamOptions: SimpleStreamOptions;
+	recheckedAccounts?: Set<string>;
 	providerSettings: AnthropicSubscriptionProviderSettings;
 	pinnedAccount?: string;
 	buildOptions: Parameters<typeof queryWithAuthLane>[0]["buildOptions"];
@@ -93,6 +99,8 @@ async function createResidentAttempt(
 	auth: AuthenticatedAttemptInput,
 ): Promise<ReturnType<typeof createSessionTurnAttempt>> {
 	const sessionId = input.streamOptions.sessionId!;
+	const fixedOverflow = fixedOverheadOverflow(input.model, input.context, coldSeedCalibration(sessionId));
+	if (fixedOverflow) throw fixedOverflow;
 	const messages = sentMessages(input.context);
 	const hashes = sentMessageHashes(messages);
 	// Continuity and the delta are read from the settled previous turn, never from one still in flight.
@@ -281,6 +289,7 @@ function residentAuthLaneMessages(input: ResidentSessionStreamInput): AsyncItera
 		prompt: "",
 		query: getSdkBoundary().query,
 		providerSettings: input.providerSettings,
+		recheckedAccounts: input.recheckedAccounts,
 		env: input.streamOptions.env,
 		signal: input.streamOptions.signal,
 		sessionId: input.streamOptions.affinitySessionId ?? input.streamOptions.sessionId,

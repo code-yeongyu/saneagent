@@ -4,20 +4,18 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-	type Delivery,
-	type DeliveryResult,
-	deferWhileSessionOpen,
-	POSIX_GATE,
-	runDeliveryProcess,
-	type ScheduledPromptEvent,
-} from "../../src/cli/schedule-delivery.ts";
+import { deferWhileSessionOpen, POSIX_GATE, runDeliveryProcess } from "../../src/cli/schedule-delivery.ts";
+import type {
+	Delivery,
+	DeliveryResult,
+	ScheduledPromptEvent,
+} from "../../src/core/extensions/builtin/schedule/delivery-contract.ts";
 import {
 	ABANDONED_OCCURRENCE_ERROR,
 	DEFERRED_RETRY_MS,
 	type RunDueOptions,
 	runDueJobs,
-} from "../../src/cli/schedule-runner.ts";
+} from "../../src/core/extensions/builtin/schedule/runner.ts";
 import {
 	cancelScheduledJob,
 	claimOccurrence,
@@ -270,7 +268,7 @@ describe("schedule runner", () => {
 		const runnerA = pass(dir, { deliver: deliverA });
 		await gate.started;
 		const other = recordingDelivery();
-		const leaseA = { ...RUNNER_A, beatAt: T0, watch: true, exec: null };
+		const leaseA = { ...RUNNER_A, beatAt: T0, watch: true, exec: null, holder: "runner" as const };
 		const runnerB = await pass(dir, { deliver: other.deliver, owner: RUNNER_B, runners: async () => [leaseA] });
 		gate.release();
 		await runnerA;
@@ -435,7 +433,7 @@ describe("schedule runner", () => {
 		const dir = await tempScheduleDir();
 		const job = await createScheduledJob(dir, jobInput(), T0);
 		await claimOccurrence(dir, job, RUNNER_A);
-		const runnerA = { ...RUNNER_A, beatAt: T0, watch: true, exec: null };
+		const runnerA = { ...RUNNER_A, beatAt: T0, watch: true, exec: null, holder: "runner" as const };
 
 		const result = await pass(dir, {
 			deliver: recordingDelivery().deliver,
@@ -510,7 +508,7 @@ describe("schedule runner", () => {
 				lockFile,
 				JSON.stringify({
 					pid: gone.pid,
-					bootAtMs: processBootAtMs(),
+					bootAtMs: await processBootAtMs(),
 					processStartedAtMs: 1,
 					deliveryPid: delivery.pid,
 					deliveryStartedAtMs: Math.floor(Date.now() / 1000) * 1000,
@@ -557,7 +555,7 @@ describe("schedule runner", () => {
 			lockFile,
 			JSON.stringify({
 				pid: gone.pid,
-				bootAtMs: processBootAtMs(),
+				bootAtMs: await processBootAtMs(),
 				processStartedAtMs: 1,
 				deliveryPid: unrelated.pid,
 				deliveryStartedAtMs: 1,
@@ -585,7 +583,7 @@ describe("schedule runner", () => {
 				lockFile,
 				JSON.stringify({
 					pid: gone.pid,
-					bootAtMs: processBootAtMs(),
+					bootAtMs: await processBootAtMs(),
 					processStartedAtMs: 1,
 					deliveryPid: leader.pid,
 					deliveryStartedAtMs: Math.floor(Date.now() / 1000) * 1000,
@@ -606,7 +604,7 @@ describe("schedule runner", () => {
 		const gone = spawn(process.execPath, ["-e", ""]);
 		await new Promise<void>((resolve) => gone.once("exit", () => resolve()));
 		const lockFile = join(dir, "sessions", `${encodeURIComponent("session-a")}.lock`);
-		const deadRunner = { pid: gone.pid, bootAtMs: processBootAtMs(), processStartedAtMs: 1, gated: false };
+		const deadRunner = { pid: gone.pid, bootAtMs: await processBootAtMs(), processStartedAtMs: 1, gated: false };
 		await writeAtomic(lockFile, JSON.stringify({ ...deadRunner, maxDeliveryMs: 3_600_000 }));
 		const withinLimit = await acquireSessionDeliveryLock(dir, "session-a");
 		await writeAtomic(lockFile, JSON.stringify({ ...deadRunner, maxDeliveryMs: 0 }));
@@ -725,7 +723,7 @@ describe("schedule runner", () => {
 		await writeFile(sessionFile, "", "utf8");
 		const job = await createScheduledJob(join(root, "schedule"), jobInput({ sessionId: "s", sessionFile }), T0);
 
-		const hold = holdSessionFile(sessionFile, "s", { expectExisting: true });
+		const hold = await holdSessionFile(sessionFile, "s", { expectExisting: true });
 		const whileOpen = await deferWhileSessionOpen(job);
 		hold.release();
 		const afterClose = await deferWhileSessionOpen(job);

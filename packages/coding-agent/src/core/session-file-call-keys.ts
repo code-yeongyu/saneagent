@@ -50,6 +50,9 @@ function takeKeys(entry: FileEntry): EntryCallKeys | undefined {
  */
 export class SessionFileCallKeys {
 	private readonly byEntry = new Map<string, EntryCallKeys>();
+	// Keys of entries read back from the file whose ids the table no longer holds (senpi#7775), for as long as the
+	// reader keeps the entry it got.
+	private readonly readKeys = new WeakMap<object, EntryCallKeys>();
 
 	clear(): void {
 		this.byEntry.clear();
@@ -62,9 +65,21 @@ export class SessionFileCallKeys {
 		}
 	}
 
+	/** Entries the mirror no longer holds: their lines keep their keys, and a read strips them again (senpi#7775). */
+	forget(ids: Iterable<string>): void {
+		for (const id of ids) this.byEntry.delete(id);
+	}
+
+	/** A read-back entry that becomes resident again (a branched session's path): the table keeps its keys by id. */
+	retain(entry: FileEntry): void {
+		const keys = this.readKeys.get(entry);
+		if (keys && "id" in entry) this.byEntry.set(entry.id, keys);
+	}
+
 	/** An entry read again from the file (an evicted string's recovery): the table already holds its keys. */
 	strip<T extends FileEntry>(entry: T): T {
-		takeKeys(entry);
+		const keys = takeKeys(entry);
+		if (keys) this.readKeys.set(entry, keys);
 		return entry;
 	}
 
@@ -108,7 +123,7 @@ export class SessionFileCallKeys {
 
 	/** The entry as the file holds it: its persisted keys back in place, after every other field. */
 	decorate(entry: FileEntry): FileEntry {
-		const keys = "id" in entry ? this.byEntry.get(entry.id) : undefined;
+		const keys = ("id" in entry ? this.byEntry.get(entry.id) : undefined) ?? this.readKeys.get(entry);
 		if (!keys || entry.type !== "message") return entry;
 		if (keys.result) return { ...entry, ...keys.result };
 		const content = partsOf(entry).map((part, index) => {

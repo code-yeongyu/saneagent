@@ -1,4 +1,3 @@
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it } from "vitest";
 import {
 	baseSelector,
@@ -9,12 +8,13 @@ import {
 	resolveChainKey,
 } from "../../src/core/retry-fallback/chains.ts";
 import { DEFAULT_FALLBACK_CHAINS, resolveRetryFallbackSettings } from "../../src/core/retry-fallback/settings.ts";
+import { gpt54, sonnet45 } from "./retry-fallback-fixtures.ts";
 
 const models = [
-	getModel("openai", "gpt-5.4"),
-	getModel("anthropic", "claude-sonnet-4-5"),
+	gpt54,
+	sonnet45,
 	{
-		...getModel("openai", "gpt-5.4"),
+		...gpt54,
 		provider: "openrouter",
 		id: "qwen/qwen3-coder:exacto",
 		name: "Qwen3 Coder Exacto",
@@ -38,7 +38,7 @@ describe("fallback chain selectors", () => {
 	it("canonicalizes aliases to a dated-only registry model", () => {
 		const datedOnlyModels = [
 			{
-				...getModel("anthropic", "claude-sonnet-4-5"),
+				...sonnet45,
 				id: "claude-sonnet-4-5-20250929",
 			},
 		];
@@ -55,11 +55,10 @@ describe("fallback chain selectors", () => {
 	});
 
 	it("resolves a provider-qualified selector inside its own provider when other providers carry colliding ids", () => {
-		const sonnet = getModel("anthropic", "claude-sonnet-4-5");
 		const collidingModels = [
-			{ ...sonnet, id: "claude-opus-5" },
-			{ ...sonnet, provider: "anthropic-api", id: "claude-opus-5" },
-			{ ...sonnet, provider: "amazon-bedrock", id: "us.anthropic.claude-opus-5" },
+			{ ...sonnet45, id: "claude-opus-5" },
+			{ ...sonnet45, provider: "anthropic-api", id: "claude-opus-5" },
+			{ ...sonnet45, provider: "amazon-bedrock", id: "us.anthropic.claude-opus-5" },
 		];
 
 		expect(parseFallbackSelector("anthropic/claude-opus-5:xhigh", collidingModels)).toMatchObject({
@@ -79,9 +78,8 @@ describe("fallback chain selectors", () => {
 	});
 
 	it("formats canonical selectors", () => {
-		const model = getModel("openai", "gpt-5.4");
-		expect(formatSelector(model)).toBe("openai/gpt-5.4");
-		expect(formatSelector(model, "high")).toBe("openai/gpt-5.4:high");
+		expect(formatSelector(gpt54)).toBe("openai/gpt-5.4");
+		expect(formatSelector(gpt54, "high")).toBe("openai/gpt-5.4:high");
 		expect(baseSelector({ provider: "openai", id: "gpt-5.4" })).toBe("openai/gpt-5.4");
 	});
 
@@ -101,7 +99,7 @@ describe("fallback chain selectors", () => {
 		// A model without its own chain must still have an escape lane: thread
 		// 487d7c29 wedged terminal on nine consecutive upstream 500s because
 		// resolveChainKey returned undefined for the manually selected model.
-		const model = getModel("openai", "gpt-5.4");
+		const model = gpt54;
 		const chains = { "*": ["anthropic/claude-sonnet-4-5:high"] };
 		expect(resolveChainKey(model, "high", chains, { allowWildcard: true })).toBeUndefined();
 		expect(resolveChainKey(model, undefined, chains, { allowWildcard: true })).toBeUndefined();
@@ -118,12 +116,12 @@ describe("fallback chain selectors", () => {
 	it("withholds the wildcard unless the caller opts in", () => {
 		// An active fallback episode must keep walking its own chain; the wildcard
 		// is only offered to a session that resolved no chain at all.
-		const model = getModel("openai", "gpt-5.4");
+		const model = gpt54;
 		expect(resolveChainKey(model, "high", { "*": ["anthropic/claude-sonnet-4-5"] })).toBeUndefined();
 	});
 
 	it("prefers exact and base keys over the wildcard", () => {
-		const model = getModel("openai", "gpt-5.4");
+		const model = gpt54;
 		expect(
 			resolveChainKey(
 				model,
@@ -171,14 +169,16 @@ describe("fallback chain selectors", () => {
 		expect(resolved.modelFallback).toBe(true);
 	});
 
-	it("ships Opus 5.5 a step off the Opus quota before Opus 5, without overriding thinking effort (senpi#6385)", () => {
+	// Owner's order, Slack C0C50M2NFU5 ts 1794719178.424289 / 1794719397.623049 (senpi#6699).
+	it("ships Opus 5.5 Fable 5.2 at medium, then Kimi K3.1 Pro at max, and nothing else (senpi#6699)", () => {
 		const resolved = resolveRetryFallbackSettings(undefined);
 
-		expect(resolved.chains["claude-opus-5-5"]).toEqual(["claude-fable-5-2", "claude-opus-5"]);
+		expect(resolved.chains["claude-opus-5-5"]).toEqual(["claude-fable-5-2:medium", "kimi-k3.1-pro:max"]);
 	});
 
-	it("keeps every shipped rung on a bare anthropic claude model", () => {
-		for (const entries of Object.values(DEFAULT_FALLBACK_CHAINS)) {
+	it("keeps every shipped Fable rung on a bare anthropic claude model", () => {
+		const { "claude-opus-5-5": _opus55, ...fableChains } = DEFAULT_FALLBACK_CHAINS;
+		for (const entries of Object.values(fableChains)) {
 			expect(entries.length).toBeGreaterThan(0);
 			for (const entry of entries) expect(entry).toMatch(/^claude-(?:opus|fable)-[0-9]/);
 		}
@@ -199,7 +199,7 @@ describe("fallback chain selectors", () => {
 			"openai/gpt-5.4": ["anthropic/claude-sonnet-4-5"],
 			"openai/gpt-5.4:high": ["openrouter/qwen/qwen3-coder:exacto:max"],
 		};
-		const model = getModel("openai", "gpt-5.4");
+		const model = gpt54;
 
 		expect(resolveChainKey(model, "high", chains)).toBe("openai/gpt-5.4:high");
 		expect(resolveChainKey(model, "max", chains)).toBe("openai/gpt-5.4");
