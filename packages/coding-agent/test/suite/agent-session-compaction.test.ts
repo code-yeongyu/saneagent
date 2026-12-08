@@ -638,6 +638,50 @@ describe("AgentSession compaction characterization", () => {
 		);
 	});
 
+	it("drops a superseded owner's late result without touching the compaction that superseded it (senpi#3354)", async () => {
+		// given
+		const firstEntered = Promise.withResolvers<void>();
+		const releaseFirst = Promise.withResolvers<void>();
+		let calls = 0;
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi: ExtensionAPI) => {
+					pi.on("session_compact_requested", async (event) => {
+						const call = ++calls;
+						const firstKept = event.branchEntries[0];
+						if (!firstKept) throw new Error("expected branch entries");
+						if (call === 1) {
+							firstEntered.resolve();
+							await releaseFirst.promise;
+						}
+						const summary = call === 1 ? "stale summary" : "current summary";
+						return { compaction: { summary, firstKeptEntryId: firstKept.id, tokensBefore: 1 } };
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		await harness.session.prompt("hi");
+
+		// when
+		const first = harness.session.compact();
+		first.catch(() => undefined);
+		await firstEntered.promise;
+		const second = await harness.session.compact();
+		releaseFirst.resolve();
+
+		// then
+		await expect(first).rejects.not.toThrow(/Nothing to compact|Already compacted/);
+		expect(second.summary).toBe("current summary");
+		const compactions = (await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction");
+		expect(compactions).toHaveLength(1);
+		expect(compactions[0]).toMatchObject({ summary: "current summary" });
+		const secondRequestId = harness.eventsOfType("compaction_start").at(-1)?.requestId;
+		const secondEnds = harness.eventsOfType("compaction_end").filter((end) => end.requestId === secondRequestId);
+		expect(secondEnds).toHaveLength(1);
+		expect(secondEnds[0]).not.toMatchObject({ aborted: true });
+	});
+
 	it("throws when compacting without configured auth", async () => {
 		const harness = await createHarness({
 			settings: { compaction: { keepRecentTokens: 1 } },
