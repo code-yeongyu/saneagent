@@ -70,7 +70,10 @@ describe("session floor gate", () => {
 		{ name: "after a resend the lane waits for the new answer", steps: [ACK], resend: true, expected: "pending" },
 	])("$name", async ({ steps, resend, expected }) => {
 		const floors: string[] = [];
-		const gate = createEpochGate(2, async (lane) => void floors.push(lane));
+		const gate = createEpochGate(
+			() => 2,
+			async (lane) => void floors.push(lane),
+		);
 		void gate.open("s");
 		for (const answer of steps) gate.answer("s", answer);
 		if (resend) gate.resend();
@@ -80,7 +83,10 @@ describe("session floor gate", () => {
 
 	it("lets the answer to a resend decide the lane, and never resends a refused lane", async () => {
 		const floors: string[] = [];
-		const gate = createEpochGate(2, async (lane) => void floors.push(lane));
+		const gate = createEpochGate(
+			() => 2,
+			async (lane) => void floors.push(lane),
+		);
 		void gate.open("s");
 		void gate.open("t");
 		gate.answer("s", ACK);
@@ -115,7 +121,7 @@ describe("opening a scope's floor before the first call", () => {
 		};
 		const answer = (lane: string, message: Parameters<typeof encodeRemoteMessage>[0]) =>
 			handler?.({ lane, payload: encodeRemoteMessage(message) });
-		return { frames, answer, host: createRemoteToolHost({ transport, placement: "cross-machine", epoch: 2 }) };
+		return { frames, answer, host: createRemoteToolHost({ transport, placement: "cross-machine", epoch: () => 2 }) };
 	};
 
 	it("resolves only on the hand's floor_ack at exactly this epoch", async () => {
@@ -211,7 +217,7 @@ describe("remote ToolHost after a hand restart", () => {
 			await handler?.({ lane, payload: encodeRemoteMessage(message) });
 			await settle();
 		};
-		const host = createRemoteToolHost({ transport, placement: "split-local", epoch: 2 });
+		const host = createRemoteToolHost({ transport, placement: "split-local", epoch: () => 2 });
 		void host.execute(
 			{
 				scope: { id: "s", root: "/w" },
