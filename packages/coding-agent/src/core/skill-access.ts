@@ -109,10 +109,10 @@ export class SkillFileLoadError extends Error {
 	}
 }
 /** Errnos of a file that is gone or unreadable. Anything else, including O_NOFOLLOW's refusal of a link, stays blocked. */
-const LOAD_ERROR_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
+const LOAD_ERROR_CODES: readonly string[] = ["ENOENT", "ENOTDIR", "EACCES", "EPERM"];
 function readFailure(error: unknown, path: string, target: string): Error {
 	const code = error instanceof Error && "code" in error ? error.code : undefined;
-	if (typeof code === "string" && LOAD_ERROR_CODES.has(code)) return new SkillFileLoadError(path, code);
+	if (typeof code === "string" && LOAD_ERROR_CODES.includes(code)) return new SkillFileLoadError(path, code);
 	return error instanceof BlockedSkillLinkError ? error : new BlockedSkillLinkError(path, target);
 }
 /** The project-owned roots a project skill path must stay inside, before the user-granted ones. */
