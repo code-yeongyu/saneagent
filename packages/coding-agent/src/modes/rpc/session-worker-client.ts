@@ -1,3 +1,4 @@
+import type { TelemetryCallersVerdict } from "../../core/telemetry-consent.ts";
 import type { BrowserEngine } from "../../core/browser-engine.ts";
 import type { PromptSurface } from "../../core/dynamic-prompt/types.ts";
 import { compactUpdatesEnabled } from "../../core/engine-socket-flag.ts";
@@ -22,6 +23,7 @@ import type { SessionEventWriter } from "./session-event-writer.ts";
 import type { RpcSessionLaunchProfile } from "./session-registry.ts";
 import type { HostToSessionWorker, SessionWorkerToHost, WorkerSnapshot } from "./session-worker-protocol.ts";
 import { subscriptionLimits } from "../../core/subscription-limits/limit-store.ts";
+import { refreshSubscriptionUsage, type UsageRefreshOutcome } from "../../core/subscription-limits/usage-poller.ts";
 import { SessionWorkerRequests, type WorkerRequestInput } from "./session-worker-requests.ts";
 import { WorkerIntake } from "./session-worker-intake.ts";
 import { acknowledge, acknowledgeGrant } from "./session-worker-signals.ts";
@@ -116,7 +118,10 @@ export class SessionWorkerClient {
 		this.worker.on("error", (error: unknown) => this.fail(error instanceof Error ? error.message : String(error)));
 	}
 
-	async prepare(configuration: CliRuntimeConfiguration, profile: RpcSessionLaunchProfile): Promise<string> {
+	async prepare(
+		configuration: CliRuntimeConfiguration,
+		profile: RpcSessionLaunchProfile,
+	): Promise<string | undefined> {
 		// The host's poller feeds only the host's store and the isolate reads its own copy, so the isolate starts
 		// from the host's records and then receives each change (senpi#3695). Subscribing before the request is
 		// posted keeps a change that lands in between ordered after the snapshot.
@@ -144,6 +149,12 @@ export class SessionWorkerClient {
 	async setBrowserEngine(engine: BrowserEngine): Promise<void> {
 		const result = await this.request({ type: "browser_engine", engine });
 		if (result.type !== "result") throw new Error("Invalid worker browser_engine response");
+	}
+
+	/** The callers' half of the worker session's telemetry decision (senpi#7446), as the host recomputes it. */
+	async setTelemetryCallers(verdict: TelemetryCallersVerdict): Promise<void> {
+		const result = await this.request({ type: "telemetry_callers", verdict });
+		if (result.type !== "result") throw new Error("Invalid worker telemetry_callers response");
 	}
 
 	/** Moves the worker's live session to another permission preset (a later `open_session.permissionPreset`). */
@@ -232,8 +243,11 @@ export class SessionWorkerClient {
 					"type" in command && command.type === "extension_ui_response"
 						? answeredUiRequestId(command as RpcExtensionUIResponse)
 						: undefined;
-				if (answered !== undefined && writer.acceptWorkerGrantResponse(sessionId, answered, connection) === false)
+				if (answered !== undefined && writer.acceptWorkerGrantResponse(sessionId, answered, connection) === false) {
+					const response = command as RpcExtensionUIResponse;
+					writer.enqueue(sessionId, refusedExtensionUiResponse(response.id, "grant_answer_refused"));
 					return;
+				}
 				if (answered !== undefined && this.secrets.refuses(answered)) {
 					const response = command as RpcExtensionUIResponse;
 					writer.enqueue(sessionId, refusedExtensionUiResponse(response.id, "secret_answer_refused"));
@@ -254,7 +268,9 @@ export class SessionWorkerClient {
 				});
 			},
 			cancelPendingExtensionUiRequests: () => this.post({ type: "cancel_ui" }),
-			connectionDetached: (connection) => this.postRetired(this.owners.detach(writer.connectionContext, connection)),
+			setAnswererPresence: (present) => this.post({ type: "answerer_presence", present }),
+			connectionDetached: (connection, incarnation) =>
+				this.postRetired(this.owners.detach(writer.connectionContext, connection, incarnation)),
 			dispose: async () => {
 				this.postRetired(this.owners.retireAll());
 				this.post({ type: "cancel_ui" });
@@ -281,6 +297,14 @@ export class SessionWorkerClient {
 		this.post({ type: "close" });
 		this.closeTimer = setTimeout(() => this.quarantine(), graceMs);
 		return this.exited;
+	}
+
+	/**
+	 * Ends this worker because the host cannot prove it runs the stricter telemetry policy its callers now require
+	 * (senpi#7446). A stopped worker collects and delivers nothing, which is the deny-safe outcome.
+	 */
+	failClosed(reason: string): void {
+		this.fail(reason);
 	}
 
 	quarantine(): void {
@@ -560,6 +584,13 @@ export class SessionWorkerClient {
 			case "subscription_limits":
 				subscriptionLimits.adopt(message.limits);
 				return;
+			case "usage_refresh": {
+				// The host's poller re-reads; its reports reach the isolate through the mirror, posted before this answer.
+				const answer = (outcome: UsageRefreshOutcome) =>
+					this.post({ type: "usage_refreshed", id: message.id, outcome });
+				void refreshSubscriptionUsage(message.provider).then(answer, () => answer("unavailable"));
+				return;
+			}
 			case "failure":
 				this.fail(message.error);
 				return;
@@ -569,7 +600,11 @@ export class SessionWorkerClient {
 	private fail(error: string): void {
 		if (this.stopped) return;
 		this.acceptance?.retire("worker_failed");
-		this.callbacks.failure(error);
+		try {
+			this.callbacks.failure(error);
+		} catch {
+			// A failure report that itself fails (a closed stderr) must never keep this worker running (senpi#7446).
+		}
 		this.terminalFailure = error;
 		if (this.writer && this.sessionId) {
 			this.writer.enqueue(this.sessionId, { type: "session_error", error });

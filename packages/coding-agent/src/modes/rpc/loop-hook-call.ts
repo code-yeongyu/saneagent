@@ -202,6 +202,8 @@ function readOnlySession(
 		getSessionFile: bound("getSessionFile", (): string | undefined => undefined),
 		getCwd: bound("getCwd", () => cwd),
 		getSessionDir: unbound("getSessionDir"),
+		getEntryCount: unbound("getEntryCount"),
+		getUsageTotals: unbound("getUsageTotals"),
 		getLeafId: carried === undefined ? unbound("getLeafId") : durable("getLeafId", () => carried.leafId),
 		getLeafEntry: unbound("getLeafEntry"),
 		getEntry: unbound("getEntry"),
@@ -213,10 +215,11 @@ function readOnlySession(
 		buildSessionProjection: unbound("buildSessionProjection"),
 		getHeader: unbound("getHeader"),
 		getEntries: unbound("getEntries"),
+		entries: unbound("entries"),
 		reduceHistory:
 			carried === undefined
 				? unbound("reduceHistory")
-				: <T>(reducer: HistoryReducer<T>): T =>
+				: async <T>(reducer: HistoryReducer<T>): Promise<T> =>
 						durable("reduceHistory", () => carried.handEntries.reduce(reducer.add, reducer.initial()))(),
 		getTree: unbound("getTree"),
 		getSessionName: unbound("getSessionName"),

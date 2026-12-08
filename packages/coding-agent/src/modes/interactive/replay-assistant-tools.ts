@@ -1,6 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Component } from "@earendil-works/pi-tui";
-import { abortedMessageForRendering, unrunToolCallText } from "./aborted-error-label.ts";
+import { abortedMessageForRendering, isCompactionPause, unrunToolCallText } from "./aborted-error-label.ts";
 import type { ToolExecutionComponent } from "./components/tool-execution.ts";
 
 type ReplayToolHost = {
@@ -43,7 +43,7 @@ export function replayAssistantTools(message: AssistantMessage, host: ReplayTool
 		host.addChild(component);
 		if (message.stopReason === "aborted" || message.stopReason === "error") {
 			const text = unrunToolCallText(abortedMessageForRendering(message, 0, undefined));
-			component.updateResult({ content: [{ type: "text", text }], isError: true });
+			component.updateResult({ content: [{ type: "text", text }], isError: !isCompactionPause(message) });
 		} else {
 			host.pending.set(content.id, component);
 		}

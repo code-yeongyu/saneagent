@@ -40,7 +40,7 @@ function flattenMessage(details: Record<string, unknown>): AssistantMessage {
 describe("continuity notice payload metrics", () => {
 	beforeAll(() => initTheme("dark"));
 
-	it("renders the re-sent payload size for a flatten notice", () => {
+	it("renders the re-sent payload size and the collapsed directive count for a flatten notice", () => {
 		const text = noticeText({
 			kind: "flatten",
 			reason: "transcript_missing",
@@ -49,16 +49,6 @@ describe("continuity notice payload metrics", () => {
 		});
 
 		expect(text).toContain("209.3KB");
-	});
-
-	it("renders the collapsed directive count for a flatten notice", () => {
-		const text = noticeText({
-			kind: "flatten",
-			reason: "transcript_missing",
-			payloadBytes: 214_328,
-			collapsedDirectives: 4,
-		});
-
 		expect(text).toContain("4 duplicate ultrawork blocks collapsed");
 	});
 
@@ -75,5 +65,33 @@ describe("continuity notice payload metrics", () => {
 		expect(text).toContain("Session continuity lost");
 		expect(text).toContain("transcript_missing");
 		expect(text).not.toContain("KB");
+	});
+
+	it("renders an expected rebuild apart from lost continuity, naming its cause (#1976)", () => {
+		const rebuilt = noticeText({
+			kind: "flatten",
+			reason: "tainted_compaction",
+			expectedRebuild: true,
+			payloadBytes: 99_430,
+		});
+		const lost = noticeText({ kind: "flatten", reason: "registry_miss", payloadBytes: 99_430 });
+
+		expect(rebuilt).not.toContain("continuity lost");
+		expect(rebuilt).not.toContain("tainted_compaction");
+		expect(rebuilt).toContain("97.1KB");
+		expect(lost).toContain("Session continuity lost");
+		expect(lost).toContain("registry_miss");
+	});
+
+	it("appends the turn's cache read and write when the result reported them (#1976)", () => {
+		const text = noticeText({
+			kind: "flatten",
+			reason: "registry_miss",
+			payloadBytes: 1024,
+			cacheRead: 25_400,
+			cacheWrite: 41_500,
+		});
+
+		expect(text).toContain("cache read 25.4K / write 41.5K tokens");
 	});
 });

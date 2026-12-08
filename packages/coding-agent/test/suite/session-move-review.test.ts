@@ -269,9 +269,9 @@ describe("session move review fixes (senpi#3631)", () => {
 		const { source } = await setup();
 		const before = readFileSync(source, "utf8");
 		const manager = SessionManager.open(source);
-		const leaf = manager.getEntries().find((entry) => entry.type === "message");
+		const leaf = (await manager.getEntries()).find((entry) => entry.type === "message");
 		if (leaf === undefined) throw new Error("fixture has no message");
-		const branched = manager.createBranchedSession(leaf.id);
+		const branched = await manager.createBranchedSession(leaf.id);
 		expect(branched).toBeDefined();
 		expect(() => manager.appendMessage({ role: "user", content: "on the branch", timestamp: 5 })).not.toThrow();
 		expect(readFileSync(source, "utf8")).toBe(before);

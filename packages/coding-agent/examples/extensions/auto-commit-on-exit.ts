@@ -18,7 +18,7 @@ export default function (pi: ExtensionAPI) {
 		}
 
 		// Find the last assistant message for commit context
-		const entries = ctx.sessionManager.getEntries();
+		const entries = await ctx.sessionManager.getEntries();
 		let lastAssistantText = "";
 		for (let i = entries.length - 1; i >= 0; i--) {
 			const entry = entries[i];

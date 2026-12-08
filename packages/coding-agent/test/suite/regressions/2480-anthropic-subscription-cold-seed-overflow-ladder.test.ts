@@ -21,7 +21,7 @@ import {
 	getCurrentTools,
 	wrapStreamWithModelRecovery,
 } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CLAUDE_SDK_OAUTH_API_ID } from "../../../src/core/extensions/builtin/anthropic-subscription/api-id.ts";
 import type {
 	SDKMessage,
@@ -190,10 +190,10 @@ async function fakeLane(options: { keepRecentTokens: number; wording?: (count: n
 	};
 }
 
-function assistants(harness: Harness): AssistantMessage[] {
-	return harness.sessionManager
-		.getBranch()
-		.flatMap((entry) => (entry.type === "message" && entry.message.role === "assistant" ? [entry.message] : []));
+async function assistants(harness: Harness): Promise<AssistantMessage[]> {
+	return (await harness.sessionManager.getBranch()).flatMap((entry) =>
+		entry.type === "message" && entry.message.role === "assistant" ? [entry.message] : [],
+	);
 }
 
 function diagnosticsOf(message: AssistantMessage | undefined): string[] {
@@ -210,7 +210,13 @@ function overflowCompactions(harness: Harness) {
 		}));
 }
 
+// These cases assert the flat replay's prompt content; the native-frame replay has its own tests (senpi#1977).
+beforeEach(() => {
+	process.env.SENPI_CLAUDE_SDK_OAUTH_REPLAY = "flat";
+});
+
 afterEach(() => {
+	delete process.env.SENPI_CLAUDE_SDK_OAUTH_REPLAY;
 	while (harnesses.length > 0) harnesses.pop()?.cleanup();
 	resetSessionRegistryBoundary();
 	resetSdkBoundary();
@@ -234,7 +240,7 @@ describe("senpi#2480 cold-seed overflow after a failed resume on the anthropic-s
 		lane.breakResume();
 		await lane.harness.session.prompt("second");
 
-		const persisted = assistants(lane.harness);
+		const persisted = await assistants(lane.harness);
 		// The resume failed and the lane fell back to re-sending everything.
 		const resumeFallback = persisted.find((message) => diagnosticsOf(message).includes(RESUME_FALLBACK_MARKER));
 		expect(resumeFallback).toMatchObject({ stopReason: "error", errorMessage: BARE_OVERFLOW_AS_SEEN });
@@ -261,7 +267,7 @@ describe("senpi#2480 cold-seed overflow after a failed resume on the anthropic-s
 			/recovery failed after/.test(outcome.errorMessage ?? ""),
 		);
 		expect(exhausted).toBeDefined();
-		expect(assistants(lane.harness).at(-1)).toMatchObject({ stopReason: "error" });
+		expect((await assistants(lane.harness)).at(-1)).toMatchObject({ stopReason: "error" });
 		const requestsBefore = lane.requests.length;
 
 		// The user acts on the advice (here: the prefix shrinks again) and sends a message.
@@ -270,7 +276,7 @@ describe("senpi#2480 cold-seed overflow after a failed resume on the anthropic-s
 
 		// The prompt reached the provider instead of being refused by a stale latch.
 		expect(lane.requests.length).toBeGreaterThan(requestsBefore);
-		expect(assistants(lane.harness).at(-1)).toMatchObject({ stopReason: "stop" });
+		expect((await assistants(lane.harness)).at(-1)).toMatchObject({ stopReason: "stop" });
 	}, 30_000);
 
 	it("refuses a re-send before dispatch once the API's reported count has calibrated the gate", async () => {
@@ -289,10 +295,10 @@ describe("senpi#2480 cold-seed overflow after a failed resume on the anthropic-s
 		// knows the API counts ~4x bytes/4 and refuses the rung-1 re-send without a round trip.
 		const rejectedByApi = lane.requests.slice(4).filter((count) => count > CONTEXT_WINDOW);
 		expect(rejectedByApi).toHaveLength(1);
-		const refusedLocally = assistants(lane.harness).filter((message) =>
+		const refusedLocally = (await assistants(lane.harness)).filter((message) =>
 			/^The conversation is too long to resend/.test(message.errorMessage ?? ""),
 		);
 		expect(refusedLocally.length).toBeGreaterThanOrEqual(1);
-		expect(assistants(lane.harness).at(-1)).toMatchObject({ stopReason: "stop" });
+		expect((await assistants(lane.harness)).at(-1)).toMatchObject({ stopReason: "stop" });
 	}, 30_000);
 });

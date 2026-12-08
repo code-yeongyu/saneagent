@@ -73,6 +73,7 @@ export function createLooplessRuntimeFactory(
 			resourceLoaderOptions: {
 				sessionKind: profile.launchProfile?.sessionKind,
 				sessionContext: profile.launchProfile?.sessionContext,
+				placement: local.twoSidedHome === "hand" ? "hosted-hand" : "hand",
 				additionalExtensionPaths: resolveCliPaths(cwd, parsed.extensions),
 				additionalSkillPaths: resolveCliPaths(cwd, parsed.skills),
 				additionalPromptTemplatePaths: resolveCliPaths(cwd, parsed.promptTemplates),
@@ -130,12 +131,16 @@ export function createLooplessRuntimeFactory(
 			toolDispatcher: dispatcher,
 		});
 		const toolSelection = looplessToolSelection(parsed, services.settingsManager);
-		const registry = buildToolRegistry({
-			baseToolDefinitions: runtime.baseToolDefinitions,
-			runner: runtime.extensionRunner,
-			dispatcher,
-			...toolSelection.filters,
-		});
+		const buildRegistry = () =>
+			buildToolRegistry({
+				baseToolDefinitions: runtime.baseToolDefinitions,
+				runner: runtime.extensionRunner,
+				dispatcher,
+				...toolSelection.filters,
+			});
+		// Rebuilt whenever an extension registers a tool after the build (an MCP server's tools attach at a context's
+		// first tool call), as a session's registry is (senpi#5747).
+		let registry = buildRegistry();
 		toolNames = () => [...registry.toolRegistry.keys()];
 		const getLoadedHookSources = services.resourceLoader.getLoadedHookSources?.bind(services.resourceLoader);
 		const { wake } = profile;
@@ -147,8 +152,12 @@ export function createLooplessRuntimeFactory(
 		);
 		const brainCalls = createBrainCalls();
 		runtime.extensionRunner.bindSessionlessFacts({
+			refreshTools: () => {
+				registry = buildRegistry();
+			},
 			isModelIssuedToolCall: brainCalls.isModelIssuedToolCall,
 			promptSurfaceOf: brainCalls.promptSurfaceOf,
+			inlineHtmlOf: brainCalls.inlineHtmlOf,
 			getAllTools: () =>
 				toolInfosOf(
 					registry.definitions,
@@ -195,7 +204,7 @@ export function createLooplessRuntimeFactory(
 		const toolHandlers = looplessGrantRunsToolHandlers(local.executeGrant)
 			? extensionToolHandlers(runtime.extensionRunner, local.twoSidedHome)
 			: undefined;
-		execute = (name, toolCallId, params, signal, nested, facts) => {
+		execute = (name, toolCallId, params, signal, nested, facts, planes) => {
 			if (!isLooplessExecuteGranted(local.executeGrant))
 				return Promise.reject(
 					new LooplessExecuteRefusedError(
@@ -205,7 +214,7 @@ export function createLooplessRuntimeFactory(
 			const tool = registry.toolRegistry.get(name);
 			if (tool === undefined) return Promise.reject(new LooplessToolNotFoundError(name));
 			return brainCalls.run(toolCallId, facts, () =>
-				presentation.present(nested, () =>
+				presentation.present(nested, planes ?? [], () =>
 					runLooplessToolCall(
 						tool,
 						{
@@ -226,7 +235,7 @@ export function createLooplessRuntimeFactory(
 						// requester. It reaches the attached client only when the brain lets file operations host the presentation
 						// plane (`filePlanes`); by default it does not, so the UI stays on the hand and the refusal is reported.
 						beforeToolCall: (toolName, toolCallId, input, nested) =>
-							presentation.present(nested, () =>
+							presentation.present(nested, [], () =>
 								toolHandlers.beforeToolCall({ toolName, toolCallId, input, ...(nested ? { nested } : {}) }),
 							),
 						filesystemPolicy: () => runtime.filesystemPolicy,
@@ -234,15 +243,19 @@ export function createLooplessRuntimeFactory(
 				: undefined;
 		return {
 			cwd: services.cwd,
-			definitions: registry.definitions,
+			get definitions() {
+				return registry.definitions;
+			},
 			diagnostics,
 			fileGuards,
-			execute: (name, toolCallId, params, signal, nested, facts) =>
-				execute(name, toolCallId, params, signal, nested, facts),
+			execute: (name, toolCallId, params, signal, nested, facts, planes) =>
+				execute(name, toolCallId, params, signal, nested, facts, planes),
 			runLoopHooks: withToolCatalog(
 				extensionLoopHooks(runtime.extensionRunner, local.twoSidedHome ?? "loop", services.cwd, loopHookCall),
 				{
-					registry,
+					get registry() {
+						return registry;
+					},
 					initialActiveToolNames: toolSelection.initialActiveToolNames,
 					allowedToolNames: toolSelection.filters.allowedToolNames,
 					resources: services.resourceLoader,

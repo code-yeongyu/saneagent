@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -52,15 +52,16 @@ describe("SettingsManager", () => {
 		}
 	});
 
-	const testDir = join(tmpdir(), `senpi-settings-${process.pid}`);
-	const agentDir = join(testDir, "agent");
-	const projectDir = join(testDir, "project");
+	// A fresh mkdtemp root per test (senpi#6246): a fixed, predictable path let a stale or shared root decide where
+	// project settings were written.
+	let testDir = "";
+	let agentDir = "";
+	let projectDir = "";
 
 	beforeEach(() => {
-		// Clean up and create fresh directories
-		if (existsSync(testDir)) {
-			rmSync(testDir, { recursive: true });
-		}
+		testDir = mkdtempSync(join(tmpdir(), "senpi-settings-"));
+		agentDir = join(testDir, "agent");
+		projectDir = join(testDir, "project");
 		mkdirSync(agentDir, { recursive: true });
 		mkdirSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
 	});
@@ -152,89 +153,83 @@ describe("SettingsManager", () => {
 		});
 	});
 
+	// A save writes only the fields this session modified; every other field keeps the file's current value, so an
+	// external edit made after startup survives a save of an unrelated setting (global and project scope alike).
 	describe("preserves externally added settings", () => {
-		it("should preserve enabledModels when changing thinking level", async () => {
-			// Create initial settings file
-			const settingsPath = join(agentDir, "settings.json");
-			writeFileSync(
-				settingsPath,
-				JSON.stringify({
+		it.each([
+			{
+				name: "keeps an externally added enabledModels when the thinking level changes",
+				scope: "global",
+				initial: { theme: "dark", defaultModel: "claude-sonnet" },
+				external: { enabledModels: ["claude-opus-4-5", "gpt-5.2-codex"] },
+				change: (manager: SettingsManager) => manager.setDefaultThinkingLevel("high"),
+				saved: {
+					enabledModels: ["claude-opus-4-5", "gpt-5.2-codex"],
+					defaultThinkingLevel: "high",
 					theme: "dark",
 					defaultModel: "claude-sonnet",
-				}),
-			);
-
-			// Create SettingsManager (simulates pi starting up)
+				},
+			},
+			{
+				name: "keeps externally added custom settings when the theme changes",
+				scope: "global",
+				initial: { defaultModel: "claude-sonnet" },
+				external: { shellPath: "/bin/zsh", extensions: ["/path/to/extension.ts"] },
+				change: (manager: SettingsManager) => manager.setTheme("light"),
+				saved: { shellPath: "/bin/zsh", extensions: ["/path/to/extension.ts"], theme: "light" },
+			},
+			{
+				name: "keeps an externally emptied packages array when the theme changes",
+				scope: "global",
+				initial: { theme: "dark", packages: ["npm:pi-mcp-adapter"] },
+				external: { packages: [] },
+				change: (manager: SettingsManager) => manager.setTheme("light"),
+				saved: { packages: [], theme: "light" },
+			},
+			{
+				name: "keeps an externally replaced extensions array when the thinking level changes",
+				scope: "global",
+				initial: { theme: "dark", extensions: ["/old/extension.ts"] },
+				external: { extensions: ["/new/extension.ts"] },
+				change: (manager: SettingsManager) => manager.setDefaultThinkingLevel("high"),
+				saved: { extensions: ["/new/extension.ts"] },
+			},
+			{
+				name: "lets an in-memory change win over an external edit of the same key",
+				scope: "global",
+				initial: { theme: "dark" },
+				external: { defaultThinkingLevel: "low" },
+				change: (manager: SettingsManager) => manager.setDefaultThinkingLevel("high"),
+				saved: { defaultThinkingLevel: "high" },
+			},
+			{
+				name: "keeps an external project edit when an unrelated project field changes",
+				scope: "project",
+				initial: { extensions: ["./old-extension.ts"], prompts: ["./old-prompt.md"] },
+				external: { prompts: ["./new-prompt.md"] },
+				change: (manager: SettingsManager) => manager.setProjectExtensionPaths(["./updated-extension.ts"]),
+				saved: { prompts: ["./new-prompt.md"], extensions: ["./updated-extension.ts"] },
+			},
+			{
+				name: "lets an in-memory project change win over an external edit of the same field",
+				scope: "project",
+				initial: { extensions: ["./initial-extension.ts"] },
+				external: { extensions: ["./external-extension.ts"] },
+				change: (manager: SettingsManager) => manager.setProjectExtensionPaths(["./in-memory-extension.ts"]),
+				saved: { extensions: ["./in-memory-extension.ts"] },
+			},
+		])("$name", async ({ scope, initial, external, change, saved }) => {
+			const settingsPath =
+				scope === "global" ? join(agentDir, "settings.json") : join(projectDir, CONFIG_DIR_NAME, "settings.json");
+			writeFileSync(settingsPath, JSON.stringify(initial));
 			const manager = SettingsManager.create(projectDir, agentDir);
 
-			// Simulate user editing settings.json externally to add enabledModels
-			const currentSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-			currentSettings.enabledModels = ["claude-opus-4-5", "gpt-5.2-codex"];
-			writeFileSync(settingsPath, JSON.stringify(currentSettings, null, 2));
-
-			// User changes thinking level via Shift+Tab
-			manager.setDefaultThinkingLevel("high");
+			const edited = { ...JSON.parse(readFileSync(settingsPath, "utf-8")), ...external };
+			writeFileSync(settingsPath, JSON.stringify(edited, null, 2));
+			change(manager);
 			await manager.flush();
 
-			// Verify enabledModels is preserved
-			const savedSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-			expect(savedSettings.enabledModels).toEqual(["claude-opus-4-5", "gpt-5.2-codex"]);
-			expect(savedSettings.defaultThinkingLevel).toBe("high");
-			expect(savedSettings.theme).toBe("dark");
-			expect(savedSettings.defaultModel).toBe("claude-sonnet");
-		});
-
-		it("should preserve custom settings when changing theme", async () => {
-			const settingsPath = join(agentDir, "settings.json");
-			writeFileSync(
-				settingsPath,
-				JSON.stringify({
-					defaultModel: "claude-sonnet",
-				}),
-			);
-
-			const manager = SettingsManager.create(projectDir, agentDir);
-
-			// User adds custom settings externally
-			const currentSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-			currentSettings.shellPath = "/bin/zsh";
-			currentSettings.extensions = ["/path/to/extension.ts"];
-			writeFileSync(settingsPath, JSON.stringify(currentSettings, null, 2));
-
-			// User changes theme
-			manager.setTheme("light");
-			await manager.flush();
-
-			// Verify all settings preserved
-			const savedSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-			expect(savedSettings.shellPath).toBe("/bin/zsh");
-			expect(savedSettings.extensions).toEqual(["/path/to/extension.ts"]);
-			expect(savedSettings.theme).toBe("light");
-		});
-
-		it("should let in-memory changes override file changes for same key", async () => {
-			const settingsPath = join(agentDir, "settings.json");
-			writeFileSync(
-				settingsPath,
-				JSON.stringify({
-					theme: "dark",
-				}),
-			);
-
-			const manager = SettingsManager.create(projectDir, agentDir);
-
-			// User externally sets thinking level to "low"
-			const currentSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-			currentSettings.defaultThinkingLevel = "low";
-			writeFileSync(settingsPath, JSON.stringify(currentSettings, null, 2));
-
-			// But then changes it via UI to "high"
-			manager.setDefaultThinkingLevel("high");
-			await manager.flush();
-
-			// In-memory change should win
-			const savedSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-			expect(savedSettings.defaultThinkingLevel).toBe("high");
+			expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toMatchObject(saved);
 		});
 	});
 
@@ -256,6 +251,23 @@ describe("SettingsManager", () => {
 			expect(SettingsManager.create(projectDir, agentDir).getOrCreateDeviceId()).toBe(deviceId);
 			expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual({ theme: "dark", deviceId });
 		});
+
+		// senpi#5107: Sign in with ChatGPT needs a v4 UUID; a hand-edited or corrupt id is replaced, not kept.
+		it.each(["not-a-uuid", "00000000-0000-1000-8000-000000000000", ""])(
+			"replaces a stored device ID %j that is not a v4 UUID",
+			async (stored) => {
+				const settingsPath = join(agentDir, "settings.json");
+				writeFileSync(settingsPath, JSON.stringify({ deviceId: stored }));
+				const manager = SettingsManager.create(projectDir, agentDir);
+
+				const deviceId = manager.getOrCreateDeviceId();
+				await manager.flush();
+
+				expect(deviceId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+				expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual({ deviceId });
+				expect(SettingsManager.create(projectDir, agentDir).getOrCreateDeviceId()).toBe(deviceId);
+			},
+		);
 	});
 
 	describe("packages migration", () => {
@@ -528,6 +540,21 @@ describe("SettingsManager", () => {
 			const whenManager = SettingsManager.create(projectDir, agentDir);
 
 			expect(whenManager.getAgentStreamKeepAliveTimeoutMs()).toBe(expected);
+		});
+
+		it.each([
+			[undefined, 60_000],
+			[30_000, 30_000],
+			[0, undefined],
+		])("should read retry.provider.transportSilenceTimeoutMs %s as a bound of %s", (configured, expected) => {
+			writeFileSync(
+				join(agentDir, "settings.json"),
+				JSON.stringify({ retry: { provider: { transportSilenceTimeoutMs: configured } } }),
+			);
+
+			const whenManager = SettingsManager.create(projectDir, agentDir);
+
+			expect(whenManager.getAgentTransportSilenceTimeoutMs()).toBe(expected);
 		});
 
 		it("should prefer retry.provider.streamStartTimeoutMs for the agent stream start timeout", () => {
@@ -1434,16 +1461,19 @@ describe("SettingsManager", () => {
 });
 
 describe("routine settings keys", () => {
-	const testDir = join(tmpdir(), `senpi-routine-settings-${process.pid}`);
-	const agentDir = join(testDir, "agent");
-	const projectDir = join(testDir, "project");
-	const settingsPath = join(agentDir, "settings.json");
+	let testDir = "";
+	let agentDir = "";
+	let projectDir = "";
+	let settingsPath = "";
 	const logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} } as unknown as Parameters<
 		typeof excludeRoutineOnlySettingsChanges
 	>[4];
 
 	beforeEach(() => {
-		if (existsSync(testDir)) rmSync(testDir, { recursive: true });
+		testDir = mkdtempSync(join(tmpdir(), "senpi-routine-settings-"));
+		agentDir = join(testDir, "agent");
+		projectDir = join(testDir, "project");
+		settingsPath = join(agentDir, "settings.json");
 		mkdirSync(agentDir, { recursive: true });
 		mkdirSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
 	});
@@ -1485,7 +1515,7 @@ describe("SettingsManager self-write tracking", () => {
 	});
 
 	it("records file-backed writes process-wide by their resolved settings path", async () => {
-		const testDir = join(process.cwd(), "test-settings-self-write-tmp");
+		const testDir = mkdtempSync(join(tmpdir(), "senpi-settings-self-write-"));
 		const agentDir = join(testDir, "agent");
 		const projectDir = join(testDir, "project");
 		mkdirSync(agentDir, { recursive: true });
@@ -1505,7 +1535,7 @@ describe("SettingsManager self-write tracking", () => {
 	});
 
 	it("does not identify externally written content as a self-write", () => {
-		const testDir = join(process.cwd(), "test-settings-self-write-external-tmp");
+		const testDir = mkdtempSync(join(tmpdir(), "senpi-settings-self-write-external-"));
 		const agentDir = join(testDir, "agent");
 		const projectDir = join(testDir, "project");
 		const settingsPath = getSettingsPath(projectDir, agentDir, "global");
@@ -1530,7 +1560,7 @@ describe("SettingsManager self-write tracking", () => {
 	});
 
 	it("retains hashes for rapid consecutive writes", async () => {
-		const testDir = join(process.cwd(), "test-settings-self-write-rapid-tmp");
+		const testDir = mkdtempSync(join(tmpdir(), "senpi-settings-self-write-rapid-"));
 		const agentDir = join(testDir, "agent");
 		const projectDir = join(testDir, "project");
 		mkdirSync(agentDir, { recursive: true });

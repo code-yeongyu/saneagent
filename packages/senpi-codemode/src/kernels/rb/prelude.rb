@@ -59,7 +59,7 @@ def write(path, content)
   FileUtils.mkdir_p(File.dirname(resolved))
   data = content.to_s
   File.write(resolved, data)
-  __senpi_emit_status("write", { "path" => resolved, "chars" => data.length })
+  __senpi_emit_status("write", { "path" => resolved, "chars" => data.length }, force: true)
   resolved
 end
 
