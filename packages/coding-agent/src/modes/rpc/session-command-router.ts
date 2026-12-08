@@ -110,8 +110,12 @@ export class SessionCommandRouter {
 			(this.context.opensByConnection.get(connectionId)?.size ?? 0) > 0
 		);
 	}
-	releaseConnection(connectionId: string): Promise<string[]> {
-		return releaseConnection(this.context, connectionId);
+	/**
+	 * `incarnation`: the transport owner that left, read before its registration went (senpi#4788). Without one, the
+	 * leave reaches every incarnation but the transport now registered under the id.
+	 */
+	releaseConnection(connectionId: string, incarnation?: string): Promise<string[]> {
+		return releaseConnection(this.context, connectionId, incarnation);
 	}
 	setHostMemoryView(view: {
 		readonly mainHeapBytes: () => number;
