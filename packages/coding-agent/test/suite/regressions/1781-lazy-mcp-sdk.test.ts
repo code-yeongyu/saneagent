@@ -21,18 +21,19 @@ assertWorkspaceBuildPrerequisite(import.meta.url);
 
 const repoRoot = new URL("../../../../..", import.meta.url).pathname;
 
+// Probed while the file is collected: the assertions read the recorded graph, never the probe's duration (senpi#4880).
+const startupGraph = await probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/main.js`);
+
 /** Matches the package root so a transitive edge cannot slip through under a different specifier. */
 const MCP_SDK_PATTERN = /\/node_modules\/@modelcontextprotocol\//u;
 
 describe("#1781 lazy MCP SDK", () => {
 	it("does not statically reach @modelcontextprotocol/sdk from dist/main.js", () => {
-		const result = probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/main.js`);
-
 		// Guards the probe itself: a graph this small means the walk failed, not
 		// that the CLI got lean, and the assertion below would pass vacuously.
-		expect(result.entries.length).toBeGreaterThan(500);
+		expect(startupGraph.entries.length).toBeGreaterThan(500);
 
-		const reached = result.entries.filter((entry) => MCP_SDK_PATTERN.test(entry.url));
+		const reached = startupGraph.entries.filter((entry) => MCP_SDK_PATTERN.test(entry.url));
 		expect(
 			[...new Set(reached.map((entry) => entry.url))],
 			"@modelcontextprotocol/sdk is statically reachable from dist/main.js; it must stay behind the lazy boundary owned by core/extensions/builtin/mcp/sdk.lazy.ts",
