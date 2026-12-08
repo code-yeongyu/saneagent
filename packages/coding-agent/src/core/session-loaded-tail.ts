@@ -56,9 +56,7 @@ export function planLoadedTail(entries: readonly FileEntry[]): LoadedTail | unde
 	}
 
 	const header = entries.find((entry) => entry.type === "session");
-	const prefix = entries
-		.slice(0, firstKeptIndex)
-		.filter((entry): entry is SessionEntry => entry.type !== "session" && keepsBeforeWindow(entry, pathIds));
+	const prefix = retainedBeforeWindow(entries.slice(0, firstKeptIndex), pathIds);
 	const retained: FileEntry[] = header === undefined ? [] : [header];
 	let parentId: string | null = null;
 	for (const entry of prefix) {
@@ -75,15 +73,31 @@ export function planLoadedTail(entries: readonly FileEntry[]): LoadedTail | unde
 }
 
 /**
- * Before the window, the mirror keeps the leaf path's non-message entries (model and thinking
- * changes, earlier compactions, custom state) and every label and session name, which describe
- * the whole session rather than one branch. Lifecycle bookkeeping is left in the file: restoration
- * folds it from the whole history, and a long-lived session writes more of it than of anything else
- * (senpi#7596).
+ * What the resident mirror keeps from before a compaction's kept window, after a live compaction and on reopen
+ * alike, in file order: every label and session name, which describe the whole session rather than one branch, and
+ * of the leaf path's other entries the newest of each kind (each `customType` for a custom entry) - the model and
+ * thinking level the window starts from, the latest compaction, an extension's latest state marker, which is what a
+ * branch reader walking back for the newest one finds. Conversation (`message`, `custom_message`) is what the
+ * compaction summarized, and lifecycle bookkeeping is folded from the whole history (senpi#7596); both, and every
+ * older marker of a kind, stay in the file, where full-history reads and `reduceHistory` folds get them. Without the
+ * newest-per-kind bound the mirror grew with the session's age: a 32-compaction orchestrator kept 11,486 pre-window
+ * entries, 54.6 MB of live heap against 9.4 MB (senpi#8168).
  */
-function keepsBeforeWindow(entry: SessionEntry, pathIds: ReadonlySet<string>): boolean {
-	if (entry.type === "label" || entry.type === "session_info") return true;
-	return entry.type !== "message" && !isLifecycleBookkeeping(entry) && pathIds.has(entry.id);
+export function retainedBeforeWindow(prefix: readonly FileEntry[], pathIds: ReadonlySet<string>): SessionEntry[] {
+	const newestOfKind = new Map<string, string>();
+	for (const entry of prefix) {
+		if (entry.type === "session" || !pathIds.has(entry.id) || !isStateBeforeWindow(entry)) continue;
+		newestOfKind.set(entry.type === "custom" ? `custom:${entry.customType}` : entry.type, entry.id);
+	}
+	const kept = new Set(newestOfKind.values());
+	return prefix.filter(
+		(entry): entry is SessionEntry =>
+			entry.type !== "session" && (entry.type === "label" || entry.type === "session_info" || kept.has(entry.id)),
+	);
+}
+
+function isStateBeforeWindow(entry: SessionEntry): boolean {
+	return entry.type !== "message" && entry.type !== "custom_message" && !isLifecycleBookkeeping(entry);
 }
 
 function leafPath(leaf: SessionEntry | undefined, byId: ReadonlyMap<string, SessionEntry>): SessionEntry[] {

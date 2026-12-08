@@ -82,7 +82,8 @@ const successOutput = terminalOutput
 			? "Login successful.\n"
 			: "\nLogin successful.\n";
 process.stdout.write("Opening browser to sign in…\n");
-process.stdout.write(`If the browser didn't open, visit: ${manualUrl}\n`);
+// `-split`: 2.1.337 (SDK 0.3.337) prints the copy-code URL on its own line after the prompt (senpi#7173).
+process.stdout.write(`If the browser didn't open, visit:${mode.endsWith("-split") ? "\n" : " "}${manualUrl}\n`);
 if (process.env.BROWSER) spawnSync(process.env.BROWSER, [AUTOMATIC_URL], { stdio: "ignore" });
 process.stdout.write("Paste code here if prompted > ");
 

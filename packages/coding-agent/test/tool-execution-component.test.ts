@@ -113,6 +113,7 @@ function captureTodoTool(): ToolDefinition<typeof TODO_PARAMS_SCHEMA> {
 }
 
 type InteractiveModeStopThis = {
+	providerWait: { dispose(): void };
 	streamingReveal: { stop(): void };
 	toolResultReveal: { stop(): void };
 	disposeActiveSelector(): void;
@@ -1283,6 +1284,7 @@ describe("ToolExecutionComponent parity", () => {
 		const clearPendingTools = vi.fn();
 		const stopChatToolAnimations = vi.fn();
 		const fakeThis: InteractiveModeStopThis = {
+			providerWait: { dispose: vi.fn() },
 			streamingReveal: { stop: vi.fn() },
 			toolResultReveal: { stop: vi.fn() },
 			disposeActiveSelector: vi.fn(),

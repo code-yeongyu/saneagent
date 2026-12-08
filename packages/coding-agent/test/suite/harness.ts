@@ -124,6 +124,8 @@ export interface HarnessOptions {
 	fauxStreamOptions?: { tokensPerSecond?: number };
 	settings?: Partial<Settings>;
 	systemPrompt?: string;
+	/** The resource loader's system prompt, which replaces the built one for the session's requests. */
+	loaderSystemPrompt?: string;
 	tools?: AgentTool[];
 	initialActiveToolNames?: string[];
 	allowedToolNames?: string[];
@@ -318,7 +320,11 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		}
 	}
 	const resourceLoader =
-		options.resourceLoader ?? createTestResourceLoader(extensionsResult ? { extensionsResult } : undefined);
+		options.resourceLoader ??
+		createTestResourceLoader({
+			...(extensionsResult ? { extensionsResult } : {}),
+			...(options.loaderSystemPrompt !== undefined ? { systemPrompt: options.loaderSystemPrompt } : {}),
+		});
 
 	if (options.restoreSessionContext) {
 		const existing = await sessionManager.buildSessionContext();
