@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { getModel, streamSimple } from "../src/compat.ts";
+import { streamSimple } from "../src/compat.ts";
 import type { AssistantMessage, Context, Model, SimpleStreamOptions, ToolResultMessage, Usage } from "../src/types.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 interface AnthropicPayload {
 	thinking?: { type: string };
@@ -80,7 +81,11 @@ function assistantBlocks(payload: AnthropicPayload): Array<{ type: string; id?: 
 }
 
 describe("Anthropic cross-model history hardening", () => {
-	const model = getModel("anthropic", "claude-sonnet-4-5");
+	const model = catalogModel(
+		"anthropic",
+		"anthropic-messages",
+		(candidate) => candidate.reasoning && candidate.compat?.forceAdaptiveThinking !== true,
+	);
 
 	it("never collides when truncating long foreign tool call ids", async () => {
 		const sharedPrefix = `call_${"A".repeat(200)}`;
@@ -148,13 +153,17 @@ describe("Anthropic cross-model history hardening", () => {
 		// claude-fable-5: HTTP 200), and every change to `thinking` re-keys the
 		// prompt cache, so the request keeps the caller's effort instead of
 		// degrading to `effort: "low"`.
-		const fable = getModel("anthropic", "claude-fable-5");
+		const adaptiveModel = catalogModel(
+			"anthropic",
+			"anthropic-messages",
+			(candidate) => candidate.compat?.forceAdaptiveThinking === true,
+		);
 		const { assistant, results } = foreignToolTurn([{ id: "call_abc", name: "bash" }]);
 		const context: Context = {
 			messages: [{ role: "user", content: "run tools", timestamp: Date.now() - 3000 }, assistant, ...results],
 		};
 
-		const payload = await capturePayload(fable, context, { reasoning: "high" });
+		const payload = await capturePayload(adaptiveModel, context, { reasoning: "high" });
 
 		expect(payload.thinking?.type).toBe("adaptive");
 		expect(payload.output_config).toEqual({ effort: "high" });
@@ -166,19 +175,23 @@ describe("Anthropic cross-model history hardening", () => {
 		// tool call; degrading the continuation to `disabled` re-keyed the whole
 		// cached prefix on every tool turn (28k tokens re-written per turn in the
 		// 2026-09-09 capture).
-		const opus = getModel("anthropic", "claude-opus-5");
+		const adaptiveModel = catalogModel(
+			"anthropic",
+			"anthropic-messages",
+			(candidate) => candidate.compat?.forceAdaptiveThinking === true,
+		);
 		const { assistant, results } = foreignToolTurn([{ id: "toolu_native", name: "read" }]);
 		const nativeAssistant: AssistantMessage = {
 			...assistant,
 			api: "anthropic-messages",
 			provider: "anthropic",
-			model: "claude-opus-5",
+			model: adaptiveModel.id,
 		};
 		const context: Context = {
 			messages: [{ role: "user", content: "read it", timestamp: Date.now() - 3000 }, nativeAssistant, ...results],
 		};
 
-		const payload = await capturePayload(opus, context, { reasoning: "high" });
+		const payload = await capturePayload(adaptiveModel, context, { reasoning: "high" });
 
 		expect(payload.thinking?.type).toBe("adaptive");
 		expect(payload.output_config).toEqual({ effort: "high" });
@@ -190,7 +203,7 @@ describe("Anthropic cross-model history hardening", () => {
 			...assistant,
 			api: "anthropic-messages",
 			provider: "anthropic",
-			model: "claude-sonnet-4-5",
+			model: model.id,
 		};
 		const context: Context = {
 			messages: [{ role: "user", content: "read it", timestamp: Date.now() - 3000 }, nativeAssistant, ...results],

@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DefaultResourceLoader } from "../src/core/resource-loader.ts";
 import { createAgentSession } from "../src/core/sdk.ts";
@@ -9,6 +8,7 @@ import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import { createAllToolDefinitions } from "../src/core/tools/index.ts";
 import { wrapToolDefinition } from "../src/core/tools/tool-definition-wrapper.ts";
+import { catalogModel } from "../../ai/test/catalog-model.ts";
 
 const strictToolNames = ["read", "bash", "powershell", "edit", "write"] as const;
 
@@ -85,7 +85,7 @@ describe("strict built-in tools", () => {
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
-			model: getModel("anthropic", "claude-sonnet-4-5"),
+			model: catalogModel("anthropic", "anthropic-messages"),
 			settingsManager,
 			sessionManager: SessionManager.inMemory(cwd),
 			resourceLoader,

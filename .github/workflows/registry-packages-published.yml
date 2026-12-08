@@ -19,9 +19,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its superseded run; a main push has a group per commit and is never cancelled
+# (senpi#8348).
 concurrency:
-  group: registry-packages-published-${{ github.ref }}
-  cancel-in-progress: true
+  group: registry-packages-published-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:

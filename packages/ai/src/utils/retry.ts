@@ -575,7 +575,7 @@ export function isRetryableAssistantError(message: AssistantMessage): boolean {
  * timeout diagnostics.
  */
 const PROVIDER_STREAM_STALL_ERROR_PATTERN =
-	/^(?:Idle timeout waiting for provider stream after \d+ms|Provider stream start timed out after \d+ms(?: \([^)]*\))?|Provider stream sent only keep-alives and timed out after \d+ms(?: \([^)]*\))?|WebSocket liveness timeout after \d+ms \(\d+ pings unanswered\)|Provider stream stalled after the last output item: response\.completed timed out after \d+ms)$/i;
+	/^(?:Idle timeout waiting for provider stream after \d+ms|Provider stream start timed out after \d+ms(?: \([^)]*\))?|Provider stream sent only keep-alives and timed out after \d+ms(?: \([^)]*\))?|Provider transport went silent and timed out after \d+ms(?: \([^)]*\))?|WebSocket liveness timeout after \d+ms \(\d+ pings unanswered\)|Provider stream stalled after the last output item: response\.completed timed out after \d+ms)$/i;
 const PROVIDER_TRANSPORT_TIMEOUT_ERROR_PATTERN = /^Request timed out\.?$/i;
 
 export function isProviderStreamStallError(message: AssistantMessage): boolean {
@@ -599,6 +599,11 @@ const PROVIDER_STALL_PHASES: ReadonlyArray<{
 		pattern: /^Provider stream sent only keep-alives and timed out after (\d+)ms/i,
 		symptom: "kept the connection alive but sent no response",
 		setting: "retry.provider.keepAliveTimeoutMs",
+	},
+	{
+		pattern: /^Provider transport went silent and timed out after (\d+)ms/i,
+		symptom: "sent no bytes at all (not even keep-alives)",
+		setting: "retry.provider.transportSilenceTimeoutMs",
 	},
 	{
 		pattern: /^Idle timeout waiting for provider stream after (\d+)ms/i,

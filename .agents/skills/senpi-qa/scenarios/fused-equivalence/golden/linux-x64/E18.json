@@ -3571,12 +3571,13 @@
           "name": "read",
           "status": "ok",
           "slowestHandlers": 5,
-          "preflightMs": "<measured>",
-          "executeMs": "<measured>",
-          "afterMs": "<measured>",
           "arguments": {
            "path": "n.txt"
-          }
+          },
+          "durationMs": "<duration>",
+          "preflightMs": "<measured>",
+          "executeMs": "<measured>",
+          "afterMs": "<measured>"
          }
         ],
         "complete": true
@@ -3605,12 +3606,13 @@
           "name": "read",
           "status": "ok",
           "slowestHandlers": 5,
-          "preflightMs": "<measured>",
-          "executeMs": "<measured>",
-          "afterMs": "<measured>",
           "arguments": {
            "path": "n.txt"
-          }
+          },
+          "durationMs": "<duration>",
+          "preflightMs": "<measured>",
+          "executeMs": "<measured>",
+          "afterMs": "<measured>"
          }
         ],
         "complete": true
@@ -3644,12 +3646,13 @@
            "name": "read",
            "status": "ok",
            "slowestHandlers": 5,
-           "preflightMs": "<measured>",
-           "executeMs": "<measured>",
-           "afterMs": "<measured>",
            "arguments": {
             "path": "n.txt"
-           }
+           },
+           "durationMs": "<duration>",
+           "preflightMs": "<measured>",
+           "executeMs": "<measured>",
+           "afterMs": "<measured>"
           }
          ],
          "complete": true
@@ -3721,12 +3724,13 @@
            "name": "read",
            "status": "ok",
            "slowestHandlers": 5,
-           "preflightMs": "<measured>",
-           "executeMs": "<measured>",
-           "afterMs": "<measured>",
            "arguments": {
             "path": "n.txt"
-           }
+           },
+           "durationMs": "<duration>",
+           "preflightMs": "<measured>",
+           "executeMs": "<measured>",
+           "afterMs": "<measured>"
           }
          ],
          "complete": true
@@ -3822,11 +3826,11 @@
      {
       "type": "message_update",
       "usage": {
-       "input": 1,
-       "output": 1,
+       "input": 0,
+       "output": 0,
        "cacheRead": 0,
        "cacheWrite": 0,
-       "totalTokens": 2,
+       "totalTokens": 0,
        "cost": {
         "input": 0,
         "output": 0,
@@ -4132,12 +4136,13 @@
            "name": "read",
            "status": "ok",
            "slowestHandlers": 5,
-           "preflightMs": "<measured>",
-           "executeMs": "<measured>",
-           "afterMs": "<measured>",
            "arguments": {
             "path": "n.txt"
-           }
+           },
+           "durationMs": "<duration>",
+           "preflightMs": "<measured>",
+           "executeMs": "<measured>",
+           "afterMs": "<measured>"
           }
          ],
          "complete": true
@@ -4342,6 +4347,7 @@
     {
      "type": "session",
      "version": 3,
+     "engineVersion": "<engine-version>",
      "id": "<uuid:1>",
      "timestamp": "<ts:entries.timestamp:1>",
      "cwd": "<sandbox>/work"
@@ -4521,12 +4527,13 @@
          "name": "read",
          "status": "ok",
          "slowestHandlers": 5,
-         "preflightMs": "<measured>",
-         "executeMs": "<measured>",
-         "afterMs": "<measured>",
          "arguments": {
           "path": "n.txt"
-         }
+         },
+         "durationMs": "<duration>",
+         "preflightMs": "<measured>",
+         "executeMs": "<measured>",
+         "afterMs": "<measured>"
         }
        ],
        "complete": true

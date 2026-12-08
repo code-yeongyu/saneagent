@@ -103,6 +103,7 @@ export {
 	type RpcEventListener,
 	RpcTransportGoneError,
 } from "./rpc/rpc-client.ts";
+export type { RpcSessionLifecycle, RpcSessionLifecycleEvent } from "./rpc/lifecycle-delivery.ts";
 export { runRpcMode } from "./rpc/rpc-mode.ts";
 export type {
 	RpcCommand,

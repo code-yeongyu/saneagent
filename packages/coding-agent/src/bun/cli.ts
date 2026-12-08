@@ -3,6 +3,9 @@
 // then read-only metadata can answer before provider registration. Normal runs still
 // set up process identity and providers before loading the full CLI. First of all, the OSC 7577 token leaves the
 // startup environment by an in-place exec, which re-runs everything evaluated before it (senpi#7493).
+// The cwd guard comes first, as in `cli.ts`: the internal bootstrap below evaluates modules that read process.cwd(),
+// and a deleted working directory must be recovered before any of them runs (senpi#4170).
+import "../valid-cwd.ts";
 import "../program-resume-startup.ts";
 import "./sandbox-env-setup.ts";
 // The coordinated-start stub reads its hand-off from the restored environment and releases its filler pipes

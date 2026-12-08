@@ -151,6 +151,8 @@ function nestedStructure(entry: Json, key: string, value: Json, token: string): 
 			return key === "message" ? messageSkeleton(value, token) : undefined;
 		case "compaction":
 			if (key === "systemMessage") return value;
+			if (key === "firstUserMessage" && isObject(value.message))
+				return { entryId: value.entryId, message: messageSkeleton(value.message, token) };
 			return key === "details" && value.retainedMessagePolicy !== undefined
 				? { retainedMessagePolicy: value.retainedMessagePolicy }
 				: undefined;

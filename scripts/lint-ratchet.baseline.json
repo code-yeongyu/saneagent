@@ -154,7 +154,8 @@
     "typescript/no-explicit-any": 17
   },
   "packages/agent/test/agent.test.ts": {
-    "senpi-testing/no-fixed-sleep": 6
+    "senpi-testing/no-fixed-sleep": 6,
+    "senpi-testing/no-literal-catalog-lookup": 2
   },
   "packages/agent/test/execution/hand-conformance-vacuity.test.ts": {
     "senpi-testing/no-module-mock": 1
@@ -375,48 +376,121 @@
   },
   "packages/ai/test/abort.test.ts": {
     "senpi-testing/no-flake-masking": 45,
+    "senpi-testing/no-literal-catalog-lookup": 21,
     "typescript/no-non-null-assertion": 1
   },
+  "packages/ai/test/alibaba-token-plan-models.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/ai/test/anthropic-adjacent-user-tool-result-coalesce.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3,
     "typescript/no-non-null-assertion": 2
   },
   "packages/ai/test/anthropic-auth-token.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
+  "packages/ai/test/anthropic-cache-write-1h-cost.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3
+  },
+  "packages/ai/test/anthropic-deferred-tools.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/ai/test/anthropic-eager-tool-input-e2e.test.ts": {
     "senpi-testing/no-flake-masking": 2
+  },
+  "packages/ai/test/anthropic-effort-fallback.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 5
   },
   "packages/ai/test/anthropic-federation.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
+  "packages/ai/test/anthropic-final-tool-pair-guard.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/anthropic-force-adaptive-thinking.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 4
+  },
+  "packages/ai/test/anthropic-glm-server-search-replay.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/anthropic-haiku-5-5.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2
+  },
   "packages/ai/test/anthropic-long-cache-retention-e2e.test.ts": {
     "senpi-testing/no-flake-masking": 1
+  },
+  "packages/ai/test/anthropic-mid-conversation-effort.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 6
+  },
+  "packages/ai/test/anthropic-mid-output-fallback-ideal.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3
   },
   "packages/ai/test/anthropic-on-payload-headers.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
+  "packages/ai/test/anthropic-on-response-error.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/ai/test/anthropic-opus-4-8-smoke.test.ts": {
-    "senpi-testing/no-flake-masking": 2
+    "senpi-testing/no-flake-masking": 2,
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/anthropic-opus-5-5.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2
+  },
+  "packages/ai/test/anthropic-provider-native-replay.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 16
+  },
+  "packages/ai/test/anthropic-request-shape-log-rejected.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/ai/test/anthropic-root-union-tool-schema.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3,
     "senpi-testing/no-module-mock": 1
   },
+  "packages/ai/test/anthropic-server-fallback-abort.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 9
+  },
+  "packages/ai/test/anthropic-sonnet-5-5.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/anthropic-sse-parsing.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 14
+  },
+  "packages/ai/test/anthropic-temperature-compat.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 5
+  },
   "packages/ai/test/anthropic-thinking-binding-e2e.test.ts": {
-    "senpi-testing/no-flake-masking": 1
+    "senpi-testing/no-flake-masking": 1,
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/ai/test/anthropic-thinking-disable.test.ts": {
     "senpi-testing/no-flake-masking": 2
   },
   "packages/ai/test/anthropic-tool-choice-compat.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 14,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/anthropic-tool-reference-native-search.test.ts": {
     "typescript/no-non-null-assertion": 2
   },
+  "packages/ai/test/anthropic-tool-reference-replay-fallback.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/anthropic-unavailable-tool-demotion.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/anthropic-web-search-replay-encryption.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/anthropic.provider-native.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3
+  },
   "packages/ai/test/assistant-message-frame.test.ts": {
     "typescript/no-non-null-assertion": 2
   },
   "packages/ai/test/azure-openai-base-url.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 9,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/bai-live.test.ts": {
@@ -425,7 +499,11 @@
   "packages/ai/test/bai-routing.test.ts": {
     "senpi-testing/no-module-mock": 3
   },
+  "packages/ai/test/baseten-models.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 4
+  },
   "packages/ai/test/bedrock-cache-write-1h-cost.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/bedrock-convert-messages.test.ts": {
@@ -434,15 +512,19 @@
     "typescript/no-non-null-assertion": 1
   },
   "packages/ai/test/bedrock-credentials.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/bedrock-custom-headers.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/bedrock-endpoint-resolution.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 9,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/bedrock-error-metadata.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/bedrock-models.test.ts": {
@@ -452,6 +534,7 @@
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/bedrock-raw-stop-reason.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/bedrock-redacted-reasoning.test.ts": {
@@ -459,16 +542,41 @@
     "typescript/no-explicit-any": 2,
     "typescript/no-non-null-assertion": 5
   },
+  "packages/ai/test/bedrock-summarized-thinking-usage.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/ai/test/bedrock-thinking-payload.test.ts": {
     "senpi-testing/no-flake-masking": 2,
+    "senpi-testing/no-literal-catalog-lookup": 23,
     "typescript/no-explicit-any": 1
   },
   "packages/ai/test/cache-retention.test.ts": {
     "typescript/no-explicit-any": 17,
     "typescript/no-non-null-assertion": 1
   },
+  "packages/ai/test/chatgpt-subscription-cache-affinity-e2e.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/chatgpt-subscription-gpt-61-terra.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 7
+  },
+  "packages/ai/test/chatgpt-subscription-rename.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/classifier-models.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3
+  },
   "packages/ai/test/cli-installation-id.test.ts": {
     "senpi-testing/no-module-mock": 3
+  },
+  "packages/ai/test/cloudflare-workers-ai-system-one.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3
+  },
+  "packages/ai/test/codex-websocket-cached-probe.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/context-exhaustion-guard-stream.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/ai/test/context-overflow.test.ts": {
     "senpi-testing/no-flake-masking": 36,
@@ -497,35 +605,51 @@
     "typescript/no-non-null-assertion": 3
   },
   "packages/ai/test/empty.test.ts": {
-    "senpi-testing/no-flake-masking": 254
+    "senpi-testing/no-flake-masking": 254,
+    "senpi-testing/no-literal-catalog-lookup": 37
   },
   "packages/ai/test/faux-provider.test.ts": {
     "typescript/no-non-null-assertion": 2
   },
+  "packages/ai/test/fireworks-models.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2
+  },
+  "packages/ai/test/github-copilot-account-endpoint.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/ai/test/github-copilot-anthropic.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 4,
     "senpi-testing/no-module-mock": 1,
     "typescript/no-non-null-assertion": 2
+  },
+  "packages/ai/test/github-copilot-errors.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3
   },
   "packages/ai/test/glm-5.3-thinking.test.ts": {
     "senpi-testing/no-module-mock": 1,
     "typescript/no-non-null-assertion": 4
   },
   "packages/ai/test/google-interleave-capture.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/google-producer-capture.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/google-raw-stop-reason.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 9,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/google-thinking-disable.test.ts": {
     "senpi-testing/no-flake-masking": 18
   },
   "packages/ai/test/google-vertex-api-key-resolution.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/google.provider-native.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/gpt-6-astra-catalog.test.ts": {
@@ -538,16 +662,22 @@
     "senpi-testing/no-flake-masking": 100
   },
   "packages/ai/test/images-models.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3,
     "typescript/no-non-null-assertion": 8
   },
   "packages/ai/test/images-registry-builtins.test.ts": {
     "senpi-testing/no-module-mock": 2
   },
   "packages/ai/test/images.test.ts": {
-    "senpi-testing/no-flake-masking": 2
+    "senpi-testing/no-flake-masking": 2,
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/ai/test/interleaved-thinking.test.ts": {
-    "senpi-testing/no-flake-masking": 4
+    "senpi-testing/no-flake-masking": 4,
+    "senpi-testing/no-literal-catalog-lookup": 4
+  },
+  "packages/ai/test/issue-891-thinking-capabilities.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3
   },
   "packages/ai/test/live-api-gates.test.ts": {
     "senpi-testing/no-module-mock": 1
@@ -558,29 +688,44 @@
   "packages/ai/test/message-types.test.ts": {
     "typescript/no-explicit-any": 1
   },
+  "packages/ai/test/mistral-http-transport.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 11
+  },
+  "packages/ai/test/mistral-reasoning-mode.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/ai/test/model-switch-replay-policy-table.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/model-types.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2,
     "typescript/no-non-null-assertion": 7
   },
   "packages/ai/test/models-runtime.test.ts": {
-    "senpi-testing/no-fixed-sleep": 4
+    "senpi-testing/no-fixed-sleep": 3
   },
   "packages/ai/test/oauth-no-anthropic-flow.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/openai-completions-cache-control-format.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/openai-completions-cache-creation-usage.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/openai-completions-empty-tools.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 8,
     "senpi-testing/no-module-mock": 1,
     "typescript/no-non-null-assertion": 8
   },
+  "packages/ai/test/openai-completions-message-order.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/ai/test/openai-completions-prompt-cache.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 5,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/openai-completions-provider-stream-event.test.ts": {
@@ -595,8 +740,14 @@
   "packages/ai/test/openai-completions-response-model.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
+  "packages/ai/test/openai-completions-retry-after-terminal.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/ai/test/openai-completions-retry.test.ts": {
     "senpi-testing/no-module-mock": 1
+  },
+  "packages/ai/test/openai-completions-stream-lifecycle.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/ai/test/openai-completions-thinking-token-budget.test.ts": {
     "senpi-testing/no-module-mock": 1
@@ -606,9 +757,13 @@
   },
   "packages/ai/test/openai-completions-tool-choice.test.ts": {
     "senpi-testing/no-module-mock": 1,
-    "typescript/no-non-null-assertion": 54
+    "typescript/no-non-null-assertion": 5
+  },
+  "packages/ai/test/openai-completions-tool-result-images.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3
   },
   "packages/ai/test/openai-completions-vllm-priority.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/openai-config-update.test.ts": {
@@ -623,29 +778,90 @@
   "packages/ai/test/openai-images-output-options.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
+  "packages/ai/test/openai-images-provider.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/ai/test/openai-images.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
+  "packages/ai/test/openai-responses-allowed-tools-refusal.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2
+  },
+  "packages/ai/test/openai-responses-allowed-tools-websocket.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/openai-responses-allowed-tools.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2
+  },
   "packages/ai/test/openai-responses-cache-affinity-e2e.test.ts": {
     "senpi-testing/no-flake-masking": 1,
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "typescript/no-non-null-assertion": 1
   },
+  "packages/ai/test/openai-responses-compat.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 13
+  },
+  "packages/ai/test/openai-responses-empty-tool-result.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/openai-responses-foreign-signature.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/ai/test/openai-responses-foreign-toolcall-id.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "typescript/no-non-null-assertion": 1
+  },
+  "packages/ai/test/openai-responses-message-id.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/openai-responses-prompt-cache-breakpoint.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 4
+  },
+  "packages/ai/test/openai-responses-prompt-cache-comparison.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 6
+  },
+  "packages/ai/test/openai-responses-prompt-cache-key.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 4
+  },
+  "packages/ai/test/openai-responses-prompt-cache-prewarm.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 6
   },
   "packages/ai/test/openai-responses-reasoning-replay-e2e.test.ts": {
     "senpi-testing/no-flake-masking": 3,
     "typescript/no-explicit-any": 11
   },
+  "packages/ai/test/openai-responses-siwc.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/ai/test/openai-responses-terminal-event.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
+  "packages/ai/test/openai-responses-thinking-matrix.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 16
+  },
   "packages/ai/test/openai-responses-tool-choice.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "senpi-testing/no-module-mock": 1,
     "typescript/no-non-null-assertion": 1
   },
   "packages/ai/test/openai-responses-tool-result-images.test.ts": {
-    "senpi-testing/no-flake-masking": 8
+    "senpi-testing/no-flake-masking": 8,
+    "senpi-testing/no-literal-catalog-lookup": 3
+  },
+  "packages/ai/test/openai-responses-web-search-compat.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/openai-responses.provider-native.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2
+  },
+  "packages/ai/test/openai-ultrafast.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 6
+  },
+  "packages/ai/test/opengateway-models.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2
+  },
+  "packages/ai/test/opengateway-runtime-refresh.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2
   },
   "packages/ai/test/openrouter-cache-write-repro.test.ts": {
     "senpi-testing/no-flake-masking": 2,
@@ -660,19 +876,24 @@
   "packages/ai/test/openrouter-oauth.test.ts": {
     "typescript/no-non-null-assertion": 1
   },
-  "packages/ai/test/opus-4-7.test.ts": {
-    "typescript/no-non-null-assertion": 6
-  },
   "packages/ai/test/pi-messages.test.ts": {
     "typescript/no-non-null-assertion": 2
   },
+  "packages/ai/test/producer-capture-native.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2
+  },
   "packages/ai/test/producer-capture.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2,
     "senpi-testing/no-module-mock": 1
+  },
+  "packages/ai/test/producer-responses-capture-fixture.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/ai/test/provider-error-body-passthrough.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/provider-error-body-regression.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2,
     "senpi-testing/no-module-mock": 2
   },
   "packages/ai/test/provider-scope-two-copies.test.ts": {
@@ -680,31 +901,53 @@
   },
   "packages/ai/test/providers.test.ts": {
     "senpi-testing/no-fixed-sleep": 1,
+    "senpi-testing/no-literal-catalog-lookup": 18,
     "typescript/no-non-null-assertion": 7
   },
   "packages/ai/test/qwen-token-plan-models.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
+  "packages/ai/test/radius-provider.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 4
+  },
+  "packages/ai/test/replaced-install.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/ai/test/responseid.test.ts": {
     "senpi-testing/no-flake-masking": 22,
     "typescript/no-non-null-assertion": 1
   },
+  "packages/ai/test/responses-stable-prefix.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/responses-web-search-replay.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/scratch.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/ai/test/stop-details.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2
+  },
   "packages/ai/test/stream.test.ts": {
     "senpi-testing/no-flake-masking": 243,
+    "senpi-testing/no-literal-catalog-lookup": 45,
     "typescript/no-non-null-assertion": 1
   },
   "packages/ai/test/supports-xhigh.test.ts": {
-    "typescript/no-non-null-assertion": 8
+    "typescript/no-non-null-assertion": 6
   },
   "packages/ai/test/telemetry-options.test.ts": {
     "typescript/no-non-null-assertion": 2
   },
   "packages/ai/test/tokens.test.ts": {
     "senpi-testing/no-flake-masking": 66,
+    "senpi-testing/no-literal-catalog-lookup": 28,
     "typescript/no-non-null-assertion": 1
   },
   "packages/ai/test/tool-call-id-normalization.test.ts": {
     "senpi-testing/no-flake-masking": 4,
+    "senpi-testing/no-literal-catalog-lookup": 4,
     "typescript/no-explicit-any": 2,
     "typescript/no-non-null-assertion": 1
   },
@@ -743,20 +986,27 @@
   },
   "packages/ai/test/tool-call-without-result.test.ts": {
     "senpi-testing/no-flake-masking": 64,
+    "senpi-testing/no-literal-catalog-lookup": 28,
     "typescript/no-non-null-assertion": 1
   },
   "packages/ai/test/total-tokens.test.ts": {
-    "senpi-testing/no-flake-masking": 74,
-    "typescript/no-non-null-assertion": 1
+    "senpi-testing/no-flake-masking": 74
   },
   "packages/ai/test/unicode-surrogate.test.ts": {
-    "senpi-testing/no-flake-masking": 188
+    "senpi-testing/no-flake-masking": 188,
+    "senpi-testing/no-literal-catalog-lookup": 34
+  },
+  "packages/ai/test/venice-models.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/ai/test/xai-completions.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/xai-responses.test.ts": {
     "typescript/no-non-null-assertion": 2
+  },
+  "packages/ai/test/xhigh.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3
   },
   "packages/ai/test/xiaomi-token-plan-ams-anthropic-empty-signature-smoke.test.ts": {
     "senpi-testing/no-flake-masking": 2,
@@ -881,6 +1131,9 @@
   "packages/client/test/support.ts": {
     "typescript/no-non-null-assertion": 1
   },
+  "packages/coding-agent/examples/extensions/custom-compaction.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/coding-agent/examples/extensions/custom-provider-anthropic/index.ts": {
     "typescript/no-explicit-any": 28,
     "typescript/no-non-null-assertion": 1
@@ -912,6 +1165,9 @@
   "packages/coding-agent/examples/extensions/subagent/index.ts": {
     "typescript/no-explicit-any": 3
   },
+  "packages/coding-agent/examples/extensions/summarize.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/coding-agent/examples/extensions/tool-override.ts": {
     "typescript/no-explicit-any": 1
   },
@@ -923,6 +1179,9 @@
   },
   "packages/coding-agent/examples/rpc-extension-ui.ts": {
     "typescript/no-non-null-assertion": 3
+  },
+  "packages/coding-agent/examples/sdk/02-custom-model.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/coding-agent/scripts/qa-rpc-socket/expected-entries.test.ts": {
     "senpi-testing/no-flake-masking": 1
@@ -1266,32 +1525,20 @@
     "senpi-testing/no-module-mock": 1
   },
   "packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts": {
-    "typescript/no-non-null-assertion": 9
+    "typescript/no-non-null-assertion": 8
   },
   "packages/coding-agent/test/agent-session-auto-title.test.ts": {
     "senpi-testing/no-fixed-sleep": 1
   },
   "packages/coding-agent/test/agent-session-branching.test.ts": {
     "senpi-testing/no-flake-masking": 1,
-    "typescript/no-non-null-assertion": 3
+    "typescript/no-non-null-assertion": 2
   },
   "packages/coding-agent/test/agent-session-concurrent.test.ts": {
-    "typescript/no-non-null-assertion": 6
-  },
-  "packages/coding-agent/test/agent-session-dynamic-provider.test.ts": {
-    "typescript/no-non-null-assertion": 2
+    "typescript/no-non-null-assertion": 1
   },
   "packages/coding-agent/test/agent-session-dynamic-tools.test.ts": {
-    "typescript/no-non-null-assertion": 7
-  },
-  "packages/coding-agent/test/agent-session-retry.test.ts": {
     "typescript/no-non-null-assertion": 2
-  },
-  "packages/coding-agent/test/agent-session-stats.test.ts": {
-    "typescript/no-non-null-assertion": 1
-  },
-  "packages/coding-agent/test/agent-session-system-prompt.test.ts": {
-    "typescript/no-non-null-assertion": 1
   },
   "packages/coding-agent/test/agent-session-tree-navigation.test.ts": {
     "senpi-testing/no-fixed-sleep": 1,
@@ -1349,7 +1596,7 @@
     "senpi-testing/no-flake-masking": 4
   },
   "packages/coding-agent/test/bounded-realpath.test.ts": {
-    "senpi-testing/no-flake-masking": 3,
+    "senpi-testing/no-flake-masking": 2,
     "senpi-testing/no-module-mock": 1
   },
   "packages/coding-agent/test/branch-summarization.test.ts": {
@@ -1440,6 +1687,7 @@
     "typescript/no-non-null-assertion": 3
   },
   "packages/coding-agent/test/compaction/summarization-reasoning-payload.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 4,
     "typescript/no-explicit-any": 2
   },
   "packages/coding-agent/test/compaction/summarization-tooluse-retry.test.ts": {
@@ -1478,9 +1726,6 @@
   },
   "packages/coding-agent/test/default-global-extension-fast-path.test.ts": {
     "senpi-testing/no-module-mock": 1
-  },
-  "packages/coding-agent/test/default-tools-setting.test.ts": {
-    "typescript/no-non-null-assertion": 4
   },
   "packages/coding-agent/test/diff-intraline-no-diffwords.test.ts": {
     "senpi-testing/no-module-mock": 1
@@ -1618,9 +1863,6 @@
   "packages/coding-agent/test/helpers/rpc-host-daemon-sandbox.ts": {
     "typescript/no-non-null-assertion": 1
   },
-  "packages/coding-agent/test/high-reasoning-warning-event.test.ts": {
-    "typescript/no-non-null-assertion": 1
-  },
   "packages/coding-agent/test/high-reasoning-warning-tui.test.ts": {
     "typescript/no-explicit-any": 1
   },
@@ -1636,7 +1878,7 @@
   "packages/coding-agent/test/integration/compaction-real-api.test.ts": {
     "senpi-testing/no-flake-masking": 16,
     "typescript/no-explicit-any": 15,
-    "typescript/no-non-null-assertion": 10
+    "typescript/no-non-null-assertion": 5
   },
   "packages/coding-agent/test/interactive-mode-anthropic-warning.test.ts": {
     "typescript/no-explicit-any": 8
@@ -1677,9 +1919,6 @@
   },
   "packages/coding-agent/test/manual-qa/4213-skill-loading.test.ts": {
     "senpi-testing/no-flake-masking": 1
-  },
-  "packages/coding-agent/test/manual-qa/auto-compaction-input-surface.mts": {
-    "typescript/no-non-null-assertion": 1
   },
   "packages/coding-agent/test/manual-qa/goal-blocked-resume-restart.test.ts": {
     "typescript/no-explicit-any": 3
@@ -1734,7 +1973,11 @@
   "packages/coding-agent/test/micro-runtime-lock-loss.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
+  "packages/coding-agent/test/model-registry-recovery-config.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/coding-agent/test/model-registry.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 10,
     "typescript/no-explicit-any": 1,
     "typescript/no-non-null-assertion": 9
   },
@@ -1745,9 +1988,11 @@
     "typescript/no-non-null-assertion": 5
   },
   "packages/coding-agent/test/model-runtime-catalog-service-tier.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 3,
     "typescript/no-non-null-assertion": 3
   },
   "packages/coding-agent/test/model-runtime-classifiers.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2,
     "typescript/no-non-null-assertion": 1
   },
   "packages/coding-agent/test/model-runtime-cloudflare-compat.test.ts": {
@@ -1760,6 +2005,7 @@
     "senpi-testing/no-fixed-sleep": 2
   },
   "packages/coding-agent/test/model-runtime-images.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "typescript/no-non-null-assertion": 8
   },
   "packages/coding-agent/test/model-runtime-modify-models-compat.test.ts": {
@@ -1962,7 +2208,7 @@
     "senpi-testing/no-flake-masking": 5
   },
   "packages/coding-agent/test/rpc-host-idle-handover.test.ts": {
-    "senpi-testing/no-flake-masking": 2
+    "senpi-testing/no-flake-masking": 1
   },
   "packages/coding-agent/test/rpc-host-legacy-fail-closed.test.ts": {
     "senpi-testing/no-flake-masking": 2
@@ -2081,8 +2327,14 @@
   "packages/coding-agent/test/runtime/tool-child-runtime.test.ts": {
     "senpi-testing/no-flake-masking": 2
   },
+  "packages/coding-agent/test/sdk-codex-cache-probe-tool-loop.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/coding-agent/test/sdk-service-tier-wire.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/coding-agent/test/sdk-session-manager.test.ts": {
-    "typescript/no-non-null-assertion": 8
+    "typescript/no-non-null-assertion": 1
   },
   "packages/coding-agent/test/session-event-writer-socket-fanout.test.ts": {
     "senpi-testing/no-module-mock": 1
@@ -2181,6 +2433,7 @@
     "senpi-testing/no-fixed-sleep": 5
   },
   "packages/coding-agent/test/startup-thinking-resolution.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "typescript/no-non-null-assertion": 30
   },
   "packages/coding-agent/test/status-indicator.test.ts": {
@@ -2544,6 +2797,9 @@
   "packages/coding-agent/test/suite/regressions/2023-queued-slash-command-followup.test.ts": {
     "senpi-testing/no-fixed-sleep": 1
   },
+  "packages/coding-agent/test/suite/regressions/2196-endpoint-reasoning-default.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/coding-agent/test/suite/regressions/2249-bare-skill-namespace-submit.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
@@ -2571,6 +2827,9 @@
   },
   "packages/coding-agent/test/suite/regressions/2480-anthropic-subscription-cold-seed-overflow-ladder.test.ts": {
     "senpi-testing/no-flake-masking": 3
+  },
+  "packages/coding-agent/test/suite/regressions/2509-tool-search-session-service.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/coding-agent/test/suite/regressions/2514-mcp-session-binding.test.ts": {
     "senpi-testing/no-flake-masking": 1
@@ -2609,9 +2868,6 @@
   },
   "packages/coding-agent/test/suite/regressions/2781-skill-collision-precedence.test.ts": {
     "typescript/no-non-null-assertion": 8
-  },
-  "packages/coding-agent/test/suite/regressions/2835-tools-allowlist-filters-extension-tools.test.ts": {
-    "typescript/no-non-null-assertion": 1
   },
   "packages/coding-agent/test/suite/regressions/2848-sdk-boundary-cwd.test.ts": {
     "senpi-testing/no-module-mock": 1
@@ -2665,6 +2921,9 @@
   "packages/coding-agent/test/suite/regressions/3285-state-file-windows-rename.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
+  "packages/coding-agent/test/suite/regressions/3347-restore-waits-for-primary-hold.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/coding-agent/test/suite/regressions/3370-subscription-limits-review.test.ts": {
     "senpi-testing/no-flake-masking": 1
   },
@@ -2717,9 +2976,6 @@
   },
   "packages/coding-agent/test/suite/regressions/3591-account-order-selection.test.ts": {
     "typescript/no-non-null-assertion": 3
-  },
-  "packages/coding-agent/test/suite/regressions/3592-no-builtin-tools-keeps-extension-tools.test.ts": {
-    "typescript/no-non-null-assertion": 2
   },
   "packages/coding-agent/test/suite/regressions/3650-agent-end-drain-owner.test.ts": {
     "senpi-testing/no-flake-masking": 2
@@ -3039,6 +3295,7 @@
     "senpi-testing/no-module-mock": 1
   },
   "packages/coding-agent/test/suite/regressions/4272-structured-lane-google-index.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "senpi-testing/no-module-mock": 1
   },
   "packages/coding-agent/test/suite/regressions/4272-structured-page-io.test.ts": {
@@ -3122,6 +3379,9 @@
   "packages/coding-agent/test/suite/regressions/4410-resume-signed-out-provider-keeps-model.test.ts": {
     "senpi-testing/no-flake-masking": 3
   },
+  "packages/coding-agent/test/suite/regressions/4412-subscription-default-lane.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/coding-agent/test/suite/regressions/4436-test-provider-account.test.ts": {
     "senpi-testing/no-module-mock": 3
   },
@@ -3145,6 +3405,9 @@
   },
   "packages/coding-agent/test/suite/regressions/5003-cross-process-refresh.test.ts": {
     "senpi-testing/no-flake-masking": 1
+  },
+  "packages/coding-agent/test/suite/regressions/5007-pool-model-limit-scope.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/coding-agent/test/suite/regressions/5208-late-bash-output.test.ts": {
     "senpi-testing/no-fixed-sleep": 1
@@ -3337,12 +3600,6 @@
   "packages/coding-agent/test/suite/regressions/970-abort-releases-stuck-tool.test.ts": {
     "senpi-testing/no-flake-masking": 1
   },
-  "packages/coding-agent/test/suite/regressions/auto-compaction-input-admission.test.ts": {
-    "typescript/no-non-null-assertion": 1
-  },
-  "packages/coding-agent/test/suite/regressions/auto-compaction-input-toctou.test.ts": {
-    "typescript/no-non-null-assertion": 1
-  },
   "packages/coding-agent/test/suite/regressions/bash-spill-final-update.test.ts": {
     "senpi-testing/no-module-mock": 2
   },
@@ -3399,6 +3656,12 @@
     "senpi-testing/no-flake-masking": 2,
     "senpi-testing/no-module-mock": 1
   },
+  "packages/coding-agent/test/suite/regressions/issue-2096-prewarm-matches-websocket-turn.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/coding-agent/test/suite/regressions/issue-2297-copilot-rejected-token-reexchange.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 4
+  },
   "packages/coding-agent/test/suite/regressions/issue-2561-memory-report.test.ts": {
     "senpi-testing/no-flake-masking": 6
   },
@@ -3450,11 +3713,20 @@
   "packages/coding-agent/test/suite/regressions/issue-3811-goal-stop-pause.test.ts": {
     "typescript/no-explicit-any": 3
   },
+  "packages/coding-agent/test/suite/regressions/issue-3844-models-json-cost.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/coding-agent/test/suite/regressions/issue-3867-built-cli-user-test-env.test.ts": {
     "senpi-testing/no-flake-masking": 1
   },
   "packages/coding-agent/test/suite/regressions/issue-4006-classic-set-client-info-capabilities.test.ts": {
     "senpi-testing/no-flake-masking": 3
+  },
+  "packages/coding-agent/test/suite/regressions/issue-4099-relogin-pin-boundaries.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
+  "packages/coding-agent/test/suite/regressions/issue-4099-sign-in-paths-release-pin.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/coding-agent/test/suite/regressions/issue-447-goal-continuation.test.ts": {
     "typescript/no-non-null-assertion": 2
@@ -3473,6 +3745,9 @@
   },
   "packages/coding-agent/test/suite/regressions/issue-6282-startup-fillers-lost-before-entry.test.ts": {
     "senpi-testing/no-flake-masking": 1
+  },
+  "packages/coding-agent/test/suite/regressions/issue-6655-configuration-update-live-level.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/coding-agent/test/suite/regressions/issue-6683-close-parked-permission-prompt.test.ts": {
     "senpi-testing/no-flake-masking": 4
@@ -3588,14 +3863,26 @@
     "senpi-testing/no-module-mock": 1,
     "typescript/no-non-null-assertion": 1
   },
+  "packages/coding-agent/test/suite/retry-fallback-dead-target.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
+  },
   "packages/coding-agent/test/suite/retry-fallback-engine.test.ts": {
     "typescript/no-non-null-assertion": 11
+  },
+  "packages/coding-agent/test/suite/retry-fallback-fast-sibling-key.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/coding-agent/test/suite/retry-fallback-hint-tiers.test.ts": {
     "typescript/no-non-null-assertion": 6
   },
   "packages/coding-agent/test/suite/retry-fallback-stall-shared-budget.test.ts": {
     "typescript/no-non-null-assertion": 6
+  },
+  "packages/coding-agent/test/suite/retry-fallback-thinking-clamp.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 9
+  },
+  "packages/coding-agent/test/suite/retry-fallback-usage-limit-scope.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/coding-agent/test/suite/reverse-bridge-session.test.ts": {
     "senpi-testing/no-flake-masking": 4
@@ -4017,6 +4304,7 @@
     "senpi-testing/no-module-mock": 3
   },
   "packages/coding-agent/test/suite/ultrafast-service-tier.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2,
     "typescript/no-non-null-assertion": 1
   },
   "packages/coding-agent/test/suite/user-bash-tool-child.test.ts": {
@@ -4033,10 +4321,13 @@
     "senpi-testing/no-module-mock": 1
   },
   "packages/coding-agent/test/system-prompt-updates.test.ts": {
-    "typescript/no-non-null-assertion": 3
+    "typescript/no-non-null-assertion": 2
   },
   "packages/coding-agent/test/system-theme.test.ts": {
     "typescript/no-non-null-assertion": 9
+  },
+  "packages/coding-agent/test/telemetry-consent.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/coding-agent/test/test-harness.test.ts": {
     "typescript/no-non-null-assertion": 6
@@ -4054,6 +4345,7 @@
     "typescript/no-non-null-assertion": 1
   },
   "packages/coding-agent/test/thinking-selection-provenance.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1,
     "typescript/no-non-null-assertion": 5
   },
   "packages/coding-agent/test/tool-child-authorize.test.ts": {
@@ -4073,8 +4365,8 @@
   "packages/coding-agent/test/tool-result-reveal.test.ts": {
     "typescript/no-non-null-assertion": 1
   },
-  "packages/coding-agent/test/tool-search/definition-metadata.test.ts": {
-    "typescript/no-non-null-assertion": 2
+  "packages/coding-agent/test/tool-search/native-anthropic.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2
   },
   "packages/coding-agent/test/tools-core/worker-bundle.test.ts": {
     "senpi-testing/no-flake-masking": 1
@@ -4101,9 +4393,6 @@
   },
   "packages/coding-agent/test/upstream-sync-interactive.test.ts": {
     "senpi-testing/no-module-mock": 2
-  },
-  "packages/coding-agent/test/utilities.ts": {
-    "typescript/no-non-null-assertion": 1
   },
   "packages/coding-agent/test/virtual-models.test.ts": {
     "typescript/no-non-null-assertion": 20
@@ -4230,6 +4519,9 @@
     "senpi-testing/no-fixed-sleep": 2,
     "senpi-testing/no-flake-masking": 2
   },
+  "packages/senpi-codemode/test/eval-schema-required-fields.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 2
+  },
   "packages/senpi-codemode/test/gate/build-certification.test.ts": {
     "senpi-testing/no-flake-masking": 1
   },
@@ -4278,27 +4570,6 @@
   "packages/senpi-codemode/test/js-kernel-permission-bootstrap-engine.test.ts": {
     "senpi-testing/no-flake-masking": 1
   },
-  "packages/senpi-codemode/test/js-kernel-permission-boundaries.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-permission-module-chain.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-permission-module-surface.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-permission-native-loader.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-permission-operations.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-permission-path-identity.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-permission-sink-mutations.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
   "packages/senpi-codemode/test/js-kernel-shell-stop-bun.test.ts": {
     "senpi-testing/no-flake-masking": 5
   },
@@ -4306,9 +4577,6 @@
     "senpi-testing/no-flake-masking": 1
   },
   "packages/senpi-codemode/test/js-kernel-webview.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-worker-transparency.test.ts": {
     "senpi-testing/no-flake-masking": 1
   },
   "packages/senpi-codemode/test/js-process-fixtures.test.ts": {

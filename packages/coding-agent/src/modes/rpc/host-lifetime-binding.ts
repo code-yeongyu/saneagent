@@ -67,13 +67,23 @@ function openFifoReadEnd(path: string | undefined): number | undefined {
 	try {
 		// O_NOFOLLOW: a symlink at the path is refused, never followed (senpi#3816 review).
 		fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
-	} catch {
-		return undefined;
+	} catch (cause) {
+		return refuseFifo(path, (cause as NodeJS.ErrnoException).code ?? "open failed");
 	}
 	// Only this user's own 0600 FIFO is the binding; anything else (a regular file reads EOF at once) is refused.
 	const stat = fstatSync(fd);
 	const owned = typeof process.getuid !== "function" || stat.uid === process.getuid();
-	if (stat.isFIFO() && owned && (stat.mode & 0o777) === 0o600) return fd;
+	const mode = stat.mode & 0o777;
+	if (stat.isFIFO() && owned && mode === 0o600) return fd;
 	closeSync(fd);
+	return refuseFifo(
+		path,
+		!stat.isFIFO() ? "not a FIFO" : !owned ? "owned by another user" : `mode ${mode.toString(8)}, not 600`,
+	);
+}
+
+/** A refused binding falls back to the identity poll; one line says why, so a tampered hop is visible (senpi#4170). */
+function refuseFifo(path: string, reason: string): undefined {
+	process.stderr.write(`senpi rpc host: lifetime FIFO ${path} refused (${reason}); using the identity poll\n`);
 	return undefined;
 }

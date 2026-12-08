@@ -11,6 +11,7 @@ import { formatProviderNativeBody, formatProviderNativeSummary } from "../../pro
 import { describedProviderError } from "../provider-error-description.ts";
 import { interactiveErrorText } from "../required-compaction-wording.ts";
 import { theme } from "../theme/theme.ts";
+import { accountPoolNoticeText } from "./account-pool-notice.ts";
 
 type MarkdownDescriptorKind = "text-md" | "thinking-md";
 type TextDescriptorKind =
@@ -18,6 +19,8 @@ type TextDescriptorKind =
 	| "provider-native-summary"
 	| "provider-native-body"
 	| "error-text"
+	| "status-text"
+	| "notice-text"
 	| "handoff-line"
 	| "handoff-body";
 type AssistantRenderDescriptorKind = "spacer" | MarkdownDescriptorKind | TextDescriptorKind;
@@ -204,6 +207,14 @@ export function createAssistantRenderDescriptors(
 		case "aborted": {
 			if (options.hasToolCalls && !options.ownsTurnNotice) break;
 			if (options.providerErrorOwned) break;
+			// Compaction stopped the turn on purpose and the work continues: a status, not an error (senpi#4172).
+			if (message.abortSource === "compaction") {
+				descriptors.push(SPACER_DESCRIPTOR, {
+					kind: "status-text",
+					text: theme.fg("muted", message.errorMessage || "Paused to compact the conversation"),
+				});
+				break;
+			}
 			const abortMessage =
 				message.errorMessage && message.errorMessage !== "Request was aborted"
 					? stripTurnRetrySuppressionPrefix(message.errorMessage)
@@ -215,6 +226,12 @@ export function createAssistantRenderDescriptors(
 			if (options.hasToolCalls && !options.ownsTurnNotice) break;
 			if (options.providerErrorOwned) break;
 			if (message.diagnostics?.some((entry) => entry.type === SERVER_FALLBACK_ABORTED_DIAGNOSTIC)) break;
+			// senpi#8286: a refused account pool is a wait, not a fault, so it reads as a muted notice.
+			const poolNotice = accountPoolNoticeText(message.providerDiagnostic);
+			if (poolNotice !== undefined) {
+				descriptors.push(SPACER_DESCRIPTOR, { kind: "notice-text", text: theme.fg("muted", poolNotice) });
+				break;
+			}
 			// A provider-stream stall or transport drop carries the classifier's own
 			// wording so the retry engine can read it; the transcript gets the
 			// plain-language version, without the recovery advice a retry still in

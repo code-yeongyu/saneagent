@@ -447,6 +447,7 @@ describe("InteractiveMode image-marker reconciliation", () => {
 });
 
 describe("Warp-on-WSL empty bracketed image paste", () => {
+	const WINDOWS_TERMINAL = { WT_SESSION: "0e7c4f3a-2b1d-4c5e-9f60-1a2b3c4d5e6f", TERM_PROGRAM: "" };
 	const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
 
 	it.each([
@@ -457,6 +458,41 @@ describe("Warp-on-WSL empty bracketed image paste", () => {
 			"Windows Terminal on WSL",
 			"linux",
 			{ WARP_SESSION_ID: "", TERM_PROGRAM: "Windows_Terminal" },
+			true,
+			false,
+			"default",
+		],
+		// Windows Terminal owns Ctrl+V and sends an image-only clipboard as an empty bracketed paste (#619).
+		["direct Windows Terminal on WSL", "linux", { WARP_SESSION_ID: "", ...WINDOWS_TERMINAL }, true, true, "default"],
+		[
+			"Windows Terminal on WSL over SSH",
+			"linux",
+			{ WARP_SESSION_ID: "", ...WINDOWS_TERMINAL, SSH_CONNECTION: "remote" },
+			true,
+			false,
+			"default",
+		],
+		[
+			"Windows Terminal on WSL through tmux",
+			"linux",
+			{ WARP_SESSION_ID: "", ...WINDOWS_TERMINAL, TMUX: "mux" },
+			true,
+			false,
+			"default",
+		],
+		[
+			"Windows Terminal on WSL without interop socket",
+			"linux",
+			{ WARP_SESSION_ID: "", ...WINDOWS_TERMINAL },
+			false,
+			false,
+			"default",
+		],
+		["blank WT_SESSION", "linux", { WARP_SESSION_ID: "", WT_SESSION: " \t" }, true, false, "default"],
+		[
+			"Windows Terminal on Linux without WSL",
+			"linux",
+			{ WARP_SESSION_ID: "", ...WINDOWS_TERMINAL, WSL_INTEROP: "" },
 			true,
 			false,
 			"default",
@@ -489,6 +525,7 @@ describe("Warp-on-WSL empty bracketed image paste", () => {
 				for (const [name, value] of Object.entries({
 					WARP_SESSION_ID: "warp-session",
 					WARP_TERMINAL_SESSION_UUID: "",
+					WT_SESSION: "",
 					TERM_PROGRAM: "WarpTerminal",
 					WSL_INTEROP: "/run/WSL/123_interop",
 					WSL_DISTRO_NAME: "Ubuntu",
