@@ -636,6 +636,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 			.filter((selection) => selection.kind === "user")
 			.map((selection) => selection.selectedRoot);
 		this.ignoredSkillFiles = this.noSkills ? [] : [...(resolvedPaths.ignoredSkills ?? [])];
+		this.ignoredSkillProvenance = resolvedPaths.ignoredSkillProvenance;
 		this.untrustedSkills = this.noSkills ? [] : (resolvedPaths.untrustedSkills ?? []);
 		time("packageResolve", "extensions");
 		// Keep package metadata available for later extendResources() passes.
@@ -1182,6 +1183,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 	/** The extensions' skill allow-list for this load; undefined lists every skill. */
 	private skillAllowList: readonly string[] | undefined;
 	private ignoredSkillFiles: string[] = [];
+	private ignoredSkillProvenance?: ReadonlyMap<string, SkillProvenance>;
 	private untrustedSkills: NonNullable<ResolvedPaths["untrustedSkills"]> = [];
 	private updateSkillsFromPaths(skillPaths: string[], metadataByPath?: Map<string, PathMetadata>): void {
 		let skillsResult: { skills: Skill[]; diagnostics: ResourceDiagnostic[] };
@@ -1217,7 +1219,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		}));
 		this.skillDiagnostics = [
 			...resolvedSkills.diagnostics,
-			...ignoredSkillDiagnostics(this.ignoredSkillFiles, this.skills),
+			...ignoredSkillDiagnostics(this.ignoredSkillFiles, this.skills, this.ignoredSkillProvenance),
 			...untrustedProjectSkillDiagnostics(this.untrustedSkills),
 			...warnIfLargeSkillCatalog(this.skills),
 		];
