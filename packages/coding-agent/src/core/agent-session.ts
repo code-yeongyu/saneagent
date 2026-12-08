@@ -42,6 +42,7 @@ import {
 	CompactionAbortError,
 	ProviderRetryWatchdogAbortError,
 	prepareAgentToolCall,
+	providerTools,
 	resolveToolNameAlias,
 	runToolCall,
 } from "@earendil-works/pi-agent-core";
@@ -12420,7 +12421,9 @@ export class AgentSession {
 
 	/** The system prompt and tool schemas the next provider request carries ahead of the transcript. */
 	private _requestPrefix(): RequestPrefix {
-		return { systemPrompt: this.agent.state.systemPrompt, tools: this.agent.state.tools };
+		// An allowed-tools route also sends declared-but-inactive schemas (senpi#2095); count what is sent.
+		const { tools } = providerTools(this.agent.state, this.model);
+		return { systemPrompt: this.agent.state.systemPrompt, tools: tools ?? [] };
 	}
 
 	/**
