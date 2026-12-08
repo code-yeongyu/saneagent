@@ -59,6 +59,20 @@ describe("source line reader", () => {
 		expect(step(`\rtoken ${token} ok`)).toEqual([[`token ${token}`], `token ${token} ok`]);
 	});
 
+	// #4697: the line read after a torn gap follows the line break the torn slice consumed, not the CR before the gap.
+	it.each([
+		["an LF", "\n", undefined],
+		["a bare CR", "\r", "75%"],
+	])("reads the line in progress after a torn gap that ends in %s", (_name, consumed, progress) => {
+		const source = new ScriptedSource("out");
+		const reader = new SourceLineReader(source);
+		source.append("build\r40%");
+		expect([reader.read(false).lines, reader.progress]).toEqual([["build"], "40%"]);
+		source.append(`\r50%\ncopying files${consumed}${progress ?? "a line still being wri"}`);
+		source.dropThrough("copying");
+		expect([reader.read(false).lines, reader.progress]).toEqual([[], progress]);
+	});
+
 	it("stages a CR progress bar at its current step, and the complete lines once it ends", () => {
 		const out = new ScriptedSource("out");
 		const h = harness(undefined, out);

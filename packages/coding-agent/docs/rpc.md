@@ -226,12 +226,14 @@ The shared `SessionLifecycle` type is exported by `@code-yeongyu/senpi`:
   start carries the same ID, not the next observed start. This field is additive and optional:
   older clients ignore it, and clients talking to older engines without it keep their existing
   association behavior.
-- Optional `waitingOn`: `{ children, background, human, childSources?, childReports?, childReportsOmitted? }`.
+- Optional `waitingOn`: `{ children, background, backgroundOmitted?, human, childSources?, childReports?, childReportsOmitted? }`.
   `children` and each source's `activeCount` are the authoritative counts; every named list below is
   supplemental and may be incomplete, so never derive a count from a list's length. `children` is the
   larger of the nonterminal child reports and the summed `childSources` counts.
-  Background entries carry `source`, `activeCount`, optional `items`, optional `omittedItems`, and
-  optional `retryAtMs`. `childSources` entries carry `source`, `activeCount`, optional `items`, and
+  `background` names at most 32 sources and `backgroundOmitted` counts the sources cut by that cap, so
+  `background.length + (backgroundOmitted ?? 0)` is the number of open background sources; the
+  `session-lifecycle` record carries the same capped list. Background entries carry `source`, `activeCount`,
+  optional `items`, optional `omittedItems`, and optional `retryAtMs`. `childSources` entries carry `source`, `activeCount`, optional `items`, and
   optional `omittedItems`. Each item is `{ id, label?, startedAt? }` (`startedAt` is ISO time), taken
   from the producer's `wake_source_state` snapshot: its `items`, or the legacy `monitors` list when
   `items` is missing or null. Terminal monitors are named by their stable `mon_` id, or by the runtime id for a snapshot without one. Each list is a
@@ -4220,7 +4222,9 @@ registrant opens no socket and writes no registry directory.
   - `get_protocol_info`: `mode: "tui"`, `endpoint_kind: "tui"`, `capabilities: ["tui_control", "session_status",
     "tui_observer", "observe_reads", "entries_tail", "stream_start_timeout_state", "snapshot_cursor", "ui_answer_ledger", "unload_graceful"]`
     (`tui_observer`: the observe-and-drive set below; `stream_start_timeout_state`: see [get_state](#get_state)), `generation: 0`, the endpoint's
-    `instanceId`, `commands`: every command this endpoint accepts, and `method_classes`: the same table and digest a
+    `instanceId`, `commands`: every command this endpoint accepts (the MCP presenter frames, `mcp_presenter_context`,
+    `mcp_form_presented`, `mcp_form_response`, `mcp_form_sync` and `mcp_presenter_secret_answer`, are listed only when
+    the terminal has a presenter surface, that is when MCP presenter enforcement is on), and `method_classes`: the same table and digest a
     host's answer carries (one builder serves both). A terminal from before the session controls below lists no
     `commands`; one from before senpi#6158 carries no `method_classes`.
   - `list_sessions`: exactly one row, `kind: "interactive"`, `surface: "tui"`, `attachments: 1`, plus the same
@@ -4700,9 +4704,11 @@ REPORT: nothing here aborts a turn, kills a session, or refuses an `open_session
   full collection (`Bun.gc(true)`; `gc()` on Node only with `--expose-gc`) and, one second later, broadcasts
   `host_trimmed { footprintBeforeMb, footprintAfterMb, measure, collected, sessions, pauseMs }` - the allocator returns
   freed pages lazily, so the after reading waits for it. At most one trim per minute; idle exit is unchanged.
-- **Busy-host trim**: a host whose footprint is at least 2 GB also collects when its session count drops while other
-  sessions still run (`sessions` > 0 in the record), because a host whose sessions keep allocating never idles long
-  enough to return freed pages (#3218). Each collection is timed (`pauseMs`), and the next busy-host trim waits at least
+- **Busy-host trim**: a host whose footprint grew at least 2 GiB past what its last collection left (or past its
+  footprint at start) also collects while sessions are open (`sessions` > 0 in the record): when its session count
+  drops, and on any 30 s memory reading, so a host whose count only rose or held still - one that restored hundreds of
+  parked sessions - collects too (#3218, #8168). A collection that returns nothing moves the baseline, so memory that
+  stays live is not collected again until it grows another 2 GiB. Each collection is timed (`pauseMs`), and the next busy-host trim waits at least
   60 s and at least 100 times that pause, which keeps collection near 1% of a busy host's loop in steady state. A drop that
   lands inside that wait is held and collected when it ends. The
   first busy-host trim has no earlier pause to wait on, and one collection on a multi-GB live heap can itself exceed
@@ -7676,7 +7682,7 @@ Events are streamed to stdout as JSON lines during agent operation. Events do no
 | `host_stalled` | Multi-session host: the event loop was blocked past `SENPI_RPC_LOOP_LAG_ERROR_MS`, with the drift and the session/tool blamed for it |
 | `host_memory_pressure` | Multi-session host: the memory footprint is above `SENPI_RPC_HOST_RSS_WARN_MB`, with RSS beside it and the live session count |
 | `subscription_limits` | A subscription account reported new limit windows: `{ provider, account, windows, reportedAt }`, the same shape as one `get_subscription_limits` account; every connection hears it once per report |
-| `host_trimmed` | Multi-session host: it collected (at zero sessions, or at 2 GB+ after a session-count drop), with the footprint before and after, the sessions still open and the pause |
+| `host_trimmed` | Multi-session host: it collected (at zero sessions, or after growing 2 GiB past its last collection), with the footprint before and after, the sessions still open and the pause |
 | `session_opened` | Multi-session host: a session was created on this host (`sessionId`, `durableSessionId`, `sessionPath`, `kind`, `cwd`); a worker's reaches only attached connections and `subscribe_sessions` subscribers with `include_workers` |
 | `session_status` | Multi-session host: a `subscribe_sessions` subscription's per-session status change; see [Session status stream](#session-status-stream-subscribe_sessions) |
 | `session_closed` | Multi-session host: a routing handle ended, with an optional `reason` (`handoff_parked` = a generation handoff put the session back on disk; reopen it by `sessionPath`) |
@@ -8893,6 +8899,17 @@ Expected response: `extension_ui_response` with `value` (the selected option str
 
 A permission prompt (title `Permission required: <permission>`) also carries `toolCallId`, the id of the tool call it approves, and `parentToolCallId` when another tool (for example a codemode script) issued that call. Clients bind the prompt to that call by id: the engine raises the prompts for every call of a message before any of them runs, so the order of `tool_execution_start` events does not say which call a prompt belongs to. The `input` that follows a "Deny with feedback" choice carries the same fields.
 
+A permission prompt also carries `permissionRequest`, the request as fields, so a client can render an approval card without parsing the title (the title and options stay as they are for older clients):
+
+- `permission`: what is asked for (`read`, `edit`, `bash`, `eval`, `external_directory`, or a tool's own name).
+- `patterns`: what "Allow once" approves; `always`: what "Allow always" approves. "Allow always" is remembered for the rest of the session and saved as an approved rule for the project.
+- `widerAlways` (optional): `{label, patterns}` for the extra wider option some tools get; its `label` is the option string to answer with.
+- `target`: `{kind, values}` with `kind` one of `file`, `path`, `pattern`, `command`, `query`, `directory`, `tool`. `values` is empty when the call did not name a target.
+- `description` (`bash`, optional): the description the call gave its command.
+- `requestedPaths` (`external_directory`, optional): the paths as the call spelled them, before resolving.
+- `preview` (`bash`, `eval`, optional): `{language, text}`, the command or code the call runs.
+- `pendingRejectCount`: how many other requests of the session were pending when the prompt was raised. Answering `Deny` refuses them too.
+
 ```json
 {
   "type": "extension_ui_request",
@@ -8900,7 +8917,14 @@ A permission prompt (title `Permission required: <permission>`) also carries `to
   "method": "select",
   "title": "Permission required: read\n\nPath: /project/a.txt\n\nPatterns:\n  - /project/a.txt",
   "options": ["Allow once", "Allow always", "Deny", "Deny with feedback"],
-  "toolCallId": "call-a"
+  "toolCallId": "call-a",
+  "permissionRequest": {
+    "permission": "read",
+    "patterns": ["/project/a.txt"],
+    "always": ["/project/a.txt"],
+    "target": {"kind": "path", "values": ["/project/a.txt"]},
+    "pendingRejectCount": 2
+  }
 }
 ```
 

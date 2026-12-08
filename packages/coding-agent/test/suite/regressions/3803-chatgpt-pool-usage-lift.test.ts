@@ -187,6 +187,31 @@ describe("a stale ChatGPT pool block yields to a newer usage reading (#3803)", (
 		expect(await blocked(accounts.b)).toBe(true);
 	});
 
+	// senpi#8341: a block stored before `blockedAt` existed cannot be compared with any reading, so it fails closed.
+	test("a block stored without blockedAt is never lifted, by selection or by /gpt-account try", async () => {
+		const credentialRevision = await repository.storedCredentialRevision(PROVIDER, accounts.b, { key: "key-b" });
+		await repository.mutateSlotState(PROVIDER, "stored", accounts.b, () => ({
+			blockedUntil: THREE_DAYS,
+			blockReason: "rate_limit",
+			failureCount: 1,
+			credentialRevision,
+		}));
+		const fresh = () => reportUsage(accounts.b, 0, Date.now());
+		fresh();
+
+		const listed = await listRotationSlots(sources());
+		expect(listed.find((slot) => slot.name === accounts.b)?.blockedUntil).toBe(THREE_DAYS);
+		expect(await blocked(accounts.b)).toBe(true);
+
+		serveRefresh(async () => fresh());
+		const { ctx } = createAccountCommandContext(storage, dir);
+		await registerCommand("gpt-account", gptAccountExtension).handler(`try ${accounts.b}`, ctx);
+
+		const after = (await repository.listSlots(PROVIDER, "stored"))[accounts.b];
+		expect(after).toMatchObject({ blockReason: "rate_limit", blockedUntil: THREE_DAYS });
+		expect(after?.blockedAt).toBeUndefined();
+	});
+
 	test("a rate-limit block records when it began, so a later reading can be compared with it", async () => {
 		const stream = streamWithCredentialRotation({
 			sources: { ...sources(), credential: pooled(accounts.a) },
@@ -254,6 +279,20 @@ describe("/gpt-account try re-checks a blocked account (#3803)", () => {
 		expect(after).toMatchObject({ blockReason: "rate_limit", blockedAt: newerAt, blockedUntil: newerUntil });
 		expect(notices.at(-1)?.type).toBe("warning");
 		expect(notices.at(-1)?.message).toContain("hit a new rate limit after its usage was read");
+	});
+
+	// senpi#8341: a worker's re-read that its host never answered ends as `timed_out`; the block stays and the notice
+	// names the timeout, not a reading that still shows the limit.
+	test("a re-read that timed out keeps the block and the notice says so", async () => {
+		await blockSlot(accounts.b, "key-b");
+		stopServing = serveSubscriptionUsageRefresh(async () => "timed_out");
+		const { ctx, notices } = createAccountCommandContext(storage, dir);
+
+		await registerCommand("gpt-account", gptAccountExtension).handler(`try ${accounts.b}`, ctx);
+
+		expect((await repository.listSlots(PROVIDER, "stored"))[accounts.b]?.blockedUntil).toBe(THREE_DAYS);
+		expect(notices.at(-1)?.type).toBe("warning");
+		expect(notices.at(-1)?.message).toContain("got no answer in time");
 	});
 
 	test("where nothing can re-read usage, the block stays and the notice says why", async () => {

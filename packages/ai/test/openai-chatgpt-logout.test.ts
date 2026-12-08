@@ -188,7 +188,7 @@ describe("SIWC storage logout (#5003 W7)", () => {
 		expect(await models.getAuth(PROVIDER)).toBeUndefined();
 	});
 
-	it("keeps auth blocked until both overlapping slot logouts finish", async () => {
+	it("keeps unnamed auth blocked until both overlapping slot logouts finish, never the survivor", async () => {
 		const { models, credentials, credential } = await connected();
 		await credentials.modify(PROVIDER, async () => ({
 			...credential,
@@ -213,13 +213,13 @@ describe("SIWC storage logout (#5003 W7)", () => {
 		await started[1].promise;
 		responses[0].resolve(new Response(null, { status: 200 }));
 		await first;
-		const during = await models.getAuth(PROVIDER, { slotName: "survivor" });
+		const unnamedDuring = await models.getAuth(PROVIDER);
+		const survivorDuring = await models.getAuth(PROVIDER, { slotName: "survivor" });
 		responses[1].resolve(new Response(null, { status: 200 }));
 		await second;
-		expect(during).toBeUndefined();
-		expect(await models.getAuth(PROVIDER, { slotName: "survivor" })).toMatchObject({
-			auth: { apiKey: "survivor-access" },
-		});
+		expect(unnamedDuring).toBeUndefined();
+		expect(survivorDuring).toMatchObject({ auth: { apiKey: "survivor-access" } });
+		expect(await models.getAuth(PROVIDER)).toMatchObject({ auth: { apiKey: credential.access } });
 	});
 
 	it("revokes once with the issued client ID then clears tokens but retains registration", async () => {

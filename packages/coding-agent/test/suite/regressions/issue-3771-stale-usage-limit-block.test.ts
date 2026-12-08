@@ -13,8 +13,8 @@ import { describeProviderFailure } from "../../../src/core/provider-failure.ts";
 // senpi#3771: a usage-limit block in the persisted credential-pool state must not outlive the
 // limit. A spent account is blocked until the reset the provider named (not an exponential
 // backoff past it), a success clears the slot's failure history, and when every slot is still
-// cooling, the turn reaches the provider instead of failing locally, so a reset the user
-// redeemed early is picked up on the next turn. Contract guarded: persisted pool health.
+// cooling with a block due back within the probe horizon, the turn reaches the provider instead
+// of failing locally (a block further out is senpi#5963's). Contract guarded: persisted pool health.
 
 const NOW = 1_800_000_000_000;
 const PROVIDER = "chatgpt-subscription";
@@ -89,18 +89,18 @@ async function blockSlot(repository: CredentialSlotRepository, name: string, key
 }
 
 describe("a stale usage-limit block does not keep failing turns (#3771)", () => {
-	test("a persisted weekly block survives a restart, yet the next turn reaches the provider and clears it", async () => {
+	test("a persisted block survives a restart, yet the next turn reaches the provider and clears it", async () => {
 		const clock = { now: NOW };
-		const weekly = NOW + 3 * 24 * 60 * 60_000;
+		const cooling = NOW + 60_000;
 		const before = new CredentialSlotRepository(statePath);
-		await blockSlot(before, "a", "key-a", weekly);
-		await blockSlot(before, "b", "key-b", weekly);
+		await blockSlot(before, "a", "key-a", cooling);
+		await blockSlot(before, "b", "key-b", cooling);
 
 		const restarted = new CredentialSlotRepository(statePath);
 		const listed = await listRotationSlots(sources(restarted, clock));
 		expect(listed.map((slot) => [slot.name, slot.blockedUntil])).toEqual([
-			["a", weekly],
-			["b", weekly],
+			["a", cooling],
+			["b", cooling],
 		]);
 
 		let attempts = 0;

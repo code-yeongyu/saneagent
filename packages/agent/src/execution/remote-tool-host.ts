@@ -5,7 +5,7 @@ import { canonicalJson } from "./canonical-digest.ts";
 import type { DeviceFiles } from "./device-files.ts";
 import { createRemoteDeviceFiles } from "./remote-device-files.ts";
 import type { PlaneHandler } from "./plane.ts";
-import { createHandLink, type HandReply } from "./remote-link.ts";
+import { createHandLink, type HandReply, type OpenScopeResult } from "./remote-link.ts";
 import type { RemoteInvoke, RemoteTerminal, RemoteToolResult } from "./remote-protocol.ts";
 import type { ExecutionScope, ToolHost, ToolHostCall, ToolHostOptions, ToolHostResult } from "./tool-host.ts";
 
@@ -90,9 +90,12 @@ function terminalResult(
  * source order. A call whose send is refused (the transport closed) becomes an error result, never a retry. The one
  * re-send is on a durable hand's `hello` (see `createHandLink`). `deviceFiles(scope)` reaches the hand's files (S40).
  */
-export function createRemoteToolHost(
-	options: RemoteToolHostOptions,
-): ToolHost & { deviceFiles(scope: ExecutionScope): DeviceFiles; close(): void } {
+export function createRemoteToolHost(options: RemoteToolHostOptions): ToolHost & {
+	deviceFiles(scope: ExecutionScope): DeviceFiles;
+	/** Opens the scope's epoch floor before its first call (see `HandLink.openScope`); loop hooks run after it. */
+	openScope(scopeId: string, signal?: AbortSignal): Promise<OpenScopeResult>;
+	close(): void;
+} {
 	const mintId = options.mintId ?? (() => crypto.randomUUID());
 	const link = createHandLink(options.transport, options.planes ?? {}, options.filePlanes ?? [], options.epoch);
 
@@ -210,6 +213,7 @@ export function createRemoteToolHost(
 			};
 		},
 		deviceFiles: (scope) => createRemoteDeviceFiles(link, scope, mintId),
+		openScope: (scopeId, signal) => link.openScope(scopeId, signal),
 		close: () => link.close(),
 	};
 }
