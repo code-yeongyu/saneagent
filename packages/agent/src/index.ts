@@ -280,6 +280,7 @@ export {
 	type WakeReceipt,
 	type WakeRefusal,
 } from "./execution/wake-types.ts";
+export type { OpenScopeResult } from "./execution/remote-link.ts";
 export {
 	createRemoteToolHost,
 	type HandPlacement,
