@@ -3264,10 +3264,13 @@ declares keeps the ordinary rule: closed with its last connection unless `open_s
 
 Private MCP presenter records are the exception: on a delegated connection, every record whose `type` starts with
 `mcp_form_` or `mcp_presenter_` is answered in the private reply shape `{ "type": "mcp_form_reply", "id"?, ... }`,
-never with `type: "response"`, so a forwarder can route the answer by its type alone. The four presenter client
-records (`mcp_presenter_context`, `mcp_form_presented`, `mcp_form_response`, `mcp_form_sync`) reach the presenter
-authority exactly as on a local connection when the declaration granted `answer`; that authority still decides
-every form. Otherwise the reply is `{ "type": "mcp_form_reply", "id": "...", "error": "<code>" }`:
+never with `type: "response"`, so a forwarder can route the answer by its type alone. The presenter client
+records (`mcp_presenter_context`, `mcp_form_presented`, `mcp_form_response`, `mcp_form_sync`, and the sealed
+`mcp_presenter_secret_answer`) reach the presenter authority exactly as on a local connection when the declaration
+granted `answer`; that authority still decides every form. Otherwise the reply is
+`{ "type": "mcp_form_reply", "id": "...", "error": "<code>" }`, except that a refused `mcp_presenter_secret_answer`
+is answered as `{ "type": "mcp_presenter_secret_reply", "id": "...", "error": "<code>" }`, the type its sealed-secret
+holder routes:
 
 | Record | `error` |
 |---|---|
