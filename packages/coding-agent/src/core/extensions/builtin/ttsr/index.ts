@@ -219,6 +219,18 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 			ctx.abort("system");
 			return;
 		}
+		// Explicit interrupting stream rules (e.g. fabricated-unavailable-tool-call) take precedence over
+		// the generic cross-turn repetitive-turns heuristic when both match on the same delta (senpi#8255).
+		const interrupting = outcome.ruleMatches.filter((rule) => rule.interruptMode === "always");
+		const rule = interrupting[0];
+		if (rule !== undefined && pendingRuleNudge === null && !genState.abortClaimed) {
+			genState.abortClaimed = true;
+			genState.abortOwner = "collapse-repetition";
+			genState.selfAbortAt = Date.now();
+			pendingRuleNudge = { rule };
+			ctx.abort("system");
+			return;
+		}
 		if (source === "text") {
 			const canArm = pendingRuleNudge === null && !genState.abortClaimed;
 			if (repetitiveTurns.observeTextDelta(delta, canArm) && !genState.abortClaimed) {
@@ -228,15 +240,6 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 				ctx.abort("system");
 				return;
 			}
-		}
-		const interrupting = outcome.ruleMatches.filter((rule) => rule.interruptMode === "always");
-		const rule = interrupting[0];
-		if (rule !== undefined && pendingRuleNudge === null && !genState.abortClaimed) {
-			genState.abortClaimed = true;
-			genState.abortOwner = "collapse-repetition";
-			genState.selfAbortAt = Date.now();
-			pendingRuleNudge = { rule };
-			ctx.abort("system");
 		}
 	});
 

@@ -121,6 +121,11 @@ function namesAny(record: object, fields: ReadonlyArray<string>): boolean {
  * user's own signed-in browser) or an environment for the session's tool subprocesses (`env`, version 2) acts on
  * the device. A fork (`forkFrom`, version 3, omo#13031) reads another session's file on this host, by its path or
  * by the id `find_session` would look up, so it acts on the device whichever form names it.
+ *
+ * A child open (`spawnedBy.parentSessionId`) inherits its parent's caller env without naming `env` and stays a thread
+ * operation: the host hands the env over only when `attach_session`, itself a thread operation, would accept that
+ * parent (open and bound on this host, senpi#4381), so it reaches no caller that could not already attach to the parent
+ * and drive tools under that env (senpi#5328).
  */
 function openSessionClass(record: object): RpcMethodClass {
 	return namesAny(record, ["sessionPath", "cwd", "permissionPreset", "browserEngine", "env", "forkFrom"])
@@ -329,11 +334,11 @@ export const RPC_METHOD_CLASS = {
 	// reads or edits the file of a user-global skill the engine lists; a write from another device needs this device's approval
 	read_user_skill_file: "device_admin",
 	write_user_skill_file: "device_admin",
-	// switch_session opens (and appends to) the named session file; import_jsonl reads any host file into a session
 	// both write what the model reads as engine work: an assistant reply it never gave, a custom context message
 	// (append_session_entry classes the same entries appended directly as device_admin)
 	edit_assistant_message: "device_admin",
 	send_custom_message: "device_admin",
+	// switch_session opens (and appends to) the named session file; import_jsonl reads any host file into a session
 	switch_session: "device_admin",
 	import_jsonl: "device_admin",
 	// both forms write a file on the host: without `outputPath`, into the session's cwd

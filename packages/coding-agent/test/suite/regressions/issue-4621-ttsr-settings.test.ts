@@ -10,9 +10,9 @@ import { createInMemoryModelRegistry } from "../../model-runtime-test-utils.ts";
 import { getMessageText } from "../harness.ts";
 import { expectTtsrActivation } from "../ttsr-activation-assertions.ts";
 
-it("disables TTSR from settings alone and re-enables it on session reload", async () => {
+async function runReloadTtsrSettingsCheck(tokenSize?: { min: number; max: number }): Promise<void> {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-ttsr-settings-"));
-	const faux = registerFauxProvider();
+	const faux = registerFauxProvider(tokenSize ? { tokenSize } : undefined);
 	try {
 		const agentDir = join(cwd, "agent");
 		mkdirSync(agentDir);
@@ -58,4 +58,17 @@ it("disables TTSR from settings alone and re-enables it on session reload", asyn
 		faux.unregister();
 		rmSync(cwd, { recursive: true });
 	}
+}
+
+it("disables TTSR from settings alone and re-enables it on session reload", async () => {
+	await runReloadTtsrSettingsCheck();
+});
+
+// Regression test for #8255: explicit interrupting TTSR rules must win over repetitive-turns
+// when a text delta matches both on the same chunk boundary.
+it.each([
+	["two 20-char chunks", { min: 5, max: 5 }],
+	["single full chunk", { min: 20, max: 20 }],
+])("prioritizes fabricated-unavailable-tool-call over repetitive-turns (%s)", async (_label, tokenSize) => {
+	await runReloadTtsrSettingsCheck(tokenSize);
 });
