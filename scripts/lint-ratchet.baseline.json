@@ -703,7 +703,7 @@
     "typescript/no-non-null-assertion": 7
   },
   "packages/ai/test/models-runtime.test.ts": {
-    "senpi-testing/no-fixed-sleep": 4
+    "senpi-testing/no-fixed-sleep": 3
   },
   "packages/ai/test/oauth-no-anthropic-flow.test.ts": {
     "senpi-testing/no-module-mock": 1
@@ -2208,7 +2208,7 @@
     "senpi-testing/no-flake-masking": 5
   },
   "packages/coding-agent/test/rpc-host-idle-handover.test.ts": {
-    "senpi-testing/no-flake-masking": 2
+    "senpi-testing/no-flake-masking": 1
   },
   "packages/coding-agent/test/rpc-host-legacy-fail-closed.test.ts": {
     "senpi-testing/no-flake-masking": 2

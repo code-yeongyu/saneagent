@@ -12,6 +12,26 @@ import { emitProviderAccountsChanged } from "./extensions/builtin/anthropic-subs
 /** Block fields a provider lane may keep on a stored account in auth.json. */
 type StoredBlockFields = { blockReason?: unknown; blockedUntil?: unknown; blockedAt?: unknown };
 
+/** The account-level block a lift is about to clear, as its own locked write reads it. */
+export type AccountBlock = Pick<CredentialSlotState, "blockReason" | "blockedAt" | "blockedUntil">;
+
+/**
+ * Whether the caller's evidence covers this exact block. A lift backed by evidence (a usage reading, senpi#3803) passes
+ * one, so a block recorded after that evidence, by another request between the reading and the write, is not cleared.
+ */
+export type BlockCoverage = (block: AccountBlock) => boolean;
+
+function storedAccountBlock(slot: StoredBlockFields): AccountBlock {
+	const { blockReason, blockedAt, blockedUntil } = slot;
+	return {
+		...(blockReason === "auth_error" || blockReason === "rate_limit" || blockReason === "account_disabled"
+			? { blockReason }
+			: {}),
+		...(typeof blockedAt === "number" ? { blockedAt } : {}),
+		...(typeof blockedUntil === "number" ? { blockedUntil } : {}),
+	};
+}
+
 /** What the account looks like after the attempt, not what one source did. */
 export type UnblockOutcome = {
 	/** A block was actually cleared in at least one health source. */
@@ -33,9 +53,11 @@ function liftableSidecarBlock(
 	state: CredentialSlotState | undefined,
 	expectedRevision: string | undefined,
 	now: number,
+	covers: BlockCoverage | undefined,
 ): boolean {
 	if (state?.blockedUntil === undefined || state.blockedUntil <= now) return false;
 	if (!liftableReason(state.blockReason)) return false;
+	if (covers !== undefined && !covers(state)) return false;
 	// A block belongs to the material that earned it (omo#7084): a block left by a previous login
 	// is already ignored by every reader, so lifting it would only rewrite a dead entry.
 	return expectedRevision === undefined || state.credentialRevision === expectedRevision;
@@ -49,6 +71,7 @@ function withoutAccountBlock(state: CredentialSlotState): Omit<CredentialSlotSta
 		stateVersion: _version,
 		blockedUntil: _until,
 		blockReason: _reason,
+		blockedAt: _at,
 		failureCount: _failures,
 		...rest
 	} = state;
@@ -104,7 +127,8 @@ async function expectedRevision(
  * and its success history are left untouched, and an expired block or one left by a previous login
  * is not rewritten. Each decision is retaken inside that source's own locked write, so a block
  * another session records between the listing and the write is never erased, and a source with
- * nothing to lift is not written at all.
+ * nothing to lift is not written at all. `covers`, when given, is part of that locked decision: a block
+ * the caller's evidence does not cover (one recorded after it) stays, and `lifted` reports that nothing cleared.
  *
  * The outcome is the state the account listing reads after the attempt (`getCredentialAccounts`), so the
  * caller reports what selection will do. Only the Cursor and Claude lanes merge both sources: clearing a usage
@@ -118,6 +142,7 @@ export async function unblockPooledAccount(
 	name: string,
 	env: NodeJS.ProcessEnv = process.env,
 	repository?: CredentialSlotRepository,
+	covers?: BlockCoverage,
 ): Promise<UnblockOutcome> {
 	const repo = repository ?? credentialPoolRepository(storage);
 	const accounts = await getCredentialAccounts(storage, provider, env, repo);
@@ -131,12 +156,12 @@ export async function unblockPooledAccount(
 		// Nothing liftable in the sidecar: skip the write entirely rather than bump an entry's
 		// version or create an empty one. The race the locked re-check guards against can only
 		// hide a block, never create a liftable one out of nothing the user asked about.
-		if (liftableSidecarBlock((await repo.listSlots(provider, lane))[name], revision, Date.now())) {
+		if (liftableSidecarBlock((await repo.listSlots(provider, lane))[name], revision, Date.now(), covers)) {
 			// The callback runs before the document is written, so its decision is only a proposal:
 			// `lifted` is promoted once the write has returned, never from inside the callback.
 			let clearing = false;
 			await repo.mutateSlotState(provider, lane, name, (current) => {
-				if (!liftableSidecarBlock(current, revision, Date.now())) {
+				if (!liftableSidecarBlock(current, revision, Date.now(), covers)) {
 					clearing = false;
 					if (current === undefined) return current;
 					const { stateVersion: _version, ...unchanged } = current;
@@ -163,6 +188,7 @@ export async function unblockPooledAccount(
 					const until = stored.blockedUntil;
 					if (typeof until !== "number" || until <= now) return slot;
 					if (!liftableReason(stored.blockReason as string | undefined)) return slot;
+					if (covers !== undefined && !covers(storedAccountBlock(stored))) return slot;
 					changed = true;
 					return storedSlotWithoutBlock(stored);
 				});

@@ -18,6 +18,13 @@ import { assertWorkspaceBuildPrerequisite } from "./support/workspace-build-prer
 
 assertWorkspaceBuildPrerequisite(import.meta.url);
 
+const repoRoot = new URL("../../..", import.meta.url).pathname;
+// Probed while the file is collected: the assertions read the recorded graphs, never the probes' duration (senpi#4880).
+const modelRuntimeImports = [
+	await probeModelRuntimeImport(repoRoot, "source"),
+	await probeModelRuntimeImport(repoRoot, "built"),
+];
+
 const leak = '<invoke name="Echo"><parameter name="value">hello</parameter></invoke>';
 const tools: Context["tools"] = [
 	{
@@ -235,9 +242,7 @@ describe("ModelRuntime text tool-call recovery", () => {
 	});
 
 	it("does not import the AI compat entrypoint", () => {
-		const repoRoot = new URL("../../..", import.meta.url).pathname;
-		for (const target of ["source", "built"] as const) {
-			const result = probeModelRuntimeImport(repoRoot, target);
+		for (const result of modelRuntimeImports) {
 			const graph = result.entries.map((entry) => `${entry.specifier ?? ""} ${entry.url}`).join("\n");
 			expect(graph).toContain("@earendil-works/pi-ai");
 			const compatEntries = result.entries.filter(

@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { estimateCacheKey, isTransientMessage, serializeForEstimate } from "../../../compaction/estimate-cache-key.ts";
-import { estimateTokens } from "../../../compaction/index.ts";
+import { estimateCacheKey, isTransientMessage, serializeForEstimate } from "./estimate-cache-key.ts";
+// Through the barrel, like every caller before the move: tests inject the estimator at `compaction/index.ts`.
+import { estimateTokens } from "./index.ts";
 
 /**
  * Overflow-retry policy for summarization requests (issue #650).
@@ -33,7 +34,7 @@ const MAX_SUMMARIZATION_OVERFLOW_RETRIES = 3;
 const CJK_RUN_RE = /[\u1100-\u11FF\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u{20000}-\u{2FA1F}]+/gu;
 const CJK_CHAR_WEIGHT = 3;
 
-function cjkExtraChars(text: string): number {
+export function cjkExtraChars(text: string): number {
 	let extra = 0;
 	for (const match of text.matchAll(CJK_RUN_RE)) {
 		extra += match[0].length * (CJK_CHAR_WEIGHT - 1);
@@ -73,6 +74,14 @@ function computeWireTokens(message: AgentMessage, serialized: string | undefined
 	const base = estimateTokens(message);
 	if (serialized === undefined) return base;
 	return base + Math.ceil(cjkExtraChars(serialized) / 4);
+}
+
+/**
+ * Tokens of text exactly as it is sent (a serialized summary input): chars/4 plus the same CJK correction as the
+ * per-message estimate, so a fit check and the bound agree on CJK-heavy input (senpi#4079).
+ */
+export function estimateSerializedTokens(text: string): number {
+	return Math.ceil((text.length + cjkExtraChars(text)) / 4);
 }
 
 /**
@@ -208,21 +217,42 @@ const TRUNCATED_REQUEST_MIN_CHARS = 200;
 
 const TRUNCATION_NOTE = /\n\n\[\.\.\. (\d+) more characters truncated\]$/;
 
+/** The cuttable text of a request: a user message's text, or a shell command's output. */
+function requestText(request: AgentMessage): string | undefined {
+	if (request.role === "bashExecution") return request.output;
+	if (request.role !== "user") return undefined;
+	return typeof request.content === "string"
+		? request.content
+		: request.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
+}
+
+/** A request cut by the bound -> the message it was cut from, so a serializer can place the copy (senpi#4079). */
+const cutOrigins = new WeakMap<AgentMessage, AgentMessage>();
+
+/** The source message `message` was cut from, or `message` itself when it was never cut. */
+export function summarizationInputOrigin(message: AgentMessage): AgentMessage {
+	return cutOrigins.get(message) ?? message;
+}
+
+/** `request` with its cuttable text replaced; a shell command keeps its command line. */
+function withRequestText(request: AgentMessage, text: string): AgentMessage {
+	if (request.role === "bashExecution") return { ...request, output: text };
+	if (request.role === "user") return { ...request, content: text };
+	return request;
+}
+
 /**
  * When the turn's request alone is over the budget, keep it but cut its text to fit (images and other non-text
- * blocks go with the cut), so a giant pasted prompt still compacts instead of exhausting every retry (senpi#4079).
- * Returns undefined when the request is within the budget or too short to cut.
+ * blocks go with the cut), so a giant pasted prompt or shell output still compacts instead of exhausting every retry
+ * (senpi#4079). Returns undefined when the request is within the budget or too short to cut.
  */
 function truncateRequestToBudget(messages: AgentMessage[], targetTokens: number): AgentMessage[] | undefined {
 	const requestIndex = findLastUserLikeIndex(messages);
 	const request = messages[requestIndex];
-	if (request?.role !== "user") return undefined;
+	const fullText = request === undefined ? undefined : requestText(request);
+	if (request === undefined || fullText === undefined) return undefined;
 	const requestTokens = estimateWireTokens(request);
 	if (requestTokens <= targetTokens) return undefined;
-	const fullText =
-		typeof request.content === "string"
-			? request.content
-			: request.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
 	// A request cut by an earlier retry carries its note; fold that count into the new one instead of nesting notes.
 	const earlierCut = TRUNCATION_NOTE.exec(fullText);
 	const text = earlierCut ? fullText.slice(0, earlierCut.index) : fullText;
@@ -231,16 +261,17 @@ function truncateRequestToBudget(messages: AgentMessage[], targetTokens: number)
 	const available = Math.max(0, targetTokens - (estimateTotalTokens(messages) - requestTokens));
 	// The cut ratio is measured on the text alone: images never reach the serialized summary input, so their
 	// estimated weight must not deepen the cut.
-	const textTokens = Math.max(1, estimateWireTokens({ ...request, content: text }));
+	const textTokens = Math.max(1, estimateWireTokens(withRequestText(request, text)));
 	let keep = Math.min(
 		text.length - 1,
 		Math.max(TRUNCATED_REQUEST_MIN_CHARS, Math.floor((text.length * available) / textTokens)),
 	);
 	for (;;) {
-		const truncated: AgentMessage = {
-			...request,
-			content: `${text.slice(0, keep)}\n\n[... ${text.length - keep + alreadyCut} more characters truncated]`,
-		};
+		const truncated = withRequestText(
+			request,
+			`${text.slice(0, keep)}\n\n[... ${text.length - keep + alreadyCut} more characters truncated]`,
+		);
+		cutOrigins.set(truncated, summarizationInputOrigin(request));
 		if (estimateWireTokens(truncated) <= available || keep <= TRUNCATED_REQUEST_MIN_CHARS)
 			return messages.map((message, index) => (index === requestIndex ? truncated : message));
 		keep = Math.max(TRUNCATED_REQUEST_MIN_CHARS, Math.floor(keep * 0.8));

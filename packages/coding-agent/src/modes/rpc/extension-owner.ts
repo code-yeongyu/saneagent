@@ -17,15 +17,46 @@ export function carriesExtensionOwner(command: object): boolean {
 	return type === "extension_request" || type.startsWith("eval_cells.");
 }
 
+/**
+ * One binding generation, current until its owner rotates it (#4788). A retired generation is never current again: a
+ * capture for it is refused, so its gates are forgotten outright instead of being remembered to block a revival.
+ */
+export class BindingGeneration {
+	readonly id = randomUUID();
+	private current = true;
+
+	get retired(): boolean {
+		return !this.current;
+	}
+
+	retire(): void {
+		this.current = false;
+	}
+}
+
+/**
+ * Whether a detach notice for `incarnation` (the transport owner that left) reaches `owner` (#4788). A notice that
+ * names no incarnation never reaches the transport now registered under the routing id: only a successor can be there.
+ */
+export function leftWithIncarnation(
+	owner: ExtensionOwner,
+	incarnation: string | undefined,
+	registered: ExtensionTransportOwner | undefined,
+): boolean {
+	return incarnation === undefined ? owner.wire.ownerId !== registered?.ownerId : owner.wire.ownerId === incarnation;
+}
+
 /** One attachment's shared effect gate plus isolate-local cancellation notification. */
 export class ExtensionOwner {
 	private readonly state: Int32Array;
 	private readonly cancellation = new AbortController();
+	private onRetire: (() => void) | undefined;
 	readonly context: ExtensionRpcRequestContext;
 	readonly wire: ExtensionOwnerWire;
 
-	constructor(wire: ExtensionOwnerWire) {
+	constructor(wire: ExtensionOwnerWire, onRetire?: () => void) {
 		this.wire = wire;
+		this.onRetire = onRetire;
 		this.state = new Int32Array(wire.retirement);
 		this.context = Object.freeze({
 			ownerId: wire.ownerId,
@@ -45,6 +76,9 @@ export class ExtensionOwner {
 	retire(): void {
 		Atomics.store(this.state, 0, 1);
 		this.cancellation.abort();
+		const onRetire = this.onRetire;
+		this.onRetire = undefined;
+		onRetire?.();
 	}
 }
 
@@ -59,17 +93,29 @@ export class ExtensionTransportOwner {
 		return this.closed;
 	}
 
-	capture(bindingGeneration: string): ExtensionOwner {
+	/**
+	 * The live gate for a current generation, minted on first use. A retired gate is forgotten the moment it retires, so
+	 * the map holds live gates only (#4788); a capture for a generation that is no longer current is refused.
+	 */
+	capture(generation: BindingGeneration): ExtensionOwner {
 		if (this.closed) throw new DOMException("RPC transport retired", "AbortError");
+		if (generation.retired) throw new DOMException("RPC binding generation retired", "AbortError");
+		const bindingGeneration = generation.id;
 		const existing = this.bindings.get(bindingGeneration);
 		if (existing) return existing;
-		const owner = new ExtensionOwner({
-			ownerId: this.ownerId,
-			bindingGeneration,
-			retirement: new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT),
-		});
+		const owner: ExtensionOwner = new ExtensionOwner(
+			{
+				ownerId: this.ownerId,
+				bindingGeneration,
+				retirement: new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT),
+			},
+			() => {
+				if (this.bindings.get(bindingGeneration) === owner) this.bindings.delete(bindingGeneration);
+			},
+		);
+		// After the peer's FIN a gate is born retired, and so is never kept.
 		if (this.effectsEnded) owner.retire();
-		this.bindings.set(bindingGeneration, owner);
+		else this.bindings.set(bindingGeneration, owner);
 		return owner;
 	}
 
@@ -79,7 +125,7 @@ export class ExtensionTransportOwner {
 	 */
 	endEffects(): void {
 		this.effectsEnded = true;
-		for (const owner of this.bindings.values()) owner.retire();
+		for (const owner of [...this.bindings.values()]) owner.retire();
 	}
 
 	/** The gate already issued for a generation, without minting one. */
@@ -87,13 +133,9 @@ export class ExtensionTransportOwner {
 		return this.closed ? undefined : this.bindings.get(bindingGeneration);
 	}
 
-	retireBinding(bindingGeneration: string): void {
-		this.bindings.get(bindingGeneration)?.retire();
-	}
-
 	retire(): void {
 		this.closed = true;
-		for (const owner of this.bindings.values()) owner.retire();
+		for (const owner of [...this.bindings.values()]) owner.retire();
 		this.bindings.clear();
 	}
 }
