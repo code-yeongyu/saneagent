@@ -201,7 +201,9 @@ function withFreeChainGuidance(text: string, details: SearchDetails, ctx: Extens
 		"",
 		`Free search routes are blocked or rate-limited right now (${blocked
 			.map((attempt) => attemptRouteLabel(attempt))
-			.join(", ")}). Configure a keyed provider (exa, brave, kagi, ...) or a self-hosted SearXNG in websearch.json: ${paths.join(
+			.join(
+				", ",
+			)}). Configure a keyed provider (exa, brave, kagi, ...) or a self-hosted SearXNG in websearch.json: ${paths.join(
 			", ",
 		)}.`,
 	].join("\n");

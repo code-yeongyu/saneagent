@@ -70,12 +70,7 @@ describe("shared keyless admission", () => {
 		await performSearch(config("share-a"), REQUEST, undefined, createSearchRoutingState(2, shared));
 
 		const { hosts } = stubEngines({ "html.duckduckgo.com": () => html(fixture("duckduckgo-results.html")) });
-		const second = await performSearch(
-			config("share-a"),
-			REQUEST,
-			undefined,
-			createSearchRoutingState(2, shared),
-		);
+		const second = await performSearch(config("share-a"), REQUEST, undefined, createSearchRoutingState(2, shared));
 
 		expect(hosts).not.toContain("html.duckduckgo.com");
 		expect(second.attempts?.[0]?.skipped).toBe(true);
