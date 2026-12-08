@@ -64,6 +64,7 @@ export function accountsNeedingUser(summaries: readonly CredentialAccountSummary
 			(account) =>
 				account.unused === true ||
 				account.signedOut === true ||
+				account.planUsageEnabled === false ||
 				(account.blocked && account.blockedReason !== "rate_limit" && account.paused !== true),
 		)
 		.map((account) => account.name);
@@ -75,7 +76,7 @@ export function accountsNeedingUser(summaries: readonly CredentialAccountSummary
  * model id only, matched by the pool's own rule (senpi#5590).
  */
 export function accountCanServe(account: CredentialAccountSummary, modelId: string, now: number): boolean {
-	if (account.blocked || account.signedOut === true) return false;
+	if (account.blocked || account.signedOut === true || account.planUsageEnabled === false) return false;
 	return !(account.blockedModels ?? []).some((block) => block.until > now && modelBlockApplies(block.model, modelId));
 }
 

@@ -766,8 +766,6 @@
         // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
         "src/experimental/mini/worker/lane-service.ts",
         // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
-        "src/experimental/mini/worker/models-service.ts",
-        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
         "src/experimental/mini/worker/run.ts",
         // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
         "examples/extensions/doom-overlay/doom/build/doom.js",

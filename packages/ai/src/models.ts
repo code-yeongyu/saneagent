@@ -5,6 +5,7 @@ import {
 	deleteStored,
 	InMemoryCredentialStore,
 	revokeStoredOAuth,
+	UnknownCredentialAccountError,
 } from "./auth/credential-store.ts";
 import { stampLogin } from "./auth/pool/login-id.ts";
 import {
@@ -23,6 +24,7 @@ import {
 	resolveProviderAuth,
 } from "./auth/resolve.ts";
 import type {
+	AccountLoginReceipt,
 	AuthCheck,
 	AuthContext,
 	AuthInteraction,
@@ -812,7 +814,7 @@ class ModelsImpl implements MutableModels {
 		const credential = type === "api_key" && provider.auth.apiKey?.keyOptional ? withoutBlankKey(loggedIn) : loggedIn;
 		assertLoginKeyPresent(credential);
 		let committedName: string | undefined;
-		let committedOrigin: "generated" | "provider" | undefined;
+		let committedOrigin: AccountLoginReceipt["origin"] | undefined;
 		let mutationStarted = false;
 		let markMutationStarted: (() => void) | undefined;
 		const started = new Promise<void>((resolve) => {
@@ -901,6 +903,7 @@ class ModelsImpl implements MutableModels {
 			await deleteStored(this.credentials, providerId, expectedLoginId, { signal });
 		} catch (error) {
 			signal.throwIfAborted();
+			if (error instanceof UnknownCredentialAccountError) throw error;
 			if (error instanceof ModelsError && error.code === "stale_login") throw error;
 			throw new ModelsError("auth", `Credential store delete failed for ${providerId}`, { cause: error });
 		} finally {

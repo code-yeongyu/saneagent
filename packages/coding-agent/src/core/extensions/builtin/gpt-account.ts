@@ -1,5 +1,4 @@
 import type { AccountLoginReceipt } from "@earendil-works/pi-ai";
-import { accountLabel } from "@earendil-works/pi-ai/auth/pool/slots";
 import { describeCredentialAccount } from "../../../core/credential-account-status.ts";
 import { unblockPooledAccount } from "../../../core/credential-account-unblock.ts";
 import type { CredentialSlotState } from "../../credential-pool/state-store.ts";
@@ -59,13 +58,10 @@ async function showAccounts(ctx: ExtensionCommandContext): Promise<void> {
 			: account.planUsageEnabled === false
 				? "plan usage not enabled: enable it or use an API key"
 				: undefined;
-		const states =
-			override === undefined
-				? [
-						describeCredentialAccount(account, `run /gpt-account reauthorize ${account.name}`),
-						...(account.paused ? ["paused"] : []),
-					]
-				: [accountLabel(account), account.source, override, ...(account.pinned ? ["pinned"] : [])];
+		const states = [
+			describeCredentialAccount(account, `run /gpt-account reauthorize ${account.name}`, override),
+			...(account.paused ? ["paused"] : []),
+		];
 		if (account.active) states.push("active");
 		if (account.route) states.push(account.route === "siwc" ? "SIWC" : "legacy");
 		if (!account.signedOut && account.planUsageEnabled === true) states.push("Using ChatGPT plan");
@@ -105,9 +101,11 @@ async function addAccount(ctx: ExtensionCommandContext, deps: GptAccountExtensio
 		);
 		emitProviderAccountsChanged(CHATGPT_SUBSCRIPTION_PROVIDER_ID);
 		ctx.ui.notify(
-			name === undefined
-				? "ChatGPT Subscription OAuth account added."
-				: `ChatGPT Subscription OAuth account '${name}' reauthorized.`,
+			name !== undefined
+				? `ChatGPT Subscription OAuth account '${name}' reauthorized.`
+				: receipt?.origin === "replaced"
+					? `ChatGPT Subscription OAuth account '${receipt.name}' signed in again.`
+					: "ChatGPT Subscription OAuth account added.",
 			"info",
 		);
 		if (name === undefined) await promptAccountDisplayName(ctx, receipt);

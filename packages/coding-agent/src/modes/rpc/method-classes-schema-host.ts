@@ -151,6 +151,7 @@ export const HOST_RECORD_SCHEMAS = {
 		deliveries: Opt(Type.Literal("refuse")),
 		graceful: OptBool,
 		waitMs: Opt(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+		dryRun: OptBool,
 	}),
 	detach_connection: command("detach_connection", {}),
 	find_session: command("find_session", { durableSessionId: Id }),

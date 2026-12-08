@@ -127,6 +127,7 @@ const DEFAULT_STREAM_KEEP_ALIVE_TIMEOUT_MS = 900_000;
  * (senpi#4608). About the 70 s WebSockets get from their ping liveness (senpi#1652).
  */
 const DEFAULT_TRANSPORT_SILENCE_TIMEOUT_MS = 60_000;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** Warn threshold for a single `session_shutdown` extension handler. */
 export const DEFAULT_SESSION_SHUTDOWN_HANDLER_WARN_MS = 2_000;
@@ -2533,16 +2534,19 @@ export class SettingsManager {
 
 	/**
 	 * Stable ID of this installation, e.g. sent to OpenAI as its agent host ID.
-	 * Created on first use. Project settings are ignored so a committed project
-	 * settings file cannot give every clone the same ID.
+	 * Created on first use, and replaced when the stored value is not a v4 UUID (Sign in with ChatGPT refuses any
+	 * other shape). Project settings are ignored so a committed project settings file cannot give every clone the
+	 * same ID. The standalone `pi-ai` CLI keeps its own ID under `~/.senpi/ai/device-id` on purpose: it is a
+	 * separate package that loads no coding-agent settings, so it registers as a separate installation (senpi#5107).
 	 */
 	getOrCreateDeviceId(): string {
-		if (!this.globalSettings.deviceId) {
-			this.globalSettings.deviceId = randomUUID();
-			this.markModified("deviceId");
-			this.save();
-		}
-		return this.globalSettings.deviceId;
+		const stored = this.globalSettings.deviceId;
+		if (typeof stored === "string" && UUID_V4.test(stored)) return stored;
+		const deviceId = randomUUID();
+		this.globalSettings.deviceId = deviceId;
+		this.markModified("deviceId");
+		this.save();
+		return deviceId;
 	}
 
 	getPackages(): PackageSource[] {

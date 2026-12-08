@@ -995,7 +995,7 @@ describe("durable length recovery", () => {
 		// Given: an earlier answered turn, then a turn whose own prompt is larger than the whole window.
 		let replaced = false;
 		const retries: number[] = [];
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "faux-1", contextWindow: 1_000, maxTokens: 100 }],
 			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
 			extensionFactories: [

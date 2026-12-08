@@ -39,6 +39,7 @@ import type {
 	ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
 import {
+	CompactionAbortError,
 	ProviderRetryWatchdogAbortError,
 	prepareAgentToolCall,
 	resolveToolNameAlias,
@@ -223,6 +224,7 @@ import {
 import { createToolHtmlRenderer } from "./export-html/tool-renderer.ts";
 import { reportExtensionHandlerStall } from "./extension-handler-stall-report.ts";
 import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./extensions/builtin/anthropic-subscription/account-management.ts";
+import { TOOL_CALL_WORK_SETTLE_MS, type ToolCallWork } from "./extensions/tool-call-work.ts";
 import { isSignInAgainError } from "./extensions/builtin/anthropic-subscription/sign-in-again.ts";
 import { askUserAnswerDisplayText } from "./extensions/builtin/ask-user/format.ts";
 import { hasBlockingQuestion } from "./extensions/builtin/ask-user/registry.ts";
@@ -3773,6 +3775,7 @@ export class AgentSession {
 			return;
 		}
 		this._isAgentRunActive = false;
+		const toolCallWork = this._extensionRunner.takeRunToolCallWork();
 		// The run is over, so the turn a barrier was armed for is too. agent_end keeps it across an
 		// expected retry; a retry that is cancelled or declined settles here without another agent_end.
 		this._toolBarrier.clear();
@@ -3819,7 +3822,7 @@ export class AgentSession {
 		}
 		for (const action of deferredActions) action();
 		queueMicrotask(() => {
-			void this._emitAgentIdleAfterDeferredTurns(settlementEpoch, deferredTurnClaims);
+			void this._emitAgentIdleAfterDeferredTurns(settlementEpoch, deferredTurnClaims, toolCallWork);
 		});
 	}
 
@@ -3866,6 +3869,7 @@ export class AgentSession {
 	private async _emitAgentIdleAfterDeferredTurns(
 		settlementEpoch: number,
 		deferredTurnClaims: DeferredTurnClaim[],
+		toolCallWork: ToolCallWork,
 	): Promise<void> {
 		// Run settlement is a settle point even when a deferred turn or newer settlement takes over below.
 		const settlingFirst = this._settleInputRelease();
@@ -3877,6 +3881,15 @@ export class AgentSession {
 		}
 		if (settlementEpoch !== this._settlementEpoch) return;
 		if (this._isAgentRunActive || this._sessionWorkBarrier.hasActiveWork) return;
+		// What extension work started inside this run's tool calls writes lands before its terminal record (senpi#5470).
+		// Only this run's: work still running past an earlier run's wait was handed over with that run and is not waited on.
+		if (toolCallWork.pending > 0) {
+			await toolCallWork.settled(TOOL_CALL_WORK_SETTLE_MS, (pending) =>
+				this._sessionLogger.warn("tool_call_work_settle_timed_out", { pending, timeoutMs: TOOL_CALL_WORK_SETTLE_MS }),
+			);
+			if (settlementEpoch !== this._settlementEpoch) return;
+			if (this._isAgentRunActive || this._sessionWorkBarrier.hasActiveWork) return;
+		}
 		// Roles, custom types and a correction's rule names are structural: no read, so a dispose cannot strand it (senpi#3968).
 		if (settledRepetitiveTurnPause(this.sessionManager.getBranchStructure())) {
 			try {
@@ -11424,7 +11437,8 @@ export class AgentSession {
 		this._userAbortGeneration += 1;
 	}
 
-	private async _abortActiveAgentAndRetry(source: "user" | "system"): Promise<void> {
+	/** `reason` reaches the aborted run: a compaction passes `CompactionAbortError` so the turn reads as paused (senpi#4172). */
+	private async _abortActiveAgentAndRetry(source: "user" | "system", reason?: Error): Promise<void> {
 		this.abortRetry();
 		this.abortBranchSummary();
 		if (this._userAbortPromise === undefined) {
@@ -11432,21 +11446,21 @@ export class AgentSession {
 			if (boundaryJoin !== undefined) {
 				if (boundaryJoin.userOwned) this._recordUserAbort();
 				// Signal the raw subscriber holding core finalization, without awaiting this boundary from itself.
-				if (!this.agent.signal?.aborted) this.agent.abort();
+				if (!this.agent.signal?.aborted) this.agent.abort(reason);
 				return;
 			}
 		}
 		if (this._userAbortPromise) {
 			const joined = this._abortProvenance.join(source, this.isStreaming);
 			if (joined.userOwned) this._recordUserAbort();
-			if (joined.abortCurrentAgent) this.agent.abort();
+			if (joined.abortCurrentAgent) this.agent.abort(reason);
 			await this._userAbortPromise;
 			return;
 		}
 		if (this.isStreaming && this._abortProvenance.begin(source)) this._recordUserAbort();
 
 		const abortPromise = (async () => {
-			this.agent.abort();
+			this.agent.abort(reason);
 			await this._waitForIdleAfterAbort();
 		})();
 		this._userAbortPromise = abortPromise;
@@ -11617,7 +11631,7 @@ export class AgentSession {
 			// The session stays subscribed to its agent for the whole compaction. The abort's agent_end clears the
 			// active-run and retry state waitForIdle() depends on, and a run this abort does not stop (a continuation
 			// the ending run schedules, a run the session does not own) still has every message written (omo#14428).
-			await this._abortActiveAgentAndRetry("system");
+			await this._abortActiveAgentAndRetry("system", new CompactionAbortError());
 			this._emit({ type: "compaction_start", reason: "manual", requestId });
 			const execution = await this._executeCompaction({
 				controller,
@@ -13761,7 +13775,7 @@ export class AgentSession {
 						// throwing callback skips the admission release and the queue recovery (senpi#7482 review).
 						try {
 							try {
-							await this._abortActiveAgentAndRetry("system");
+							await this._abortActiveAgentAndRetry("system", new CompactionAbortError());
 							this._emit({
 								type: "compaction_start",
 								reason: "extension",

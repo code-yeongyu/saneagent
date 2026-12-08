@@ -818,8 +818,11 @@ export interface AssistantMessage {
 		| { type: "sign_in_required"; accountNames: readonly string[] };
 	/** Structured provider failure family, minted only by a provider adapter from structured error metadata. */
 	providerDiagnostic?: ProviderDiagnostic;
-	/** Explicit owner for an abort initiated by the provider retry watchdog. */
-	abortSource?: "provider";
+	/**
+	 * Explicit owner of an abort: the provider retry watchdog, or the session's compaction, which stopped the turn to
+	 * rebuild its context and continues the work afterwards (senpi#4172).
+	 */
+	abortSource?: "provider" | "compaction";
 	/**
 	 * Set when the run failed in local code (session bookkeeping, a local file) rather than in a provider request.
 	 * No model produced the failure, so retry and model fallback must not act on it.

@@ -1,6 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { DelegationDescriptor } from "./delegation-record.ts";
-import type { ExtensionOwner, ExtensionOwnerIdentity, ExtensionTransportOwner } from "./extension-owner.ts";
+import type {
+	BindingGeneration,
+	ExtensionOwner,
+	ExtensionOwnerIdentity,
+	ExtensionTransportOwner,
+} from "./extension-owner.ts";
 
 interface CapturedConnection {
 	readonly id: string;
@@ -75,7 +80,7 @@ export class SessionConnectionContext {
 		return this.storage.getStore()?.binding;
 	}
 
-	withBinding<T>(generation: string, task: () => T): T {
+	withBinding<T>(generation: BindingGeneration, task: () => T): T {
 		const captured = this.storage.getStore();
 		if (!captured?.owner) return task();
 		return this.storage.run({ ...captured, binding: captured.owner.capture(generation) }, task);
