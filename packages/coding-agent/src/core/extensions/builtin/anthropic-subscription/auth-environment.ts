@@ -13,11 +13,7 @@ const AMBIENT_STRIPPED = new Set([
 ]);
 
 /** Host logins and cloud switches the managed lanes drop on top of the ambient strip. */
-const MANAGED_STRIPPED = new Set([
-	"CLAUDE_CODE_USE_BEDROCK",
-	"CLAUDE_CODE_USE_FOUNDRY",
-	"CLAUDE_CODE_USE_VERTEX",
-]);
+const MANAGED_STRIPPED = new Set(["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_VERTEX"]);
 
 /**
  * A copy of `parent` without the names `drop` matches. Names compare upper-cased: Windows environment names are
