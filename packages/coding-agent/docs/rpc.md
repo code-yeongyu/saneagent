@@ -4700,9 +4700,11 @@ REPORT: nothing here aborts a turn, kills a session, or refuses an `open_session
   full collection (`Bun.gc(true)`; `gc()` on Node only with `--expose-gc`) and, one second later, broadcasts
   `host_trimmed { footprintBeforeMb, footprintAfterMb, measure, collected, sessions, pauseMs }` - the allocator returns
   freed pages lazily, so the after reading waits for it. At most one trim per minute; idle exit is unchanged.
-- **Busy-host trim**: a host whose footprint is at least 2 GB also collects when its session count drops while other
-  sessions still run (`sessions` > 0 in the record), because a host whose sessions keep allocating never idles long
-  enough to return freed pages (#3218). Each collection is timed (`pauseMs`), and the next busy-host trim waits at least
+- **Busy-host trim**: a host whose footprint grew at least 2 GiB past what its last collection left (or past its
+  footprint at start) also collects while sessions are open (`sessions` > 0 in the record): when its session count
+  drops, and on any 30 s memory reading, so a host whose count only rose or held still - one that restored hundreds of
+  parked sessions - collects too (#3218, #8168). A collection that returns nothing moves the baseline, so memory that
+  stays live is not collected again until it grows another 2 GiB. Each collection is timed (`pauseMs`), and the next busy-host trim waits at least
   60 s and at least 100 times that pause, which keeps collection near 1% of a busy host's loop in steady state. A drop that
   lands inside that wait is held and collected when it ends. The
   first busy-host trim has no earlier pause to wait on, and one collection on a multi-GB live heap can itself exceed
@@ -7676,7 +7678,7 @@ Events are streamed to stdout as JSON lines during agent operation. Events do no
 | `host_stalled` | Multi-session host: the event loop was blocked past `SENPI_RPC_LOOP_LAG_ERROR_MS`, with the drift and the session/tool blamed for it |
 | `host_memory_pressure` | Multi-session host: the memory footprint is above `SENPI_RPC_HOST_RSS_WARN_MB`, with RSS beside it and the live session count |
 | `subscription_limits` | A subscription account reported new limit windows: `{ provider, account, windows, reportedAt }`, the same shape as one `get_subscription_limits` account; every connection hears it once per report |
-| `host_trimmed` | Multi-session host: it collected (at zero sessions, or at 2 GB+ after a session-count drop), with the footprint before and after, the sessions still open and the pause |
+| `host_trimmed` | Multi-session host: it collected (at zero sessions, or after growing 2 GiB past its last collection), with the footprint before and after, the sessions still open and the pause |
 | `session_opened` | Multi-session host: a session was created on this host (`sessionId`, `durableSessionId`, `sessionPath`, `kind`, `cwd`); a worker's reaches only attached connections and `subscribe_sessions` subscribers with `include_workers` |
 | `session_status` | Multi-session host: a `subscribe_sessions` subscription's per-session status change; see [Session status stream](#session-status-stream-subscribe_sessions) |
 | `session_closed` | Multi-session host: a routing handle ended, with an optional `reason` (`handoff_parked` = a generation handoff put the session back on disk; reopen it by `sessionPath`) |
