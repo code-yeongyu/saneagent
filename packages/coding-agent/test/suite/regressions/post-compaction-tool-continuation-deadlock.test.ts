@@ -130,7 +130,7 @@ describe("post-compaction tool continuation regression", () => {
 		});
 		expect(harness.faux.state.callCount).toBe(4);
 		expect(toolRuns).toEqual(["after-compaction"]);
-		expect(getUserTexts(harness)).toEqual(["initial overflow prompt"]);
+		expect(getUserTexts(harness)).toEqual(["seed prompt", "initial overflow prompt"]);
 		const compactionEntries = (await harness.sessionManager.getEntries()).filter(
 			(entry) => entry.type === "compaction",
 		);

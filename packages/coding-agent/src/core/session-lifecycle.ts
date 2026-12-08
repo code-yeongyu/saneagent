@@ -478,7 +478,10 @@ export class SessionLifecycleController {
 					: undefined;
 		const waits: LifecycleWaits = {
 			children,
-			background,
+			// Named like childReports: a record re-serializes this list, so an unbounded one grew each record with
+			// the run's queued deliveries and the transcript with their square (senpi#5612).
+			background: background.slice(0, 32),
+			...(background.length > 32 ? { backgroundOmitted: background.length - 32 } : {}),
 			human,
 			...(childSources.length ? { childSources } : {}),
 			...(childReports.length ? { childReports } : {}),

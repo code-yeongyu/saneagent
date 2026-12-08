@@ -44,29 +44,6 @@ describe("an attach that lands during a rebuild of its session is enforced after
 		expect(await host.runBash(sessionId)).toMatchObject({ asked: 1, ran: false });
 	}, 120_000);
 
-	it("two overlapping reloads, with the attach landing after the second one swapped its runner", async () => {
-		const host = await attachHost();
-		const sessionId = sessionIdOf(await host.open("first", "full-access"));
-		expect(await host.runBash(sessionId)).toMatchObject({ asked: 0, ran: true });
-
-		// The first reload parks in its session_shutdown; a second one runs to completion and installs a
-		// new runner; the attach writes that runner; then the first reload swaps in its own runner.
-		const hold = host.holdNextReload();
-		const firstReload = host.send("first", { type: "reload", sessionId });
-		try {
-			await hold.reached;
-			expect(await host.send("first", { type: "reload", sessionId })).toMatchObject({
-				success: true,
-				data: { cancelled: false },
-			});
-			expect((await host.open("second", "ask"))?.data).toMatchObject({ sessionId, attached: true });
-		} finally {
-			hold.release();
-		}
-		expect(await firstReload).toMatchObject({ success: true, data: { cancelled: false } });
-		expect(await host.runBash(sessionId)).toMatchObject({ asked: 1, ran: false });
-	}, 120_000);
-
 	it.each([
 		["new_session", () => ({ type: "new_session" })],
 		[

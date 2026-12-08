@@ -19,7 +19,12 @@ import { isBlockedFor, type PinSource, selectAccount } from "./affinity.ts";
 import { type AuthenticatedAttemptInput, createAttemptMessages, type RetainableAttempt } from "./auth-attempt.ts";
 import { recoverAuthBlockedSlots } from "./auth-block-recovery.ts";
 import { activeBoundary } from "./auth-lane-boundary.ts";
-import { hasRequestOauthToken, mergeRequestAuthEnvironment, stripManagedAuthEnvironment } from "./auth-environment.ts";
+import {
+	hasRequestOauthToken,
+	mergeRequestAuthEnvironment,
+	stripAmbientAuthEnvironment,
+	stripManagedAuthEnvironment,
+} from "./auth-environment.ts";
 import { accountDirFor, claudeCliSharedRoot, ensureAccountDir } from "./claude-cli-account-dir.ts";
 import { buildClaudeCliEnvironment } from "./claude-cli-environment.ts";
 import { type LinkedOwnerRun, linkedOwnerAccessToken } from "./claude-cli-linked-login.ts";
@@ -86,6 +91,8 @@ export type AuthenticatedQueryInput = {
 	recheckedAccounts?: Set<string>;
 	/** The account this session's SDK transcript lives under; preferred while it can serve (senpi#2891). */
 	preferredAccount?: string;
+	/** Identifies the turn across its retries: with `preferredAccount`, the turn may try one other account (oh-my-openagent#10304). */
+	turnKey?: string;
 	onQuery?: (query: ReturnType<SdkQuery>) => void;
 	/** Called once when a refused [1m] request is retried at the 200k window, so the turn can say so. */
 	onLongContextFallback?: () => void;
@@ -316,11 +323,9 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 		input.onLongContextFallback?.();
 	};
 	if (!pool) {
-		const parentEnvironment = mergeRequestAuthEnvironment(activeBoundary.env(), input.env);
-		const ambientEnvironment: Record<string, string | undefined> = { ...parentEnvironment };
-		for (const name of Object.keys(ambientEnvironment)) {
-			if (name.startsWith("SENPI_")) delete ambientEnvironment[name];
-		}
+		const ambientEnvironment = stripAmbientAuthEnvironment(
+			mergeRequestAuthEnvironment(activeBoundary.env(), input.env),
+		);
 		// Lane-owned variables from buildOptions (the compaction-owner overlay) win over the host.
 		let askedLegacyLongContext = false;
 		const ambientAttempt = async () => {
@@ -412,6 +417,8 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 		},
 		classify: (error) => classifyForRequest(error, askedLegacyLongContext),
 		...(input.sessionId === undefined ? {} : { sessionKey: input.sessionId }),
+		...(input.preferredAccount === undefined ? {} : { warmAccount: input.preferredAccount }),
+		...(input.turnKey === undefined ? {} : { turnKey: input.turnKey }),
 		onLongContextRefused,
 		store: pool.store,
 		providerId: ANTHROPIC_SUBSCRIPTION_PROVIDER_ID,

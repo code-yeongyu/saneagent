@@ -8,10 +8,17 @@ import type {
  * The credential-pool health that rotation reads and writes (senpi#5835): cooldowns, half-open probe leases and
  * the revisions they are keyed by. On one machine it is the file-backed `CredentialSlotRepository`; a hosted brain
  * supplies its own durable state behind the same calls.
+ *
+ * Error contract (senpi#5894): pool health is advisory. A write that cannot reach the store for a transient
+ * reason (a held lock, an unreachable or overloaded backend) must reject with `CredentialStoreBusyError`;
+ * rotation then skips that health write and the request carries on. Any other rejection fails the request.
  */
 export interface PoolState {
 	listSlots(providerId: string, laneId: string): Promise<Record<string, CredentialSlotState>>;
-	/** Atomic read-modify-write of one slot; `stateVersion` increments on every write, undefined removes the slot. */
+	/**
+	 * Atomic read-modify-write of one slot; `stateVersion` increments on every write, undefined removes the slot.
+	 * A transient store outage rejects with `CredentialStoreBusyError` (see the error contract above).
+	 */
 	mutateSlotState(
 		providerId: string,
 		laneId: string,
