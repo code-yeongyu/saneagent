@@ -3705,7 +3705,7 @@ export class AgentSession {
 			compaction,
 			includeSpeculationLead: false,
 			admission: this._modelSwitchAdmission(),
-			keptFirstMessageTokens: this._keptFirstMessageTokens(this._switchTokenScale(liveContextTokens)),
+			keptFirstMessageTokens: this._switchKeptFirstMessageTokens(liveContextTokens),
 		});
 		if (projection.usable) return undefined;
 		if (compaction.enabled && projection.verdict === "fits-after-compaction") return undefined;
@@ -10276,7 +10276,7 @@ export class AgentSession {
 			compaction,
 			includeSpeculationLead: false,
 			admission: "switch",
-			keptFirstMessageTokens: this._keptFirstMessageTokens(this._switchTokenScale(liveContextTokens)),
+			keptFirstMessageTokens: this._switchKeptFirstMessageTokens(liveContextTokens),
 		});
 		return projection.verdict === "fits-after-compaction" ? projection : undefined;
 	}
@@ -10429,6 +10429,15 @@ export class AgentSession {
 			admission: "switch",
 			keptFirstMessageTokens: this._keptFirstMessageTokens(tokenScale),
 		});
+	}
+
+	/**
+	 * The kept first message as part of a switch's fit charge (senpi#8411). Only a downswitch carries a fit charge
+	 * (senpi#3447: `_getDownswitchLiveContextTokens` is 0 otherwise), so a rung whose window is no smaller is charged
+	 * neither its live context nor the kept message.
+	 */
+	private _switchKeptFirstMessageTokens(liveContextTokens: number): number {
+		return liveContextTokens > 0 ? this._keptFirstMessageTokens(this._switchTokenScale(liveContextTokens)) : 0;
 	}
 
 	/**
@@ -10673,8 +10682,7 @@ export class AgentSession {
 			this.assertModelUsable(model, liveContextTokens, {
 				admission,
 				includeSpeculationLead: admission === "start",
-				keptFirstMessageTokens:
-					admission === "switch" ? this._keptFirstMessageTokens(this._switchTokenScale(liveContextTokens)) : 0,
+				keptFirstMessageTokens: admission === "switch" ? this._switchKeptFirstMessageTokens(liveContextTokens) : 0,
 			});
 		} catch (error) {
 			this._recordRejectedModelChange(model, error);
