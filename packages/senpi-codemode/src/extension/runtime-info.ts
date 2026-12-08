@@ -1,4 +1,4 @@
-import type { InterpreterAvailability } from "../interpreters/detect.ts";
+import type { InterpreterAvailability, InterpreterDetected } from "../interpreters/detect.ts";
 import type { EvalLanguage, EvalRuntimeInfo, EvalRuntimes } from "../tool/types.ts";
 
 export interface JsRuntimeVersions {
@@ -29,17 +29,24 @@ export function jsRuntimeLabel(versions: JsRuntimeVersions = process.versions): 
 const subprocessRuntimeNames = { py: "python", rb: "ruby", jl: "julia" } as const;
 const subprocessLanguages = ["py", "rb", "jl"] as const;
 
+export function runtimeInfoFromDetected(
+	language: Exclude<EvalLanguage, "js">,
+	detected: InterpreterDetected,
+): EvalRuntimeInfo {
+	return {
+		name: subprocessRuntimeNames[language],
+		version: detected.version,
+		path: detected.resolvedPath ?? detected.path,
+	};
+}
+
 /** Maps detected interpreters to display runtimes, preferring resolved absolute paths. */
 export function runtimesFromAvailability(availability: InterpreterAvailability, js: EvalRuntimeInfo): EvalRuntimes {
 	const runtimes: Partial<Record<EvalLanguage, EvalRuntimeInfo>> = { js };
 	for (const language of subprocessLanguages) {
 		const detected = availability[language].detected;
 		if (!detected.ok) continue;
-		runtimes[language] = {
-			name: subprocessRuntimeNames[language],
-			version: detected.version,
-			path: detected.resolvedPath ?? detected.path,
-		};
+		runtimes[language] = runtimeInfoFromDetected(language, detected);
 	}
 	return runtimes;
 }

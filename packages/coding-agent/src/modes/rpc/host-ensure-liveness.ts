@@ -4,7 +4,9 @@
  * whether the generation is alive but stalled (senpi#2566, IS-5). Split out of `host-ensure.ts`; no check here
  * ever signals anything.
  */
+import { execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
+import { processStartTimeMs, readProcessStartTime } from "../../utils/process-identity.ts";
 import { generationPaths, type HostDaemonPaths } from "./host-daemon-paths.ts";
 import type { HostPidFileWriter, RegisteredHost } from "./host-daemon-registration.ts";
 import { parseJson, readFileOrUndefined } from "./host-daemon-state.ts";
@@ -14,7 +16,7 @@ import { resolvePidFileOwnership } from "./host-ensure-stop.ts";
 import type { HostHolder } from "./host-holder.ts";
 import { hostChildAlive, hostLoopStalled, stallRefusalWindowMs } from "./host-stalled-evidence.ts";
 import { loopLagErrorMs } from "./loop-lag-threshold.ts";
-import { socketEntryListenerState, statSocketIdentity } from "./socket-ownership.ts";
+import { lsofSocketHolders, socketEntryListenerState, statSocketIdentity } from "./socket-ownership.ts";
 
 /**
  * IS-5: a generation nothing can reach whose loop is measurably stalled is still serving its sessions, so
@@ -114,4 +116,59 @@ export async function unregisteredEndpointHeld(socket: string): Promise<boolean>
 	if (entry === "absent") return false;
 	if (entry !== "socket") return true;
 	return (await socketEntryListenerState(socket)).verdict === "live";
+}
+
+const HOLDER_COMMAND_TIMEOUT_MS = 2_000;
+const HOLDER_COMMAND_MAX_CHARS = 200;
+
+/**
+ * The `endpoint_occupied` refusal's detail: which process holds the socket, what it runs and for how long, and what to
+ * do (oh-my-openagent#14251). Naming the holder never touches it: I1 stands, and ending it stays the user's call. A
+ * holder that cannot be named says so and how to find it, so the refusal is never only "something is in the way".
+ */
+export async function describeUnregisteredHolder(socket: string): Promise<string> {
+	const unanswered = "no host registration names this socket and its listener did not answer get_protocol_info";
+	const pids = await lsofSocketHolders(socket).catch(() => undefined);
+	if (pids === undefined || pids.length === 0)
+		return `${unanswered}; the process holding it could not be named, so find it with \`lsof -U\` and, if it serves no sessions, end it and ensure again`;
+	const holders = await Promise.all(pids.map(describeProcess));
+	const remedy = pids.map((pid) => `end pid ${pid}`).join(", ");
+	return `${unanswered}; held by ${holders.join("; ")}. If it serves no sessions, ${remedy} (kill <pid>), then ensure again`;
+}
+
+async function describeProcess(pid: number): Promise<string> {
+	const [command, startedAt] = await Promise.all([
+		readProcessCommand(pid),
+		readProcessStartTime(pid).then(
+			(identity) => (identity === undefined ? undefined : processStartTimeMs(identity)),
+			() => undefined,
+		),
+	]);
+	const what = command === undefined ? "an unreadable command" : `\`${command}\``;
+	const age = startedAt === undefined ? "" : `, running for ${formatAge(Date.now() - startedAt)}`;
+	return `pid ${pid} (${what}${age})`;
+}
+
+function readProcessCommand(pid: number): Promise<string | undefined> {
+	return new Promise((resolve) => {
+		execFile("ps", ["-o", "args=", "-p", String(pid)], { timeout: HOLDER_COMMAND_TIMEOUT_MS }, (error, stdout) => {
+			const command = error === null ? String(stdout).trim() : "";
+			if (command === "") resolve(undefined);
+			else
+				resolve(
+					command.length > HOLDER_COMMAND_MAX_CHARS ? `${command.slice(0, HOLDER_COMMAND_MAX_CHARS)}...` : command,
+				);
+		});
+	});
+}
+
+/** `45s`, `12m`, `31h 4m`, `2d 3h`. */
+function formatAge(ms: number): string {
+	const seconds = Math.max(0, Math.floor(ms / 1000));
+	if (seconds < 60) return `${seconds}s`;
+	const minutes = Math.floor(seconds / 60);
+	if (minutes < 60) return `${minutes}m`;
+	const hours = Math.floor(minutes / 60);
+	if (hours < 24) return `${hours}h ${minutes % 60}m`;
+	return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }

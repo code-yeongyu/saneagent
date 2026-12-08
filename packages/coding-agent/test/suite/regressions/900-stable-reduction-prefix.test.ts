@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readContextReductionState } from "../../../src/core/extensions/builtin/compaction/context-reduction-state.ts";
-import { estimateTotalTokens } from "../../../src/core/extensions/builtin/compaction/overflow-retry.ts";
+import { estimateTotalTokens } from "../../../src/core/compaction/overflow-retry.ts";
 import { convertToLlm } from "../../../src/core/messages.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import { createReductionHarness, renderReduction } from "../../support/context-reduction-fixture.ts";

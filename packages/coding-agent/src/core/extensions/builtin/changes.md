@@ -1,20 +1,20 @@
-## 2026-09-23 - look-at authenticates as the session's account
+## 2026-12-05 - Turn-scoped mtime cache and single missing-trust warning for builtin hooks (senpi#8110)
 
 ### What changed
 
-- `look-at/runner.ts` passes `sessionId: <this session>` to `getApiKeyAndHeaders`, so the key it sends belongs to the account the session's own turns use instead of the flat credential.
+- `packages/coding-agent/src/core/extensions/builtin/hooks/hook-state-cache.ts` (new), `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`: cache parsed hook config and trust state by `mtimeMs`/`size` checked once at `turn_start` so `tool_call` and `tool_result` perform zero synchronous filesystem calls within a turn; ignore trust entries whose source file no longer exists on disk and warn at most once per missing source path.
 
 ### Why
 
-See "Auxiliary requests authenticate as the session's account" in `src/core/changes.md`.
+- senpi#8072 (Wave 2D: L12): eliminates synchronous filesystem sweeps on every `tool_call`/`tool_result` inside a turn and stops stale trust entries from repeatedly warning or polluting active trust state.
 
 ### Why an extension could not handle it
 
-This is the builtin's own auth call.
+- This is the builtin hooks extension itself.
 
 ### Expected merge conflict zones
 
-- LOW: the single `getApiKeyAndHeaders` call.
+- LOW: handler registration and state-cache wiring in `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`.
 
 ## 2026-11-19 - The stop builtin: /stop all and stop_session (oh-my-openagent#14390, senpi#7084)
 
@@ -772,7 +772,7 @@ This is a builtin extension: it adds a command and a tool through the public API
 ### What changed
 
 - `packages/coding-agent/src/core/extensions/builtin/job-widgets/re2-matcher.ts`: new `Re2LineMatcher`, the production `LineMatcher` backed by `re2js`. It compiles every pattern with no flags (never `RE2JS.LOOKBEHINDS`), maps re2js syntax errors to `MatcherCompileError` with the pattern index, and reports each named group's span in UTF-16 units (`undefined` for a group that took no part). `defaultLineMatcher` is a shared instance, exported through the job-widgets barrel for later wiring; it is still not registered in `builtin/index.ts`.
-- `packages/coding-agent/test/job-widgets/`: the P1 table tests run once per engine (re2 and the RegExp fake) through `describeEachMatcher`; `re2-matcher.test.ts` adds span, compile-rejection (lookaround, numbered and named backreferences, syntax errors) and linear-time (`^(a+)+ on 50k vs 250k `a…ab` lines, both above re2js's BitState cutoff so both run on its NFA/DFA path) coverage.
+- `packages/coding-agent/test/job-widgets/`: the P1 table tests run once per engine (re2 and the RegExp fake) through `describeEachMatcher`; `re2-matcher.test.ts` adds span, compile-rejection (lookaround, numbered and named backreferences, syntax errors) and linear-time (`^(a+)+$` on 50k vs 250k `a…ab` lines, both above re2js's BitState cutoff so both run on its NFA/DFA path) coverage.
 
 ### Why
 

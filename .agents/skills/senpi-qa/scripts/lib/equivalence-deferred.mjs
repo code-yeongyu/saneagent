@@ -55,6 +55,12 @@ export function goldenCellVerdict(entries, cell, root = EQ_DIR) {
 }
 
 /**
+ * `--leave-unrecorded rest`: leave every golden this run did not select, so a single-case re-record stays one flag
+ * (senpi#5215). A selected golden the run failed or skipped is still reported.
+ */
+export const LEAVE_UNSELECTED = "REST";
+
+/**
  * The goldens a record run leaves stale (senpi#5189). Every golden already in the platform dir must be rewritten by the
  * run (`written` on its result) or named in `--leave-unrecorded`; one that was not selected, failed, or was skipped (E29
  * without a gondolin image store) would otherwise keep the old tree's observations next to a baseline.json that claims
@@ -62,8 +68,9 @@ export function goldenCellVerdict(entries, cell, root = EQ_DIR) {
  */
 export function unrecordedGoldens({ goldenIds, results, leaveUnrecorded = [] }) {
 	const byId = new Map(results.map((r) => [r.id, r]));
+	const leaveUnselected = leaveUnrecorded.includes(LEAVE_UNSELECTED);
 	return goldenIds
-		.filter((id) => !byId.get(id)?.written && !leaveUnrecorded.includes(id))
+		.filter((id) => !byId.get(id)?.written && !leaveUnrecorded.includes(id) && !(leaveUnselected && !byId.has(id)))
 		.map((id) => {
 			const result = byId.get(id);
 			const why = !result ? "not selected" : result.skipped ? `skipped: ${result.skipped}` : "its run failed";
@@ -89,16 +96,20 @@ export function finishRecord({ dir, results, leaveUnrecorded, manifest }) {
 
 /**
  * The run's summary line and exit code. DEFERRED and SKIPPED (host-capability, senpi#5265) cells are counted on their own
- * and do not fail the run, unless every selected case was skipped (nothing ran); a failed case, a stale deferred entry or
- * a golden a record run left unrecorded does, and so does a run with nothing selected.
+ * and do not fail the run, unless no selected case executed (every one deferred or skipped, senpi#5215); a failed case, a
+ * stale deferred entry or a golden a record run left unrecorded does, and so does a run with nothing selected. A golden
+ * left unrecorded because its own case failed is that one failure, counted once.
  */
 export function summarizeRun(results, staleEntries, mode, unrecorded = []) {
 	const passed = results.filter((r) => r.pass).length;
 	const deferred = results.filter((r) => r.deferred).length;
 	const skipped = results.filter((r) => r.skipped).length;
-	const failed = results.length - passed - deferred - skipped + staleEntries.length + unrecorded.length;
+	const failedIds = new Set(results.filter((r) => !r.pass && !r.deferred && !r.skipped).map((r) => r.id));
+	const unrecordedElsewhere = unrecorded.filter((line) => !failedIds.has(line.split(":")[0]));
+	const failed = results.length - passed - deferred - skipped + staleEntries.length + unrecordedElsewhere.length;
+	const executed = results.length - deferred - skipped;
 	return {
 		line: `fused-equivalence-qa ${mode}: ${passed}/${results.length} passed, ${deferred} deferred, ${failed} failed${skipped ? `, ${skipped} skipped` : ""}`,
-		exitCode: failed === 0 && results.length > skipped ? 0 : 1,
+		exitCode: failed === 0 && executed > 0 ? 0 : 1,
 	};
 }

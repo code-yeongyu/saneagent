@@ -215,13 +215,17 @@ export class MonitorNotifier {
 		);
 		const pacedGap = deliversCompletion ? undefined : this.#streak.pacedGapAfterNextWake(settings);
 		const notices = [...wake].map(([id, share]) => (share.whole ? this.#overflow.notice(id) : ""));
-		const content = buildWakeMessage(
+		const { content, fullWakeText } = buildWakeMessage(
 			selected,
 			notices,
 			pacedGap === undefined ? "" : pacedWakeNotice(pacedGap),
 			settings.maxCharsPerInjection,
 		);
-		delivery.send(content, { details: { monitors: monitorDetails(selected, injectedIds, this.#overflow) } });
+		const details = {
+			monitors: monitorDetails(selected, injectedIds, this.#overflow),
+			...(fullWakeText === undefined ? {} : { fullWakeText }),
+		};
+		delivery.send(content, { details });
 		this.#streak.record(now, deliversCompletion);
 		for (const [id, share] of wake) {
 			if (share.events.some((event) => event.type === "summary")) this.#pacer.forget(id);
