@@ -73,8 +73,8 @@ import type {
 	ExtensionContext,
 	ExtensionFactory,
 	ExtensionRuntime,
+	ExtensionPlacement,
 	ExtensionSessionProfile,
-	ExtensionSide,
 	ExtensionVirtualModel,
 	FilesystemPolicy,
 	FilesystemPolicyRegistration,
@@ -101,6 +101,7 @@ import type {
 	ToolDefinition,
 } from "./types.ts";
 import type { ToolMachine } from "../tools/machine.ts";
+import { registersSide } from "./placement.ts";
 import {
 	SecretResolverConflictError,
 	type SecretResolverRegistration,
@@ -112,15 +113,15 @@ import { DEFAULT_EXTENSION_SESSION_PROFILE, DeviceMachineConflictError, EMPTY_SE
 export interface ExtensionSessionOptions {
 	sessionKind?: SessionKind;
 	sessionContext?: SessionContext;
-	/** The side of a split session to load for; a handler declared `runs` for the other side is not registered. Absent: fused. */
-	side?: ExtensionSide;
+	/** Where this generation runs; it decides which `runs` declarations register. Absent: fused. */
+	placement?: ExtensionPlacement;
 }
 
 function sessionProfile(options: ExtensionSessionOptions | undefined): ExtensionSessionProfile {
 	return {
 		sessionKind: options?.sessionKind ?? "interactive",
 		sessionContext: options?.sessionContext ?? EMPTY_SESSION_CONTEXT,
-		...(options?.side === undefined ? {} : { side: options.side }),
+		placement: options?.placement ?? "fused",
 	};
 }
 
@@ -504,6 +505,7 @@ function createExtensionAPI(
 		cwd,
 		sessionKind: session.sessionKind,
 		sessionContext: session.sessionContext,
+		placement: session.placement,
 		get engine() {
 			return _bundledPiCodingAgent;
 		},
@@ -533,7 +535,7 @@ function createExtensionAPI(
 				PROVIDER_HOOK_EVENTS.includes(event) && options?.providers !== undefined
 					? declaredProviders(extension, options.providers, `"${event}"`)
 					: undefined;
-			if (runs !== undefined && session.side !== undefined && runs !== session.side) return () => {};
+			if (runs !== undefined && !registersSide(session.placement, runs)) return () => {};
 			const registeredHandler: HandlerFn = ownedBy(extension, (...args: unknown[]) => {
 				// A child event can run inside its parent's task-tool async scope.
 				// Bind the host context here, preserving registered-handler metadata.
@@ -1320,12 +1322,17 @@ async function loadExtensionsInternal(
 	};
 }
 
-export async function loadExtensions(
+type LoadExtensionsOptions = ExtensionSessionOptions & { factoryResolver?: ExtensionFactoryResolver };
+
+/** `O` with each key `LoadExtensionsOptions` does not name typed `never`: a stray key fails to compile, also from a spread. */
+type KnownLoadExtensionsOptions<O> = O & { readonly [K in Exclude<keyof O, keyof LoadExtensionsOptions>]: never };
+
+export async function loadExtensions<O extends LoadExtensionsOptions>(
 	paths: string[],
 	cwd: string,
 	eventBus?: EventBus,
 	runtime?: ExtensionRuntime,
-	options?: ExtensionSessionOptions & { factoryResolver?: ExtensionFactoryResolver },
+	options?: KnownLoadExtensionsOptions<O>,
 ): Promise<LoadExtensionsResult> {
 	return loadExtensionsInternal(paths, cwd, eventBus, runtime, options);
 }
