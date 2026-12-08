@@ -43,7 +43,7 @@ afterEach(async () => {
 	await rm(dir, { recursive: true, force: true });
 });
 
-function pooled(): PooledCredential {
+function pooled(pinned?: string): PooledCredential {
 	return {
 		type: "api_key",
 		key: "key-a",
@@ -51,6 +51,7 @@ function pooled(): PooledCredential {
 			{ name: accounts.a, key: "key-a", source: "login" },
 			{ name: accounts.b, key: "key-b", source: "login" },
 		],
+		...(pinned === undefined ? {} : { pinned }),
 	};
 }
 
@@ -169,7 +170,7 @@ describe("a stale ChatGPT pool block yields to a newer usage reading (#3803)", (
 
 	test("a rate-limit block records when it began, so a later reading can be compared with it", async () => {
 		const stream = streamWithCredentialRotation({
-			sources: { ...sources(), credential: { ...pooled(), pinned: accounts.a } },
+			sources: { ...sources(), credential: pooled(accounts.a) },
 			affinityKey: `session-3803-block-${run}`,
 			runAttempt: (slot) => (slot.name === accounts.a ? rateLimited() : succeed()),
 		});
