@@ -30,7 +30,7 @@ import type { Goal } from "./types.ts";
 
 type ContinuingGoalContinuationVerdict = Extract<GoalContinuationVerdict, { kind: "continue" }>;
 
-export const GOAL_IDLE_STOP_NOTICE = `Goal paused: ${GOAL_IDLE_REPLY_STREAK} replies in a row made no progress. Send a message or run /goal resume when ready.`;
+const GOAL_IDLE_STOP_NOTICE = `Goal paused: ${GOAL_IDLE_REPLY_STREAK} replies in a row made no progress. Send a message or run /goal resume when ready.`;
 
 export const GOAL_STALE_STOP_NOTICE =
 	"Goal auto-continuation stopped because progress is stale. Send a message or run /goal resume to continue.";
