@@ -94,8 +94,7 @@ export function lockSiteProblems(
 	const problems: string[] = [];
 	const unlistedCalls = new Map<string, number>();
 	for (const [file, source] of sources) {
-		// An identifier spelled with escapes needs a `\u` in the source; any other file never names the helper.
-		if (!source.includes("lockWithLossHandling") && !source.includes("\\u")) continue;
+		// Every file is parsed (senpi#8443): a joined or escaped string can name the helper with no `\u` and no plain spelling.
 		const { calls, misuses } = lossHandlingUses(source, file);
 		problems.push(...misuses.map((misuse) => `${file}: ${misuse}`));
 		const withoutOnLost = calls.filter((call) => !call.passesOnLost);
@@ -168,9 +167,12 @@ const VENDORED_ALLOWED_MODULES = new Set([
 /** Ways to load a module without an import or require of a literal specifier. */
 const MODULE_LOADER =
 	/\b(?:createRequire|getBuiltinModule|dlopen)\b|\bprocess\s*\.\s*binding\b|\bmodule\s*\.\s*require\b/;
-/** An `onCompromised` value that is a function or a named handler; `undefined` and `null` restore the throwing default. */
+/**
+ * An `onCompromised` value that is a function or a named handler; `undefined` and `null` restore the throwing default,
+ * in parentheses too (senpi#8443).
+ */
 const OWN_ON_COMPROMISED =
-	/\bonCompromised\s*:\s*(?!(?:undefined|null|void)\b)(?:\(|async\b|function\b|[A-Za-z_$][\w$]*\s*[,}\n])/;
+	/\bonCompromised\s*:\s*(?![(\s]*(?:undefined|null|void)\b)(?:\(|async\b|function\b|[A-Za-z_$][\w$]*\s*[,}\n])/;
 const DEFAULT_LOCKFILE_IMPORT = /^\s*import\s+(\w+)\s+from\s+["']proper-lockfile["'];?\s*$/m;
 
 /**

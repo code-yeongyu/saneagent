@@ -40,8 +40,23 @@ export function walk(node: Node, visit: (node: Node, parent: Node | undefined) =
 	for (const child of children(node)) walk(child, visit, node);
 }
 
+/** The expression under any parentheses and type-only wrappers (`as`, `satisfies`, `!`, `<T>`), which leave the value as is. */
+export function unwrapped(node: Node): Node {
+	switch (node.type) {
+		case "ParenthesizedExpression":
+		case "TSAsExpression":
+		case "TSSatisfiesExpression":
+		case "TSNonNullExpression":
+		case "TSTypeAssertion":
+			return unwrapped(node.expression);
+		default:
+			return node;
+	}
+}
+
 /** The value of a string expression built only from literals (escapes decoded, `+` and templates folded). */
-function staticString(node: Node): string | undefined {
+export function staticString(wrapped: Node): string | undefined {
+	const node = unwrapped(wrapped);
 	switch (node.type) {
 		case "Literal":
 			return typeof node.value === "string" ? node.value : undefined;
@@ -64,10 +79,6 @@ function staticString(node: Node): string | undefined {
 			const right = staticString(node.right);
 			return left === undefined || right === undefined ? undefined : left + right;
 		}
-		case "ParenthesizedExpression":
-		case "TSAsExpression":
-		case "TSSatisfiesExpression":
-			return staticString(node.expression);
 		default:
 			return undefined;
 	}

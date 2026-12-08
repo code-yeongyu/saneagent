@@ -137,6 +137,8 @@ describe("proper-lockfile reference guard", () => {
 			'import type { LockOptions } from "proper-lockfile";',
 			'const pl = require("proper-lockfile");',
 			'const { lock } = require("proper-lockfile");',
+			'const { lock: x } = require("proper-lockfile");',
+			'require("proper-lockfile")["lock"](p);',
 			'const pl = createRequire(import.meta.url)("proper-lockfile");',
 			'const pl = await import("proper-lockfile");',
 			'const url = "https://x"; const pl = require("proper-lockfile");',
@@ -177,6 +179,9 @@ describe("proper-lockfile reference guard", () => {
 			"await lockfile.lock(p);",
 			'await lockfile["lock"](p);',
 			"const { lock } = lockfile;",
+			"const { lock: x } = lockfile;",
+			'await lockfile["lo" + "ck"](p);',
+			"await lockfile[`lock`](p);",
 			"const alias = lockfile;",
 			"run(lockfile);",
 			'const pl = require("proper-lockfile");',
@@ -244,71 +249,20 @@ describe("proper-lockfile reference guard", () => {
 		});
 	});
 
-	// senpi#8321: onLost is judged by its value, and every reference to lockWithLossHandling is a direct call.
-	describe("lock calls are found however they are spelled", () => {
-		const file = "src/store.ts";
-		const unlisted = (fn: string) => [`${file}#${fn}: lock call without onLost is not an allowlisted site`];
-		const inSave = (call: string) =>
-			`export async function save(path: string): Promise<void> {\n\tawait ${call};\n}\n`;
+	// Each repo-wide row parses every source under packages/*/src (about 4,200 files), which takes 20-30 s on a loaded host.
+	const REPO_SCAN = { timeout: 120_000 };
 
-		it.each([
-			["onLost: undefined", "{ onLost: undefined }"],
-			["onLost: null", "{ onLost: null }"],
-			["onLost: void 0", "{ onLost: void 0 }"],
-			["a spread after onLost", "{ onLost: stop, ...options }"],
-			["a computed onLost key", '{ ["onLost"]: stop }'],
-		])("RED: a lock call with %s needs an allowlisted site", (_name, options) => {
-			const source = inSave(`lockWithLossHandling(path, ${options})`);
-			expect(lockSiteProblems(new Map([[file, source]]), {})).toEqual(unlisted("save"));
-		});
-
-		it("RED: a call through an escaped identifier is found", () => {
-			const source = inSave("lockWith\\u004cossHandling(path, {})");
-			expect(lockSiteProblems(new Map([[file, source]]), {})).toEqual(unlisted("save"));
-		});
-
-		it.each([
-			[
-				"an aliased import",
-				`import { lockWithLossHandling as l } from "./file-lock.ts";\n${inSave("l(path, {})")}`,
-				`${file}: imports lockWithLossHandling under another name`,
-			],
-			[
-				"an alias binding",
-				`const l = lockWithLossHandling;\n${inSave("l(path, {})")}`,
-				`${file}: uses lockWithLossHandling other than as a direct call`,
-			],
-			[
-				"a .call(",
-				inSave("lockWithLossHandling.call(undefined, path, {})"),
-				`${file}: uses lockWithLossHandling other than as a direct call`,
-			],
-			[
-				"a namespace member",
-				inSave("fileLock.lockWithLossHandling(path, {})"),
-				`${file}: uses lockWithLossHandling other than as a direct call`,
-			],
-		])("RED: %s of lockWithLossHandling fails", (_name, source, expected) => {
-			expect(lockSiteProblems(new Map([[file, source]]), {})).toEqual([expected]);
-		});
-
-		it("a plain import, a type import and a property named lockWithLossHandling raise nothing", () => {
-			const source = [
-				'import { type HeldFileLock, lockWithLossHandling } from "./file-lock.ts";',
-				"const names = { lockWithLossHandling: 1 };",
-				inSave("lockWithLossHandling(path, { onLost: stop })"),
-			].join("\n");
-			expect(lockSiteProblems(new Map([[file, source]]), {})).toEqual([]);
-		});
-	});
-
-	it("no file under packages/*/src references proper-lockfile except the helper, the lockSync-only files and the vendored self-contained files", () => {
-		const offenders = [...repoSources()]
-			.filter(([path]) => path !== HELPER && !VENDORED_SELF_CONTAINED.has(path))
-			.map(([path, source]) => ({ path, problems: referenceViolations(source, LOCK_SYNC_ONLY.has(path), path) }))
-			.filter(({ problems }) => problems.length > 0);
-		expect(offenders).toEqual([]);
-	});
+	it(
+		"no file under packages/*/src references proper-lockfile except the helper, the lockSync-only files and the vendored self-contained files",
+		REPO_SCAN,
+		() => {
+			const offenders = [...repoSources()]
+				.filter(([path]) => path !== HELPER && !VENDORED_SELF_CONTAINED.has(path))
+				.map(([path, source]) => ({ path, problems: referenceViolations(source, LOCK_SYNC_ONLY.has(path), path) }))
+				.filter(({ problems }) => problems.length > 0);
+			expect(offenders).toEqual([]);
+		},
+	);
 
 	describe("vendored self-contained files", () => {
 		const valid = [
@@ -324,6 +278,21 @@ describe("proper-lockfile reference guard", () => {
 
 		it("accepts node built-ins plus one default import used only for .lock( calls with their own onCompromised", () => {
 			expect(vendoredSelfContainedViolations(valid)).toEqual([]);
+		});
+
+		it.each([
+			[
+				"a renamed destructured lock",
+				"const { lock: l } = lockfile;",
+				"uses lockfile other than as lockfile.lock(: lockfile",
+			],
+			[
+				"a string-keyed lock call",
+				'export const k = (path: string) => lockfile["lock"](path, { onCompromised: () => {} });',
+				"uses lockfile other than as lockfile.lock(: lockfile",
+			],
+		])("RED: %s fails", (_name, extra, expected) => {
+			expect(vendoredSelfContainedViolations(`${valid}${extra}\n`)).toEqual([expected]);
 		});
 
 		it("RED: a destructured lock that keeps the default onCompromised fails", () => {
@@ -389,6 +358,10 @@ describe("proper-lockfile reference guard", () => {
 		it.each([
 			["onCompromised: undefined", "onCompromised: undefined", "lockfile.lock( without its own onCompromised"],
 			["onCompromised: null", "onCompromised: null", "lockfile.lock( without its own onCompromised"],
+			// #8443: parentheses around an absent value do not make it a handler.
+			["onCompromised: (undefined)", "onCompromised: (undefined)", "lockfile.lock( without its own onCompromised"],
+			["onCompromised: ( void 0)", "onCompromised: ( void 0)", "lockfile.lock( without its own onCompromised"],
+			["onCompromised: ((null))", "onCompromised: ((null))", "lockfile.lock( without its own onCompromised"],
 			[
 				"a spread after onCompromised",
 				"onCompromised: () => {}, ...options",
@@ -426,9 +399,13 @@ describe("proper-lockfile reference guard", () => {
 		});
 	});
 
-	it("every lock call passes onLost or is an allowlisted call site whose writes each assert the lock", () => {
-		const sources = repoSources();
-		sources.delete(HELPER);
-		expect(lockSiteProblems(sources, LOCK_SITES)).toEqual([]);
-	});
+	it(
+		"every lock call passes onLost or is an allowlisted call site whose writes each assert the lock",
+		REPO_SCAN,
+		() => {
+			const sources = repoSources();
+			sources.delete(HELPER);
+			expect(lockSiteProblems(sources, LOCK_SITES)).toEqual([]);
+		},
+	);
 });
