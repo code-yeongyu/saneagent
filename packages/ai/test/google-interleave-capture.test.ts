@@ -78,9 +78,14 @@ function internalIndex(record: AssistantRecord): number | undefined {
 	return getAssistantCapture(record)?.contentIndex ?? record.contentIndex;
 }
 
-function internalKinds(records: AssistantRecord[]): string[] {
+// Consumers of the published stream read event.contentIndex directly, so it must match the capture index (#4288).
+function publishedIndex(record: AssistantRecord): number | undefined {
+	return "contentIndex" in record ? record.contentIndex : undefined;
+}
+
+function internalKinds(records: AssistantRecord[], indexOf = internalIndex): string[] {
 	return records.map((record) => {
-		const index = internalIndex(record);
+		const index = indexOf(record);
 		const phase = record.type === "message_block_state" ? `:${record.phase}` : "";
 		return index === undefined ? record.type : `${record.type}:${index}${phase}`;
 	});
@@ -183,6 +188,7 @@ describe.each(adapters)("%s capture while native parts interleave #4272", (_name
 		const events = publicEvents(records);
 		expect(publicBytes(events)).toMatchSnapshot();
 		expect(internalKinds(records)).toEqual(expected.kinds);
+		expect(internalKinds(records, publishedIndex)).toEqual(expected.kinds);
 		expect(recordsOnForeignBlocks(records, firstEvent(events, "done").message)).toEqual([]);
 		expect({
 			thinking: deltaCaptures(events, "thinking_delta").map(({ offset }) => offset),

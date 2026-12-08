@@ -17,6 +17,7 @@ import {
 	rpcMethodClassesDigest,
 	rpcMethodPermitted,
 } from "../../src/modes/rpc/method-classes.ts";
+import { classifyByRuleData } from "../../src/modes/rpc/method-class-rule-data.ts";
 import { REVIEWED_FIELDS } from "./method-class-reviewed-fields.ts";
 import { RULE_FIXTURES } from "./method-class-rule-fixtures.ts";
 
@@ -162,6 +163,20 @@ describe("RPC method classes (senpi#4319)", () => {
 			const type = key.slice(0, key.indexOf("@"));
 			const outputs = cases.map(([name, fields]) => [name, classifyRpcMethod({ type, ...fields })]);
 			expect(outputs).toEqual(cases.map(([name, , expected]) => [name, expected]));
+		}
+	});
+
+	// senpi#6318: the published rule data is the rule the engine runs, so a forwarder applying it cannot disagree.
+	it("publishes each single-field rule as data that answers every pinned fixture like the engine", () => {
+		const { rule_data: published, dynamic_versions: versions } = describeRpcMethodClasses();
+		expect(Object.keys(published).sort()).toEqual(["set_model", "set_thinking_level"]);
+		for (const [type, data] of Object.entries(published)) {
+			const cases = RULE_FIXTURES[`${type}@${versions[type as RpcMethodType]}`] ?? [];
+			expect(cases.length).toBeGreaterThan(0);
+			for (const [, fields, expected] of cases) {
+				expect(classifyByRuleData(data, { type, ...fields })).toBe(expected);
+				expect(classifyRpcMethod({ type, ...fields })).toBe(expected);
+			}
 		}
 	});
 

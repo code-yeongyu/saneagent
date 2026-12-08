@@ -3,7 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { buildCompactionContext } from "../../src/core/extensions/builtin/compaction/context-pipeline.ts";
 import { createContextReductionState } from "../../src/core/extensions/builtin/compaction/context-reduction-state.ts";
 import { createEmergencyPruneLatch } from "../../src/core/extensions/builtin/compaction/emergency-prune.ts";
-import { estimateTotalTokens } from "../../src/core/extensions/builtin/compaction/overflow-retry.ts";
+import { estimateTotalTokens } from "../../src/core/compaction/overflow-retry.ts";
 import { createHarness, type Harness } from "../suite/harness.ts";
 
 let harness: Harness | undefined;

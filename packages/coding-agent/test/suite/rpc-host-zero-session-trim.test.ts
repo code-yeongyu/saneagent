@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-	DECLINE_TRIM_FLOOR_BYTES,
+	TRIM_GROWTH_BYTES,
 	ZERO_SESSION_TRIM_MIN_INTERVAL_MS,
 	ZERO_SESSION_TRIM_TICK_MS,
 	ZeroSessionTrimmer,
@@ -8,8 +8,10 @@ import {
 import type { RpcHostTrimmedEvent } from "../../src/modes/rpc/rpc-types.ts";
 
 const MEGABYTE = 1024 * 1024;
+/** The harness host starts at 500 MB, so this is the footprint one growth step past its start. */
+const GROWN_MB = 500 + TRIM_GROWTH_BYTES / MEGABYTE;
 
-function createTrimmer(options: { collect?: () => boolean; pauseMs?: number } = {}) {
+function createTrimmer(options: { collect?: () => boolean; pauseMs?: number; returnsMb?: number } = {}) {
 	let clock = 0;
 	let sessions = 0;
 	let footprintMb = 500;
@@ -26,7 +28,7 @@ function createTrimmer(options: { collect?: () => boolean; pauseMs?: number } = 
 			(() => {
 				collections += 1;
 				clock += options.pauseMs ?? 0;
-				footprintMb = 120;
+				footprintMb = options.returnsMb ?? 120;
 				return true;
 			}),
 	});
@@ -46,6 +48,7 @@ function createTrimmer(options: { collect?: () => boolean; pauseMs?: number } = 
 		allocate: (mb: number) => {
 			footprintMb = mb;
 		},
+		sample: () => trimmer.sampled(footprintMb * MEGABYTE),
 	};
 }
 
@@ -153,7 +156,7 @@ describe("zero-session host trim", () => {
 		expect(harness.collections()).toBe(1);
 	});
 
-	it("trims a busy host whose session count drops while its footprint is at least the floor (senpi#3218)", () => {
+	it("trims a busy host whose session count drops once its footprint grew a step past its start (senpi#3218)", () => {
 		// Given: a DAG shard that held 3 sessions and grew to 3 GB.
 		const harness = createTrimmer();
 		harness.setSessions(3);
@@ -189,18 +192,18 @@ describe("zero-session host trim", () => {
 		expect(harness.collections()).toBe(1);
 	});
 
-	it("collects at exactly the floor", () => {
+	it("collects at exactly one growth step", () => {
 		const harness = createTrimmer();
 		harness.setSessions(2);
-		harness.allocate(DECLINE_TRIM_FLOOR_BYTES / MEGABYTE);
+		harness.allocate(GROWN_MB);
 		harness.setSessions(1);
 		expect(harness.collections()).toBe(1);
 	});
 
-	it("does not collect on a session-count drop below the floor or within the interval", () => {
+	it("does not collect on a session-count drop short of a growth step or within the interval", () => {
 		const harness = createTrimmer();
 		harness.setSessions(3);
-		harness.allocate(DECLINE_TRIM_FLOOR_BYTES / MEGABYTE - 1);
+		harness.allocate(GROWN_MB - 1);
 		harness.setSessions(2);
 		expect(harness.collections()).toBe(0);
 		harness.allocate(3 * 1024);
@@ -266,16 +269,59 @@ describe("zero-session host trim", () => {
 		expect(harness.collections()).toBe(2);
 	});
 
-	it("never trims a busy host above the floor whose session count stays flat or rises", () => {
+	it("trims a host whose session count only rose, on the first reading a growth step past its start (senpi#8168)", () => {
+		// Given: a successor host that restored 200 parked sessions and grew while its count only rose.
 		const harness = createTrimmer();
-		harness.allocate(3 * 1024);
 		harness.setSessions(2);
-		harness.advance(10 * ZERO_SESSION_TRIM_MIN_INTERVAL_MS);
-		harness.tick();
-		harness.setSessions(4);
-		harness.advance(10 * ZERO_SESSION_TRIM_MIN_INTERVAL_MS);
-		harness.tick();
+		harness.setSessions(200);
+		harness.allocate(GROWN_MB - 1);
+		harness.sample();
 		expect(harness.collections()).toBe(0);
+		// When: a footprint reading shows a full growth step.
+		harness.allocate(GROWN_MB);
+		harness.sample();
+		harness.tick();
+		// Then: it collects once and reports it with the sessions still open.
+		expect(harness.collections()).toBe(1);
+		expect(harness.records).toEqual([expect.objectContaining({ footprintBeforeMb: GROWN_MB, sessions: 200 })]);
+	});
+
+	it("measures growth from what the last collection left, so live memory is not collected again until it grows (senpi#8168)", () => {
+		// Given: a host whose collection returns nothing, all of its growth being live.
+		const harness = createTrimmer({ returnsMb: GROWN_MB });
+		harness.setSessions(200);
+		harness.allocate(GROWN_MB);
+		harness.sample();
+		harness.tick();
+		expect(harness.collections()).toBe(1);
+		// When: readings keep showing that same footprint, well past every interval.
+		for (let reading = 0; reading < 10; reading++) {
+			harness.advance(10 * ZERO_SESSION_TRIM_MIN_INTERVAL_MS);
+			harness.sample();
+		}
+		// Then: nothing more is collected, until it grows another full step.
+		expect(harness.collections()).toBe(1);
+		harness.allocate(2 * GROWN_MB - 500);
+		harness.sample();
+		expect(harness.collections()).toBe(2);
+	});
+
+	it("leaves a sessionless host to the zero-session trim and spaces reading trims like drop trims", () => {
+		const harness = createTrimmer({ pauseMs: 1_000 });
+		harness.allocate(GROWN_MB);
+		harness.sample();
+		expect(harness.collections()).toBe(0);
+		harness.setSessions(3);
+		harness.sample();
+		harness.tick();
+		expect(harness.collections()).toBe(1);
+		harness.allocate(3 * GROWN_MB);
+		harness.advance(100_000 - 1);
+		harness.sample();
+		expect(harness.collections()).toBe(1);
+		harness.advance(1);
+		harness.sample();
+		expect(harness.collections()).toBe(2);
 	});
 
 	it("still reports, uncollected, where the runtime exposes no full collection", () => {

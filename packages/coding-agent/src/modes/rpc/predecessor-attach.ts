@@ -55,8 +55,15 @@ export function connection(table: RouteTable, route: Route, caller: string): Att
 						? undefined
 						: [...(pending ?? []).filter((c) => !CONNECTION_ROLE_CAPABILITIES.includes(c)), ...declared];
 				const remoteOrigin = host.connectionRoles.originOf(caller);
-				if (capabilities || remoteOrigin) {
-					const reply = await peer.request({ type: "set_client_info", capabilities, remoteOrigin });
+				// senpi#6443: the name this connection declared here, so the predecessor counts it as the same client too.
+				const clientId = host.clientIds.get(caller);
+				if (capabilities || remoteOrigin || clientId !== undefined) {
+					const reply = await peer.request({
+						type: "set_client_info",
+						capabilities,
+						remoteOrigin,
+						...(clientId === undefined ? {} : { client_id: clientId }),
+					});
 					if (!reply.success) throw new Error("routed_client_declaration_refused");
 				}
 				route.generation = peer.generation;
