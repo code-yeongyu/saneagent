@@ -17,7 +17,7 @@ import {
 	runAgentLoop,
 	runAgentLoopContinue,
 } from "./agent-loop.ts";
-import { ProviderRetryWatchdogAbortError } from "./assistant-terminal-state.ts";
+import { ownedAbortSource } from "./assistant-terminal-state.ts";
 import {
 	dispatchInternalAgent,
 	type InternalAgentChannel,
@@ -378,6 +378,8 @@ export class Agent {
 	private readonly commitStep?: AgentLoopConfig["commitStep"];
 	public getExecutionScope?: () => NonNullable<AgentLoopConfig["executionScope"]>;
 	public onExecutionPipeline?: AgentLoopConfig["onExecutionPipeline"];
+	/** See `AgentLoopConfig.messageRecorded`; a session sets it to its durable transcript write. */
+	public messageRecorded?: AgentLoopConfig["messageRecorded"];
 	/** Migration guidance returned when a removed tool name is called. */
 	public removedToolHints: Record<string, string>;
 	/** Optional call-time resolver for tools absent from the request context. */
@@ -895,6 +897,7 @@ export class Agent {
 			executionScope: this.getExecutionScope?.() ?? this.executionScope,
 			...(this.commitStep ? { commitStep: this.commitStep } : {}),
 			onExecutionPipeline: this.onExecutionPipeline,
+			messageRecorded: this.messageRecorded,
 			removedToolHints: this.removedToolHints,
 			resolveUnknownToolCall: this.resolveUnknownToolCall,
 			beforeToolCall: this.beforeToolCall,
@@ -1057,7 +1060,7 @@ export class Agent {
 			stopReason: aborted ? "aborted" : "error",
 			errorMessage: error instanceof Error ? error.message : String(error),
 			...(providerDiagnostic === undefined ? {} : { providerDiagnostic }),
-			...(error instanceof ProviderRetryWatchdogAbortError ? { abortSource: "provider" as const } : {}),
+			...ownedAbortSource(error),
 			...(!aborted && isLocalFailure(error) ? { failureSource: "local" as const } : {}),
 			timestamp: Date.now(),
 		} satisfies AgentMessage;

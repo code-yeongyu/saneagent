@@ -44,7 +44,11 @@ export * from "./egress/types.ts";
 export { isStepCommitError, StepCommitError, type StepCommitFailure } from "./step-commit.ts";
 export { Agent, agentLoop, agentLoopContinue, runAgentLoop, runAgentLoopContinue } from "./public-entry.ts";
 export { createInternalAgentChannel, type InternalAgentChannel, type OrderedAgentRecord } from "./internal-events.ts";
-export { EMPTY_TOOL_USE_DEMOTION_DIAGNOSTIC, ProviderRetryWatchdogAbortError } from "./assistant-terminal-state.ts";
+export {
+	CompactionAbortError,
+	EMPTY_TOOL_USE_DEMOTION_DIAGNOSTIC,
+	ProviderRetryWatchdogAbortError,
+} from "./assistant-terminal-state.ts";
 export {
 	StreamTransportSilentError,
 	TRANSPORT_SILENCE_NOTICE_MS,
@@ -198,20 +202,31 @@ export {
 	PlaneRefusedError,
 } from "./execution/plane.ts";
 export {
+	askRemoteDialog,
+	DIALOG_METHODS,
+	type DialogAnswer,
+	type DialogMethod,
+	type DialogOutcome,
+	type DialogRequest,
+	decodeDialogAnswer,
+	decodeDialogRequest,
+	isDialogMethod,
+	serveDialogPlane,
+	UI_DIALOG_PLANE,
+} from "./execution/remote-ui.ts";
+export {
 	createLoopHookHost,
 	loopHookCallKey,
 	type LoopHookHost,
 	type LoopHookHostOptions,
 	LoopHookClosedError,
 	LoopHookFailedError,
-	LoopHookRefusedError,
 	LoopHookRestartedError,
 } from "./execution/loop-hook-host.ts";
 export {
 	type LoopHookHand,
 	type LoopHookHandOptions,
 	type LoopHookPoint,
-	type LoopHookRecord,
 	type LoopHookRunner,
 	serveLoopHooks,
 } from "./execution/loop-hook-host-hand.ts";
@@ -265,7 +280,6 @@ export {
 	type WakeReceipt,
 	type WakeRefusal,
 } from "./execution/wake-types.ts";
-export type { LoopHookRefusal } from "./execution/loop-hook-host-protocol.ts";
 export {
 	createRemoteToolHost,
 	type HandPlacement,

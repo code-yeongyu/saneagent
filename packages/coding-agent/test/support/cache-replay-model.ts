@@ -3,7 +3,7 @@ import * as contextPipeline from "../../src/core/extensions/builtin/compaction/c
 import * as contextReduction from "../../src/core/extensions/builtin/compaction/context-reduction.ts";
 import type { ContextReductionState } from "../../src/core/extensions/builtin/compaction/context-reduction-state.ts";
 import { createEmergencyPruneLatch } from "../../src/core/extensions/builtin/compaction/emergency-prune.ts";
-import { estimateTotalTokens } from "../../src/core/extensions/builtin/compaction/overflow-retry.ts";
+import { estimateTotalTokens } from "../../src/core/compaction/overflow-retry.ts";
 import { computeEffectiveThreshold } from "../../src/core/extensions/builtin/compaction/policy.ts";
 import type { ExtensionContext } from "../../src/core/extensions/types.ts";
 import { buildSessionContext, type FileEntry, type SessionEntry } from "../../src/core/session-manager.ts";
