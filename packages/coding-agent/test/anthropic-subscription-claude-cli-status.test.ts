@@ -100,7 +100,8 @@ describe("claude auth status --json", () => {
 	it("accepts a first-party claude.ai login and keeps only the profile fields", async () => {
 		expect(await readClaudeCliAuthStatus(setup("status-claudeai").run)).toEqual({
 			state: "signed_in",
-			profile: { email: "user@example.com", orgName: "Fixture Org", subscriptionType: "max" },
+			// orgId identifies the account's organization for the senpi#3928 duplicate check.
+			profile: { email: "user@example.com", orgId: "org-fixture", orgName: "Fixture Org", subscriptionType: "max" },
 		});
 	});
 

@@ -690,18 +690,34 @@ function renderRetryStatus(context: RetryStatusContext): string {
 }
 
 describe("retry indicator cadence", () => {
-	it("throttles retry indicator animation for large sessions", () => {
+	it.each([
+		{
+			kind: "retry indicator",
+			show: (context: RetryStatusContext) =>
+				retryInteractiveModePrototype.showRetryStatusIndicator.call(context, {
+					type: "auto_retry_start",
+					attempt: 1,
+					maxAttempts: 3,
+					delayMs: 5_000,
+				}),
+		},
+		{
+			kind: "summarization retry",
+			show: (context: RetryStatusContext) =>
+				retryInteractiveModePrototype.showSummarizationRetryStatusIndicator.call(context, {
+					type: "summarization_retry_scheduled",
+					attempt: 1,
+					maxAttempts: 3,
+					delayMs: 5_000,
+				}),
+		},
+	])("throttles $kind animation for large sessions", ({ show }) => {
 		initTheme("dark");
 		vi.useFakeTimers();
 		const context = createRetryStatusContext(1_000);
 
 		try {
-			retryInteractiveModePrototype.showRetryStatusIndicator.call(context, {
-				type: "auto_retry_start",
-				attempt: 1,
-				maxAttempts: 3,
-				delayMs: 5_000,
-			});
+			show(context);
 			const initialFrame = renderRetryStatus(context);
 
 			vi.advanceTimersByTime(999);
@@ -732,33 +748,6 @@ describe("retry indicator cadence", () => {
 			const initialFrame = renderRetryStatus(context);
 
 			vi.advanceTimersByTime(80);
-			expect(renderRetryStatus(context)).not.toBe(initialFrame);
-		} finally {
-			context.activeStatusIndicator?.dispose();
-			context.ui.stop();
-			vi.clearAllTimers();
-			vi.useRealTimers();
-		}
-	});
-
-	it("throttles summarization retry animation for large sessions", () => {
-		initTheme("dark");
-		vi.useFakeTimers();
-		const context = createRetryStatusContext(1_000);
-
-		try {
-			retryInteractiveModePrototype.showSummarizationRetryStatusIndicator.call(context, {
-				type: "summarization_retry_scheduled",
-				attempt: 1,
-				maxAttempts: 3,
-				delayMs: 5_000,
-			});
-			const initialFrame = renderRetryStatus(context);
-
-			vi.advanceTimersByTime(999);
-			expect(renderRetryStatus(context)).toBe(initialFrame);
-
-			vi.advanceTimersByTime(1);
 			expect(renderRetryStatus(context)).not.toBe(initialFrame);
 		} finally {
 			context.activeStatusIndicator?.dispose();

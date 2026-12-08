@@ -6,11 +6,11 @@ import { getPackageDir } from "../../../config.ts";
 import type { GrepEngineRequest, GrepEngineResult } from "./engine.ts";
 
 /** ABI, not the package's CalVer. Keep aligned with crates/senpi-grep. */
-export const NATIVE_GREP_ABI_VERSION = "1";
+export const NATIVE_GREP_ABI_VERSION = "2";
 
 /** The napi options/results are aligned with the frozen engine contract. */
 export interface NativeGrepBinding {
-	__senpiGrepAbi1(): string;
+	__senpiGrepAbi2(): string;
 	grep(options: GrepEngineRequest, signal?: AbortSignal): Promise<GrepEngineResult>;
 }
 
@@ -45,7 +45,7 @@ export class NativeGrepSentinelMismatchError extends Error {
 	readonly modulePath: string;
 
 	constructor(modulePath: string) {
-		super(`Native grep ABI mismatch in ${modulePath}: expected __senpiGrepAbi1() === "1" and a grep function`);
+		super(`Native grep ABI mismatch in ${modulePath}: expected __senpiGrepAbi2() === "2" and a grep function`);
 		this.name = "NativeGrepSentinelMismatchError";
 		this.modulePath = modulePath;
 	}
@@ -108,9 +108,9 @@ function assertNativeGrepBinding(value: unknown, modulePath: string): asserts va
 		value === null ||
 		!("grep" in value) ||
 		typeof value.grep !== "function" ||
-		!("__senpiGrepAbi1" in value) ||
-		typeof value.__senpiGrepAbi1 !== "function" ||
-		value.__senpiGrepAbi1() !== NATIVE_GREP_ABI_VERSION
+		!("__senpiGrepAbi2" in value) ||
+		typeof value.__senpiGrepAbi2 !== "function" ||
+		value.__senpiGrepAbi2() !== NATIVE_GREP_ABI_VERSION
 	) {
 		throw new NativeGrepSentinelMismatchError(modulePath);
 	}

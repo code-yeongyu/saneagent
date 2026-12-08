@@ -924,4 +924,4 @@ main()
 	});
 
 // Exported for potential in-process reuse (Go tests shell out to the CLI).
-export { assertRawStream, gridToHtml, renderToGrid, replayToSnapshots, runAssertion, verifyManifest };
+;

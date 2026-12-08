@@ -36,7 +36,7 @@ const MAX_ERROR_DETAIL_LENGTH = 500;
 /** Snippets are capped so a large result count cannot blow up the model context. */
 const MAX_RESULT_SNIPPET_LENGTH = 500;
 const DEFAULT_PROVIDER_TIMEOUT_MS = 60_000;
-export { ENGINE_COOLDOWN_BASE_MS, ENGINE_COOLDOWN_MAX_MS, type EngineCooldown } from "./keyless-admission.ts";
+export { ENGINE_COOLDOWN_BASE_MS } from "./keyless-admission.ts";
 
 const ENGINE_NAMES: Partial<Record<SearchProvider, string>> = {
 	"duckduckgo-html": "DuckDuckGo",

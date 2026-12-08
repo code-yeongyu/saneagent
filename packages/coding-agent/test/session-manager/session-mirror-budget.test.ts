@@ -3,7 +3,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-	loadEntriesFromFile,
+	loadEntriesFromFileAsync,
 	SessionManager,
 	setSessionEntryLoaderForTesting,
 } from "../../src/core/session-manager.ts";
@@ -33,7 +33,7 @@ describe("SessionManager resident mirror", () => {
 		expect(session.getResidentStoreStats().blobBytes).toBeLessThanOrEqual(64 * 1024 * 1024);
 	});
 
-	it("trims pre-compaction mirror entries but reloads them for branching", () => {
+	it("trims pre-compaction mirror entries but reloads them for branching", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendMessage(assistantMsg("ready"));
 		const prunedEntryId = session.appendMessage(userMsg(LARGE_TEXT));
@@ -43,15 +43,15 @@ describe("SessionManager resident mirror", () => {
 
 		session.appendCompaction("summary", firstKeptEntryId, 100);
 
-		expect(session.getEntries()).toHaveLength(5);
+		expect(await session.getEntries()).toHaveLength(5);
 		expect(session.getResidentStoreStats().blobBytes).toBeLessThan(beforeBlobBytes);
 
 		session.branch(prunedEntryId);
-		expect(session.getEntry(prunedEntryId)?.id).toBe(prunedEntryId);
-		expect(session.buildSessionContext().messages).toHaveLength(2);
+		expect((await session.getEntry(prunedEntryId))?.id).toBe(prunedEntryId);
+		expect((await session.buildSessionContext()).messages).toHaveLength(2);
 	});
 
-	it("keeps full-history reads separate from the compact context mirror", () => {
+	it("keeps full-history reads separate from the compact context mirror", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendMessage(assistantMsg("ready"));
 		const firstKeptEntryId = session.appendMessage(userMsg("before"));
@@ -59,12 +59,12 @@ describe("SessionManager resident mirror", () => {
 		session.appendCompaction("summary", firstKeptEntryId, 100);
 
 		let loadCount = 0;
-		const restoreLoader = setSessionEntryLoaderForTesting((filePath) => {
+		const restoreLoader = setSessionEntryLoaderForTesting((...args) => {
 			loadCount++;
-			return loadEntriesFromFile(filePath);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
-			expect(session.getEntries().map((entry) => entry.type)).toEqual([
+			expect((await session.getEntries()).map((entry) => entry.type)).toEqual([
 				"message",
 				"message",
 				"message",
@@ -72,22 +72,17 @@ describe("SessionManager resident mirror", () => {
 			]);
 			// The first full read after the trim is kept and reused, and entries appended since still appear.
 			const laterId = session.appendMessage(userMsg("later"));
-			expect(
-				session
-					.getEntries()
-					.map((entry) => entry.id)
-					.at(-1),
-			).toBe(laterId);
-			expect(session.getEntries()).toHaveLength(5);
+			expect((await session.getEntries()).map((entry) => entry.id).at(-1)).toBe(laterId);
+			expect(await session.getEntries()).toHaveLength(5);
 			expect(loadCount).toBe(1);
-			session.buildSessionContext();
+			await session.buildSessionContext();
 			expect(loadCount).toBe(1);
 		} finally {
 			restoreLoader();
 		}
 	});
 
-	it("recovers compact context from the blob backing after resident eviction", () => {
+	it("recovers compact context from the blob backing after resident eviction", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendMessage(assistantMsg("ready"));
 		for (let i = 0; i < 70; i++) session.appendCustomEntry("large-metadata", { payload: `${i}:${LARGE_TEXT}` });
@@ -96,26 +91,26 @@ describe("SessionManager resident mirror", () => {
 		session.appendCompaction("summary", firstKeptEntryId, 100);
 
 		let loadCount = 0;
-		const restoreLoader = setSessionEntryLoaderForTesting((filePath) => {
+		const restoreLoader = setSessionEntryLoaderForTesting((...args) => {
 			loadCount++;
-			return loadEntriesFromFile(filePath);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
-			session.buildContextEntries();
+			await session.buildContextEntries();
 			expect(loadCount).toBe(0);
 			expect(session.getResidentStoreStats().blobBytes).toBeLessThanOrEqual(64 * 1024 * 1024);
 			const compactCache = (session as unknown as { compactEntriesCache: { entries: unknown[] } })
 				.compactEntriesCache;
 			expect(JSON.stringify(compactCache.entries)).not.toContain(LARGE_TEXT);
 			const firstReadCount = loadCount;
-			session.buildContextEntries();
+			await session.buildContextEntries();
 			expect(loadCount - firstReadCount).toBe(0);
 		} finally {
 			restoreLoader();
 		}
 	});
 
-	it("recovers evicted entries in getEntries from the blob backing", () => {
+	it("recovers evicted entries in getEntries from the blob backing", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendMessage(assistantMsg("ready"));
 		for (let i = 0; i < 70; i++) {
@@ -123,12 +118,12 @@ describe("SessionManager resident mirror", () => {
 		}
 
 		let loadCount = 0;
-		const restoreLoader = setSessionEntryLoaderForTesting((filePath) => {
+		const restoreLoader = setSessionEntryLoaderForTesting((...args) => {
 			loadCount++;
-			return loadEntriesFromFile(filePath);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
-			const entries = session.getEntries();
+			const entries = await session.getEntries();
 			const payloads = entries
 				.filter((entry) => entry.type === "custom")
 				.map((entry) => (entry.data as { payload: string }).payload);
@@ -142,18 +137,18 @@ describe("SessionManager resident mirror", () => {
 		}
 	});
 
-	it("resets trimmed state when replacing the session with a branched file", () => {
+	it("resets trimmed state when replacing the session with a branched file", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		const readyId = session.appendMessage(assistantMsg("ready"));
 		const firstKeptEntryId = session.appendMessage(userMsg("before"));
 		session.appendMessage(assistantMsg("after"));
 		session.appendCompaction("summary", firstKeptEntryId, 100);
-		session.getEntries();
+		await session.getEntries();
 
-		const branchedFile = session.createBranchedSession(firstKeptEntryId);
+		const branchedFile = await session.createBranchedSession(firstKeptEntryId);
 		expect(branchedFile).toBeDefined();
 		// The branch keeps the whole path, including what the compaction trimmed from the mirror (senpi#3519).
-		expect(session.getEntries().map((entry) => entry.id)).toEqual([readyId, firstKeptEntryId]);
+		expect((await session.getEntries()).map((entry) => entry.id)).toEqual([readyId, firstKeptEntryId]);
 	});
 
 	it("bounds standalone resident stores when a backing directory exists", () => {
@@ -162,7 +157,7 @@ describe("SessionManager resident mirror", () => {
 		expect(store.stats().blobBytes).toBeLessThanOrEqual(64 * 1024 * 1024);
 	});
 
-	it("keeps sentinel tokens out of the branched session JSONL", () => {
+	it("keeps sentinel tokens out of the branched session JSONL", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendMessage(assistantMsg("ready"));
 		for (let i = 0; i < 70; i++) session.appendCustomEntry("large-metadata", { payload: `${i}:${LARGE_TEXT}` });
@@ -170,7 +165,7 @@ describe("SessionManager resident mirror", () => {
 		session.appendMessage(assistantMsg("after"));
 		const previousBlobsDir = session.getResidentStore().resolvedBlobsDir();
 
-		const branchedFile = session.createBranchedSession(firstKeptEntryId);
+		const branchedFile = await session.createBranchedSession(firstKeptEntryId);
 		expect(branchedFile).toBeDefined();
 		if (previousBlobsDir) {
 			expect(existsSync(previousBlobsDir)).toBe(false);
@@ -192,7 +187,7 @@ describe("SessionManager resident mirror", () => {
 		expect(existsSync(blobsDir!)).toBe(false);
 	});
 
-	it("clears blobs a dead process left behind when a persisted session is reopened", () => {
+	it("clears blobs a dead process left behind when a persisted session is reopened", async () => {
 		// An assistant message is what flushes the JSONL to disk; without one there
 		// is no file for a later process to reopen.
 		const previous = SessionManager.create(tempDir, tempDir);
@@ -209,8 +204,7 @@ describe("SessionManager resident mirror", () => {
 		const reopened = SessionManager.open(sessionFile, tempDir);
 
 		expect(existsSync(staleBlob)).toBe(false);
-		const payloads = reopened
-			.getEntries()
+		const payloads = (await reopened.getEntries())
 			.filter((entry) => entry.type === "custom")
 			.map((entry) => (entry.data as { payload: string }).payload);
 		expect(payloads).toHaveLength(70);
@@ -218,7 +212,7 @@ describe("SessionManager resident mirror", () => {
 		expect(payloads.at(-1)).toBe(`69:${LARGE_TEXT}`);
 	});
 
-	it("keeps the blob directory while another live manager still owns the session file", () => {
+	it("keeps the blob directory while another live manager still owns the session file", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendMessage(assistantMsg("ready"));
 		for (let i = 0; i < 70; i++) session.appendCustomEntry("large-metadata", { payload: `${i}:${LARGE_TEXT}` });
@@ -234,8 +228,7 @@ describe("SessionManager resident mirror", () => {
 
 		expect(existsSync(blobsDir)).toBe(true);
 		expect(
-			session
-				.getEntries()
+			(await session.getEntries())
 				.filter((entry) => entry.type === "custom")
 				.map((entry) => (entry.data as { payload: string }).payload),
 		).toHaveLength(70);

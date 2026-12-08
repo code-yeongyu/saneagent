@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, type Stats } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { ConfigFileLinkTracker, type LinkTargetStat } from "./config-file-links.ts";
 
 export { createFsWatchEventSource } from "./watch-event-source.ts";
 
@@ -10,6 +11,8 @@ export type WatchTarget = {
 	readonly path: string;
 	readonly allowList?: readonly string[];
 	readonly filter?: (relPath: string) => boolean;
+	/** Built-in config targets only: follow a symlinked config file to its regular-file target (senpi#7795). */
+	readonly followConfigFileLinks?: boolean;
 };
 
 export type WatchEventListener = (eventType: string, filename: string | null) => void;
@@ -40,11 +43,16 @@ export type ConfigReloadWatchEngineOptions = {
 	readonly clock?: WatchClock;
 	/** Test seam. Production callers use SHA-256 of file bytes. */
 	readonly hashFile?: (path: string) => string;
+	readonly onLinkRefused?: (linkPath: string, realPath: string, reason: string) => void;
+	/** Test seam. Production stats the resolved link target. */
+	readonly statLinkTarget?: (path: string) => LinkTargetStat;
 };
 
 type TargetState = {
 	readonly target: ResolvedWatchTarget;
 	readonly hashes: Map<string, string>;
+	/** Followed config-file links in scope: link path -> resolved target. */
+	readonly links: Map<string, string>;
 	readonly allowedDirectories: Set<string>;
 	/**
 	 * Directories the scan actually descended into, which are exactly the
@@ -60,6 +68,7 @@ type ResolvedWatchTarget = Omit<WatchTarget, "path"> & { readonly path: string }
 
 type ScanResult = {
 	readonly hashes: Map<string, string>;
+	readonly links: Map<string, string>;
 	readonly allowedDirectories: Set<string>;
 	/** Directories visited by the scan, i.e. the in-scope directory set. */
 	readonly scannedDirectories: Set<string>;
@@ -86,6 +95,7 @@ export class ConfigReloadWatchEngine {
 	readonly #clock: WatchClock;
 	readonly #debounceMs: number;
 	readonly #pending = new Map<TargetState, Set<string> | null>();
+	readonly #linkTrackers = new WeakMap<ResolvedWatchTarget, ConfigFileLinkTracker>();
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#closed = false;
 
@@ -96,12 +106,19 @@ export class ConfigReloadWatchEngine {
 		this.#hashFile = options.hashFile ?? hashFile;
 		this.#clock = options.clock ?? DEFAULT_CLOCK;
 		this.#debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
+		const linkPolicy = { stat: options.statLinkTarget, uid: process.getuid?.() };
+		const onLinkRefused = options.onLinkRefused ?? (() => {});
 		this.#states = options.targets.map((target) => {
 			const resolvedTarget = { ...target, path: resolve(target.path) };
+			if (target.followConfigFileLinks && target.kind === "dir") {
+				const tracker = new ConfigFileLinkTracker(resolvedTarget.path, linkPolicy, onLinkRefused);
+				this.#linkTrackers.set(resolvedTarget, tracker);
+			}
 			const scan = this.#scan(resolvedTarget);
 			return {
 				target: resolvedTarget,
 				hashes: scan.hashes,
+				links: scan.links,
 				allowedDirectories: scan.allowedDirectories,
 				watchedDirectories: new Map<string, () => void>(),
 				scannedDirectories: scan.scannedDirectories,
@@ -110,6 +127,7 @@ export class ConfigReloadWatchEngine {
 
 		for (const state of this.#states) {
 			this.#attach(state, state.scannedDirectories);
+			this.#reconcileLinks(state);
 		}
 	}
 
@@ -133,20 +151,47 @@ export class ConfigReloadWatchEngine {
 			if (state.watchedDirectories.has(directory)) {
 				continue;
 			}
-			try {
-				const unsubscribe = this.#subscribe(
-					directory,
-					(eventType, filename) => {
-						this.#onEvent(state, eventType, filename, directory);
-					},
-					{ recursive: false },
-				);
-				state.watchedDirectories.set(directory, unsubscribe);
-				this.#unsubscribes.push(unsubscribe);
-			} catch (error) {
-				this.#reportError(error, directory);
-			}
+			const unsubscribe = this.#subscribeDirectory(state, directory);
+			if (unsubscribe) state.watchedDirectories.set(directory, unsubscribe);
 		}
+	}
+
+	#subscribeDirectory(state: TargetState, directory: string): (() => void) | undefined {
+		try {
+			const unsubscribe = this.#subscribe(
+				directory,
+				(eventType, filename) => {
+					this.#onEvent(state, eventType, filename, directory);
+				},
+				{ recursive: false },
+			);
+			this.#unsubscribes.push(unsubscribe);
+			return unsubscribe;
+		} catch (error) {
+			this.#reportError(error, directory);
+			return undefined;
+		}
+	}
+
+	#release(directory: string, unsubscribe: () => void): void {
+		const index = this.#unsubscribes.indexOf(unsubscribe);
+		if (index >= 0) {
+			this.#unsubscribes.splice(index, 1);
+		}
+		try {
+			unsubscribe();
+		} catch (error) {
+			this.#reportError(error, directory);
+		}
+	}
+
+	/** Watches each followed link's target directory so a changed target raises the link path. */
+	#reconcileLinks(state: TargetState): void {
+		this.#linkTrackers.get(state.target)?.reconcile(
+			state.links,
+			(directory) => this.#subscribeDirectory(state, directory),
+			(directory, unsubscribe) => this.#release(directory, unsubscribe),
+		);
 	}
 
 	/** Drops subscriptions for directories that left scope (deleted or filtered out). */
@@ -156,15 +201,7 @@ export class ConfigReloadWatchEngine {
 				continue;
 			}
 			state.watchedDirectories.delete(directory);
-			const index = this.#unsubscribes.indexOf(unsubscribe);
-			if (index >= 0) {
-				this.#unsubscribes.splice(index, 1);
-			}
-			try {
-				unsubscribe();
-			} catch (error) {
-				this.#reportError(error, directory);
-			}
+			this.#release(directory, unsubscribe);
 		}
 	}
 
@@ -226,6 +263,12 @@ export class ConfigReloadWatchEngine {
 				affected.add(relPath);
 				this.#pending.set(state, affected);
 			}
+			const linkTracker = this.#linkTrackers.get(state.target);
+			for (const linkPath of linkTracker?.linksTo(state.links, watchedDirectory ?? state.target.path, filename) ??
+				[]) {
+				affected.add(relative(state.target.path, linkPath));
+				this.#pending.set(state, affected);
+			}
 		}
 		this.#schedule();
 	}
@@ -273,6 +316,10 @@ export class ConfigReloadWatchEngine {
 			for (const [path, hash] of next.hashes) {
 				state.hashes.set(path, hash);
 			}
+			state.links.clear();
+			for (const [path, realPath] of next.links) {
+				state.links.set(path, realPath);
+			}
 			state.allowedDirectories.clear();
 			for (const path of next.allowedDirectories) {
 				state.allowedDirectories.add(path);
@@ -280,14 +327,17 @@ export class ConfigReloadWatchEngine {
 			state.scannedDirectories = next.scannedDirectories;
 			this.#detachMissing(state, state.scannedDirectories);
 			this.#attach(state, state.scannedDirectories);
+			this.#reconcileLinks(state);
 			this.#compare(previousHashes, previousDirectories, state.hashes, state.allowedDirectories, changes);
 			return;
 		}
 
 		const prefixes = [...affected].map((relPath) => join(state.target.path, relPath));
-		for (const path of [...state.hashes.keys()]) {
-			if (prefixes.some((prefix) => isWithin(path, prefix))) {
-				state.hashes.delete(path);
+		for (const map of [state.hashes, state.links]) {
+			for (const path of [...map.keys()]) {
+				if (prefixes.some((prefix) => isWithin(path, prefix))) {
+					map.delete(path);
+				}
 			}
 		}
 		for (const path of [...state.allowedDirectories]) {
@@ -303,6 +353,9 @@ export class ConfigReloadWatchEngine {
 		for (const [path, hash] of next.hashes) {
 			state.hashes.set(path, hash);
 		}
+		for (const [path, realPath] of next.links) {
+			state.links.set(path, realPath);
+		}
 		for (const path of next.allowedDirectories) {
 			state.allowedDirectories.add(path);
 		}
@@ -313,11 +366,12 @@ export class ConfigReloadWatchEngine {
 		// subscription set is reconciled in both directions here too.
 		this.#detachMissing(state, state.scannedDirectories);
 		this.#attach(state, state.scannedDirectories);
+		this.#reconcileLinks(state);
 		this.#compare(previousHashes, previousDirectories, state.hashes, state.allowedDirectories, changes);
 	}
 
 	#scanAffected(target: ResolvedWatchTarget, affected: Set<string>, state: TargetState): ScanResult {
-		const result: ScanResult = { hashes: new Map(), allowedDirectories: new Set(), scannedDirectories: new Set() };
+		const result = emptyScanResult();
 		for (const relPath of affected) {
 			const absolutePath = join(target.path, relPath);
 			this.#scanPath(target, absolutePath, relPath, result, state);
@@ -326,7 +380,7 @@ export class ConfigReloadWatchEngine {
 	}
 
 	#scan(target: ResolvedWatchTarget): ScanResult {
-		const result: ScanResult = { hashes: new Map(), allowedDirectories: new Set(), scannedDirectories: new Set() };
+		const result = emptyScanResult();
 		this.#scanPath(target, target.path, "", result);
 		return result;
 	}
@@ -351,14 +405,17 @@ export class ConfigReloadWatchEngine {
 			return;
 		}
 		if (entry.isSymbolicLink()) {
+			// Only a followed config-file link is hashed; every other link, a
+			// directory link included, stays out of scope.
+			const realPath = relPath ? this.#linkTrackers.get(target)?.resolve(absolutePath) : undefined;
+			if (realPath !== undefined) {
+				result.links.set(absolutePath, realPath);
+				this.#hashInto(result, absolutePath, realPath);
+			}
 			return;
 		}
 		if (entry.isFile()) {
-			try {
-				result.hashes.set(absolutePath, this.#hashFile(absolutePath));
-			} catch (error) {
-				this.#reportError(error, absolutePath);
-			}
+			this.#hashInto(result, absolutePath, absolutePath);
 			return;
 		}
 		if (!entry.isDirectory()) {
@@ -380,7 +437,11 @@ export class ConfigReloadWatchEngine {
 		result.scannedDirectories.add(absolutePath);
 		try {
 			for (const child of readdirSync(absolutePath, { withFileTypes: true })) {
-				if (child.isSymbolicLink() || child.name === "node_modules" || child.name === ".git") {
+				if (
+					(child.isSymbolicLink() && !this.#linkTrackers.has(target)) ||
+					child.name === "node_modules" ||
+					child.name === ".git"
+				) {
 					continue;
 				}
 				const childRelPath = relPath ? join(relPath, child.name) : child.name;
@@ -395,6 +456,14 @@ export class ConfigReloadWatchEngine {
 			}
 		} catch (error) {
 			this.#reportError(error, absolutePath);
+		}
+	}
+
+	#hashInto(result: ScanResult, path: string, readPath: string): void {
+		try {
+			result.hashes.set(path, this.#hashFile(readPath));
+		} catch (error) {
+			this.#reportError(error, path);
 		}
 	}
 
@@ -454,6 +523,10 @@ export class ConfigReloadWatchEngine {
 			// Error reporting must not take down the watcher.
 		}
 	}
+}
+
+function emptyScanResult(): ScanResult {
+	return { hashes: new Map(), links: new Map(), allowedDirectories: new Set(), scannedDirectories: new Set() };
 }
 
 function hashFile(path: string): string {

@@ -1,8 +1,8 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import { type Static, Type } from "typebox";
 
-export const DEFAULT_MONITOR_TIMEOUT_MS = 300_000;
-export const MAX_MONITOR_TIMEOUT_MS = 3_600_000;
+const DEFAULT_MONITOR_TIMEOUT_MS = 300_000;
+const MAX_MONITOR_TIMEOUT_MS = 3_600_000;
 
 /**
  * One flat object schema, no top-level union: several provider payload paths

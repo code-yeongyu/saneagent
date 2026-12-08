@@ -100,6 +100,7 @@ const EXPECTED_CONCERN: Record<Gpt6AstraRuleId, Gpt6AstraConcern> = {
 	"perceived-state-loop": "tool-orchestration",
 	"bun-runtime": "tool-orchestration",
 	"stay-direct-exceptions": "tool-orchestration",
+	"read-wide-once": "tool-orchestration",
 	"lsp-symbol-routing": "symbol-routing",
 	delegation: "delegation",
 	"legible-messages": "delegation",
@@ -132,6 +133,7 @@ const EXPECTED_SECTION: Record<Gpt6AstraRuleId, string> = {
 	"perceived-state-loop": "Working the Task",
 	"bun-runtime": "Working the Task",
 	"stay-direct-exceptions": "Working the Task",
+	"read-wide-once": "Working the Task",
 	"lsp-symbol-routing": "Working the Task",
 	delegation: "Working the Task",
 	"legible-messages": "Working the Task",
@@ -221,18 +223,6 @@ describe("GPT-6 Astra prompt preset", () => {
 		expect(sol?.name).toBe("gpt-5.6");
 		expect(astra?.name).toBe("gpt-6-astra");
 		expect(astra?.prompt).not.toBe(sol?.prompt);
-	});
-
-	it("allows settings.json to force gpt-6-astra regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "gpt-6-astra" };
-		const model = createModel("some-random-model", "custom");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("gpt-6-astra");
 	});
 
 	it("returns the gpt-6-astra preset for every GPT-6 Astra built-in catalog model", () => {

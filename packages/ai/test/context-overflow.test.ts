@@ -27,6 +27,7 @@ import {
 	QWEN_TOKEN_PLAN_LIVE_TEST_FLAG,
 } from "./live-api-gates.ts";
 import { resolveApiKey } from "./oauth.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 // Resolve OAuth tokens at module level (async, runs before tests)
 const oauthTokens = await Promise.all([resolveApiKey("github-copilot"), resolveApiKey("chatgpt-subscription")]);
@@ -107,7 +108,11 @@ function logResult(result: OverflowResult) {
 describe("Context overflow error handling", () => {
 	describe.skipIf(!anthropicApiKey)("Anthropic (API Key)", () => {
 		it("claude-haiku-4-5 - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("anthropic", "claude-haiku-4-5");
+			const model = catalogModel(
+				"anthropic",
+				"anthropic-messages",
+				(candidate) => candidate.contextWindow <= 200_000,
+			);
 			const result = await testContextOverflow(model, anthropicApiKey!);
 			logResult(result);
 
@@ -119,7 +124,11 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!anthropicOAuthToken)("Anthropic (OAuth)", () => {
 		it("claude-sonnet-4 - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("anthropic", "claude-sonnet-4-6");
+			const model = catalogModel(
+				"anthropic",
+				"anthropic-messages",
+				(candidate) => candidate.contextWindow <= 200_000,
+			);
 			const result = await testContextOverflow(model, anthropicOAuthToken!);
 			logResult(result);
 
@@ -155,7 +164,9 @@ describe("Context overflow error handling", () => {
 		it.skipIf(!githubCopilotToken)(
 			"claude-sonnet-4 - should detect overflow via isContextOverflow",
 			async () => {
-				const model = getModel("github-copilot", "claude-sonnet-4.6");
+				const model = catalogModel("github-copilot", "anthropic-messages", (candidate) =>
+					candidate.id.startsWith("claude-"),
+				);
 				const result = await testContextOverflow(model, githubCopilotToken!);
 				logResult(result);
 
@@ -175,7 +186,7 @@ describe("Context overflow error handling", () => {
 	describe.skipIf(!process.env.OPENAI_API_KEY)("OpenAI Completions", () => {
 		it("gpt-4o-mini - should detect overflow via isContextOverflow", async () => {
 			const model: Model<"openai-completions"> = {
-				...getModel("openai", "gpt-4o-mini"),
+				...catalogModel("openai", "openai-responses"),
 				api: "openai-completions",
 			};
 			const result = await testContextOverflow(model, process.env.OPENAI_API_KEY!);
@@ -189,7 +200,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.OPENAI_API_KEY)("OpenAI Responses", () => {
 		it("gpt-4o - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("openai", "gpt-4o");
+			const model = catalogModel("openai", "openai-responses");
 			const result = await testContextOverflow(model, process.env.OPENAI_API_KEY!);
 			logResult(result);
 
@@ -201,7 +212,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!hasAzureOpenAICredentials())("Azure OpenAI Responses", () => {
 		it("gpt-4o-mini - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("azure-openai-responses", "gpt-4o-mini");
+			const model = catalogModel("azure-openai-responses", "azure-openai-responses");
 			const result = await testContextOverflow(model, process.env.AZURE_OPENAI_API_KEY!);
 			logResult(result);
 
@@ -218,7 +229,9 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.GEMINI_API_KEY)("Google", () => {
 		it("gemini-2.5-flash - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("google", "gemini-2.5-flash");
+			const model = catalogModel("google", "google-generative-ai", (candidate) =>
+				candidate.id.startsWith("gemini-"),
+			);
 			const result = await testContextOverflow(model, process.env.GEMINI_API_KEY!);
 			logResult(result);
 
@@ -244,7 +257,7 @@ describe("Context overflow error handling", () => {
 		it.skipIf(!chatgptSubscriptionToken)(
 			"gpt-5.5 - should detect overflow via isContextOverflow",
 			async () => {
-				const model = getModel("chatgpt-subscription", "gpt-5.5");
+				const model = catalogModel("chatgpt-subscription", "openai-codex-responses");
 				const result = await testContextOverflow(model, chatgptSubscriptionToken!);
 				logResult(result);
 
@@ -261,8 +274,11 @@ describe("Context overflow error handling", () => {
 	// =============================================================================
 
 	describe.skipIf(!hasBedrockCredentials())("Amazon Bedrock", () => {
-		it("claude-sonnet-4-5 - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("amazon-bedrock", "global.anthropic.claude-sonnet-4-5-20250929-v1:0");
+		it("global Claude inference profile - should detect overflow via isContextOverflow", async () => {
+			const model = catalogModel("amazon-bedrock", "bedrock-converse-stream", (candidate) =>
+				candidate.id.startsWith("global.anthropic.claude"),
+			);
+			expect(model.id.startsWith("global.anthropic.claude")).toBe(true);
 			const result = await testContextOverflow(model, "");
 			logResult(result);
 
@@ -278,7 +294,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.XAI_API_KEY)("xAI", () => {
 		it("grok-4.3 - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("xai", "grok-4.3");
+			const model = catalogModel("xai", "openai-responses");
 			const result = await testContextOverflow(model, process.env.XAI_API_KEY!);
 			logResult(result);
 
@@ -295,7 +311,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.GROQ_API_KEY)("Groq", () => {
 		it("llama-3.3-70b-versatile - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("groq", "llama-3.3-70b-versatile");
+			const model = catalogModel("groq", "openai-completions");
 			const result = await testContextOverflow(model, process.env.GROQ_API_KEY!);
 			logResult(result);
 
@@ -337,7 +353,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.HF_TOKEN)("Hugging Face", () => {
 		it("Kimi-K2.5 - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("huggingface", "moonshotai/Kimi-K2.5");
+			const model = catalogModel("huggingface", "openai-completions");
 			const result = await testContextOverflow(model, process.env.HF_TOKEN!);
 			logResult(result);
 
@@ -353,7 +369,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.TOGETHER_API_KEY)("Together AI", () => {
 		it("Kimi-K3 - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("together", "moonshotai/Kimi-K3");
+			const model = catalogModel("together", "openai-completions");
 			const result = await testContextOverflow(model, process.env.TOGETHER_API_KEY!);
 			logResult(result);
 
@@ -370,7 +386,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.ZAI_API_KEY)("z.ai", () => {
 		it("glm-5.2 - should detect overflow via isContextOverflow when z.ai reports it", async () => {
-			const model = getModel("zai", "glm-5.2");
+			const model = catalogModel("zai", "openai-completions");
 			const result = await testContextOverflow(model, process.env.ZAI_API_KEY!);
 			logResult(result);
 
@@ -399,8 +415,8 @@ describe("Context overflow error handling", () => {
 	// =============================================================================
 
 	describe.skipIf(!process.env.MISTRAL_API_KEY)("Mistral", () => {
-		it("devstral-medium-latest - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("mistral", "devstral-medium-latest");
+		it("should detect overflow via isContextOverflow", async () => {
+			const model = catalogModel("mistral", "mistral-conversations");
 			const result = await testContextOverflow(model, process.env.MISTRAL_API_KEY!);
 			logResult(result);
 
@@ -417,7 +433,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.MINIMAX_API_KEY)("MiniMax", () => {
 		it("MiniMax-M2.7 - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("minimax", "MiniMax-M2.7");
+			const model = catalogModel("minimax", "anthropic-messages");
 			const result = await testContextOverflow(model, process.env.MINIMAX_API_KEY!);
 			logResult(result);
 
@@ -435,7 +451,7 @@ describe("Context overflow error handling", () => {
 		// then returns finish_reason "length" with output=0 (no room left to generate).
 		// This is a detectable overflow signal but uses stopReason "length" rather than "error".
 		it("mimo-v2.6-pro - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("xiaomi", "mimo-v2.6-pro");
+			const model = catalogModel("xiaomi", "openai-completions");
 			const result = await testContextOverflow(model, process.env.XIAOMI_API_KEY!);
 			logResult(result);
 
@@ -447,7 +463,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.XIAOMI_TOKEN_PLAN_CN_API_KEY)("Xiaomi MiMo Token Plan (CN)", () => {
 		it("mimo-v2.6-pro - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("xiaomi-token-plan-cn", "mimo-v2.6-pro");
+			const model = catalogModel("xiaomi-token-plan-cn", "openai-completions");
 			const result = await testContextOverflow(model, process.env.XIAOMI_TOKEN_PLAN_CN_API_KEY!);
 			logResult(result);
 
@@ -459,7 +475,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.XIAOMI_TOKEN_PLAN_AMS_API_KEY)("Xiaomi MiMo Token Plan (AMS)", () => {
 		it("mimo-v2.6-pro - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("xiaomi-token-plan-ams", "mimo-v2.6-pro");
+			const model = catalogModel("xiaomi-token-plan-ams", "openai-completions");
 			const result = await testContextOverflow(model, process.env.XIAOMI_TOKEN_PLAN_AMS_API_KEY!);
 			logResult(result);
 
@@ -471,7 +487,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.XIAOMI_TOKEN_PLAN_SGP_API_KEY)("Xiaomi MiMo Token Plan (SGP)", () => {
 		it("mimo-v2.6-pro - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("xiaomi-token-plan-sgp", "mimo-v2.6-pro");
+			const model = catalogModel("xiaomi-token-plan-sgp", "openai-completions");
 			const result = await testContextOverflow(model, process.env.XIAOMI_TOKEN_PLAN_SGP_API_KEY!);
 			logResult(result);
 
@@ -483,7 +499,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.ALIBABA_TOKEN_PLAN_API_KEY)("Alibaba Token Plan", () => {
 		it("qwen3.7-max - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("alibaba-token-plan", "qwen3.7-max");
+			const model = catalogModel("alibaba-token-plan", "openai-completions");
 			const result = await testContextOverflow(model, process.env.ALIBABA_TOKEN_PLAN_API_KEY!);
 			logResult(result);
 
@@ -495,7 +511,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.OPENGATEWAY_API_KEY)("OpenGateway", () => {
 		it("moonshotai/kimi-k3 - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("opengateway", "moonshotai/kimi-k3");
+			const model = catalogModel("opengateway", "openai-completions");
 			const result = await testContextOverflow(model, process.env.OPENGATEWAY_API_KEY!);
 			logResult(result);
 
@@ -507,7 +523,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!qwenTokenPlanApiKey)("Qwen Token Plan", () => {
 		it("qwen3.7-max - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("qwen-token-plan", "qwen3.7-max");
+			const model = catalogModel("qwen-token-plan", "openai-completions");
 			const result = await testContextOverflow(model, qwenTokenPlanApiKey!);
 			logResult(result);
 
@@ -519,7 +535,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!qwenTokenPlanApiKey)("Qwen Token Plan Individual", () => {
 		it("qwen3.8-max - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("qwen-token-plan-individual", "qwen3.8-max");
+			const model = catalogModel("qwen-token-plan-individual", "openai-completions");
 			const result = await testContextOverflow(model, qwenTokenPlanApiKey!);
 			logResult(result);
 
@@ -531,7 +547,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!qwenTokenPlanCnApiKey)("Qwen Token Plan (CN)", () => {
 		it("qwen3.7-max - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("qwen-token-plan-cn", "qwen3.7-max");
+			const model = catalogModel("qwen-token-plan-cn", "openai-completions");
 			const result = await testContextOverflow(model, qwenTokenPlanCnApiKey!);
 			logResult(result);
 
@@ -561,7 +577,9 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.AI_GATEWAY_API_KEY)("Vercel AI Gateway", () => {
 		it("google/gemini-2.5-flash via AI Gateway - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("vercel-ai-gateway", "google/gemini-2.5-flash");
+			const model = catalogModel("vercel-ai-gateway", "anthropic-messages", (candidate) =>
+				candidate.id.startsWith("google/"),
+			);
 			const result = await testContextOverflow(model, process.env.AI_GATEWAY_API_KEY!);
 			logResult(result);
 
@@ -579,7 +597,11 @@ describe("Context overflow error handling", () => {
 		// Anthropic backend. Haiku 4.5 keeps the 200k window the retired claude-sonnet-4 had, so the
 		// oversized prompt stays the same size; the 1M-window Sonnet/Opus ids would make it 5x larger.
 		it("anthropic/claude-haiku-4.5 via OpenRouter - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("openrouter", "anthropic/claude-haiku-4.5");
+			const model = catalogModel(
+				"openrouter",
+				"anthropic-messages",
+				(candidate) => candidate.id.startsWith("anthropic/") && candidate.contextWindow <= 200_000,
+			);
 			const result = await testContextOverflow(model, openRouterApiKey!);
 			logResult(result);
 
@@ -590,7 +612,9 @@ describe("Context overflow error handling", () => {
 
 		// DeepSeek backend
 		it("deepseek/deepseek-v3.2 via OpenRouter - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("openrouter", "deepseek/deepseek-v3.2");
+			const model = catalogModel("openrouter", "openai-completions", (candidate) =>
+				candidate.id.startsWith("deepseek/"),
+			);
 			const result = await testContextOverflow(model, openRouterApiKey!);
 			logResult(result);
 
@@ -601,7 +625,9 @@ describe("Context overflow error handling", () => {
 
 		// Google backend
 		it("google/gemini-2.5-flash via OpenRouter - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("openrouter", "google/gemini-2.5-flash");
+			const model = catalogModel("openrouter", "openai-completions", (candidate) =>
+				candidate.id.startsWith("google/"),
+			);
 			const result = await testContextOverflow(model, openRouterApiKey!);
 			logResult(result);
 
@@ -612,7 +638,9 @@ describe("Context overflow error handling", () => {
 
 		// Meta/Llama backend
 		it("meta-llama/llama-4-scout via OpenRouter - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("openrouter", "meta-llama/llama-4-scout");
+			const model = catalogModel("openrouter", "openai-completions", (candidate) =>
+				candidate.id.startsWith("meta-llama/"),
+			);
 			const result = await testContextOverflow(model, openRouterApiKey!);
 			logResult(result);
 

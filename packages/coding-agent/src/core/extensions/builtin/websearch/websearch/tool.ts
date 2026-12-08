@@ -206,9 +206,3 @@ function withFreeChainGuidance(text: string, details: SearchDetails, ctx: Extens
 		)}.`,
 	].join("\n");
 }
-
-export const web_search = createWebSearchTool(() => ({
-	ok: false,
-	reason: "missing_config",
-	message: "Missing websearch config. Create .pi/websearch.json or ~/.pi/websearch.json before starting pi.",
-}));

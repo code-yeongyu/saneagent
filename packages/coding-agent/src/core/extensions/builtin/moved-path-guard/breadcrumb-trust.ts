@@ -16,7 +16,7 @@ export interface MovedPath {
 export const MAX_HOPS = 3;
 
 /** A breadcrumb or marker is a few hundred bytes; anything larger is not one and is never read. */
-export const MAX_TRUST_FILE_BYTES = 64 * 1024;
+const MAX_TRUST_FILE_BYTES = 64 * 1024;
 
 const jsonByFile = new Map<string, { readonly stamp: string; readonly value: unknown }>();
 
