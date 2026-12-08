@@ -106,6 +106,8 @@ export interface RigOptions {
 	readonly requestHook?: (request: ProviderCallRequest) => ProviderCallRequest;
 	readonly claimOverrides?: Partial<PlacementClaim>;
 	readonly hands?: Map<string, HandDouble>;
+	/** Replaces the claim source's `current()`, e.g. to hold or fail it while a step is aborted. */
+	readonly claimCurrent?: () => Promise<SignedPlacementClaim>;
 }
 
 export const transcript = (text = "hi"): TranscriptContext =>
@@ -179,7 +181,7 @@ export async function rig(options: RigOptions): Promise<EgressRig> {
 			liveDigest: (deviceId) => route.live.get(deviceId),
 		},
 		claims: {
-			current: async () => claim,
+			current: options.claimCurrent ?? (async () => claim),
 			renew: async (code) => {
 				claimRenewals.push(code);
 				if (claimRenewals.length > 3) throw new Error(`claim renewal storm: ${claimRenewals.length}`);

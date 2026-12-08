@@ -219,12 +219,12 @@ function readHeredoc(text, at, scan, nesting) {
 	return delimiter ? { delimiter, quoted, stripTabs, end: index } : undefined;
 }
 
-function closingLine(text, from, { delimiter, stripTabs }, scan, nesting) {
+// The line holding only the delimiter, from `from` on. It charges nothing: its caller charges each byte it read once.
+function closingLine(text, from, { delimiter, stripTabs }) {
 	let start = from;
 	while (start < text.length) {
 		const newline = text.indexOf("\n", start);
 		const end = newline === -1 ? text.length : newline;
-		scanStep(scan, nesting, end - start + 1);
 		const line = text.slice(start, end);
 		if ((stripTabs ? line.replace(/^\t+/u, "") : line) === delimiter) return { start, end };
 		start = end + 1;
@@ -279,9 +279,14 @@ function blankQuotedText(text, scan, nesting) {
 		if (char !== "\n") continue;
 		// Each body starts on the line after its `<<` and ends at a line holding only its delimiter.
 		for (const pending of heredocs.splice(0)) {
-			const close = closingLine(text, index, pending, scan, nesting);
-			if (!close) break;
+			const close = closingLine(text, index, pending);
+			if (!close) {
+				scanStep(scan, nesting, text.length - index);
+				break;
+			}
 			const body = text.slice(index, close.start);
+			// An unquoted body is charged by the pass that masks it; a quoted body and the delimiter line are charged here.
+			scanStep(scan, nesting, close.end - close.start + 1 + (pending.quoted ? body.length : 0));
 			out += (pending.quoted ? blank(body) : blankLiteralText(body, scan, nesting + 1)) + text.slice(close.start, close.end);
 			index = close.end;
 			if (text[index] === "\n") {

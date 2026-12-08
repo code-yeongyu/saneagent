@@ -1,3 +1,42 @@
+## 2026-12-05 - One unreadable park no longer fails the listing; a retired park is cleared only while unchanged (senpi#8094 review)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-router-dormant.ts`: `parksNotHeld` throws only a `RetirementFault`, and only for the listing; any other failure to read one park's session file logs and leaves that park out of the listing and both wake paths.
+- `packages/coding-agent/src/modes/rpc/host-handover-parked.ts`: new `clearParkedSessionIfUnchanged`, which removes a park inside the record's mutation queue only while the entry on disk is still the one that was read; the retired-park clears use it.
+
+### Why
+
+- senpi#8100 let an unreadable park file (EACCES, ENOTDIR, ELOOP) fail `list_sessions` for every session on the host and block every dormant wake, and its clear could remove the record an explicit reopen of a retired session wrote in between.
+
+### Why an extension could not handle it
+
+- Parks and the dormant listing are the multi-session host's own state.
+
+### Expected merge conflict zones
+
+- LOW: the catch in `parksNotHeld` and the helper after `parkWithoutWork`.
+
+## 2026-12-05 - A retired session leaves the dormant listing, and retire_session clears its park (senpi#8094)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-router-dormant.ts`: `parksNotHeld`, the one read of a host's parks behind the listing and both wake paths, drops every park whose session is retired and clears that park file. The id is the session file's header id, else the park's `durableSessionId`, as in the restart restore. A park whose retirement cannot be read throws the `RetirementFault` for the listing and is left out (logged, never woken) on the wake paths. New `clearRetiredParks` clears the park of one retired durable id.
+- `packages/coding-agent/src/modes/rpc/session-router-routing.ts`: a successful `retire_session` calls `clearRetiredParks`.
+- `packages/coding-agent/src/modes/rpc/session-router-host-reads.ts`: `answerListSessions` reads the parks inside its `RetirementFault` handling; `retirementFaultAnswer` builds that refusal for both reads.
+
+### Why
+
+- An unload parks a retained session and the dormant listing (senpi#7609) listed every park without reading its retirement, so a retired session stayed listed open and idle indefinitely, and omo's `thread_close` answered `closed: true` while `thread list` kept it live (oh-my-openagent#16239).
+
+### Why an extension could not handle it
+
+- Parks, the dormant listing and `retire_session` are the multi-session host's own state and commands.
+
+### Expected merge conflict zones
+
+- LOW: `parksNotHeld` and its helpers in `session-router-dormant.ts`, the `retire_session` branch of `dispatch`, and the head of `answerListSessions`.
+
 ## 2026-12-04 - A handoff drain fails a prompt preflight that outlives the handoff grace instead of waiting forever (senpi#8061)
 
 ### What changed

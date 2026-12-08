@@ -175,6 +175,8 @@ export class AttachedTui extends Container implements Focusable {
 				type: "subscribe_sessions",
 				sessions: { ids: [row.sessionId] },
 				mirror: "all",
+				// senpi#5638: settles carry who answered, so a dialog another device answered can say so here.
+				dialogs: true,
 			});
 			const state = await this.client.request({ type: "get_state", sessionId: row.sessionId, observe: true });
 			if (state.command !== "get_state") throw new Error("Expected session state");
@@ -280,6 +282,9 @@ export class AttachedTui extends Container implements Focusable {
 			case "question_resolved":
 			case "secret_input_settled":
 				this.dialogs.resolve(record.id);
+				break;
+			case "ui_request_settled":
+				this.dialogs.resolve(record.uiRequestId, record.answeredBy);
 				break;
 			case "session_status":
 				this.streaming = record.status === "running";

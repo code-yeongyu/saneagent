@@ -13,6 +13,18 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
 	disabled: "Session continuity disabled (resumeMode: off) - resending the conversation each turn",
 };
 
+/**
+ * A flatten the session asked for (compaction, model switch, tree navigation, a config-dir account move) is an
+ * expected rebuild, not lost continuity; the observation marks it `expectedRebuild` (senpi#1976).
+ */
+const REBUILD_LABELS: Readonly<Record<string, string>> = {
+	tainted_compaction: "Session context rebuilt after compaction",
+	model_changed: "Session context rebuilt after the model change",
+	branch_diverged: "Session context rebuilt after tree navigation",
+	tainted_fork: "Session context rebuilt after tree navigation",
+	cross_root_unsupported: "Session context rebuilt for another account's config directory",
+};
+
 const RESUME_FALLBACK_LABEL = "Session continuity lost - resume failed, resent the full conversation";
 
 type ContinuityDetails = {
@@ -21,6 +33,9 @@ type ContinuityDetails = {
 	payloadBytes?: number;
 	collapsedDirectives?: number;
 	settingSource?: string;
+	expectedRebuild?: boolean;
+	cacheRead?: number;
+	cacheWrite?: number;
 };
 
 const SETTING_SOURCE_LABELS: Readonly<Record<string, string>> = {
@@ -39,6 +54,9 @@ function continuityDetails(diagnostic: AssistantMessageDiagnostic): ContinuityDe
 		...(typeof details.payloadBytes === "number" ? { payloadBytes: details.payloadBytes } : {}),
 		...(typeof details.collapsedDirectives === "number" ? { collapsedDirectives: details.collapsedDirectives } : {}),
 		...(typeof details.settingSource === "string" ? { settingSource: details.settingSource } : {}),
+		...(details.expectedRebuild === true ? { expectedRebuild: true } : {}),
+		...(typeof details.cacheRead === "number" ? { cacheRead: details.cacheRead } : {}),
+		...(typeof details.cacheWrite === "number" ? { cacheWrite: details.cacheWrite } : {}),
 	};
 }
 
@@ -47,6 +65,18 @@ function formatBytes(bytes: number): string {
 	if (bytes < 1024) return `${bytes}B`;
 	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
 	return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
+}
+
+function formatTokens(tokens: number): string {
+	if (tokens < 1000) return `${tokens}`;
+	if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(1)}K`;
+	return `${(tokens / 1_000_000).toFixed(1)}M`;
+}
+
+/** The turn's prompt-cache bill when the SDK result reported it: a cold re-send reads nothing and writes everything. */
+function cacheSuffix(details: ContinuityDetails): string {
+	if (details.cacheRead === undefined && details.cacheWrite === undefined) return "";
+	return ` - cache read ${formatTokens(details.cacheRead ?? 0)} / write ${formatTokens(details.cacheWrite ?? 0)} tokens`;
 }
 
 /**
@@ -110,9 +140,13 @@ export class ContinuityNoticeTracker {
 					continue;
 				}
 			}
+			const rebuilt =
+				details.kind === "flatten" && details.expectedRebuild === true && details.reason !== undefined
+					? REBUILD_LABELS[details.reason]
+					: undefined;
 			const label = KIND_LABELS[details.kind] ?? "Session continuity degraded";
-			const base = details.reason ? `${label} (${details.reason})` : label;
-			notices.push(this.format(`${base}${payloadSuffix(details)}`));
+			const base = rebuilt ?? (details.reason ? `${label} (${details.reason})` : label);
+			notices.push(this.format(`${base}${payloadSuffix(details)}${cacheSuffix(details)}`));
 		}
 		return notices.length > 0 ? notices.join("\n") : undefined;
 	}

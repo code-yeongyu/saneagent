@@ -256,7 +256,7 @@ describe("ask-user characterization", () => {
 		Object.assign(fake, { clearAllQueues });
 		(fake as unknown as { setupKeyHandlers(): void }).setupKeyHandlers();
 		editor.handleInput(ALT_UP);
-		expect(clearAllQueues).toHaveBeenCalledExactlyOnceWith({ abortWillFollow: false });
+		expect(clearAllQueues).toHaveBeenCalledExactlyOnceWith();
 		expect(editor.getText()).toBe("queued draft");
 	});
 

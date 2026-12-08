@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateTotalTokens } from "../../src/core/extensions/builtin/compaction/overflow-retry.ts";
+import { estimateTotalTokens } from "../../src/core/compaction/overflow-retry.ts";
 import type { FileEntry } from "../../src/core/session-manager.ts";
 import { syntheticCacheSession } from "../support/cache-replay-fixture.ts";
 import { cacheWriteTokens, replayContextCache } from "../support/cache-replay-model.ts";

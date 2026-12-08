@@ -156,7 +156,7 @@ function userLoopHooks(runner: ExtensionRunner): (extensionPath: string) => bool
 	return (path) => isUserLoopHook(path) && (path === HOOKS_BUILTIN_PATH || !shipped.has(path));
 }
 
-const INPUT_SOURCES = ["interactive", "rpc", "extension"] as const satisfies readonly InputSource[];
+const INPUT_SOURCES = ["interactive", "rpc", "extension", "session_control"] as const satisfies readonly InputSource[];
 const INPUT_ATTRIBUTIONS = ["user", "agent"] as const satisfies readonly InputAttribution[];
 const STREAMING_BEHAVIORS = ["steer", "followUp"] as const;
 const SESSION_START_REASONS = [

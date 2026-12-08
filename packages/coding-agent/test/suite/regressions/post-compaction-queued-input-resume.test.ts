@@ -238,7 +238,11 @@ describe("post-compaction queued input recovery", () => {
 		await Promise.all([prompt, markerSubmission]);
 
 		expect(context.compactionQueuedMessages).toEqual([]);
-		expect(getUserTexts(harness)).toEqual(["initial overflow prompt ".repeat(40), USER_MARKER]);
+		expect(getUserTexts(harness)).toEqual([
+			"seed persisted context ".repeat(40),
+			"initial overflow prompt ".repeat(40),
+			USER_MARKER,
+		]);
 		expect(harness.faux.state.callCount).toBe(4);
 		expect(countInPersistedSession(harness, USER_MARKER)).toBe(1);
 	});
@@ -265,7 +269,10 @@ describe("post-compaction queued input recovery", () => {
 		await Promise.all(flushes);
 
 		expect(context.compactionQueuedMessages).toEqual([]);
-		expect(getUserTexts(harness)).toEqual(["initial no-input overflow prompt ".repeat(40)]);
+		expect(getUserTexts(harness)).toEqual([
+			"seed persisted context ".repeat(40),
+			"initial no-input overflow prompt ".repeat(40),
+		]);
 		expect(harness.faux.state.callCount).toBe(3);
 		expect(countInPersistedSession(harness, USER_MARKER)).toBe(0);
 	});

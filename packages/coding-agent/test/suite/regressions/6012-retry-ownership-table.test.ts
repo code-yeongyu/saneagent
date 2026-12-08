@@ -56,6 +56,10 @@ describe("senpi#6012 short failure reason", () => {
 		["500 tokens exceeded the limit", undefined],
 		["prompt is too long: 250000 tokens > 200000 maximum", undefined],
 		["fetch failed", "network error"],
+		[
+			"Provider transport went silent and timed out after 60000ms (raise transportSilenceTimeoutMs: retry.provider.transportSilenceTimeoutMs in senpi settings; 0 disables)",
+			"provider silent 60s",
+		],
 	])("%j -> %j", (raw, reason) => {
 		expect(providerErrorReason(raw)).toBe(reason);
 	});
