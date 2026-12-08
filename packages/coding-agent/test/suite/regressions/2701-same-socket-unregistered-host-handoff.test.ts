@@ -231,6 +231,7 @@ async function startOldHost(label: string, owner: "legacy" | "unprovable"): Prom
 	const paths = createHostDaemonPaths({ socket, agentDir: qa.agentDir });
 	await rm(paths.pointerFile, { force: true });
 	// The generation record goes too: a pre-layout-2 build writes none, and it alone proves the host (senpi#1911).
+	// Models a pre-layout-2 host, which wrote no per-generation record (senpi#4139).
 	await rm(generationPaths(paths, instanceId).pidFile, { force: true });
 	await rm(paths.layoutMarker, { force: true });
 	await rm(paths.endpointFile, { force: true });

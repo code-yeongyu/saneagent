@@ -43,6 +43,16 @@ export const CREDENTIAL_SLOT_FIELDS = {
 	route: "public",
 	refreshContinuity: "device-only",
 	env: "forces-device",
+	// A signed-in account's identity, classed as on a stored login (senpi#5107).
+	idToken: "device-only",
+	subject: "device-only",
+	email: "device-only",
+	issuer: "device-only",
+	clientId: "device-only",
+	scopes: "device-only",
+	loginId: "device-only",
+	planUsageEnabled: "public",
+	signedOut: "public",
 } as const satisfies Classified<CredentialSlot>;
 
 type PoolExtras = Omit<PooledCredential, keyof ApiKeyCredential | keyof OAuthCredential>;

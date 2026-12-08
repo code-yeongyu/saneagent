@@ -4,7 +4,7 @@
  * it keeps the private shape's promise: no event queue, snapshot, mirror or replay.
  */
 import { type DelegationResponse, type DelegationVerdict, refused, requestId } from "./delegation-wire.ts";
-import { PRESENTER_CONTROL_INFO_COMMAND } from "./delegated-presenter-records.ts";
+import { PRESENTER_CONTROL_INFO_COMMAND, privateReplyType } from "./delegated-presenter-records.ts";
 import type { SessionEventWriter } from "./session-event-writer.ts";
 
 /** A host-mode record whose `relayExec` is not a positive safe integer is refused, never dispatched (#307). */
@@ -31,11 +31,12 @@ export async function answerDelegation(
 			await writer.enqueueControl(verdict.response);
 			return;
 		case "private":
-			writer.writeMcpFormReply(verdict.id, { error: verdict.error });
+			writer.writeMcpFormReply(verdict.id, { type: privateReplyType(record), error: verdict.error });
 			return;
 		case "presenter":
 			// An engine without presenter enforcement has no authority to hand it to: still the private shape.
-			if (!writer.handleMcpForm(record)) writer.writeMcpFormReply(verdict.id, { error: "presenter_not_authorized" });
+			if (!writer.handleMcpForm(record))
+				writer.writeMcpFormReply(verdict.id, { type: privateReplyType(record), error: "presenter_not_authorized" });
 			return;
 		case "control_info": {
 			const controlEndpoint = writer.mcpPresenterControlEndpoint;

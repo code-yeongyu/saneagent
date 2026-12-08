@@ -232,6 +232,11 @@ function soonestUnblockAt(
 /** Account blocks that need the user (top-up, organization access, a new login), not a wait. */
 const OUT_OF_POOL_REASONS: ReadonlySet<string> = new Set(["billing", "org_not_allowed", "auth_error"]);
 
+/** Whether a block needs the user to act: its deadline is a re-probe time, never when the account is back. */
+export function isUserActionBlock(reason: string): boolean {
+	return OUT_OF_POOL_REASONS.has(reason);
+}
+
 function poolRateLimitedUntil(
 	accounts: readonly AccountSlot[],
 	now: number,

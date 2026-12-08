@@ -23,7 +23,7 @@ const fauxPath = fileURLToPath(new URL("../../../../ai/src/providers/faux.ts", i
 const installedAi = findPackageJSON("@earendil-works/pi-ai", import.meta.url);
 if (!installedAi) throw new Error("@earendil-works/pi-ai is not installed for the worker isolate");
 export const builtFauxPath = join(realpathSync(dirname(installedAi)), "dist/providers/faux.js");
-const extensionSource = (faux: string, prelude: string, responses: string) => `
+const extensionSource = (faux: string, prelude: string, responses: string, body: string) => `
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(faux)};
 ${prelude}
 export default function (pi) {
@@ -31,6 +31,7 @@ export default function (pi) {
 	const answer = () => fauxAssistantMessage("an answer streamed in a few deltas", { timestamp: 1 });
 	faux.setResponses(${responses});
 	pi.registerProvider(faux.provider);
+	${body}
 }`;
 
 export type WireRecord = Record<string, unknown>;
@@ -74,10 +75,12 @@ export async function workerAcceptanceHost(
 	isolatePrelude = "",
 	/** The isolate's faux responses, as source: `answer`, `fauxAssistantMessage` and `fauxToolCall` are in scope. */
 	responses = "[answer(), answer(), answer()]",
+	/** Extra source run inside the isolate extension's factory, with `pi` in scope. */
+	extensionBody = "",
 ) {
 	const dir = await mkdtemp(join(tmpdir(), "senpi-4272-worker-"));
 	const extensionPath = join(dir, "faux-extension.ts");
-	await writeFile(extensionPath, extensionSource(fauxModule, isolatePrelude, responses));
+	await writeFile(extensionPath, extensionSource(fauxModule, isolatePrelude, responses, extensionBody));
 	const writer = new SessionEventWriter(() => {});
 	const workers: SessionWorkerClient[] = [];
 	const frames: ObservedFrame[] = [];
