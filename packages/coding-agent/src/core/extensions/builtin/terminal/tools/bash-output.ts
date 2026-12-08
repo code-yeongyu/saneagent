@@ -17,7 +17,12 @@ import { describeExit } from "./spawn.ts";
 
 export const bashOutputSchema = Type.Object({
 	bash_id: Type.String({ description: "Session id returned by a run_in_background bash call." }),
-	filter: Type.Optional(Type.String({ description: "Only return output lines matching this regex." })),
+	filter: Type.Optional(
+		Type.String({
+			description:
+				"Only return output lines matching this regex. An invalid regex is ignored and the whole unfiltered output comes back.",
+		}),
+	),
 	view: Type.Optional(
 		Type.Union([Type.Literal("log"), Type.Literal("screen")], {
 			description: "'log' returns new raw output (default); 'screen' returns the rendered xterm grid.",
@@ -94,11 +99,17 @@ export function createBashOutputTool(ctx: TerminalToolContext) {
 			}
 
 			const delta = runtime.readDelta();
-			const formatted = formatTerminalToolOutput(applyFilter(delta.text, input.filter));
+			const filtered = applyFilter(delta.text, input.filter);
+			const formatted = formatTerminalToolOutput(filtered);
+			const empty = !input.filter
+				? "(no new output)"
+				: delta.text.length === 0
+					? "(no unread output to filter; output shown at background start or on an earlier read is already consumed)"
+					: "(no new output lines matched the filter)";
 			const droppedNotice = delta.droppedChars > 0 ? `[${delta.droppedChars} earlier chars dropped]` : undefined;
 			const dropped = droppedNotice === undefined ? "" : `${droppedNotice}\n`;
 			return noticedResult(
-				`${prefix}${statusLine(runtime)}\n${dropped}${formatted.text || "(no new output)"}`,
+				`${prefix}${statusLine(runtime)}\n${dropped}${formatted.text || empty}`,
 				[droppedNotice, formatted.marker],
 				extra,
 			);

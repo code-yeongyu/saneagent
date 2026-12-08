@@ -28,120 +28,81 @@ function render(component: ToolExecutionComponent): string {
 describe("ToolExecutionComponent invalid renderers", () => {
 	beforeAll(() => initTheme("dark"));
 
-	test("falls back when a call renderer returns a non-component", () => {
-		const toolDefinition = createToolDefinition();
-		Reflect.set(toolDefinition, "renderCall", () => ({ toString: () => "invalid component" }));
-		const component = new ToolExecutionComponent(
-			"custom_tool",
-			"tool-invalid-call-renderer",
-			{ value: "safe" },
-			{},
-			toolDefinition,
-			createFakeTui(),
-			process.cwd(),
-		);
-		expect(render(component)).toContain("custom_tool");
-		expect(render(component)).not.toContain("[render error: Box]");
-	});
-
-	test("falls back when a call renderer returns a primitive", () => {
-		const toolDefinition = createToolDefinition();
-		Reflect.set(toolDefinition, "renderCall", () => "invalid component");
-		const component = new ToolExecutionComponent(
-			"custom_tool",
-			"tool-primitive-call-renderer",
-			{},
-			{},
-			toolDefinition,
-			createFakeTui(),
-			process.cwd(),
-		);
-		expect(render(component)).toContain("custom_tool");
-		expect(render(component)).not.toContain("[render error: Box]");
-	});
-
-	test("falls back when a result renderer returns a non-component", () => {
-		const toolDefinition = createToolDefinition();
-		Reflect.set(toolDefinition, "renderCall", () => new Text("custom call", 0, 0));
-		Reflect.set(toolDefinition, "renderResult", () => ({ toString: () => "invalid component" }));
-		const component = new ToolExecutionComponent(
-			"custom_tool",
-			"tool-invalid-result-renderer",
-			{},
-			{},
-			toolDefinition,
-			createFakeTui(),
-			process.cwd(),
-		);
-		component.updateResult({ content: [{ type: "text", text: "safe result" }], details: {}, isError: false }, false);
-		expect(render(component)).toContain("safe result");
-		expect(render(component)).not.toContain("[render error: Box]");
-	});
-
-	test("falls back when a renderer throws before returning a component", () => {
-		const toolDefinition = createToolDefinition();
-		Reflect.set(toolDefinition, "renderCall", () => {
-			throw new Error("invalid renderer");
-		});
-		const component = new ToolExecutionComponent(
-			"custom_tool",
-			"tool-throwing-call-renderer",
-			{},
-			{},
-			toolDefinition,
-			createFakeTui(),
-			process.cwd(),
-		);
-		expect(render(component)).toContain("custom_tool");
-		expect(render(component)).not.toContain("[render error: Box]");
-	});
-
-	test("falls back when a call component throws while rendering", () => {
-		const toolDefinition = createToolDefinition();
-		Reflect.set(toolDefinition, "renderCall", () => ({
-			render: () => {
-				throw new Error("invalid render");
+	const customCall = () => new Text("custom call", 0, 0);
+	test.each([
+		{
+			name: "a call renderer returns a non-component",
+			args: { value: "safe" },
+			renderCall: () => ({ toString: () => "invalid component" }),
+			renderResult: undefined,
+		},
+		{
+			name: "a call renderer returns a primitive",
+			args: {},
+			renderCall: () => "invalid component",
+			renderResult: undefined,
+		},
+		{
+			name: "a renderer throws before returning a component",
+			args: {},
+			renderCall: () => {
+				throw new Error("invalid renderer");
 			},
-			invalidate: () => {},
-		}));
-		const component = new ToolExecutionComponent(
-			"custom_tool",
-			"tool-throwing-call-component",
-			{},
-			{},
-			toolDefinition,
-			createFakeTui(),
-			process.cwd(),
-		);
-		expect(render(component)).toContain("custom_tool");
-		expect(render(component)).not.toContain("[render error: Box]");
-	});
-
-	test("falls back when a result component becomes invalid before rendering", () => {
-		const toolDefinition = createToolDefinition();
-		Reflect.set(toolDefinition, "renderCall", () => new Text("custom call", 0, 0));
-		Reflect.set(toolDefinition, "renderResult", () => {
-			let renderReads = 0;
-			return {
-				get render() {
-					renderReads += 1;
-					if (renderReads === 1) return () => ["invalid result"];
-					throw new Error("invalid render getter");
+			renderResult: undefined,
+		},
+		{
+			name: "a call component throws while rendering",
+			args: {},
+			renderCall: () => ({
+				render: () => {
+					throw new Error("invalid render");
 				},
 				invalidate: () => {},
-			};
-		});
+			}),
+			renderResult: undefined,
+		},
+		{
+			name: "a result renderer returns a non-component",
+			args: {},
+			renderCall: customCall,
+			renderResult: () => ({ toString: () => "invalid component" }),
+		},
+		{
+			name: "a result component becomes invalid before rendering",
+			args: {},
+			renderCall: customCall,
+			renderResult: () => {
+				let renderReads = 0;
+				return {
+					get render() {
+						renderReads += 1;
+						if (renderReads === 1) return () => ["invalid result"];
+						throw new Error("invalid render getter");
+					},
+					invalidate: () => {},
+				};
+			},
+		},
+	])("falls back when $name", ({ args, renderCall, renderResult }) => {
+		const toolDefinition = createToolDefinition();
+		Reflect.set(toolDefinition, "renderCall", renderCall);
+		if (renderResult) Reflect.set(toolDefinition, "renderResult", renderResult);
 		const component = new ToolExecutionComponent(
 			"custom_tool",
-			"tool-invalidated-result-component",
-			{},
+			"tool-invalid-renderer",
+			args,
 			{},
 			toolDefinition,
 			createFakeTui(),
 			process.cwd(),
 		);
-		component.updateResult({ content: [{ type: "text", text: "safe result" }], details: {}, isError: false }, false);
-		expect(render(component)).toContain("safe result");
+		if (renderResult) {
+			component.updateResult(
+				{ content: [{ type: "text", text: "safe result" }], details: {}, isError: false },
+				false,
+			);
+		}
+		expect(render(component)).toContain(renderResult ? "safe result" : "custom_tool");
 		expect(render(component)).not.toContain("[render error: Box]");
 	});
 

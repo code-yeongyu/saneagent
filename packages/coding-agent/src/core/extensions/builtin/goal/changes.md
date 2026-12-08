@@ -1,3 +1,220 @@
+## 2026-12-05 - Declare the target for todo result reminders (#8087)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts` declares the existing tool-name restriction when registering the hook.
+
+### Why
+- Other tools need neither a context nor hook lifecycle events for this handler.
+
+### Why an extension could not handle it
+- The builtin owns this registration; external code cannot safely narrow it.
+
+### Expected merge conflict zones
+- LOW: the registration of the todo result reminders hook.
+
+## 2026-11-19 - A session stop clears the goal (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: answers `session_stop` by cancelling the armed continuation (before its first await, so one falling due meanwhile cannot resume work), then clearing the goal (not pausing it) and its accounting, and reporting it as a `goal` item.
+- `packages/coding-agent/src/core/extensions/builtin/goal/prompt.ts`: both continuation prompt variants tell the model to finish the step and call `stop_session` when the user asked to stop after it.
+
+### Why
+
+After "then stop" the goal kept continuing ("continues in 53m") and came back after a restart.
+
+### Why an extension could not handle it
+
+The goal builtin owns the goal store and its continuation timers.
+
+### Expected merge conflict zones
+
+- LOW: the handler block after `registerGoalCommand` in `goal/index.ts`; the stop guidance lines in `goal/prompt.ts`.
+
+## 2026-11-25 - A restarted goal waits out its provider backoff (senpi#7449)
+
+### What changed
+
+- `index.ts`: on `session_start` with reason `startup` or `resume`, an active goal whose newest run ended on a provider error (`stopReason: "error"`) re-arms its provider-retry wait instead of queueing a continuation during start. Held engine turns (senpi#3853) and `reload` keep their existing paths, and a goal whose newest answer ended cleanly still continues at once.
+- `session-start-continuation.ts`: `readTrailingProviderFailure()` returns that failed answer and the number of runs in a row that ended on a provider error (the retry attempt the backoff had reached), back to the last user message.
+- `monitor-continuation.ts`: `resumeProviderRetryAfterRestart()` arms the `providerRetry` timer with that attempt count and the limit-wait flag, so the wake goes through the normal `providerRecovery` admission and a limit refusal still spends no continuation budget (senpi#4085).
+- `provider-retry.ts`: `restartProviderRetryDelayMs()` measures the backoff the failed run had earned from the failed answer's timestamp (a limit refusal never under `limitWaitFloorMs`), waits the 1 s wake margin when it already ran out, and adds a stable per-session offset under 15 s (FNV-1a over the session id). `providerRetryDelayMs` itself adds no jitter.
+
+### Why
+
+- A session with an active goal whose turn ended on a 429 was waiting on its provider-retry timer when the host stopped. The next host start queued the goal continuation during `session_start`, so the session asked the provider again at once, and every such session on the host did so together.
+
+### Why an extension could not handle it
+
+- This is the builtin goal extension's own session-start policy.
+
+### Expected merge conflict zones
+
+- LOW: the `else` branch at the end of the `session_start` handler in `index.ts`; one new public method on `MonitorAwareGoalContinuation`; one new reader and one new delay helper.
+
+## 2026-11-19 - A continued session keeps its goal streak (senpi#7020)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: the load-time suppression of a goal ending on `GOAL_CONTINUATION_CAP` trailing continuations skips a `session_start` with `continued`.
+
+### Why
+
+- A long-running goal that a host restart interrupted stayed parked until a person wrote, although nothing about it was cold.
+
+### Why an extension could not handle it
+
+- This is the builtin goal extension's own session-start policy.
+
+### Expected merge conflict zones
+
+- LOW: one condition in the `session_start` handler.
+
+## 2026-11-18 - The audit-free continuation prompt follows the Astra family (senpi#6975)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/prompt.ts`: `isGpt6AstraReceiver` now delegates to the new `hasGpt6AstraSignal` family matcher instead of exact-set membership on `gpt-6-astra` / `gpt-6-astra-fast`.
+- `packages/coding-agent/src/core/extensions/builtin/prompt-preset/matchers.ts`: new `hasGpt6AstraSignal` id grammar beside the existing family signals.
+
+### Why
+
+- The receiver set held two exact launch ids, so gpt-6.2-astra and every future Astra release silently fell back to the full audit prompt the short form was created to avoid (senpi#2796): the audits amplify Astra's over-verification and contradict the preset's settled-check rule on every wake.
+
+### Why an extension could not handle it
+
+- The receiver choice sits inside the goal builtin itself and in the preset matcher module both extensions already share; there is no outer extension seam.
+
+### Expected merge conflict zones
+
+- LOW: the receiver check is three lines in `goal/prompt.ts`; `matchers.ts` gains one pure export with no callers moved.
+
+## 2026-11-17 - A Stop-paused goal stays paused when an input releases and retakes the hold (senpi#6897)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: `session_hold_changed` edges are applied one at a time, each against the current hold (Stop live pauses the goal, released resumes it), instead of trusting the edge's direction.
+
+### Why
+
+- An input that admits no turn (a slash command) releases the Stop and takes it back within milliseconds. The two edges were handled concurrently: the resume write landed after the pause read, leaving the goal active and ticking under a live Stop.
+
+### Why an extension could not handle it
+
+- The goal extension owns its own hold handling; the fix is inside it.
+
+### Expected merge conflict zones
+
+- LOW: the `session_hold_changed` handler in `goal/index.ts`.
+
+## 2026-11-11 - A goal waiting out a limit resumes when its session reopens (senpi#4085)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/session-start-continuation.ts` (new): `readTrailingGoalContinuations()` replaces `countTrailingGoalContinuationEntries()` from `index.ts`. It does not count a continuation whose turn the provider refused for a usage or rate limit (every answer of the turn is an error and at least one passes `isLimitRefusal`), and it reports whether the newest continuation was such a refusal. `queueGoalContinuation()` and `SessionStartContinuationOptions` moved here from `lifecycle-helpers.ts`, unchanged apart from the new `limitWait` option.
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`, `packages/coding-agent/src/core/extensions/builtin/goal/reload-reengagement.ts`: the load-time flood guard (startup, resume and reload) uses that count, and a session opened in the middle of a limit wait queues its first wake as a limit re-check.
+- `packages/coding-agent/src/core/extensions/builtin/goal/continuation.ts`: `limitWait` is honoured on the `sessionStart` path as well as `providerRecovery`, so that wake spends neither the continuation cap nor the no-progress budget.
+- `packages/coding-agent/src/core/extensions/builtin/goal/lifecycle-helpers.ts`: loses the two moved symbols and their private helpers.
+- `packages/coding-agent/src/core/extensions/builtin/goal/monitor-continuation.ts`: comment only. The ladder park no longer stays parked until input (senpi#6388).
+- Correction to the senpi#6388 entry: `isLimitRefusal` also accepts a status-only 429 (`unknown` with HTTP 429).
+
+### Why
+
+- senpi#6388 lets a goal wait a limit out for any number of wakes, and each refused wake leaves a `goal-continuation` entry in the session. With eight or more of them since the last user message, a restart or a config reload hit the load-time flood guard, which exists for continuations that ran, so the goal stopped until a message arrived.
+
+### Why an extension could not handle it
+
+- The goal is a builtin extension; this is that extension's own load-time admission.
+
+### Expected merge conflict zones
+
+- LOW: the `session_start` handler in `index.ts`, the `reengageGoalAfterReload` options, the `limitWait` condition in `evaluateGoalContinuation`.
+
+## 2026-11-11 - A goal outlasts accounts that stay limited (senpi#4085)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/continuation.ts`: a `providerRecovery` wake marked `limitWait` skips the continuation cap and the no-progress budget.
+- `packages/coding-agent/src/core/extensions/builtin/goal/lifecycle-helpers.ts`, `store.ts`: such a delivery increments no continuation counter (`countStreak: false`).
+- `packages/coding-agent/src/core/extensions/builtin/goal/provider-retry.ts`: `isLimitRefusal` reads a `rate_limit` or `quota` diagnostic on the last failure.
+- `packages/coding-agent/src/core/extensions/builtin/goal/monitor-continuation.ts`: tracks a limit wait; a limit-exhausted ladder with no reset re-checks on the provider backoff instead of waiting for input (changes the unknown-reset case of senpi#3709); `accounts_changed` with a `login` or `reset` remedy fires a parked limit wait at once. Every limit wait is re-checked no sooner than the provider backoff (15 s doubling to 30 min); after `GOAL_LIMIT_WAIT_WAKE_LIMIT` (48) re-checks the goal parks, still active, publishing `goal_limit_wait_parked`, until a sign-in, a block reset or input.
+
+### Why
+
+- Refused wakes while every account stayed limited used up the continuation cap, so the goal blocked and never continued after the reset; a no-reset ladder and a login or block reset left the goal waiting for input.
+
+### Why an extension could not handle it
+
+- The goal is a builtin extension; this is that extension's own continuation policy.
+
+### Expected merge conflict zones
+
+- LOW: `evaluateGoalContinuation` guards, `recordContinuationDelivered` options, `MonitorAwareGoalContinuation` provider-retry paths.
+
+## 2026-11-09 - A crashed goal-continuation stop recovers its session entries on reopen (senpi#3015)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/store.ts`: `recordGoalContinuationStopped()` captures the denied-continuation payload (deny reason plus consecutive/unattended/no-progress counters) as `Goal.continuationStoppedDetail` alongside the `continuationStoppedAt` claim, and clears the detail wherever the claim is cleared.
+- `packages/coding-agent/src/core/extensions/builtin/goal/types.ts`: new `GoalContinuationStoppedDetail` type and the optional `continuationStoppedDetail` field on `Goal`.
+- `packages/coding-agent/src/core/extensions/builtin/goal/persistence.ts`: `sanitizeContinuationState()` drops a malformed detail and never keeps a detail past its claim.
+- `packages/coding-agent/src/core/extensions/builtin/goal/lifecycle-helpers.ts`: new `recoverMissingGoalContinuationStop()`, which re-appends a missing `goal-continuation-stopped` entry once from the captured payload, plus the matching `engine-paused` entry for `stale`/`repetition` stops; append failures are logged, never thrown.
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: the `session_start` handler runs the recovery right after loading the goal.
+
+### Why
+
+- The stop claim and the session entries are two separate writes, so a crash between them leaves the claim recorded without the entry. The same stale decision never emits again, because the claim makes it "already stopped", so that one stop never reaches the session or the RPC clients (senpi#3015).
+
+### Why an extension could not handle it
+
+- The claim, the goal-file lock, and the session-start load all live in the goal builtin and core session lifecycle; no public extension hook runs at goal load with access to the claim payload.
+
+### Expected merge conflict zones
+
+- LOW: the added `continuationStoppedDetail` field and the one recovery call in the `session_start` handler; the claim sites in `store.ts` are additive.
+
+## 2026-11-08 - A Stop-held session pauses its goal and freezes the elapsed counter (senpi#6172)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: the goal extension now handles `session_hold_changed`.
+  - On `paused`, an idle active goal closes its accounting window at the Stop, is marked Stop-paused, and switches to `paused`.
+  - On `resumed`, a Stop-paused goal goes back to `active` and opens a new window.
+  - `session_start` pauses a goal reopened under a live Stop. A goal the live Stop paused (a crashed run reopened under a Stop included) skips the resume prompt and resumes with the session.
+  - `agent_end` pauses an active goal when a Stop is live even though the turn did not abort.
+- `packages/coding-agent/src/core/extensions/builtin/goal/stop-pause.ts`: `stopHoldLive` also counts `inherited_hold`.
+
+### Why
+
+- A Stop on an idle session emits no `session_abort`, so the goal stayed `active`. The footer kept counting `Pursuing goal (…)` while the session was paused, and the next turn committed the paused window into `timeUsedSeconds`.
+
+### Why an extension could not handle it
+
+- This is the goal builtin extension itself; the fix uses the existing `session_hold_changed` extension event.
+
+### Expected merge conflict zones
+
+- LOW: `goal/index.ts` `agent_end` and `session_start` handlers; `goal/stop-pause.ts` `stopHoldLive`.
+
+## 2026-11-05 - Resuming a session whose process died mid-goal asks before the goal continues (senpi#5755)
+
+### What changed
+
+- `index.ts` `session_start`: on a `resume`, or a `startup` that opens the saved session (`--continue`, `--session`), with UI, an `active` goal whose session reopened over an interrupted run (the `interrupted-run` hold, no stale stop) is stopped through `pauseOrBlockOnUserAbort`, the same path a quit-time abort takes. The existing `Resume blocked goal?` prompt then asks before any continuation runs; a startup that stopped the goal this way takes the same prompt. An RPC session binds a UI context, so it is stopped the same way, but RPC never shows that prompt (switch_session cannot answer a nested select while it binds): the goal stays `blocked`, a client resume of the interrupted run answers one turn with no goal continuation, and the client resumes the goal explicitly.
+- `stop-pause.ts`: `interruptedRunHeld(ctx)` reads the session's `interrupted-run` hold.
+
+### Why
+
+- senpi#5755: a killed or crashed process never ran the quit-time abort, so the goal stayed `active`. Its continuation sat as a held wake that the person's first message released, and hidden goal continuations followed that message without asking.
+
+### Why an extension could not handle it
+
+- This is the goal extension itself.
+
+### Expected merge conflict zones
+
+- LOW: the goal read at the top of the `session_start` handler in `index.ts`.
+
 ## 2026-10-30 - Goal parks until the soonest reset after an exhausted fallback ladder (senpi#3709)
 
 ### What changed

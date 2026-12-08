@@ -28,6 +28,6 @@ describe("prompt-cache prewarm on an unpriced model (#3844)", () => {
 
 		// then
 		expect(entry.data).toMatchObject({ phase: "warmed", usage: { cacheWrite: 5169, costUnknown: true } });
-		expect(harness.session.getSessionStats().costUnknown).toBe(true);
+		expect((await harness.session.getSessionStats()).costUnknown).toBe(true);
 	});
 });

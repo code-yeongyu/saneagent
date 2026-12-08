@@ -1,3 +1,115 @@
+## 2026-12-06 - Export `clearTokens` for shadowed duplicate sign-out (senpi#6644)
+
+### What changed
+
+- `packages/ai/src/auth/credential-store.ts`: export `clearTokens` so `coding-agent` reuses the exact sign-out token clear (blanking `access`/`refresh`, zeroing `expires`, setting `signedOut: true`, and deleting `idToken`) when clearing a shadowed duplicate credential under another provider-id spelling.
+
+### Why
+
+- Duplicating the token-clearing shape in `auth-storage.ts` risks drifting from `credential-store.ts` (for example leaving `idToken` behind on shadowed duplicates during sign-out).
+
+### Why an extension could not handle it
+
+- `clearTokens` is an internal auth primitive owned by `packages/ai`'s credential store below the extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `clearTokens` declaration in `packages/ai/src/auth/credential-store.ts`.
+
+## 2026-12-04 - `isSignedOutRegistration` names a retained signed-out registration (senpi#6884)
+
+### What changed
+
+- `packages/ai/src/auth/pool/slots.ts`: new `isSignedOutRegistration(credential)`: true for an OAuth entry whose flat fields and every pooled account are `signedOut: true` or hold no access, refresh or key.
+
+### Why
+
+- The availability check, the credential store and the runtime's stored-provider set need one rule for "kept for re-login, not signed in"; a pool with one signed-in account must stay configured.
+
+### Why an extension could not handle it
+
+- The pool's slot shape is owned here and read by the pi-ai auth check and the coding-agent stores alike.
+
+### Expected merge conflict zones
+
+- LOW: the helpers above `findSlot` in `slots.ts`.
+
+## 2026-11-24 - Logout can compare the confirmed sign-in before removing it (senpi#7406)
+
+### What changed
+
+- `packages/ai/src/auth/types.ts`: `LogoutOptions.expectedLoginId`; optional `CredentialStore.deleteLogin(providerId, loginId)` removes the entry only while its `loginId` matches, under the same exclusion as `modify`/`delete`.
+- `packages/ai/src/auth/credential-store.ts`: `InMemoryCredentialStore.deleteLogin`; `assertExpectedLogin` and `deleteStored` throw `ModelsError` `stale_login` on any difference; `revokeStoredOAuth` compares inside its `modify` callback before clearing or revoking anything.
+
+### Why
+
+- A sign-out the user confirmed for one sign-in removed whatever was stored, including a newer sign-in that replaced it between the read and the request (sisyphuslabs/dori-bot#253).
+
+### Why an extension could not handle it
+
+- The comparison must happen inside the credential store's write lock, which only the store and `Models.logout` own.
+
+### Expected merge conflict zones
+
+- LOW: `CredentialStore` interface tail and `revokeStoredOAuth`'s `modify` callback head.
+
+## 2026-11-05 - Reauthorizing a signed-out ChatGPT account restores it in place (part of #5003)
+
+### What changed
+
+- `packages/ai/src/auth/types.ts`: `LoginOptions.reauthorizeSlot` names the saved account that `reauthorize` selects.
+- `packages/ai/src/auth/pool/slots.ts`: `appendLoginSlot` takes `reauthorizeSlot` and rewrites exactly that account. It keeps the name, label and source, clears `signedOut`, and moves the flat projection to it when it carried that account or when the whole credential was signed out.
+- `packages/ai/src/auth/pool/slots.ts`: before it rewrites the account, the sign-in must be the same ChatGPT account. The route must match; SIWC must match issuer, subject and client ID; legacy must match the token identity, or the workspace once signed out. Otherwise `ReauthorizeAccountMismatchError` is thrown and nothing is written.
+
+### Why
+
+- A signed-out account holds blank tokens. Neither the token-identity match nor the sign-in takeover could find it, so reauthorizing it appended a duplicate `login-N`.
+
+### Why an extension could not handle it
+
+- The credential pool's login merge is shared by every login entry point.
+
+### Expected merge conflict zones
+
+- `appendLoginSlot` and its options type.
+
+## 2026-10-30 - Replace a returning SIWC registration instead of appending (part of senpi#5003)
+
+### What changed
+
+- `packages/ai/src/auth/pool/slots.ts`: match SIWC logins by their verified issuer, subject and issued client ID; replace the existing slot while keeping its immutable name, display name, pin, order and sibling material; an SIWC login that matches no tuple is appended and never falls back to token-identity replacement.
+
+### Why
+
+- `packages/ai/src/auth/pool/slots.ts`: fresh tokens for the same registration otherwise allocate another login-N slot. Email is not identity.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/pool/slots.ts`: the common login commit path owns the serialized update against current stored credentials.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/auth/pool/slots.ts`: `appendLoginSlot`.
+
+## 2026-10-30 - Preserve per-account ChatGPT routes and identity (part of senpi#5003)
+
+### What changed
+
+- `packages/ai/src/auth/types.ts`: credentials may select a chat API and record their ChatGPT route. Absent routes remain legacy.
+- `packages/ai/src/auth/pool/slots.ts`: keep route, identity, issued client ID, scopes, retained ID token and permission state through slot promotion, projection and refresh; a same-account re-login replaces only a slot on its own route (legacy Codex vs Sign in with ChatGPT), never one on the other route.
+
+### Why
+
+- `packages/ai/src/auth/types.ts` and `packages/ai/src/auth/pool/slots.ts`: mixed SIWC and legacy accounts need account-specific transport and metadata without inheriting a sibling's registration.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/types.ts` and `packages/ai/src/auth/pool/slots.ts`: the shared auth and storage contracts precede provider dispatch.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/auth/types.ts`: auth contracts. `packages/ai/src/auth/pool/slots.ts`: projection and refresh merge helpers.
+
 ## 2026-10-30 - Pass an explicitly selected account to OAuth login (senpi#5046)
 
 ### What changed

@@ -1,17 +1,15 @@
 import { copyFile, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { normalizePath, resolvePath } from "../../utils/paths.ts";
-import {
-	compareRepositoryIdentities,
-	type RepositoryIdentity,
-	readRepositoryIdentity,
-} from "../repository-identity.ts";
+import { FileLockLostError } from "../file-lock.ts";
+import type { RepositoryIdentity } from "../repository-identity.ts";
 import { getDefaultSessionDir, loadEntriesFromFileAsync, SessionManager } from "../session-manager.ts";
-import { rebindSessionFile } from "../session-rebind.ts";
+import { readSessionCwd, rebindSessionFile } from "../session-rebind.ts";
 import { encodedSessionId, serializeByKey } from "../session-sidecar-store.ts";
 import { pathExists } from "../tools/path-utils.ts";
 import {
 	EXTENSION_STATE_PREFIX,
+	listedFiles,
 	MoveBundleInvalidError,
 	type MoveManifest,
 	readManifest,
@@ -19,12 +17,17 @@ import {
 	verifyBundle,
 } from "./bundle.ts";
 import { EXTENSION_STATE_PAYLOAD, movedStateDir } from "./extension-state.ts";
+import { type LandedFile, outcomeIn, readLanding } from "./landed-file.ts";
 import { type MoveAnswer, MoveFencedError, type MoveLedger } from "./move-ledger.ts";
 import { moveStep } from "./move-steps.ts";
-import { headerSessionId, type MoveId, SESSION_MOVED, SESSION_MOVED_IN, sessionOwnership } from "./ownership.ts";
+import { type NameFolding, refuseNamesThatFold } from "./name-folding.ts";
+import { STAGED_PAYLOADS, stagedName, stagedNames, stagedTwice } from "./staged-layout.ts";
+import { headerSessionId, type MoveId, SESSION_MOVED_IN, sessionOwnership } from "./ownership.ts";
 import { requeueInput } from "./requeue.ts";
-import { REVOKED } from "./revoke.ts";
+import { checkoutRefusal, checkoutVerdict } from "./repository-check.ts";
 import { moveLockKey } from "./session-lock.ts";
+
+export { MoveRefusedError } from "./repository-check.ts";
 
 export interface ImportMovedSessionOptions {
 	readonly bundleDir: string;
@@ -32,22 +35,14 @@ export interface ImportMovedSessionOptions {
 	readonly ledger: MoveLedger;
 	readonly sessionDir?: string;
 	readonly from?: string;
+	/** The sha256 each file of an inline bundle was sent with (senpi#6267); checked beside the manifest's. */
+	readonly sent?: ReadonlyMap<string, string>;
 	readonly readIdentity?: (dir: string) => Promise<RepositoryIdentity | undefined>;
+	/** How the session folder's file system folds names (senpi#6472); asked of the folder itself unless a test says. */
+	readonly probeNameFolding?: (folder: string) => Promise<NameFolding>;
 }
 
-export class MoveRefusedError extends Error {
-	readonly code: "move_repository_mismatch";
-
-	constructor(targetCwd: string, sourceCwd: string) {
-		super(
-			`${targetCwd} is not the same repository the session was recorded in (${sourceCwd}). Pick a checkout of the same repository, or copy the session into this folder instead.`,
-		);
-		this.name = "MoveRefusedError";
-		this.code = "move_repository_mismatch";
-	}
-}
-
-export class MoveTargetOccupiedError extends Error {
+class MoveTargetOccupiedError extends Error {
 	readonly code = "move_target_occupied";
 
 	constructor(target: string) {
@@ -66,21 +61,9 @@ const movedInFor = async (file: string, moveId: MoveId): Promise<boolean> =>
 			(entry.data as { move_id?: unknown } | undefined)?.move_id === moveId,
 	);
 
-/** What the session file records for the move: nothing, its import, or its import and then a revoke. */
-async function importOutcome(file: string, moveId: MoveId): Promise<"absent" | "moved_in" | "revoked"> {
-	let outcome: "absent" | "moved_in" | "revoked" = "absent";
-	for (const entry of await loadEntriesFromFileAsync(file)) {
-		if (entry.type !== "custom") continue;
-		const data = entry.data as { move_id?: unknown; reason?: unknown } | undefined;
-		if (data?.move_id !== moveId) continue;
-		if (entry.customType === SESSION_MOVED_IN) outcome = "moved_in";
-		else if (outcome === "moved_in" && entry.customType === SESSION_MOVED && data.reason === REVOKED)
-			outcome = "revoked";
-	}
-	return outcome;
-}
+const importOutcome = async (file: string, moveId: MoveId) => outcomeIn(await loadEntriesFromFileAsync(file), moveId);
 
-export class StatusPathMismatchError extends Error {
+class StatusPathMismatchError extends Error {
 	readonly code = "move_mismatch";
 
 	constructor(moveId: MoveId, sessionFile: string) {
@@ -91,24 +74,53 @@ export class StatusPathMismatchError extends Error {
 	}
 }
 
+/** The session file a `status` asks about, and what it is to the move. */
+export interface StatusFile {
+	readonly file: string;
+	/** `copy`: the copy the import returned, which must record the move. `landing`: where the move would have landed. */
+	readonly as: "copy" | "landing";
+}
+
 /**
  * The sender's question. The ledger answers, its `accepted` final and marked `revoked` once the import is revoked; a
  * given session file is read in the move's queue and is the authority too (a committed import is accepted, a revoked
  * one revoked), so a file that is not this move's import is refused. A path with no file answers from the ledger.
+ *
+ * For an accepted move it also says where it landed (senpi#6436). To settle an interrupted step the ledger reads the
+ * file at the target its record names, under the record's lock; that same read says what the file is, so nothing is
+ * read twice and nothing is opened or written for it. A record that names no target says nothing.
+ *
+ * A `landing` is read before the ledger is asked, so a move that landed answers `accepted` from its file even when its
+ * record is lost, and no record is made for it. A file there that does not record this move (the copy an earlier move
+ * of the session left, another session) is no landing: the ledger answers, as it does when no file is there.
  */
-export async function answerMoveStatus(
+export async function answerMoveStatusAndLanding(
 	ledger: MoveLedger,
 	moveId: MoveId,
-	sessionFile: string | undefined,
-): Promise<MoveAnswer> {
-	const landed = async (target: string) => ((await pathExists(target)) ? importOutcome(target, moveId) : "absent");
-	if (sessionFile === undefined || !(await pathExists(sessionFile)))
-		return ledger.answerStatus(moveId, { movedIn: false, landed });
-	return serializeByKey(await moveLockKey(sessionFile), async () => {
-		const outcome = await importOutcome(sessionFile, moveId);
-		if (outcome === "absent") throw new StatusPathMismatchError(moveId, sessionFile);
-		return ledger.answerStatus(moveId, { movedIn: true, revoked: outcome === "revoked", landed });
-	});
+	asked: StatusFile | undefined,
+): Promise<{ readonly answer: MoveAnswer; readonly landed?: LandedFile }> {
+	const seen: { file?: LandedFile; landing?: LandedFile } = {};
+	const landed = async (target: string) => {
+		const { outcome, file } = await readLanding(target, moveId);
+		seen.file = file;
+		return outcome;
+	};
+	const fromLedger = () => ledger.answerStatus(moveId, { movedIn: false, landed });
+	const answer =
+		asked === undefined || !(await pathExists(asked.file))
+			? await fromLedger()
+			: await serializeByKey(await moveLockKey(asked.file), async () => {
+					const { outcome, file } = await readLanding(asked.file, moveId);
+					if (outcome === "absent") {
+						if (asked.as === "copy") throw new StatusPathMismatchError(moveId, asked.file);
+						return fromLedger();
+					}
+					if (asked.as === "landing") seen.landing = file;
+					return ledger.answerStatus(moveId, { movedIn: true, revoked: outcome === "revoked", landed });
+				});
+	// Where the record says the move landed; a lost record says nothing, and then the landing just read is the place.
+	const where = seen.file ?? seen.landing;
+	return answer.state === "accepted" && where !== undefined ? { answer, landed: where } : { answer };
 }
 
 /**
@@ -129,28 +141,59 @@ export async function importMovedSession(
 	// receiving and a re-run accepts it. `fail` asks this under the move's lock, where an overlapping commit cannot race it.
 	const landed = async (): Promise<boolean> =>
 		(await pathExists(target)) && (await movedInFor(target, manifest.moveId));
-	if (await landed()) {
-		// The rename already committed; a crash or a failed write may have lost `accepted`, and the file is the authority.
-		await options.ledger.confirmLanded(
-			manifest.moveId,
-			target,
-			(await importOutcome(target, manifest.moveId)) === "revoked",
-		);
+	// The rename already committed; a crash or a failed write may have lost `accepted`, and the file is the authority.
+	// It answers only for the folder it landed for: an import that names another folder (into the same `sessionDir`)
+	// was never checked against that folder's repository, and its `open` would run the session there. That import is
+	// fenced with the record the file just confirmed, so its refusal says where the move landed (senpi#6436).
+	const confirmLanded = async (): Promise<{ readonly sessionFile: string }> => {
+		const revoked = (await importOutcome(target, manifest.moveId)) === "revoked";
+		await options.ledger.confirmLanded(manifest.moveId, target, revoked);
+		const landedFor = await readSessionCwd(target);
+		if (landedFor !== undefined && landedFor !== targetCwd)
+			throw new MoveFencedError(
+				manifest.moveId,
+				revoked ? { state: "accepted", revoked: true } : { state: "accepted" },
+				`it already landed here for ${landedFor}, and a move lands for one folder`,
+			);
 		return { sessionFile: target };
-	}
+	};
+	if (await landed()) return confirmLanded();
+	// Every listed file is written under the session folder: two that are one name on its file system cannot both be.
+	// The names a staged move writes are not the bundle's paths, so both layouts are asked. Refused before the move is
+	// touched, so it stays importable into a folder that keeps them apart.
+	await refuseNamesThatFold(
+		[listedFiles(manifest).map((file) => file.path), stagedNames(manifest)],
+		sessionDir,
+		options.probeNameFolding,
+	);
 	try {
-		await verifyBundle(options.bundleDir, manifest);
+		// Two different files staged under one name can be imported nowhere, so unlike names that only fold here this
+		// settles the move: the sender takes the session back.
+		const twice = stagedTwice(manifest);
+		if (twice !== undefined) throw new MoveBundleInvalidError(twice);
+		await verifyBundle(options.bundleDir, manifest, options.sent);
 	} catch (error) {
 		if (error instanceof MoveBundleInvalidError)
 			await options.ledger.fail(manifest.moveId, "bundle_invalid", { unlessLanded: landed });
 		throw error;
 	}
-	const read = options.readIdentity ?? readRepositoryIdentity;
-	if (compareRepositoryIdentities(manifest.repository, await read(targetCwd)) !== "same") {
+	// Before the repository check: an import into a folder this move was not readied for must not decline the move,
+	// which that check does, because the move still lands in the folder its `prepare` checked (senpi#6435).
+	await options.ledger.requireReadiedFor(manifest.moveId, targetCwd);
+	const verdict = await checkoutVerdict(targetCwd, manifest.repository, options.readIdentity);
+	if (verdict !== "same") {
+		// A missing folder declines the move as a mismatch does: a sender settles from this record, and gives the session
+		// back only on a decline. Only the refusal's code tells the two apart.
 		if (!(await landed())) await options.ledger.decline(manifest.moveId, "repository");
-		throw new MoveRefusedError(targetCwd, manifest.sourceCwd);
+		throw checkoutRefusal(verdict, targetCwd, manifest.sourceCwd);
 	}
-	await options.ledger.beginReceive(manifest.moveId, target);
+	try {
+		await options.ledger.beginReceive(manifest.moveId, target, { cwd: targetCwd });
+	} catch (error) {
+		// Another import of this move may have landed the file since this one looked for it: then the file answers.
+		if (error instanceof MoveFencedError && (await landed())) return confirmLanded();
+		throw error;
+	}
 	moveStep("import:received");
 	const staging = join(sessionDir, ".move-staging", encodeURIComponent(manifest.moveId));
 	try {
@@ -158,18 +201,27 @@ export async function importMovedSession(
 		const sessionFile = await options.ledger.commit(
 			manifest.moveId,
 			target,
-			() => rebindSessionFile(staged, targetCwd, sessionDir),
+			(stampStands) => rebindSessionFile(staged, targetCwd, sessionDir, { beforeRename: stampStands }),
 			async () => {
-				await replacePredecessor(target, manifest.sessionId, sessionDir);
+				const assertHeld = () => options.ledger.assertHeld(manifest.moveId);
+				await replacePredecessor(target, manifest.sessionId, sessionDir, assertHeld);
 				// Before the rename: a crash here re-copies on retry, and after it the state is already in place.
-				await placeExtensionState(staging, manifest, movedStateDir(target, manifest.moveId));
+				await placeExtensionState(staging, manifest, movedStateDir(target, manifest.moveId), assertHeld);
 			},
 		);
 		moveStep("import:accepted");
 		await rm(staging, { recursive: true, force: true });
 		return { sessionFile };
 	} catch (error) {
-		if (!(error instanceof MoveFencedError))
+		// Another import landed this move; what this one staged after that import cleaned up is not kept. The folder is
+		// clutter only, so a removal that fails never replaces the answer the landed file gives.
+		if (error instanceof MoveFencedError && (await landed())) {
+			await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+			return confirmLanded();
+		}
+		// A lost lock (ELOCKLOST) means this import no longer owns the move: whoever took the lock may still be landing
+		// it, so this import settles nothing, as a process that died before its commit stamp (senpi#6519).
+		if (!(error instanceof MoveFencedError) && !(error instanceof FileLockLostError))
 			await options.ledger.fail(
 				manifest.moveId,
 				error instanceof MoveBundleInvalidError ? "bundle_invalid" : "import_failed",
@@ -184,7 +236,12 @@ export async function importMovedSession(
  * It is removed before the rename: if the rename then fails, the move is recorded `import_failed`, the sender takes
  * the session back, and nothing writable was lost here (the removed copy could not be written).
  */
-async function replacePredecessor(target: string, sessionId: string, sessionDir: string): Promise<void> {
+async function replacePredecessor(
+	target: string,
+	sessionId: string,
+	sessionDir: string,
+	assertHeld: () => void,
+): Promise<void> {
 	if (!(await pathExists(target))) return;
 	const entries = await loadEntriesFromFileAsync(target);
 	if (headerSessionId(entries) !== sessionId || sessionOwnership(entries).writable) {
@@ -193,16 +250,19 @@ async function replacePredecessor(target: string, sessionId: string, sessionDir:
 	const extensions = join(sessionDir, "extensions");
 	if (await pathExists(extensions)) {
 		for (const extension of await readdir(extensions, { withFileTypes: true })) {
-			if (extension.isDirectory())
+			if (extension.isDirectory()) {
+				assertHeld();
 				await rm(join(extensions, extension.name, `${encodedSessionId(sessionId)}.json`), { force: true });
+			}
 		}
 	}
+	assertHeld();
 	await rm(join(sessionDir, "resident-blobs", sessionId), { recursive: true, force: true });
+	assertHeld();
 	await rm(target, { force: true });
 }
 
 /** Payload files are staged here, next to the staged session file, and placed from this checked copy. */
-const STAGED_PAYLOADS = ".payloads";
 
 const extensionStateFiles = (manifest: MoveManifest) =>
 	manifest.payloads.filter((payload) => payload.kind === EXTENSION_STATE_PAYLOAD).flatMap((p) => p.files);
@@ -217,13 +277,21 @@ async function stagePayloads(bundleDir: string, manifest: MoveManifest, staging:
 	}
 }
 
-async function placeExtensionState(staging: string, manifest: MoveManifest, dir: string): Promise<void> {
+async function placeExtensionState(
+	staging: string,
+	manifest: MoveManifest,
+	dir: string,
+	assertHeld: () => void,
+): Promise<void> {
 	const files = extensionStateFiles(manifest);
 	if (files.length === 0) return;
+	assertHeld();
 	await rm(dir, { recursive: true, force: true });
 	for (const file of files) {
 		const to = join(dir, file.path.slice(EXTENSION_STATE_PREFIX.length));
+		assertHeld();
 		await mkdir(dirname(to), { recursive: true });
+		assertHeld();
 		await copyFile(join(staging, STAGED_PAYLOADS, file.path), to);
 	}
 }
@@ -232,16 +300,27 @@ async function stage(bundleDir: string, manifest: MoveManifest, staging: string,
 	const file = join(staging, manifest.sessionFileName);
 	if (!((await pathExists(file)) && (await movedInFor(file, manifest.moveId)))) {
 		await rm(staging, { recursive: true, force: true });
-		for (const item of [manifest.session, ...manifest.sidecars]) {
-			const to = item === manifest.session ? file : join(staging, item.path.replace(/^files\//, ""));
-			await mkdir(dirname(to), { recursive: true });
-			await copyFile(join(bundleDir, item.path), to);
+		const listed = [manifest.session, ...manifest.sidecars];
+		const stagedAt = (item: (typeof listed)[number]) =>
+			item === manifest.session ? file : join(staging, stagedName(manifest, item));
+		for (const item of listed) {
+			await mkdir(dirname(stagedAt(item)), { recursive: true });
+			await copyFile(join(bundleDir, item.path), stagedAt(item));
 		}
 		await stagePayloads(bundleDir, manifest, staging);
+		// The entry below names the listed session's hash, a retry trusts a staged file that carries it, and sidecars
+		// land with the session. So every staged copy of the session file and of a sidecar is hashed first, once all
+		// are in place: neither the entry nor the landing carries bytes that are not the listed ones (senpi#6575).
+		// Payload files are hashed as they are staged.
+		for (const item of listed)
+			if ((await sha256File(stagedAt(item))) !== item.sha256)
+				throw new MoveBundleInvalidError(`${item.path} changed in transit`);
 		(await SessionManager.openAsync(file, staging)).appendCustomEntry(SESSION_MOVED_IN, {
 			move_id: manifest.moveId,
 			session_id: manifest.sessionId,
 			from,
+			// The hash of the session's bytes as they were staged from the bundle. The landed file is not those bytes:
+			// this entry and the queued input are appended to it. Nothing in this repository reads the field.
 			bundle_sha256: manifest.session.sha256,
 			moved_in_at: new Date().toISOString(),
 		});

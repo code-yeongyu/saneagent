@@ -1,13 +1,13 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	createAgentSessionFromServices,
 	createAgentSessionServices,
 } from "../../../src/core/agent-session-services.ts";
+import { catalogModel } from "../../../../ai/test/catalog-model.ts";
 import { DefaultResourceLoader } from "../../../src/core/resource-loader.ts";
 import { createAgentSession } from "../../../src/core/sdk.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
@@ -72,7 +72,7 @@ describe("regression #3592: no-builtin-tools keeps extension tools enabled", () 
 		const { session } = await createAgentSession({
 			cwd: tempDir,
 			agentDir,
-			model: getModel("anthropic", "claude-sonnet-4-5")!,
+			model: catalogModel("anthropic", "anthropic-messages"),
 			settingsManager,
 			sessionManager,
 			resourceLoader,
@@ -119,13 +119,14 @@ describe("regression #3592: no-builtin-tools keeps extension tools enabled", () 
 		const { session } = await createAgentSessionFromServices({
 			services,
 			sessionManager,
-			model: getModel("anthropic", "claude-sonnet-4-5")!,
+			model: catalogModel("anthropic", "anthropic-messages"),
 			noTools: "builtin",
 		});
 
 		expect(session.getActiveToolNames()).toEqual([
 			"apply_patch",
-			// generate_image is search-exposed: a by-name call activates it (senpi#1682).
+			// generate_image is eval-exposed (senpi#6269): this session registers no eval tool, so it is direct.
+			"generate_image",
 			"todo",
 			"web_search",
 			"webfetch",

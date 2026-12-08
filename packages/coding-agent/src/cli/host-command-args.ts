@@ -21,7 +21,10 @@ export interface ParsedHostArgs {
 	readonly includeWorkers: boolean;
 	readonly all: boolean;
 	readonly drain: boolean;
+	readonly ifIdle?: boolean;
 	readonly force: boolean;
+	/** `stop --immediate`: an owner's stop, no stall wait for the host child (senpi#7811). */
+	readonly immediate: boolean;
 	readonly expectedGeneration?: HostStopGeneration;
 	/** `stop --drain`: the generation to drain, by instance id. */
 	readonly instanceId?: string;
@@ -35,6 +38,8 @@ export interface ParsedHostArgs {
 	/** Endpoint credentials only: where the public endpoint's key records live; the profile is unchanged. */
 	readonly keyRoot?: string;
 	readonly handover?: IdleHandoverTerms;
+	/** `handoff --allow-downgrade`: hand the running host over even to an older engine (senpi#7018). */
+	readonly allowDowngrade?: boolean;
 }
 
 /** Parses the command line, or answers with the message that says why it could not. */
@@ -49,7 +54,9 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 	let includeWorkers = false;
 	let all = false;
 	let drain = false;
+	let ifIdle = false;
 	let force = false;
+	let immediate = false;
 	let expectedGeneration: HostStopGeneration | undefined;
 	let instanceId: string | undefined;
 	let waitMs: string | undefined;
@@ -61,6 +68,7 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 	let keyRoot: string | undefined;
 	let presenterBootstrapFd: number | undefined;
 	let mcpPresenterEnforcement: boolean | undefined;
+	let allowDowngrade = false;
 	const handover: Record<string, string> = {};
 	for (let index = 0; index < rest.length; index++) {
 		const flag = rest[index];
@@ -73,6 +81,8 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 		} else if (flag === "--rpc-key-root" && value !== undefined && !value.startsWith("--")) {
 			keyRoot = resolve(value);
 			index++;
+		} else if (flag === "--allow-downgrade" && subcommand === "handoff") {
+			allowDowngrade = true;
 		} else if (flag === "--json") {
 			json = true;
 		} else if (flag === "--include-workers") {
@@ -100,6 +110,7 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 				return "Error: --expected-generation needs instanceId, generation, pid and processStartTime (null where the platform records none).";
 			index++;
 		} else if (flag === "--instance" && subcommand === "stop" && value !== undefined) {
+			if (value.length === 0 || value.startsWith("--")) return "Error: --instance requires an instance id.";
 			instanceId = value;
 			index++;
 		} else if (flag === "--wait-ms" && subcommand === "stop" && value !== undefined) {
@@ -107,8 +118,12 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 			index++;
 		} else if (flag === "--drain") {
 			drain = true;
+		} else if (flag === "--if-idle" && subcommand === "stop") {
+			ifIdle = true;
 		} else if (flag === "--force") {
 			force = true;
+		} else if (flag === "--immediate" && subcommand === "stop") {
+			immediate = true;
 		} else if (flag === "--launch-spec" && value !== undefined) {
 			specPath = value;
 			index++;
@@ -128,9 +143,12 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 	if ((instanceId !== undefined || waitMs !== undefined) && !drain) {
 		return `Error: "${APP_NAME} host stop" takes --instance and --wait-ms only with --drain.`;
 	}
+	if (ifIdle && (!drain || instanceId === undefined || instanceId.length === 0 || instanceId.startsWith("--")))
+		return "Error: --if-idle requires --drain and --instance <id>.";
 	const parsedWaitMs = waitMs === undefined ? undefined : Number(waitMs);
 	if (expectedGeneration !== undefined && drain)
 		return "Error: --expected-generation is for a hard stop, not --drain.";
+	if (immediate && drain) return "Error: --immediate is for a hard stop, not --drain.";
 	if (parsedWaitMs !== undefined && (!Number.isSafeInteger(parsedWaitMs) || parsedWaitMs <= 0)) {
 		return `Error: "${APP_NAME} host stop --wait-ms" needs a positive whole number of milliseconds.`;
 	}
@@ -146,7 +164,9 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 		includeWorkers,
 		all,
 		drain,
+		...(ifIdle && { ifIdle: true }),
 		force,
+		immediate,
 		...(expectedGeneration !== undefined && { expectedGeneration }),
 		...(instanceId !== undefined && { instanceId }),
 		...(parsedWaitMs !== undefined && { waitMs: parsedWaitMs }),
@@ -156,7 +176,8 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 		...(root !== undefined && { root }),
 		...(agentDir !== undefined && { agentDir }),
 		...(keyRoot !== undefined && { keyRoot }),
-		...(terms !== undefined && { handover: terms }),
+		...(terms !== undefined && { handover: allowDowngrade ? { ...terms, allowDowngrade } : terms }),
+		...(allowDowngrade && { allowDowngrade }),
 	};
 }
 

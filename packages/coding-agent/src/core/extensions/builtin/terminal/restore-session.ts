@@ -32,7 +32,7 @@ import { sweepTerminalStateDir } from "./terminal-state-gc.ts";
 import type { TerminalToolContext } from "./tools/context.ts";
 import { bindTerminalManifestWriter, unbindTerminalManifestWriter } from "./tools/monitor.ts";
 
-export const RESTORE_STATUS_KEY = "terminal-restore";
+const RESTORE_STATUS_KEY = "terminal-restore";
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -51,6 +51,8 @@ export interface PersistenceState {
 	digestSlot: DigestSlot;
 	generation: number;
 	restoreInFlight: Promise<void>;
+	/** Re-publish whether persistent monitors survive an unload: a writer bound, or a manifest write failed (senpi#3872). */
+	readonly onMonitorDurability: () => void;
 }
 
 const decisions = new Map<string, { promise: Promise<void>; resolve: () => void }>();
@@ -131,7 +133,10 @@ export async function startPersistence({ pi, state, toolCtx, sessionKey }: Start
 	const own = async (lease: AcquireTerminalLeaseResult & { acquired: true }): Promise<void> => {
 		state.lease = { path: lease.path, pid: lease.pid, token: lease.token };
 		ctx?.ui?.setStatus?.(RESTORE_STATUS_KEY, undefined);
-		const writer = new TerminalManifestWriter({ session: sessionManager });
+		const writer = new TerminalManifestWriter({
+			session: sessionManager,
+			onPersistFailure: () => withTerminalContext(state.onMonitorDurability, retire),
+		});
 		state.manifestWriter = writer;
 		state.recordedBackgroundIds.clear();
 		const bundle = state.bundle;
@@ -172,8 +177,9 @@ export async function startPersistence({ pi, state, toolCtx, sessionKey }: Start
 		bindTerminalManifestWriter(sessionKey, writer);
 		// A corrupt manifest is left as it was (fail closed); a readable one is rewritten to the truth.
 		if (restoredFromReadableManifest) await writer.persistRestored();
+		state.onMonitorDurability();
 		state.ensurePersistence = null;
-		const self = { pid: process.pid, bootAtMs: processBootAtMs(), processStartedAtMs: ownProcessStartedAtMs() };
+		const self = { pid: process.pid, bootAtMs: await processBootAtMs(), processStartedAtMs: ownProcessStartedAtMs() };
 		// Housekeeping only: a failed sweep leaves the files for the next start to reclaim.
 		void sweepTerminalStateDir(dir, { self, keep: new Set([`${encoded}.lease`, `${encoded}.json`]) }).catch(
 			() => undefined,
@@ -247,8 +253,11 @@ export async function startPersistence({ pi, state, toolCtx, sessionKey }: Start
 	};
 }
 
-/** session_shutdown (not reload): stop waiting, finish any restore, suspend and flush, release. */
-export async function stopPersistence(state: PersistenceState, sessionKey: string): Promise<void> {
+/**
+ * session_shutdown (not reload): stop waiting, finish any restore, suspend and flush, release. A graceful close
+ * (`closed`, oh-my-openagent#14313) records nothing to restore instead of suspending.
+ */
+export async function stopPersistence(state: PersistenceState, sessionKey: string, closed = false): Promise<void> {
 	const keeper = state.keeper;
 	keeper?.stop();
 	state.keeper = null;
@@ -261,7 +270,7 @@ export async function stopPersistence(state: PersistenceState, sessionKey: strin
 	const writer = state.manifestWriter;
 	if (writer && state.bundle) await writer.observeMonitorState(state.bundle.monitors.snapshot());
 	detachPersistence(state, sessionKey);
-	if (writer) await writer.recordShutdown();
+	if (writer) await (closed ? writer.recordClosed() : writer.recordShutdown());
 	if (lease !== null) await releaseTerminalLease(lease);
 	decisions.get(sessionKey)?.resolve();
 }

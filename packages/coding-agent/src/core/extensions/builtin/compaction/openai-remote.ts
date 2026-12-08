@@ -70,7 +70,7 @@ export type {
 	OpenAiRemoteCompactionDetails,
 	OpenAiRemoteInputItem,
 } from "./openai-remote-convert.ts";
-export { getOpenAiRemoteCompactionDetails, OPENAI_REMOTE_COMPACTION_SCHEMA } from "./openai-remote-convert.ts";
+export {  OPENAI_REMOTE_COMPACTION_SCHEMA } from "./openai-remote-convert.ts";
 
 export const SENPI_COMPACTION_EVENT = "senpi:compaction";
 
@@ -686,6 +686,7 @@ export async function runOpenAiRemoteCompaction(
 		return undefined;
 	}
 
+	const siwc = requestModel.api === "openai-responses" && requestModel.compat?.siwc === true;
 	if (supportsOpenAiResponsesRemoteCompactionV2(requestModel)) {
 		// The v2 beta header is request-local, so the checkpoint keeps the origin every later
 		// turn presents; fingerprinting it made replay refuse every v2 checkpoint (senpi#2378).
@@ -710,7 +711,7 @@ export async function runOpenAiRemoteCompaction(
 			describeTimeout: (waitedMs) =>
 				timedOut(
 					waitedMs,
-					requestModel.api === "openai-codex-responses"
+					requestModel.api === "openai-codex-responses" || siwc
 						? "local-summary"
 						: supportsOpenAiResponsesWebSocket(requestModel)
 							? "websocket"
@@ -718,6 +719,22 @@ export async function runOpenAiRemoteCompaction(
 				),
 		});
 		if (result || requestModel.api === "openai-codex-responses") return result;
+	}
+
+	// SIWC permits only streaming /responses; unavailable v2 falls back to the local summary.
+	if (siwc) {
+		// A v2 attempt that ran already reported its own outcome; only the skipped attempt is reported here.
+		if (!supportsOpenAiResponsesRemoteCompactionV2(requestModel)) {
+			emit?.({
+				version: 1,
+				action: "remote_fallback",
+				route: "builtin.compaction.openai_remote",
+				requestId: event.requestId,
+				modelId: requestModel.id,
+				reason: "siwc-remote-compaction-v2-unsupported",
+			});
+		}
+		return undefined;
 	}
 
 	if (supportsOpenAiResponsesWebSocket(requestModel) && !remoteBudgetExhausted("websocket")) {

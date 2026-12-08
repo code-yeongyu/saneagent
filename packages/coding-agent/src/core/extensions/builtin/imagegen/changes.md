@@ -1,3 +1,68 @@
+## Bundled skill resolves to a real file beside the executable (2026-11-22)
+
+### What changed
+
+- `index.ts`: `bundledSkillPath()` resolves the module-relative copy, then the shipped skill directory beside the executable (new `getImagegenSkillDir()` row in `config.ts`'s `ShippedAsset` table), then the embedded `type: "file"` import; a Bun locator (`/$bunfs/…`, `~BUN…`, `%7EBUN…`, via new `isBunVirtualPath()` in `config.ts`) is never returned. The miss notice now names both probed locations once. `registerImageGenExtension` takes an optional injectable environment so compiled-binary layout is testable from source runs.
+- `core/bundled-resources.ts`: the read-permission root is `getImagegenSkillDir()` instead of the module-relative directory, so a compiled binary advertises the real sidecar root.
+- `scripts/build-binaries.sh`: stages `dist/core/extensions/builtin/imagegen/skill/` to `skill/` beside each compiled binary, beside the theme and asset dirs.
+
+### Why
+
+- In a `bun build --compile` binary the embedded import resolves to `/$bunfs/root/SKILL-<hash>.md` (POSIX) or `B:\~BUN\root\…` (Windows): existsSync passes, descriptor-based readers get ENOENT, and no client or child process can open it. Clients list skills by path and offer to open them (senpi#3799), so the advertised path must be a real on-disk file — the same sidecar mechanism the codemode bun skill, themes, and interactive assets already use.
+
+### Why an extension could not handle it
+
+- The resolution order is part of this builtin's contribution itself: an external extension cannot replace what `resources_discover` advertises for the shipped skill, and cannot ship a real file beside the executable the way the release build must.
+
+### Expected merge conflict zones
+
+- LOW: resolution order lives in `index.ts`; the asset-table row and getter live in `config.ts`.
+- LOW: one staging line pair in `scripts/build-binaries.sh`, covered by `scripts/build-binaries-staging.test.mjs`.
+
+## 2026-11-09 - generate_image is eval-only, like bash (senpi#6272, closes #6269)
+
+### What changed
+
+- `tool.ts`: `exposure: "eval"` replaces `exposure: "search"`; the search-only `searchGroup` and `searchKeywords` are gone because senpi's `tool_search` catalog indexes only search-exposed tools.
+- `skill/SKILL.md`: the tool-routing section says to call `generate_image` from an eval cell (`tool.generate_image({ prompt: "..." })` in js, `tool.generate_image(prompt="...")` in py, `tool_schema("generate_image")` for the parameters) and that it is a direct tool only when no eval tool exists.
+- `../../../../docs/skills.md`, `docs/extensions.md`, `docs/settings.md`: the eval-only policy text names `generate_image` (and `glob`) among the declared eval tools.
+- Tests: `test/suite/imagegen-eval-only.test.ts` (new) proves the tool is withheld while an eval tool exists, runs through `executeTool` from the registry without activating, and is direct without eval; `test/suite/regressions/issue-1682-tool-search-side-effect-free.test.ts` asserts the eval semantics for the generate_image case and drops its `evalOnlyToolNames` override (which replaced the declared set); `test/suite/regressions/3592-no-builtin-tools-keeps-extension-tools.test.ts` lists the tool as direct in its no-eval session.
+
+### Why
+
+- Q asked for `generate_image` and the omo thread tools to be callable only through eval, exactly like `bash`. Whenever codemode's `eval` tool is registered the model never sees the ~1K-token schema and calls the tool from a cell; without an eval tool nothing changes. Behaviour, parameters, credentials, the native `image_generation` arbitration and results are untouched.
+
+### Why an extension could not handle it
+
+- This is the builtin imagegen extension itself.
+
+### Expected merge conflict zones
+
+- LOW: the definition header of `tool.ts` and the "Which tool" section of `skill/SKILL.md`.
+
+## 2026-11-05 - generate_image defaults to GPT Image 2.6 with a one-shot 2.5 fallback (senpi#5821, fixes #5820)
+
+### What changed
+
+- `params.ts`: `DEFAULT_IMAGE_MODEL` is `gpt-image-2.6-sunburst`; the model union adds both 2.6 ids and keeps the 2.5 pair and `gpt-image-2`; `complexity` is a new optional parameter; `IMAGE_MODEL_FALLBACKS` maps each 2.6 id to its 2.5 counterpart; `NATIVE_IMAGE_MODEL` keeps the native `image_generation` lane on `gpt-image-2.5-sunburst`; details gain `fallbackFrom`.
+- `model-request.ts` (new): model synthesis and the generation request moved out of `tool.ts`; when the endpoint answers with a model-config error for a 2.6 id, the same endpoint is asked once more with the 2.5 counterpart and without `complexity`.
+- `saved-images.ts` (new): `collectImages` and `writeImages` moved out of `tool.ts` unchanged.
+- `tool.ts`: rejects `complexity` on models older than 2.6 as `invalid_params`, reports the model that answered plus a fallback note, and its description names 2.6.
+- `skill/SKILL.md`: 2.6 model selection, the complexity control, the automatic fallback, and quality tiers on 2.5 and 2.6.
+- `../openai-image-gen/inject.ts`: pins `NATIVE_IMAGE_MODEL` instead of `DEFAULT_IMAGE_MODEL`.
+
+### Why
+
+- The owner default is the most capable model, which is now 2.6 Sunburst. Several OpenAI-compatible gateways do not serve the 2.6 ids yet, and failing every default request on them would be a regression, so the client tool falls back on that one error class. The native lane has no client-side retry and 2.6 is not yet verified on the subscription backend, so it keeps 2.5 Sunburst.
+
+### Why an extension could not handle it
+
+- This is the builtin imagegen extension itself.
+
+### Expected merge conflict zones
+
+- MEDIUM: the request block in `tool.ts` `execute()`, which also moves in open PR #5676.
+
 ## 2026-11-03 - Scan only gateways whose API serves OpenAI Images (senpi#5674)
 
 ### What changed

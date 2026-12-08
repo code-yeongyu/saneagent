@@ -5,45 +5,16 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { resolveMovedPath } from "../core/extensions/builtin/moved-path-guard/resolve.ts";
+import type {
+	Delivery,
+	DeliveryContext,
+	DeliveryResult,
+	ScheduledPromptEvent,
+} from "../core/extensions/builtin/schedule/delivery-contract.ts";
 import type { ScheduledJob } from "../core/extensions/builtin/schedule/types.ts";
 import { liveSessionHolders } from "../core/session-holders.ts";
+import { SESSION_HELD_EXIT_CODE } from "./session-opening.ts";
 import { killWindowsProcessTree } from "../utils/shell.ts";
-
-/** What a delivery hook receives on stdin, one JSON object. */
-export interface ScheduledPromptEvent {
-	readonly type: "scheduled_prompt";
-	readonly id: string;
-	readonly sessionId: string;
-	readonly sessionFile: string | null;
-	readonly cwd: string;
-	/** The prompt exactly as scheduled. */
-	readonly prompt: string;
-	/** The prompt with a one-line provenance header; what the default delivery sends. */
-	readonly message: string;
-	readonly dueAt: number;
-	readonly firedAt: number;
-	readonly everyMs: number | null;
-	/** Occurrence number, starting at 1. */
-	readonly fireCount: number;
-}
-
-export type DeliveryResult = { readonly ok: true } | { readonly ok: false; readonly error: string };
-/** Called with the delivery process pid as soon as it exists, so the session lock can record it. */
-export interface DeliveryContext {
-	readonly onSpawn?: (pid: number) => Promise<void>;
-}
-export type Delivery = (event: ScheduledPromptEvent, context?: DeliveryContext) => Promise<DeliveryResult>;
-/** Returns a reason to leave a due job pending for now (for example: its session is open elsewhere). */
-export type DeferProbe = (job: ScheduledJob) => Promise<string | undefined>;
-
-// A job written before the desktop moved its data home fires against the moved files; its own file keeps the old paths (senpi#2898).
-export function movedJobPaths(job: ScheduledJob): Pick<ScheduledJob, "sessionFile" | "cwd"> {
-	return {
-		sessionFile: job.sessionFile === null ? null : resolveMovedPath(job.sessionFile),
-		cwd: resolveMovedPath(job.cwd),
-	};
-}
 
 /** Default-delivery guard: do not start a second writer on a session another process has open. */
 export async function deferWhileSessionOpen(job: ScheduledJob): Promise<string | undefined> {
@@ -61,6 +32,8 @@ export interface ProcessLaunch {
 	readonly stdin?: string;
 	/** win32: pass `args` to the process unquoted (a `cmd.exe /s /c "..."` command line). */
 	readonly windowsVerbatimArguments?: boolean;
+	/** An exit code meaning the session was held and nothing ran; only the senpi resume delivery sets it. */
+	readonly sessionHeldExitCode?: number;
 }
 
 const STDERR_TAIL_CHARS = 2000;
@@ -130,7 +103,10 @@ export function runDeliveryProcess(
 			clearTimeout(timer);
 			if (failure !== undefined) resolve({ ok: false, error: failure });
 			else if (code === 0) resolve({ ok: true });
-			else {
+			else if (launch.sessionHeldExitCode !== undefined && code === launch.sessionHeldExitCode) {
+				const reason = stderr.trim() || "the session is open in another process";
+				resolve({ ok: false, error: reason, sessionHeld: true });
+			} else {
 				const status = code === null ? `signal ${signal}` : `exit code ${code}`;
 				resolve({ ok: false, error: stderr.trim() ? `${status}: ${stderr.trim()}` : status });
 			}
@@ -202,6 +178,7 @@ export function sessionResumeDelivery(
 				args: [...senpi.args, "-p", "--session", event.sessionFile ?? event.sessionId, event.message],
 				cwd: event.cwd,
 				env: eventEnv(event),
+				sessionHeldExitCode: SESSION_HELD_EXIT_CODE,
 			},
 			timeoutMs,
 			context,

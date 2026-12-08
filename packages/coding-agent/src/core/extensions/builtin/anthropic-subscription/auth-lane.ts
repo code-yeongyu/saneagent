@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
+import { linkedSignInOwner } from "../../../linked-sign-in.ts";
 import { CredentialStoreBusyError } from "../../../lockfile-policy.ts";
 import { emitProviderAccountFailover, emitProviderAccountsChanged } from "./account-events.ts";
 import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./account-management.ts";
@@ -11,6 +13,7 @@ import {
 	emptyCredential,
 	envSlotToken,
 	listAccounts,
+	unusableStoredSlotCount,
 } from "./accounts.ts";
 import { isBlockedFor, type PinSource, selectAccount } from "./affinity.ts";
 import { type AuthenticatedAttemptInput, createAttemptMessages, type RetainableAttempt } from "./auth-attempt.ts";
@@ -19,9 +22,15 @@ import { activeBoundary } from "./auth-lane-boundary.ts";
 import { hasRequestOauthToken, mergeRequestAuthEnvironment, stripManagedAuthEnvironment } from "./auth-environment.ts";
 import { accountDirFor, claudeCliSharedRoot, ensureAccountDir } from "./claude-cli-account-dir.ts";
 import { buildClaudeCliEnvironment } from "./claude-cli-environment.ts";
+import { type LinkedOwnerRun, linkedOwnerAccessToken } from "./claude-cli-linked-login.ts";
+import { awaitLoginRefresh } from "./claude-cli-owner-refresh.ts";
 import { profileChanged, verifyClaudeCliInitialization } from "./claude-cli-token-source.ts";
 import { writeConfigDirCredential } from "./config-dir-credentials.ts";
-import { asksLegacyLongContext, CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW } from "./context-window.ts";
+import {
+	asksLegacyLongContext,
+	CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW,
+	claudeCodeMaxContextTokens,
+} from "./context-window.ts";
 import { isExtraUsageExhausted } from "./errors.ts";
 import { runFailover } from "./failover.ts";
 import { logContinuityEvent } from "./session-observability.ts";
@@ -31,7 +40,7 @@ import { refreshFailure } from "./refresh-failure.ts";
 import type { AnthropicSubscriptionAuthLane } from "./options.ts";
 import type { Options, SDKMessage, SdkQuery } from "./sdk-boundary.ts";
 import type { AnthropicSubscriptionProviderSettings, AnthropicSubscriptionTokenInjection } from "./settings.ts";
-import { ClaudeSignInRequiredError, signInRequiredAccounts } from "./sign-in-again.ts";
+import { ClaudeSignInRequiredError, isServableAccountSlot, signInRequiredAccounts } from "./sign-in-again.ts";
 
 export { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./account-management.ts";
 export { overrideAuthLaneBoundary, resetAuthLaneBoundary } from "./auth-lane-boundary.ts";
@@ -43,6 +52,15 @@ const MIN_FALLBACK_OUTPUT_TOKENS = 8_192;
 const NO_MANAGED_ACCOUNTS_ERROR =
 	"authentication_failed: No Anthropic Subscription accounts configured for the managed lane; " +
 	"run /login anthropic-subscription or set CLAUDE_CODE_OAUTH_TOKEN";
+
+/**
+ * A stored account that names no account cannot be selected, signed into, or affinity-routed, and its seat digest would
+ * hash an undefined name. Refusing here keeps the turn from silently falling back to ambient host credentials
+ * (oh-my-openagent#12228).
+ */
+const UNUSABLE_STORED_ACCOUNT_ERROR =
+	"claude_account_unusable: a stored Claude account has no name, so no turn can use it; " +
+	"run /login anthropic-subscription to add a named account";
 
 export type { AuthenticatedAttemptInput } from "./auth-attempt.ts";
 
@@ -64,6 +82,8 @@ export type AuthenticatedQueryInput = {
 	 * is tried even while blocked, and no block is stored or cleared. Requires `pinnedAccount`.
 	 */
 	probe?: boolean;
+	/** Accounts already attempted on this person's turn; absent on automated and auxiliary requests. */
+	recheckedAccounts?: Set<string>;
 	/** The account this session's SDK transcript lives under; preferred while it can serve (senpi#2891). */
 	preferredAccount?: string;
 	onQuery?: (query: ReturnType<SdkQuery>) => void;
@@ -117,7 +137,13 @@ async function managedPool(
 	const configuredLane = resolveEffectiveLane(settings, accounts);
 	const lane =
 		configuredLane === "config-dir" && hasRequestOauthToken(requestEnvironment) ? "oauth-slots" : configuredLane;
-	if (lane === "ambient") return undefined;
+	const unusableStoredAccounts = unusableStoredSlotCount(credential);
+	if (lane === "ambient") {
+		// An ambient lane the user configured explicitly is their choice and is never overridden (omo#6784); a lane that
+		// defaulted to ambient only because every stored account was dropped names the real cause instead.
+		if (settings.tokenInjection === "ambient" || unusableStoredAccounts === 0) return undefined;
+		throw new Error(UNUSABLE_STORED_ACCOUNT_ERROR);
+	}
 	if (accounts.length === 0) throw new Error(NO_MANAGED_ACCOUNTS_ERROR);
 	const stored = credential?.type === "oauth" ? (credential as AnthropicSubscriptionCredential) : undefined;
 	return {
@@ -144,22 +170,54 @@ function laneFor(pool: ManagedPool, slot: AccountSlot): AnthropicSubscriptionAut
 	return slot.store === "claude-cli" ? "claude-cli" : pool.lane;
 }
 
+type PreparedSlot = {
+	env: Record<string, string | undefined>;
+	credentialDigest: string;
+	/** Checks the account the CLI initialized with; absent when this engine chose the token itself. */
+	verifyInitialization?: (initialization: unknown) => Promise<void>;
+};
+
+function configDirDigest(configDir: string): string {
+	return createHash("sha256").update(`claude-cli\0${configDir}`).digest("hex");
+}
+
 /**
  * A claude-cli account turn: no token, only the account's own config dir (its links repaired first, so the
  * transcript lands in the shared root). Every inherited auth variable is stripped, so the CLI can only use
  * the login in its own store.
  */
-function prepareClaudeCliSlot(
+async function prepareClaudeCliSlot(
 	pool: ManagedPool,
 	slot: ClaudeCliAccountSlot,
-): { env: Record<string, string | undefined>; credentialDigest: string } {
+	run: Omit<LinkedOwnerRun, "environment" | "cwd">,
+): Promise<PreparedSlot> {
+	const agentDir = activeBoundary.getAgentDir();
 	const accountDir = ensureAccountDir({
-		agentDir: activeBoundary.getAgentDir(),
+		agentDir,
 		dirId: slot.dirId,
 		sharedRoot: claudeCliSharedRoot(pool.environment),
 	});
 	const env = buildClaudeCliEnvironment(pool.environment, { configDir: accountDir });
-	return { env, credentialDigest: createHash("sha256").update(`claude-cli\0${accountDir}`).digest("hex") };
+	const owner = await linkedSignInOwner(join(agentDir, "auth.json"));
+	if (owner === undefined) {
+		await awaitLoginRefresh(accountDir, { signal: run.signal, wait: activeBoundary.sleep });
+		return {
+			env,
+			credentialDigest: configDirDigest(accountDir),
+			verifyInitialization: claudeCliInitializationCheck(pool, slot),
+		};
+	}
+	// A store linked from the owner's agent dir: the login lives in the owner's account dir. Nothing of the owner's is
+	// written but the login itself, and a live token is read, never copied: the CLI keeps this agent dir's config dir.
+	const accessToken = await linkedOwnerAccessToken(owner, slot.dirId, {
+		...run,
+		environment: pool.environment,
+		cwd: accountDir,
+	});
+	return {
+		env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: accessToken },
+		credentialDigest: createHash("sha256").update(accessToken).digest("hex"),
+	};
 }
 
 /**
@@ -224,7 +282,10 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 			options.model = options.model?.replace(/\[1m\]$/, "");
 			options.env = {
 				...options.env,
-				CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW),
+				// Claude Code then refuses only past the 200k window itself; the prompt-plus-output check below keeps the fit.
+				CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(
+					claudeCodeMaxContextTokens(CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW, outputReserveTokens),
+				),
 				// Reserve and request the same output budget, not the model catalog's ceiling.
 				CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(outputReserveTokens),
 			};
@@ -293,13 +354,21 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 			},
 		});
 	}
-	// A slot that must sign in again is never selected, like a removed one; with none left the turn names them.
+	// A slot that must sign in again is never selected, like a removed one, and neither is a stored CLI slot whose
+	// account dir id is unusable: that slot carries no readable login and preparing it would fail with an internal
+	// error before the first model call (omo#12228). With none left the turn names them.
 	const signedOut = signInRequiredAccounts(pool.accounts);
-	pool.accounts = pool.accounts.filter((account) => account.store !== "claude-cli" || !account.signInRequired);
+	pool.accounts = pool.accounts.filter(isServableAccountSlot);
 	if (pool.accounts.length === 0) throw new ClaudeSignInRequiredError(signedOut);
 	let askedLegacyLongContext = false;
+	// A linked store is the owner's and never written: its account blocks live for this turn only.
+	const ownStore = linkedSignInOwner(join(activeBoundary.getAgentDir(), "auth.json")).then(
+		(owner) => owner === undefined,
+	);
 	yield* runFailover({
+		...(activeBoundary.sleep === undefined ? {} : { sleep: activeBoundary.sleep }),
 		accounts: pool.accounts,
+		recheckedAccounts: input.probe === true ? undefined : input.recheckedAccounts,
 		accountFallback: input.providerSettings.accountFallback,
 		selectFn: (accounts) =>
 			selectAccount(accounts, {
@@ -324,7 +393,10 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 			const options = buildOptions(authLane);
 			askedLegacyLongContext = asksLegacyLongContext(options.model);
 			const accounts = pool.accounts.map((account) => ({ ...account }));
-			const prepared = slot.store === "claude-cli" ? prepareClaudeCliSlot(pool, slot) : prepareEnvSlot(pool, slot);
+			const prepared: PreparedSlot =
+				slot.store === "claude-cli"
+					? await prepareClaudeCliSlot(pool, slot, { query: input.query, options, signal: input.signal })
+					: prepareEnvSlot(pool, slot);
 			options.env = { ...prepared.env, ...options.env };
 			return createAttemptMessages(input, {
 				accountName: slot.name,
@@ -333,7 +405,9 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 				pinSource: input.pinnedAccount !== undefined ? "cli" : pool.pinSource,
 				options,
 				credentialDigest: prepared.credentialDigest,
-				...(slot.store === "claude-cli" ? { verifyInitialization: claudeCliInitializationCheck(pool, slot) } : {}),
+				...(prepared.verifyInitialization === undefined
+					? {}
+					: { verifyInitialization: prepared.verifyInitialization }),
 			});
 		},
 		classify: (error) => classifyForRequest(error, askedLegacyLongContext),
@@ -346,7 +420,7 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 		errorFromEvent: sdkFailure,
 		isVisibleDelta: visibleSdkMessage,
 		signal,
-		...(input.probe === true ? { persistBlocks: false } : {}),
+		persistBlocks: input.probe === true ? false : ownStore,
 		onFailover: ({ account, nextAccount, classification }) => {
 			if (input.probe === true) return;
 			emitProviderAccountsChanged(ANTHROPIC_SUBSCRIPTION_PROVIDER_ID);

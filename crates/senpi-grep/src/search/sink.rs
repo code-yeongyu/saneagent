@@ -7,7 +7,7 @@ use grep_matcher::Matcher;
 use grep_regex::RegexMatcher;
 use grep_searcher::{BinaryDetection, MmapChoice, Searcher, SearcherBuilder, Sink, SinkContext, SinkMatch};
 use std::collections::BTreeMap;
-use std::io;
+use std::io::{self, Read};
 
 fn display_text(bytes: &[u8], max_columns: Option<u32>) -> (String, bool) {
     let bytes = match bytes.strip_suffix(b"\n") {
@@ -138,13 +138,14 @@ impl Sink for Collector<'_> {
     }
 }
 
-pub(super) fn search_slice(
+/// Streams the file through grep-searcher's fixed line buffer, so memory stays
+/// bounded by the longest line. Only multiline mode reads the whole file to the heap.
+pub(super) fn search_reader(
     candidate: &Candidate,
     options: &GrepOptions,
     regex: &RegexMatcher,
     cancel: &CancelToken,
-    bytes: Vec<u8>,
-    oversized: bool,
+    reader: impl Read,
 ) -> io::Result<FileResult> {
     let budget = if options.mode() == GrepMode::Files {
         1
@@ -184,7 +185,7 @@ pub(super) fn search_slice(
         .memory_map(MmapChoice::never())
         .bom_sniffing(false)
         .build()
-        .search_slice(CheckedMatcher { inner: regex, cancel }, &bytes, &mut collector)?;
+        .search_reader(CheckedMatcher { inner: regex, cancel }, reader, &mut collector)?;
     cancel.check(Checkpoint::Finish)?;
     collector.rows.retain(|&line, row| {
         !row.is_context
@@ -199,7 +200,6 @@ pub(super) fn search_slice(
         rows: collector.rows.into_values().collect(),
         matching: collector.matching,
         per_file_limit: collector.overflow && options.max_count_per_file == Some(budget),
-        prefix: oversized,
         ..FileResult::default()
     })
 }

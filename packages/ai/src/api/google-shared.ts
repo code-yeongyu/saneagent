@@ -14,7 +14,6 @@ import { isGoogleGeneration4OrLaterModelId } from "../google-thinking-generation
 import { clampThinkingLevel } from "../models.ts";
 import type {
 	ImageContent,
-	Message,
 	Model,
 	ProviderNativeContent,
 	StopReason,
@@ -179,8 +178,8 @@ export function requiresToolCallId(modelId: string): boolean {
 }
 
 /**
- * Gemini 3+ strictly validates replayed tool calls: the first functionCall part of every step
- * in the current turn must carry the thoughtSignature the model returned, or the API answers
+ * Gemini 3+ strictly validates replayed tool calls: the first functionCall part of every replayed
+ * step must carry the thoughtSignature the model returned, or the API answers
  * 400 "Function call is missing a thought_signature in functionCall parts" (Vertex and AI
  * Studio both; enforced even at MINIMAL thinking). See:
  * https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thought-signatures
@@ -190,8 +189,20 @@ function requiresThoughtSignatureReplay(modelId: string): boolean {
 	return geminiMajorVersion !== undefined && geminiMajorVersion >= 3;
 }
 
+/**
+ * Vertex's Gemini 3+ parser rejects a user turn whose functionResponse parts are followed by any
+ * other part in the same turn, misreporting the request as "Requests ending with a model turn are
+ * not supported" even though it ends on a user turn (senpi#3633). Gemini 2 and earlier accept
+ * either order, so merged user turns are reordered only for the generations that reject this shape.
+ */
+function requiresFunctionResponseTrailingOrder(modelId: string): boolean {
+	const geminiMajorVersion = getGeminiMajorVersion(modelId);
+	return geminiMajorVersion !== undefined && geminiMajorVersion >= 3;
+}
+
+// `gemini` may follow a vendor prefix or path segment (`google-gemini-4-neon`, `models/gemini-3-pro`).
 function getGeminiMajorVersion(modelId: string): number | undefined {
-	const match = modelId.toLowerCase().match(/^gemini(?:-live)?-(\d+)/);
+	const match = modelId.toLowerCase().match(/(?:^|[^a-z0-9])gemini(?:-live)?-(\d+)/);
 	if (!match) return undefined;
 	return Number.parseInt(match[1], 10);
 }
@@ -220,23 +231,6 @@ function appendContent(contents: Content[], content: Content): void {
 	contents.push(content);
 }
 
-// The current turn starts after the last user message that carries content. An image-only
-// user message (a pasted screenshot with no caption) starts a new turn exactly like a text
-// prompt does: assistant steps after it are current-turn steps. Empty user messages carry
-// no content and never act as the boundary.
-function findLastUserContentMessageIndex(messages: Message[]): number {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const msg = messages[i];
-		if (msg.role !== "user") continue;
-		if (typeof msg.content === "string") {
-			if (msg.content.trim().length > 0) return i;
-		} else if (msg.content.some((item) => (item.type === "text" ? item.text.trim().length > 0 : true))) {
-			return i;
-		}
-	}
-	return -1;
-}
-
 /**
  * Convert internal messages to Gemini Content[] format.
  */
@@ -259,8 +253,6 @@ export function convertMessages<T extends GoogleApiType>(
 	const transformedMessages = transformMessages(conversation, model, normalizeId, {
 		preserveThinking: options.preserveThinking,
 	});
-
-	const lastUserContentIndex = findLastUserContentMessageIndex(transformedMessages);
 
 	for (let msgIndex = 0; msgIndex < transformedMessages.length; msgIndex++) {
 		const msg = transformedMessages[msgIndex];
@@ -294,20 +286,17 @@ export function convertMessages<T extends GoogleApiType>(
 			// Check if message is from same provider and model - only then keep thinking blocks
 			const isSameProviderAndModel = msg.provider === model.provider && msg.model === model.id;
 
-			// Strict validation (requiring a thoughtSignature on the first functionCall part) applies
-			// to the current turn — assistant steps after the last user message carrying content.
-			// Earlier turns preserve structured function calls. In the current turn, if the first
-			// toolCall block lacks a valid signature, the whole step is replayed as text, because
-			// the documented skip_thought_signature_validator sentinel is rejected by Vertex (pi-mono #4032)
-			// and an unsigned functionCall part is a hard 400 on Gemini 3+.
-			const isCurrentTurn = msgIndex > lastUserContentIndex;
+			// Gemini 3+ strict-validates thought signatures on historical as well as current turns.
+			// If the first toolCall block lacks a valid signature from this exact provider and model,
+			// replay the whole step as text. The skip_thought_signature_validator sentinel is rejected
+			// by Vertex (pi-mono #4032), while text replay works on both Google provider paths and
+			// avoids emitting unsigned functionCall parts after a cross-model switch or session resume.
 			const firstToolCall = msg.content.find((b): b is ToolCall => b.type === "toolCall");
 			const hasValidFirstSignature =
 				firstToolCall !== undefined &&
 				resolveThoughtSignature(isSameProviderAndModel, firstToolCall.thoughtSignature) !== undefined;
 
-			const replayUnsignedToolCallsAsText =
-				requiresThoughtSignatureReplay(model.id) && isCurrentTurn && !hasValidFirstSignature;
+			const replayUnsignedToolCallsAsText = requiresThoughtSignatureReplay(model.id) && !hasValidFirstSignature;
 
 			for (const block of msg.content) {
 				if (block.type === "text") {
@@ -446,6 +435,17 @@ export function convertMessages<T extends GoogleApiType>(
 					parts: [{ text: "Tool result image:" }, ...imageParts],
 				});
 			}
+		}
+	}
+
+	// Gemini 3+ requires functionResponse parts to be last in a user turn. Reordering a merged
+	// turn can cost a prefix-cache hit, but sending trailing text or inlineData returns a 400.
+	if (requiresFunctionResponseTrailingOrder(model.id)) {
+		for (const content of contents) {
+			if (content.role !== "user" || !content.parts) continue;
+			const functionResponses = content.parts.filter((part) => part.functionResponse !== undefined);
+			if (functionResponses.length === 0) continue;
+			content.parts = [...content.parts.filter((part) => part.functionResponse === undefined), ...functionResponses];
 		}
 	}
 

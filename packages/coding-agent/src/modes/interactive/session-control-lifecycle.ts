@@ -23,6 +23,7 @@ import type { TuiControlSurface } from "./session-control-commands.ts";
 import type { ControlFeed } from "./session-control-feed.ts";
 import { type TuiRegistryEntry, unregisterTuiEndpoint, unregisterTuiEndpointSync } from "./session-control-registry.ts";
 import type { ControlServer } from "./session-control-server.ts";
+import type { TerminalMcpPresenter } from "./terminal-presenter-surface.ts";
 import { onProcessContinue, type WakeScheduler } from "./session-control-wake.ts";
 
 export interface TuiControlContext {
@@ -30,6 +31,8 @@ export interface TuiControlContext {
 	readonly agentDir: string;
 	readonly surface: TuiControlSurface;
 	readonly editorRevision: () => number;
+	/** The terminal's own MCP form presenter, present only when enforcement is on (D11 S3-6b). */
+	readonly mcpPresenter?: TerminalMcpPresenter;
 }
 
 export interface ActiveControlEndpoint {
@@ -103,7 +106,11 @@ export function activateControlEndpoint(parts: ActivationParts): ActiveControlEn
 	};
 	return {
 		socket: parts.entry.socket,
-		wake: (reason) => void wake(reason),
+		wake: (reason) => {
+			// A relayed delivery the editor's submission held enters at the same edge (senpi#6258).
+			session.externalAdmission.readmitKept();
+			void wake(reason);
+		},
 		noteState: () => feed.publish("state"),
 		noteQuestions: () => feed.publish("question", { pending: [...surface.pendingQuestionIds()] }),
 		dispose,
@@ -111,9 +118,8 @@ export function activateControlEndpoint(parts: ActivationParts): ActiveControlEn
 }
 
 function editorHold(context: TuiControlContext): EditorHoldState {
-	const hold = context.surface.draftHold();
 	const revision = context.editorRevision();
-	return hold === undefined ? { revision } : { hold_reason: hold, revision };
+	return context.surface.submissionInFlight() ? { hold_reason: "draft", revision } : { revision };
 }
 
 async function sessionReferenced(

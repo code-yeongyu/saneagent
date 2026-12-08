@@ -1,14 +1,19 @@
 // senpi#5349 / code-yeongyu/oh-my-openagent#12096 (L2): the kill-guard builtin installs the runtime shims at session
 // start and every agent shell environment (`getShellEnv`: PTY bash, core bash, monitors) carries them; the user's
-// `terminal.killGuard: "off"` leaves the environment untouched. Nothing here runs a command.
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+// `terminal.killGuard: "off"` leaves the environment untouched. Only the senpi#5371 case runs a real command (`printf`)
+// through the default bash operations.
+import { existsSync, mkdirSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { builtinExtensions } from "../../src/core/extensions/builtin/index.ts";
 import { emitSessionShutdownEvent } from "../../src/core/extensions/runner.ts";
 import type { ExtensionFactory } from "../../src/core/extensions/types.ts";
-import { activateKillGuardRuntime, releaseKillGuardRuntime } from "../../src/core/kill-guard/runtime.ts";
+import {
+	activateKillGuardRuntime,
+	KILL_GUARD_SHIM_MARKER,
+	releaseKillGuardRuntime,
+} from "../../src/core/kill-guard/runtime.ts";
 import { type BashOperations, createBashTool } from "../../src/core/tools/bash.ts";
 import { getShellEnv, getUserShellEnv } from "../../src/utils/shell.ts";
 import { createHarness, createTestUiContext, type Harness } from "./harness.ts";
@@ -68,6 +73,31 @@ const shimRoot = (agentDir: string) => `${join(agentDir, "kill-guard")}${sep}`;
 const firstPathEntry = (env: NodeJS.ProcessEnv | undefined) => env?.PATH?.split(":")[0] ?? "";
 
 describe.runIf(posix)("kill guard runtime layer delivery", () => {
+	// senpi#5364: a shim directory deleted while senpi runs (a cache clean, a manual rm) is restored for the commands
+	// started after it, by the check the next environment hand-out starts.
+	it("restores a deleted shim directory once an environment is handed out", async () => {
+		await start();
+		const dir = firstPathEntry(getShellEnv());
+		rmSync(dir, { recursive: true, force: true });
+		const watcher = watch(dirname(dir));
+		const restored = new Promise<void>((resolve, reject) => {
+			const deadline = setTimeout(() => reject(new Error(`shim directory ${dir} was not restored`)), 10_000);
+			watcher.on("change", () => {
+				if (!existsSync(join(dir, KILL_GUARD_SHIM_MARKER))) return;
+				clearTimeout(deadline);
+				resolve();
+			});
+		});
+
+		const env = getShellEnv();
+		await restored.finally(() => watcher.close());
+
+		expect(firstPathEntry(env)).toBe(dir);
+		for (const name of ["kill", "pkill", "killall", "bash_env.sh", "bash_kill.sh"])
+			expect(existsSync(join(dir, name))).toBe(true);
+		expect(existsSync(env.BASH_ENV ?? "")).toBe(true);
+	});
+
 	it("puts the shim directory first on PATH and exports BASH_ENV, the judge and the protected pids", async () => {
 		const { agentDir } = await start();
 		const env = getShellEnv();
@@ -121,6 +151,29 @@ describe.runIf(posix)("kill guard runtime layer delivery", () => {
 		expect(firstPathEntry(agent).startsWith(shimRoot(agentDir))).toBe(true);
 		expect(agent?.BASH_ENV).toBe(join(firstPathEntry(agent), "bash_env.sh"));
 		expect(agent?.SENPI_KILL_GUARD_EXEC).toBe(process.execPath);
+	});
+
+	it("drives the user's own command through the default bash operations without the runtime layer (senpi#5371)", async () => {
+		const { agentDir, harness } = await start();
+		// The agent shell environment itself carries the layer, so a regression that
+		// dropped `env` on the default branch would fall back to it and fail here,
+		// while the direct getUserShellEnv() assertions above would still pass.
+		expect(firstPathEntry(getShellEnv()).startsWith(shimRoot(agentDir))).toBe(true);
+		const result = await harness.session.executeBash(
+			`printf 'PATH0=%s\\nBASH_ENV=%s\\nEXEC=%s\\nAGENT_PID=%s\\nPROTECTED=%s\\nPROMPT=%s\\n' "\${PATH%%:*}" "\${BASH_ENV:-}" "\${SENPI_KILL_GUARD_EXEC:-}" "\${SENPI_KILL_GUARD_AGENT_PID:-}" "\${SENPI_KILL_GUARD_PROTECTED:-}" "\${PROMPT_COMMAND:-}"`,
+		);
+		expect(result.exitCode).toBe(0);
+		const lines = result.output.split("\n");
+		const value = (name: string) => lines.find((line) => line.startsWith(`${name}=`))?.slice(name.length + 1);
+		expect(value("PATH0")?.startsWith(shimRoot(agentDir))).toBe(false);
+		expect(value("BASH_ENV")).toBe(process.env.BASH_ENV ?? "");
+		expect(value("EXEC")).toBe(process.env.SENPI_KILL_GUARD_EXEC ?? "");
+		expect(value("AGENT_PID")).toBe(process.env.SENPI_KILL_GUARD_AGENT_PID ?? "");
+		expect(value("PROTECTED")).toBe(process.env.SENPI_KILL_GUARD_PROTECTED ?? "");
+		expect(value("PROMPT")).toBe(process.env.PROMPT_COMMAND ?? "");
+		// This session's own shim root, never the bare shim file names: a suite run from inside an agent shell inherits
+		// that outer agent's BASH_ENV (another agent dir's bash_env.sh), and the lines above already pin it through.
+		expect(result.output).not.toContain(shimRoot(agentDir));
 	});
 
 	it("switching the guard off in one session leaves another session's layer in place", async () => {

@@ -1,3 +1,222 @@
+## 2026-12-05 - Bedrock/Devin tool schemas drop non-object root branches (senpi#8104)
+
+### What changed
+
+- `packages/ai/src/utils/tool-schema-compat.ts`: `normalizeToolParametersForBedrock` drops root `anyOf`/`oneOf`/`allOf` branches that cannot describe a JSON object (non-object `type`, boolean schemas) before merging the root union, and removes a root combinator left with no branch (including an empty array). The OpenAI-compatible `ensureRootObjectSchema` path is unchanged.
+
+### Why
+
+- senpi#8103: Bedrock Converse (#1947) and Devin's Cascade (#3119) reject any root combinator. `mergeRootObjectUnion` refuses a union with a non-object branch or no branch, so a nullable root schema still reached the wire with its root `anyOf` and broke every request. Tool arguments are always a JSON object, so those branches never match a call.
+
+### Why an extension could not handle it
+
+- The normalizer runs inside the Bedrock and Devin request builders in `@earendil-works/pi-ai`, after extensions supply their tool definitions.
+
+### Expected merge conflict zones
+
+- LOW: the body of `normalizeToolParametersForBedrock` in `packages/ai/src/utils/tool-schema-compat.ts`.
+
+## 2026-12-05 - Non-recoverable fixed-overhead overflow guard, tool schema estimation, and Prompt is too long description (senpi#8093)
+
+### What changed
+
+- `packages/ai/src/utils/overflow.ts`: added `isNonRecoverableFixedOverheadOverflow` so callers can distinguish fixed-overhead overflows that compaction cannot shrink from recoverable conversation-history overflows.
+- `packages/ai/src/utils/estimate.ts`: `estimateContextTokens` includes `context.tools` and `context.systemPrompt` when estimating context without prior billed assistant usage and without explicit system-message tool declarations.
+- `packages/ai/src/utils/provider-failure-description.ts`: `describeProviderFailureForUser` surfaces fixed-overhead overflow messages verbatim and classifies `Prompt is too long` as a context-window overflow instead of falling back to generic unknown-reason copy.
+
+### Why
+
+- senpi#8071 / senpi#8072 (C9): prevents generic "returned an error without saying why" copy on `Prompt is too long`, counts tool schema tokens in pre-usage context estimates, and lets session orchestration avoid futile compaction retries when fixed request overhead alone exceeds the model context window.
+
+### Why an extension could not handle it
+
+- Overflow detection, context token estimation, and user-facing failure descriptions live in `@earendil-works/pi-ai` utilities shared across all providers and UI surfaces.
+
+### Expected merge conflict zones
+
+- LOW: additive helpers and regex branches in `packages/ai/src/utils/overflow.ts`, `packages/ai/src/utils/estimate.ts`, and `packages/ai/src/utils/provider-failure-description.ts`.
+
+## 2026-11-30 - ModelsErrorCode linked_signin (senpi#7815)
+
+### What changed
+
+- `packages/ai/src/utils/models-error.ts`: `ModelsErrorCode` gains `linked_signin`.
+
+### Why
+
+- The engine's refused sign-out of a linked store needs its own code.
+
+### Why an extension could not handle it
+
+- The code union is pi-ai's.
+
+### Expected merge conflict zones
+
+- LOW: the `ModelsErrorCode` union.
+
+## 2026-11-24 - ModelsError code stale_login (senpi#7406)
+
+### What changed
+
+- `packages/ai/src/utils/models-error.ts`: adds `stale_login` to `ModelsErrorCode`.
+
+### Why
+
+- A conditional logout refused because the stored sign-in is no longer the confirmed one needs a typed outcome.
+
+### Why an extension could not handle it
+
+- The error code union is core.
+
+### Expected merge conflict zones
+
+- LOW: the `ModelsErrorCode` union.
+
+## 2026-11-22 - Report transport activity before SDK parsing (senpi#4608)
+
+### What changed
+
+- `packages/ai/src/utils/transport-activity-fetch.ts` wraps the streaming SDK fetch and reports each non-empty successful response body chunk before forwarding it.
+
+### Why
+
+- The OpenAI SDK discards SSE comments before the adapters receive parsed events.
+
+### Why an extension could not handle it
+
+- The SDK clients set their fetch functions inside the adapters.
+
+### Expected merge conflict zones
+
+- LOW: new utility shared by the OpenAI SDK adapters.
+
+## 2026-11-22 - A 408 or a reset connection retries on the same model (senpi#3251)
+
+### What changed
+
+- `packages/ai/src/utils/retry.ts` and `packages/ai/src/utils/retry-profile/classifiers.ts`: retry classification prefers the structured HTTP status for 408. For legacy Mistral errors, it reads only the anchored `Mistral API error (NNN):` prefix for the 408 signal. Other legacy errors retain their existing status and reason-phrase rules. `ECONNRESET` remains retryable.
+
+### Why
+
+- An empty-body gateway 408 and a reset socket can recover on the same model. An HTTP 400 that merely mentions 408 should still take the hard-error fallback path without spending a same-model retry.
+
+### Why an extension could not handle it
+
+- Retry classification lives in pi-ai.
+
+### Expected merge conflict zones
+
+- LOW: provider error classification in `retry.ts` and the default retry profile's call to it.
+
+## 2026-11-04 - A disabled-thinking rejection is terminal (senpi#5720)
+
+### What changed
+
+- `packages/ai/src/utils/retry.ts`: `NON_QUOTA_NON_RETRYABLE_PATTERNS` gains the Kimi (`does not support disabled thinking`) and Anthropic (`"thinking.type.disabled" is not supported`) rejections.
+
+### Why
+
+- The same payload fails every time; a gateway wrapping the Kimi 400 in a 500 classified it retryable (code-yeongyu/oh-my-openagent#12316).
+
+### Why an extension could not handle it
+
+- Retry classification is shared by every retry caller in this package.
+
+### Expected merge conflict zones
+
+- LOW: the request-shape block of the pattern list.
+
+## 2026-11-14 - Tracker move for senpi#6663's missing-scope pattern entry
+
+### What changed
+
+- `packages/ai/src/utils/siwc-errors.ts`: records here (its nearest tracker) the change senpi#6663 made, which its fragment filed under `packages/ai/src/api/changes.md`: `isSiwcMissingResponsesScope` matches `api.responses.write` anywhere in the rest of the `Missing scopes:` line.
+
+### Why
+
+- senpi#6663 review: the tracker entry belongs in the file's nearest `changes.md`.
+
+### Why an extension could not handle it
+
+- Tracker bookkeeping only; no behavior change.
+
+### Expected merge conflict zones
+
+- None.
+
+## 2026-11-09 - OpenAI prompt-cache lanes: ChatGPT subscription is best-effort, long retention is 12 hours (senpi#6292, closes #6290)
+
+### What changed
+
+- `packages/ai/src/utils/prompt-cache-ttl.ts`: the OpenAI Responses branch of `resolvePromptCacheLifetime()` maps `classifyOpenAIPromptCacheLane()` through a lane table: the ChatGPT subscription lane is `best-effort` (no TTL), GPT-5.6+ with `long` retention on a request that sends `prompt_cache_options.ttl: "12h"` is 43200 s (`PROMPT_CACHE_TTL_OPENAI_LONG_SECONDS`, new export), other GPT-5.6+ OpenAI-operated rows stay 1800 s, the rest 300 s. The GPT-5.6+ id regex and the extended-cache predicate moved to `packages/ai/src/utils/openai-prompt-cache-lane.ts` (new), which detects the subscription by host: any `openai-codex-responses` model on `chatgpt.com` (whatever its provider id, closes #6296), and an `openai-responses` model on `api.openai.com` only with `compat.siwc`.
+
+### Why
+
+- OpenAI's 2026-10-20 change: the Responses API sells a 12-hour minimum lifetime (https://developers.openai.com/api/docs/guides/prompt-caching), and signed-in Codex / ChatGPT Work usage keeps its cache with no expiry. A fixed 30-minute TTL on the subscription lane made the handoff hint tell users their cache had expired and kept cache-keepalive pinging on plan usage.
+
+### Why an extension could not handle it
+
+- The lifetime resolver is the single source every cache consumer (handoff hint, keepalive, goal backstop, cache-aware timeouts) reads; an extension cannot change it.
+
+### Expected merge conflict zones
+
+- MEDIUM: the `openai-responses` / `openai-codex-responses` / `azure-openai-responses` case of `resolvePromptCacheLifetime()` and the constants at the top of `prompt-cache-ttl.ts`.
+
+## 2026-11-09 - Tool arguments decode JSON-encoded arrays and objects before conversion (senpi#6265)
+
+### What changed
+
+- `packages/ai/src/utils/validation.ts`: `validateToolArguments()` runs a schema-directed `decodeJsonEncodedStructures()` pass before `Value.Convert`. Where a property's schema declares an array or object and does not accept a string, a string value whose JSON text parses to that declared array or object is replaced by the parsed value, recursing through object properties, `additionalProperties` and array items. Strings the schema accepts, unions with an untyped member, and text that does not parse to the declared structure are left as they were, so a bare single value still takes the existing `Value.Convert` wrap.
+
+### Why
+
+- In a turn of parallel `generate_image` calls, the later calls carried `reference_image_paths` as the array's JSON text. `Value.Convert` wrapped that text into a one-element array, which passed validation, so the tool resolved the JSON text as a path and failed with ENOENT before any request (senpi#6265). The same path decoded every array- or object-typed tool parameter the same way.
+
+### Why an extension could not handle it
+
+- Argument validation and conversion run in the shared core before any tool's `execute` sees the parameters; per-tool `prepareArguments` shims would have to repeat the fix for every array-typed parameter, including MCP tools whose schemas no extension owns.
+
+### Expected merge conflict zones
+
+- LOW: the new helpers inserted above `getValidator`, and the one added call between `normalizeOptionalNulls` and `Value.Convert` in `validateToolArguments`.
+
+## 2026-11-02 - Shared tri-state Anthropic long-cache retention decision (senpi#1248)
+
+### What changed
+
+- `packages/ai/src/utils/prompt-cache-ttl.ts`: adds the exported `allowsAnthropicLongCacheRetention(model)` helper. An explicit `compat.supportsLongCacheRetention` of `true` or `false` wins on any host; only an unset flag falls back to `isAnthropicApiBaseUrl(model.baseUrl) && getAnthropicCompat(model).supportsLongCacheRetention` (which keeps the Fireworks carve-out). The `anthropic-messages` branch of `resolvePromptCacheLifetime()` uses it to pick the 3600 s vs 300 s TTL. `getAnthropicCompat` is unchanged.
+
+### Why
+
+- `compat.supportsLongCacheRetention` is a documented models.json field, but for `anthropic-messages` the one-hour TTL was additionally gated on the native hostname, so an explicit proxy opt-in did nothing. Only the `foreign host + true` case changes behavior.
+
+### Why an extension could not handle it
+
+- Extensions sit above the provider request and cache-accounting boundary; they cannot change the wire `cache_control.ttl` and the core `resolvePromptCacheLifetime()` result together.
+
+### Expected merge conflict zones
+
+- MEDIUM: the `anthropic-messages` branch of `resolvePromptCacheLifetime()`, now a helper call instead of an inline conjunction.
+- LOW: the helper inserted just above `getAnthropicCompat`.
+
+## 2026-11-06 - Shared tri-state warming eligibility for Anthropic hosts (senpi#1248)
+
+### What changed
+
+- `packages/ai/src/utils/prompt-cache-ttl.ts`: adds `supportsAnthropicCacheWarming(model)`. The native host always qualifies; a proxy qualifies only when its model entry asserts `compat.supportsLongCacheRetention: true`. It sits beside `allowsAnthropicLongCacheRetention` and neither reads the other's state.
+
+### Why
+
+- Warming a host that ignores `cache_control` sends a request for no benefit, while refusing a host that honours it leaves a real prompt cache cold (senpi#1248). An unset flag cannot tell a host that caches for five minutes without the one-hour option apart from one that ignores `cache_control`, so only an explicit assertion widens eligibility.
+
+### Why an extension could not handle it
+
+- Provider-host cache capability belongs to the shared cache matrix; extensions consume it.
+
+### Expected merge conflict zones
+
+- LOW: a helper inserted below `allowsAnthropicLongCacheRetention`.
+
 ## 2026-10-30 - Typed OAuth reauthorization and client configuration errors (senpi#5003)
 
 ### What changed

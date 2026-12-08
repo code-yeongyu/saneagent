@@ -1,31 +1,18 @@
 import { accessSync, constants } from "node:fs";
+import { automountTriggerPathSync } from "@code-yeongyu/senpi-machine-ops";
 import { access } from "node:fs/promises";
 import { normalizePath, resolvePath } from "../../utils/paths.ts";
-
-const NARROW_NO_BREAK_SPACE = "\u202F";
-
-function tryMacOSScreenshotPath(filePath: string): string {
-	return filePath.replace(/ (AM|PM)\./gi, `${NARROW_NO_BREAK_SPACE}$1.`);
-}
-
-function tryNFDVariant(filePath: string): string {
-	// macOS stores filenames in NFD (decomposed) form, try converting user input to NFD
-	return filePath.normalize("NFD");
-}
-
-function tryCurlyQuoteVariant(filePath: string): string {
-	// macOS uses U+2019 (right single quotation mark) in screenshot names like "Capture d'écran"
-	// Users typically type U+0027 (straight apostrophe)
-	return filePath.replace(/'/g, "\u2019");
-}
-
-// Windows Explorer "Copy as path" wraps the path in double quotes (senpi#2170).
-function unquotedPath(filePath: string): string | undefined {
-	const match = /^@?(["'])(.+)\1$/.exec(filePath.trim());
-	return match?.[2];
-}
+import {
+	resolveReadPathVariants,
+	tryCurlyQuoteVariant,
+	tryMacOSScreenshotPath,
+	tryNFDVariant,
+	unquotedPath,
+} from "./file-tool-host.ts";
 
 function fileExists(filePath: string): boolean {
+	// A probe of a path under an unmounted automount would park the host thread (senpi#4565).
+	if (automountTriggerPathSync(filePath) !== undefined) return false;
 	try {
 		accessSync(filePath, constants.F_OK);
 		return true;
@@ -56,79 +43,49 @@ export function resolveToCwd(filePath: string, cwd: string): string {
 }
 
 export function resolveReadPath(filePath: string, cwd: string): string {
+	return resolveReadPathWith(filePath, cwd, fileExists);
+}
+
+/** {@link resolveReadPath} over an injected existence check: the permission parser reads its prefetched facts (senpi#4565). */
+export function resolveReadPathWith(filePath: string, cwd: string, exists: (path: string) => boolean): string {
 	const resolved = resolveToCwd(filePath, cwd);
 
-	if (fileExists(resolved)) {
+	if (exists(resolved)) {
 		return resolved;
 	}
 
 	const unquoted = unquotedPath(filePath);
 	if (unquoted !== undefined) {
-		return resolveReadPath(unquoted, cwd);
+		return resolveReadPathWith(unquoted, cwd, exists);
 	}
 
 	// Try macOS AM/PM variant (narrow no-break space before AM/PM)
 	const amPmVariant = tryMacOSScreenshotPath(resolved);
-	if (amPmVariant !== resolved && fileExists(amPmVariant)) {
+	if (amPmVariant !== resolved && exists(amPmVariant)) {
 		return amPmVariant;
 	}
 
 	// Try NFD variant (macOS stores filenames in NFD form)
 	const nfdVariant = tryNFDVariant(resolved);
-	if (nfdVariant !== resolved && fileExists(nfdVariant)) {
+	if (nfdVariant !== resolved && exists(nfdVariant)) {
 		return nfdVariant;
 	}
 
 	// Try curly quote variant (macOS uses U+2019 in screenshot names)
 	const curlyVariant = tryCurlyQuoteVariant(resolved);
-	if (curlyVariant !== resolved && fileExists(curlyVariant)) {
+	if (curlyVariant !== resolved && exists(curlyVariant)) {
 		return curlyVariant;
 	}
 
 	// Try combined NFD + curly quote (for French macOS screenshots like "Capture d'écran")
 	const nfdCurlyVariant = tryCurlyQuoteVariant(nfdVariant);
-	if (nfdCurlyVariant !== resolved && fileExists(nfdCurlyVariant)) {
+	if (nfdCurlyVariant !== resolved && exists(nfdCurlyVariant)) {
 		return nfdCurlyVariant;
 	}
 
 	return resolved;
 }
 
-export async function resolveReadPathAsync(filePath: string, cwd: string): Promise<string> {
-	const resolved = resolveToCwd(filePath, cwd);
-
-	if (await pathExists(resolved)) {
-		return resolved;
-	}
-
-	const unquoted = unquotedPath(filePath);
-	if (unquoted !== undefined) {
-		return resolveReadPathAsync(unquoted, cwd);
-	}
-
-	// Try macOS AM/PM variant (narrow no-break space before AM/PM)
-	const amPmVariant = tryMacOSScreenshotPath(resolved);
-	if (amPmVariant !== resolved && (await pathExists(amPmVariant))) {
-		return amPmVariant;
-	}
-
-	// Try NFD variant (macOS stores filenames in NFD form)
-	const nfdVariant = tryNFDVariant(resolved);
-	if (nfdVariant !== resolved && (await pathExists(nfdVariant))) {
-		return nfdVariant;
-	}
-
-	// Try curly quote variant (macOS uses U+2019 in screenshot names)
-	const curlyVariant = tryCurlyQuoteVariant(resolved);
-	if (curlyVariant !== resolved && (await pathExists(curlyVariant))) {
-		return curlyVariant;
-	}
-
-	// Try combined NFD + curly quote (for French macOS screenshots like "Capture d'écran")
-	const nfdCurlyVariant = tryCurlyQuoteVariant(nfdVariant);
-	if (nfdCurlyVariant !== resolved && (await pathExists(nfdCurlyVariant))) {
-		return nfdCurlyVariant;
-	}
-
-	return resolved;
+export function resolveReadPathAsync(filePath: string, cwd: string): Promise<string> {
+	return resolveReadPathVariants(filePath, cwd, resolveToCwd, pathExists);
 }

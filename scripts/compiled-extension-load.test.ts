@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { compiledLoaderProbeSource, extensionSource } from "./compiled-extension-fixtures.ts";
 import { compiledExtensionPlatform } from "./compiled-extension-platform.ts";
+import { bunReleaseExternalFlags } from "./bun-release-externals.mjs";
 import { renameSyncRetry } from "./rename-sync-retry.mjs";
 
 const repo = resolve(import.meta.dir, "..");
@@ -30,7 +31,7 @@ const probeSchema = z.object({
 	sentinel: z.literal("native-extension"), value: z.number(), dynamicIdentity: z.boolean(),
 	typeboxKind: z.string(), tuiText: z.string(), url: z.string(), path: z.string(),
 });
-const optimizationFlags = ["--splitting", "--minify", "--keep-names"];
+const optimizationFlags = ["--splitting", "--minify", "--keep-names", ...bunReleaseExternalFlags];
 const releaseEntries = [
 	"./dist/bun/cli.js", "./src/modes/rpc/session-worker.ts", "./src/utils/image-resize-worker.ts",
 ];
@@ -146,9 +147,19 @@ for (const shared of [false, true]) {
 			expect(reloaded.dynamicIdentity).toBe(true);
 			console.log(JSON.stringify({ mode: shared ? "shared" : "classic", sentinel: reloaded.sentinel, helper: reloaded.value, dynamicIdentity: reloaded.dynamicIdentity }));
 		} finally {
-			child.kill("SIGKILL");
-			await exit;
-			lines.close();
+			// senpi#5704: end the session the way a client does. Closing stdin runs RPC mode's own shutdown, which
+			// disposes everything the binary started before it exits, so no process outlives the test holding a handle
+			// in `scratch` (SIGKILL ends only the direct child on Windows). SIGKILL stays for a session that never exits.
+			child.stdin.end();
+			try {
+				const [code, signal] = await exit;
+				expect({ code, signal }, stderr).toEqual({ code: 0, signal: null });
+			} catch (error) {
+				child.kill("SIGKILL");
+				throw error;
+			} finally {
+				lines.close();
+			}
 		}
 	}, 190_000);
 }

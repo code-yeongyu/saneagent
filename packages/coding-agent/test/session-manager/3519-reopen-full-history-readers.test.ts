@@ -45,11 +45,11 @@ describe("readers that need the whole history after a reopen trims the mirror (s
 		return { early, tip, file: session.getSessionFile()! };
 	}
 
-	it("forks a reopened session from a recent entry with its whole history", () => {
+	it("forks a reopened session from a recent entry with its whole history", async () => {
 		const { tip, file } = compactedSession();
 		const reopened = SessionManager.open(file, dir);
 
-		const forked = reopened.createBranchedSession(tip);
+		const forked = await reopened.createBranchedSession(tip);
 
 		const lines = readFileSync(forked!, "utf8")
 			.trim()
@@ -75,11 +75,11 @@ describe("readers that need the whole history after a reopen trims the mirror (s
 		expect(SessionManager.open(file, dir).getLabel(early)).toBe("start");
 	});
 
-	it("answers getFullBranch with the whole path while getBranch keeps the window", () => {
+	it("answers getFullBranch with the whole path while getBranch keeps the window", async () => {
 		const { file } = compactedSession();
 		const reopened = SessionManager.open(file, dir);
 
-		expect(messageTexts(reopened.getFullBranch())).toEqual([
+		expect(messageTexts(await reopened.getFullBranch())).toEqual([
 			`early ${LARGE_TEXT}`,
 			"early answer",
 			"kept",
@@ -87,28 +87,29 @@ describe("readers that need the whole history after a reopen trims the mirror (s
 			"after",
 			"after answer",
 		]);
-		expect(messageTexts(reopened.getBranch())).toEqual(["kept", "kept answer", "after", "after answer"]);
+		expect(messageTexts(await reopened.getBranch())).toEqual(["kept", "kept answer", "after", "after answer"]);
 	});
 
-	it("summarizes a branch back to an entry before the window", () => {
+	it("summarizes a branch back to an entry before the window", async () => {
 		const { early, file } = compactedSession();
 		const reopened = SessionManager.open(file, dir);
 
 		reopened.branchWithSummary(early, "abandoned path");
 
-		expect(reopened.getBranch().map((entry) => entry.type)).toEqual(["message", "branch_summary"]);
+		expect((await reopened.getBranch()).map((entry) => entry.type)).toEqual(["message", "branch_summary"]);
 	});
 
-	it("keeps a file with duplicated entry ids fully resident", () => {
+	it("keeps a file with duplicated entry ids fully resident", async () => {
 		const { file } = compactedSession();
 		const lines = readFileSync(file, "utf8").trim().split("\n");
 		writeFileSync(file, `${[...lines.slice(0, 2), lines[1], ...lines.slice(2)].join("\n")}\n`);
 
 		const reopened = SessionManager.open(file, dir);
 
-		expect(reopened.getResidentStore().size().approxBytes).toBeGreaterThan(0);
+		// Untrimmed: a trimming open holds the history it parsed (senpi#3968 pages large strings, so the store stays empty).
+		expect(reopened.holdsMaterializedHistory()).toBe(false);
 		expect(
-			messageTexts(reopened.buildSessionContext().messages.map((message) => ({ type: "message", message }))),
+			messageTexts((await reopened.buildSessionContext()).messages.map((message) => ({ type: "message", message }))),
 		).toContain("after answer");
 	});
 
@@ -126,6 +127,6 @@ describe("readers that need the whole history after a reopen trims the mirror (s
 
 		const reopened = SessionManager.open(session.getSessionFile()!, dir);
 
-		expect(reopened.getResidentStore().size().approxBytes).toBeGreaterThan(0);
+		expect(reopened.holdsMaterializedHistory()).toBe(false);
 	});
 });

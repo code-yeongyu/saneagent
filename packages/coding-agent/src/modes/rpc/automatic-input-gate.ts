@@ -1,4 +1,10 @@
 import type { AgentSession } from "../../core/agent-session.ts";
+import { INTERACTIVE_USER_CAPABILITY, PERSON_INPUTS_CAPABILITY } from "./custom-capability.ts";
+import type { RpcInputOrigin } from "./rpc-session-command-types.ts";
+
+export const ORIGIN_NOT_PERMITTED_CODE = "origin_not_permitted";
+export const ORIGIN_NOT_PERMITTED =
+	'origin_not_permitted: declare person_inputs with set_client_info before marking input origin "person"';
 
 type InputCommand = {
 	readonly id?: string;
@@ -6,6 +12,20 @@ type InputCommand = {
 	readonly message: string;
 	readonly expectedTurnId?: string;
 };
+
+/**
+ * Whether one `prompt` / `steer` / `follow_up` is a person's: all input of an `interactive_user` connection, and input a
+ * `person_inputs` connection marks `origin: "person"`. Undefined when the connection may not mark it: the command is
+ * refused, never quietly treated as automatic.
+ */
+export function personInput(
+	origin: RpcInputOrigin | undefined,
+	hasRole: (role: string) => boolean,
+): boolean | undefined {
+	if (hasRole(INTERACTIVE_USER_CAPABILITY)) return true;
+	if (origin === undefined) return false;
+	return hasRole(PERSON_INPUTS_CAPABILITY) ? true : undefined;
+}
 
 /**
  * Input from a connection that never declared `interactive_user` is automatic (senpi#3811 design 4.4): while the
@@ -16,4 +36,9 @@ export function holdAutomaticInput(session: AgentSession, command: InputCommand,
 	// A notice is delivered in a later turn, which a steer that names its turn must never reach: the session refuses it.
 	if (interactiveUser || command.expectedTurnId !== undefined) return false;
 	return session.noteAutomaticInput(command.message);
+}
+
+/** Whether `holdAutomaticInput` would keep this connection's input as a notice right now, without storing anything. */
+export function automaticInputWouldBeHeld(session: AgentSession, interactiveUser: boolean): boolean {
+	return !interactiveUser && session.automaticInputHoldLive();
 }

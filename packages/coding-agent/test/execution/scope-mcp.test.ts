@@ -35,7 +35,9 @@ async function runtime(options: McpScopedRuntimeOptions) {
 
 function answering(answer: string) {
 	const input = vi.fn(async () => answer);
-	return { input, ui: createTestUiContext({ input }) };
+	const select = async (_title: string, choices: string[]) =>
+		["Continue", "Enter value", "Submit"].find((choice) => choices.includes(choice));
+	return { input, ui: createTestUiContext({ input, select }) };
 }
 
 async function legacyServer(tool: string): Promise<Record<string, unknown>> {
