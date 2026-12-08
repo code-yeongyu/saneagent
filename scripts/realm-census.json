@@ -11678,6 +11678,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/tui/src/terminal-string-tail.ts#REPORT_BODY_START": {
+			"class": "constant",
+			"reason": "lookup data literal of sticky-free regexes used with test(); never written after load"
+		},
 		"packages/tui/src/terminal-text.ts#TERMINAL_ESCAPE_PATTERN": {
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"

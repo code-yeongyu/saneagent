@@ -79,6 +79,72 @@ describe("StdinBuffer terminal string sequences (#4352)", () => {
 		assert.equal(typed(data), "");
 	});
 
+	for (const { label, head, later } of [
+		{ label: "Escape then a typed word starting with P", head: "\x1b", later: ["Please", " ", "h", "e", "l", "p"] },
+		{ label: "Alt+_ then a multi-character IME commit", head: "\x1b_", later: ["안녕", "하", "세", "요"] },
+		{ label: "an APC whose terminator never came", head: "\x1b_Ga=d", later: [..."hello world"] },
+	]) {
+		it(`keeps typing that arrives long after ${label}`, () => {
+			const input = capture();
+			feed(input, [head], true);
+			mock.timers.tick(5_000);
+			feed(input, later, true);
+			assert.equal(typed(input.data), later.join(""));
+		});
+	}
+
+	it("keeps typing that arrives long after a string tail stopped without its terminator", () => {
+		const input = capture();
+		feed(input, ["\x1b_Ga=d", ",i=1"], true);
+		mock.timers.tick(5_000);
+		feed(input, [..."hello"], true);
+		assert.equal(typed(input.data), "hello");
+	});
+
+	it("releases an Escape held long before a read shaped like a report body", () => {
+		let clock = 0;
+		const buffer = new StdinBuffer({ now: () => clock });
+		const data: string[] = [];
+		buffer.on("data", (sequence) => data.push(sequence));
+		buffer.process("\x1b");
+		clock += 5_000;
+		buffer.process("]10;x");
+		buffer.process("y");
+		mock.timers.tick(FLUSH_TICK_MS);
+		assert.equal(data[0], "\x1b");
+		assert.equal(typed(data), "]10;xy");
+	});
+
+	it("keeps a word starting with P that arrives in one read right after Escape", () => {
+		const input = capture();
+		feed(input, ["\x1b", "Please", "!"], true);
+		assert.equal(typed(input.data), "Please!");
+	});
+
+	it("releases an Escape held past the escape window before a word starting with P", () => {
+		let clock = 0;
+		const buffer = new StdinBuffer({ now: () => clock });
+		const data: string[] = [];
+		buffer.on("data", (sequence) => data.push(sequence));
+		buffer.process("\x1b");
+		clock += 5_000;
+		buffer.process("Please");
+		buffer.process("h");
+		buffer.process("i");
+		mock.timers.tick(FLUSH_TICK_MS);
+		assert.equal(data[0], "\x1b");
+		assert.equal(typed(data), "Pleasehi");
+	});
+
+	it("keeps an 8-bit string control inside a bracketed paste whether or not the paste is split", () => {
+		const whole = capture();
+		feed(whole, ["\x1b[200~a\u009fb\x1b[201~"], true);
+		const split = capture();
+		feed(split, ["\x1b[200~a", "\u009fb\x1b[201~"], true);
+		assert.deepEqual(whole.pastes, ["a\u009fb"]);
+		assert.deepEqual(split.pastes, ["a\u009fb"]);
+	});
+
 	it("keeps single keystrokes after a legacy Alt+_ or Escape press", () => {
 		const altUnderscore = capture();
 		feed(altUnderscore, ["\x1b_", "x"], true);

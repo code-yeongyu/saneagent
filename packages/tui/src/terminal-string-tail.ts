@@ -7,6 +7,23 @@
 
 const STRING_INTRODUCERS = ["\x1b_", "\x1bP", "\x1b]"] as const;
 
+/**
+ * How long a released head or a pending tail stays open for the rest of its sequence. A terminal writes a
+ * report at once, so its pieces arrive within read latency; input after this gap is typing, never a tail.
+ */
+export const STRING_TAIL_WINDOW_MS = 1_000;
+
+/**
+ * How the body of each string sequence a terminal reports starts: Kitty graphics replies (`APC G`), DCS
+ * replies (DECRQSS `1$r`, XTGETTCAP `1+r`, DA3 `!|`, XTVERSION `>|`), and numbered OSC replies. Typed text
+ * after a bare Escape or Alt key (`Please`, `]]`, `_x`) does not match.
+ */
+const REPORT_BODY_START: Readonly<Record<string, RegExp>> = {
+	_: /^G/,
+	P: /^[0-9!$+=>|]/,
+	"]": /^[0-9]/,
+};
+
 const C1_STRING_CONTROLS: Readonly<Record<string, string>> = {
 	"\u0090": "\x1bP",
 	"\u009c": "\x1b\\",
@@ -20,14 +37,16 @@ export function normalizeC1StringControls(text: string): string {
 
 /**
  * Whether `next`, the read after the flush timer released `released`, is the rest of the same string
- * sequence. A released bare introducer (or lone ESC) is also a legacy Alt key, and typing delivers one key
- * per read, so only a multi-character read continues it; a released introducer with a body always does.
+ * sequence. A released introducer with a body always continues. A released bare introducer (or lone ESC) is
+ * also a legacy Alt key or Escape, so it continues only into a multi-character read whose body starts the way
+ * a terminal report does; typing delivers one key per read, and typed words do not start that way.
  */
 export function continuesStringSequence(released: string, next: string): boolean {
 	const joined = released + next;
-	return (
-		STRING_INTRODUCERS.some((introducer) => joined.startsWith(introducer)) && (released.length > 2 || next.length > 1)
-	);
+	const introducer = STRING_INTRODUCERS.find((candidate) => joined.startsWith(candidate));
+	if (introducer === undefined) return false;
+	if (released.length > 2) return true;
+	return next.length > 1 && (REPORT_BODY_START[introducer[1] ?? ""]?.test(joined.slice(2)) ?? false);
 }
 
 export function introducerRemainderLength(released: string): number {

@@ -24,6 +24,7 @@ import {
 	continuesStringSequence,
 	introducerRemainderLength,
 	normalizeC1StringControls,
+	STRING_TAIL_WINDOW_MS,
 	scanStringTail,
 } from "./terminal-string-tail.ts";
 
@@ -34,6 +35,22 @@ const DEFAULT_BURST_WINDOW_MS = 20;
 const BRACKETED_PASTE_START = "\x1b[200~";
 const BRACKETED_PASTE_END = "\x1b[201~";
 const LINE_BREAK = /\r\n|\r|\n/g;
+
+/** 8-bit string controls become their 7-bit form only outside bracketed paste bodies, which stay verbatim. */
+function normalizeOutsidePastes(text: string, inPaste: boolean): string {
+	let normalized = "";
+	let rest = text;
+	let pasting = inPaste;
+	for (;;) {
+		const marker = pasting ? BRACKETED_PASTE_END : BRACKETED_PASTE_START;
+		const index = rest.indexOf(marker);
+		const segment = index === -1 ? rest : rest.slice(0, index + marker.length);
+		normalized += pasting ? segment : normalizeC1StringControls(segment);
+		if (index === -1) return normalized;
+		rest = rest.slice(index + marker.length);
+		pasting = !pasting;
+	}
+}
 const TRAILING_LINE_BREAK_RUN = /(\r\n|\r|\n)+$/;
 const LINE_BREAK_BEFORE_TEXT = /[\r\n][^\r\n]/;
 
@@ -324,9 +341,9 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 	private mouseFragmentStartedAt?: number;
 	private discardingMouseFragment = false;
 	/** What the flush timer last released, until the next read decides whether it continues it. */
-	private timerReleased: string | undefined;
+	private timerReleased: { sequence: string; at: number } | undefined;
 	/** Set while dropping the tail of a string sequence whose head the flush timer released. */
-	private stringTail: { afterEsc: boolean } | undefined;
+	private stringTail: { afterEsc: boolean; at: number } | undefined;
 	private pasteMode: boolean = false;
 	private pasteBuffer: string = "";
 	private pendingKittyPrintableCodepoint: number | undefined;
@@ -369,9 +386,7 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 		} else {
 			str = data;
 		}
-		if (!this.pasteMode) {
-			str = normalizeC1StringControls(str);
-		}
+		str = normalizeOutsidePastes(str, this.pasteMode);
 
 		if (str.length === 0 && this.buffer.length === 0) {
 			if (!decodedFromBuffer) {
@@ -394,15 +409,25 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 		if (str.length > 0) {
 			const released = this.timerReleased;
 			this.timerReleased = undefined;
-			if (released !== undefined && continuesStringSequence(released, str)) {
-				this.stringTail = { afterEsc: released.length > 2 && released.endsWith(ESC) };
-				str = str.slice(introducerRemainderLength(released));
+			// A report's pieces arrive within read latency; a later read is typing, never the released head's tail.
+			if (
+				released !== undefined &&
+				this.clock() - released.at < STRING_TAIL_WINDOW_MS &&
+				continuesStringSequence(released.sequence, str)
+			) {
+				const head = released.sequence;
+				this.stringTail = { afterEsc: head.length > 2 && head.endsWith(ESC), at: this.clock() };
+				str = str.slice(introducerRemainderLength(head));
 			}
+		}
+		// A tail whose terminator never came (a truncated report) expires instead of swallowing later typing.
+		if (this.stringTail && str.length > 0 && this.clock() - this.stringTail.at >= STRING_TAIL_WINDOW_MS) {
+			this.stringTail = undefined;
 		}
 		if (this.stringTail) {
 			const scan = scanStringTail(str, this.stringTail.afterEsc);
 			if (scan.kind === "pending") {
-				this.stringTail = { afterEsc: scan.afterEsc };
+				this.stringTail = { afterEsc: scan.afterEsc, at: str.length > 0 ? this.clock() : this.stringTail.at };
 				return;
 			}
 			this.stringTail = undefined;
@@ -420,7 +445,10 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 		if (chunkAt !== undefined) {
 			this.lastInputAt = chunkAt;
 		}
-		if (isStaleEscape(this.buffer, burstGap, this.escapeTimeoutMs) && !continuesStringSequence(ESC, str)) {
+		if (
+			isStaleEscape(this.buffer, burstGap, this.escapeTimeoutMs) &&
+			!((burstGap ?? 0) < STRING_TAIL_WINDOW_MS && continuesStringSequence(ESC, str))
+		) {
 			this.buffer = "";
 			this.emitDataSequence(ESC);
 		}
@@ -525,7 +553,8 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 				for (const sequence of flushed) {
 					this.emitDataSequence(sequence);
 				}
-				this.timerReleased = flushed.at(-1);
+				const sequence = flushed.at(-1);
+				this.timerReleased = sequence === undefined ? undefined : { sequence, at: this.clock() };
 			}, timeoutMs);
 		}
 	}
