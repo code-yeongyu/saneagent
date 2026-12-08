@@ -254,7 +254,7 @@ export function createHostCore(
 			router.setInheritedHandover(undefined);
 			process.stderr.write(`senpi rpc successor reopen parked set failed: ${String(cause)}\n`);
 		});
-	const gate = new HostCoreGate(registry, (command) => router.handle(command), {
+	const gate = new HostCoreGate((command) => router.handle(command), {
 		...hooks,
 		machineWork: machineOps,
 		conditionalDrain: (instanceId) => {
@@ -462,7 +462,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 	}
 	const canHandOver = runtimeBuildId !== undefined && process.platform !== "win32";
 	const trim = createZeroSessionTrim(writer, () => router.sessionCount);
-	const { router, handle, handover, handoverAnswered, warm, machineOps } = createHostCore(
+	const { router, handle, handoverAnswered, warm, machineOps } = createHostCore(
 		options,
 		writer,
 		[
@@ -655,6 +655,8 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			if (detached) return;
 			detached = true;
 			detachReader();
+			// The incarnation that left, read before its registration goes (senpi#4788).
+			const incarnation = writer.connectionContext.transportOf(id)?.ownerId;
 			writer.unregisterConnection(id);
 			connections.delete(id);
 			occupancy.release(socket);
@@ -663,7 +665,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			// and path reservations. Release them on the command chain so this runs after any
 			// in-flight command for this connection settles, otherwise the path stays pinned
 			// by a runtime whose client is gone and later resumes attach to that orphan.
-			void router.releaseConnection(id).catch((cause) => {
+			void router.releaseConnection(id, incarnation).catch((cause) => {
 				process.stderr.write(`senpi rpc connection ${id} release failed: ${errorMessage(cause)}\n`);
 			});
 		};
@@ -719,7 +721,6 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 		shuttingDown = true;
 		const startedAt = Date.now();
 		observers.stop();
-		handover?.dispose();
 		presenterControl?.dispose();
 		if (presenterDir) await rm(presenterDir, { recursive: true, force: true });
 		stopChildReaper();

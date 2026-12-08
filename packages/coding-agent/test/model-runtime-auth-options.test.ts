@@ -1,5 +1,13 @@
-import { type AuthType, type CredentialStore, InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import {
+	type AuthType,
+	type CredentialStore,
+	fauxProvider,
+	InMemoryCredentialStore,
+	InMemoryModelsStore,
+	type LoginOptions,
+} from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
+import { APP_NAME } from "../src/config.ts";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
 
@@ -371,6 +379,39 @@ describe("ModelRuntime auth options", () => {
 		controller.abort(reason);
 		expect(refreshSignal?.aborted).toBe(true);
 		expect(refreshSignal?.reason).toBe(reason);
+	});
+
+	// senpi#5107: the product name is a default, not an override of what the caller asked for.
+	it("passes the caller's appName to the provider login and defaults it otherwise", async () => {
+		const runtime = await ModelRuntime.create({
+			credentials: AuthStorage.inMemory(),
+			modelsStore: new InMemoryModelsStore(),
+			modelsPath: null,
+			allowModelNetwork: false,
+		});
+		const seen: (LoginOptions | undefined)[] = [];
+		const faux = fauxProvider({ models: [{ id: "login-model" }] });
+		await runtime.registerNativeProvider({
+			...faux.provider,
+			auth: {
+				...faux.provider.auth,
+				oauth: {
+					name: "Login probe",
+					login: async (_interaction, options) => {
+						seen.push(options);
+						return { type: "oauth", access: "access", refresh: "refresh", expires: Date.now() + 60_000 };
+					},
+					refresh: async (credential) => credential,
+					toAuth: async (credential) => ({ apiKey: credential.access }),
+				},
+			},
+		});
+		const interaction = { prompt: async () => "", notify: () => {} };
+
+		await runtime.login(faux.provider.id, "oauth", interaction, { appName: "Embedding host" });
+		await runtime.login(faux.provider.id, "oauth", interaction);
+
+		expect(seen.map((options) => options?.appName)).toEqual(["Embedding host", APP_NAME]);
 	});
 
 	it("does not fabricate an API key method for an extension OAuth-only provider", async () => {
