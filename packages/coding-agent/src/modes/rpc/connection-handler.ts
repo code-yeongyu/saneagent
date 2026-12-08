@@ -122,6 +122,7 @@ import {
 	EVAL_CELLS_CAPABILITY,
 	EXTENSION_EVENTS_CAPABILITY,
 	ENTRIES_TAIL_CAPABILITY,
+	INLINE_HTML_CAPABILITY,
 	INTERACTIVE_USER_CAPABILITY,
 	MEDIA_PLACEHOLDERS_CAPABILITY,
 	PERSON_INPUTS_CAPABILITY,
@@ -704,7 +705,12 @@ export function createRpcConnectionHandler(
 		if (opts?.signal?.aborted) return Promise.resolve(defaultValue);
 
 		const id = crypto.randomUUID();
-		const raised = { ...request, ...remoteOriginField(raiserOrigin()) };
+		// Every dialog names the connection whose command raised it, as a question does (senpi#5703).
+		const raised = {
+			...request,
+			raisedBy: options.clientInfo?.connectionId() ?? "agent",
+			...remoteOriginField(raiserOrigin()),
+		};
 		return new Promise((resolve, reject) => {
 			let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
@@ -765,9 +771,14 @@ export function createRpcConnectionHandler(
 	 * Create an extension UI context that uses the RPC protocol.
 	 */
 	const createExtensionUIContext = (): RpcUIContext => ({
+		// Read when asked: a later set_client_info can add or drop inline_html after the UI is bound.
 		get capabilities() {
 			const answerer = answererPresence.answerer();
-			return answerer === undefined ? { secretInput: true as const } : { secretInput: true as const, answerer };
+			return {
+				secretInput: true as const,
+				...(clientCapabilities?.includes(INLINE_HTML_CAPABILITY) ? { inlineHtml: true as const } : {}),
+				...(answerer === undefined ? {} : { answerer }),
+			};
 		},
 		question: (request, opts) =>
 			clientCapabilities?.includes(QUESTION_CAPABILITY)
@@ -934,34 +945,11 @@ export function createRpcConnectionHandler(
 			return "";
 		},
 
-		async editor(title: string, prefill?: string, opts?: ExtensionUIDialogOptions): Promise<string | undefined> {
-			const id = crypto.randomUUID();
-			const frame: RpcExtensionUIRequest = {
-				type: "extension_ui_request",
-				id,
-				method: "editor",
-				title,
-				prefill,
-				...dialogCall(opts),
-				...remoteOriginField(raiserOrigin()),
-			};
-			return new Promise((resolve, reject) => {
-				pendingExtensionRequests.set(id, {
-					frame,
-					resolve: (response: RpcExtensionUIResponse) => {
-						if ("cancelled" in response && response.cancelled) {
-							resolve(undefined);
-						} else if ("value" in response) {
-							resolve(response.value);
-						} else {
-							resolve(undefined);
-						}
-					},
-					reject,
-				});
-				output(frame);
-			});
-		},
+		// Like every other dialog: its signal and timeout settle it with `undefined` (senpi#5703).
+		editor: (title, prefill, opts) =>
+			createDialogPromise(opts, undefined, { method: "editor", title, prefill, ...dialogCall(opts) }, (r) =>
+				"cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined,
+			),
 
 		addAutocompleteProvider(): void {
 			// Autocomplete provider composition is not supported in RPC mode
@@ -1462,6 +1450,7 @@ export function createRpcConnectionHandler(
 								"session_lifecycle",
 								AUTO_TITLE_SESSIONS_CAPABILITY,
 								MEDIA_PLACEHOLDERS_CAPABILITY,
+								INLINE_HTML_CAPABILITY,
 								"secret_input_v1",
 								DURABLE_CLIENT_MESSAGE_ID_CAPABILITY,
 								EFFECT_LEDGER_CAPABILITY,
@@ -2652,7 +2641,6 @@ export function createRpcConnectionHandler(
 				const { notices, revocation } = signedOut;
 				if (command.slotId === undefined) session.modelRegistry.authStorage.removeRuntimeApiKey(command.provider);
 				await session.modelRegistry.refresh();
-				emitProviderAccountsChanged(command.provider);
 				const data = {
 					...(notices.length === 0 ? {} : { notices: [...notices] }),
 					...(revocation === undefined ? {} : { status: revocation.status }),
@@ -2672,7 +2660,11 @@ export function createRpcConnectionHandler(
 					undefined,
 					activeName,
 				);
-				return success(id, "get_provider_accounts", { accounts: listing.accounts, ordered: listing.ordered });
+				return success(id, "get_provider_accounts", {
+					accounts: listing.accounts,
+					ordered: listing.ordered,
+					...(listing.soonestUnblockAt === undefined ? {} : { soonestUnblockAt: listing.soonestUnblockAt }),
+				});
 			}
 
 			case "account_pin": {

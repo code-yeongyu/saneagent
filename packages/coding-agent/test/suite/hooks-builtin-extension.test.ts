@@ -113,6 +113,8 @@ describe("builtin hooks extension registration and resource plumbing", () => {
 			"session_start",
 			"tool_call",
 			"tool_result",
+			"turn_end",
+			"turn_start",
 		]);
 	});
 

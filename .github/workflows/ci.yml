@@ -246,8 +246,9 @@ jobs:
 
       - name: Check
         env:
-          # Public ubuntu-latest has 16 GB RAM: cap each sequential tsc heap at 10 GiB (62.5%),
-          # leaving 6 GiB for the OS, runner, and native allocations (senpi#4022).
+          # Public ubuntu-latest has 16 GB RAM: cap the heap of each Node process `npm run check` starts (its node scripts
+          # and the browser smoke) at 10 GiB (62.5%), leaving 6 GiB for the OS, runner, and native allocations (senpi#4022).
+          # The type check runs in `bun check`, not on Node, so this cap does not apply to it (senpi#4783).
           NODE_OPTIONS: --max-old-space-size=10240
         run: npm run check
 
@@ -324,7 +325,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      CODING_AGENT_SHARD_COUNT: "10"
+      CODING_AGENT_SHARD_COUNT: "13"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -396,17 +397,18 @@ jobs:
 
   # The coding-agent vitest suite dominates CI wall time (2467+ files; three
   # shards reached 27-minute jobs). Four shards later ran 15-25 min against the 25-minute step timeout
-  # (senpi#5855), so the suite runs on ten runners and every shard fails its "Shard time budget" step
+  # (senpi#5855). Ten shards later reached 963 s against the 900 s budget (senpi#8254), so use thirteen
+  # runners to retain at least 15% projected headroom. Every shard still fails its "Shard time budget" step
   # once its tests ran past 15 min, naming that time, long before the timeout. Sharding divides that wall while each shard keeps the CI fork-pool settings
   # from vitest.config.ts (forks pool, capped workers) that prevent the historical
   # subprocess-suite pool hang.
   test-coding-agent:
-    name: Test (coding-agent ${{ matrix.shard }}/10)
+    name: Test (coding-agent ${{ matrix.shard }}/13)
     needs: build-coding-agent
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -470,12 +472,12 @@ jobs:
         env:
           CODING_AGENT_SHARD_PLAN: ${{ runner.temp }}/coding-agent-plan.json
           CODING_AGENT_SHARD_REPORT: ${{ runner.temp }}/report-${{ matrix.shard }}.json
-        run: node ../../scripts/run-tests.mjs vitest run --shard=${{ matrix.shard }}/10 --config=../../scripts/ci-coding-agent-vitest.config.mjs
+        run: node ../../scripts/run-tests.mjs vitest run --shard=${{ matrix.shard }}/13 --config=../../scripts/ci-coding-agent-vitest.config.mjs
         working-directory: packages/coding-agent
 
       - name: Shard time budget
         env:
-          SHARD_LABEL: Test (coding-agent ${{ matrix.shard }}/10)
+          SHARD_LABEL: Test (coding-agent ${{ matrix.shard }}/13)
         run: node scripts/ci-shard-budget.mjs
 
       - name: Upload coding-agent shard report
@@ -492,7 +494,7 @@ jobs:
         shell: bash
         run: |
           {
-            echo "## Test (coding-agent ${{ matrix.shard }}/10)"
+            echo "## Test (coding-agent ${{ matrix.shard }}/13)"
             echo "- Status: ${{ job.status }}"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Check OS temp after tests
@@ -1427,9 +1429,19 @@ jobs:
         shell: bash
         run: bun scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
 
+      # senpi#3600: a live kernel that stalls writes thread stacks (py-spy) and states to RUNNER_TEMP (test/py-kernel/stall-diagnostics.ts).
+      - name: Install py-spy for stall diagnostics
+        run: python -m pip install --disable-pip-version-check py-spy==0.4.4
       - name: Slow and hung bootstrap regressions
         working-directory: packages/senpi-codemode
         run: bun ../../scripts/run-tests.mjs vitest run test/py-kernel-startup.test.ts test/py-kernel.test.ts test/py-kernel-child-error.test.ts
+      - name: Upload Python kernel stall diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: py-kernel-stall-diagnostics
+          path: ${{ runner.temp }}/py-kernel-diagnostics
+          if-no-files-found: ignore
       - name: Python environments stay inside the revision on Windows
         working-directory: packages/senpi-codemode
         shell: pwsh
