@@ -7,15 +7,21 @@ const execute = promisify(execFile);
 // senpi#2039: validate the configuration consumed by Vitest, not a second policy implementation.
 describe("codemode CI worker policy", () => {
 	it.each([
-		{ flag: "CI", value: "1", maxWorkers: 2 },
-		{ flag: "GITHUB_ACTIONS", value: "true", maxWorkers: 2 },
-		{ flag: undefined, value: undefined, maxWorkers: null },
-	])("uses the worker bound for $flag", async ({ flag, value, maxWorkers }) => {
-		// Given: each config import runs in a fresh process with explicit CI provenance.
+		{ flag: "CI", value: "1", budget: undefined, maxWorkers: 2 },
+		{ flag: "GITHUB_ACTIONS", value: "true", budget: undefined, maxWorkers: 2 },
+		{ flag: undefined, value: undefined, budget: undefined, maxWorkers: null },
+		// senpi#8391: a heavy-run budget lowers the CI bound and never raises it.
+		{ flag: "CI", value: "true", budget: "8", maxWorkers: 2 },
+		{ flag: "CI", value: "true", budget: "1", maxWorkers: 1 },
+		{ flag: undefined, value: undefined, budget: "3", maxWorkers: 3 },
+	])("uses the worker bound for $flag with budget $budget", async ({ flag, value, budget, maxWorkers }) => {
+		// Given: each config import runs in a fresh process with explicit CI provenance and heavy-run budget.
 		const env = { ...process.env };
 		delete env.CI;
 		delete env.GITHUB_ACTIONS;
+		delete env.HEAVY_RUN_WORKERS;
 		if (flag !== undefined && value !== undefined) env[flag] = value;
+		if (budget !== undefined) env.HEAVY_RUN_WORKERS = budget;
 
 		// When: the real config module is imported by the package's runtime.
 		const { stdout } = await execute(
