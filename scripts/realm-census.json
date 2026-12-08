@@ -3579,6 +3579,10 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/cold-seat-budget.ts#coldSeatByTurn": {
+			"class": "per-copy-safe",
+			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/cold-seed-budget.ts#calibrationBySession": {
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
