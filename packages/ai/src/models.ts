@@ -23,6 +23,7 @@ import {
 	providerNotConfiguredMessage,
 	resolveProviderAuth,
 } from "./auth/resolve.ts";
+import { SignOutGate } from "./auth/sign-out-gate.ts";
 import type {
 	AccountLoginReceipt,
 	AuthCheck,
@@ -142,6 +143,11 @@ export interface ModelsRefreshResult {
 export interface ModelsRequestTransforms {
 	/** Transform fully assembled model/auth/request headers before provider dispatch. */
 	transformHeaders?: (headers: ProviderHeaders) => ProviderHeaders | Promise<ProviderHeaders>;
+	/**
+	 * Authenticate as this account of a pooled credential (`AuthResolutionOverrides.slotName`). A sign-out of
+	 * another account neither refuses nor interrupts the request (senpi#5025). Never sent to the provider.
+	 */
+	slotName?: string;
 }
 
 export type ModelsApiStreamOptions<TApi extends Api> = ApiStreamOptions<TApi> & ModelsRequestTransforms;
@@ -432,8 +438,7 @@ class ModelsImpl implements MutableModels {
 	private refreshGenerations = new Map<string, number>();
 	private refreshControllers = new Map<string, AbortController>();
 	private publicationChains = new Map<string, Promise<unknown>>();
-	private logoutControllers = new Map<string, AbortController>();
-	private signingOut = new Map<string, number>();
+	private signOuts = new SignOutGate();
 
 	constructor(options?: CreateModelsOptions) {
 		this.credentials = options?.credentials ?? new InMemoryCredentialStore();
@@ -780,7 +785,7 @@ class ModelsImpl implements MutableModels {
 	): Promise<AuthResult | undefined> {
 		const signal = operationSignal(overrides?.signal);
 		const providerId = typeof providerOrModel === "string" ? providerOrModel : providerOrModel.provider;
-		if (this.signingOut.has(providerId)) return undefined;
+		if (this.signOuts.refuses(providerId, overrides?.slotName)) return undefined;
 		const provider = this.providers.get(providerId);
 		if (!provider) return undefined;
 		const result = await resolveProviderAuth(provider, this.credentials, this.authContext, { ...overrides, signal });
@@ -878,8 +883,7 @@ class ModelsImpl implements MutableModels {
 		const expectedLoginId = options?.expectedLoginId;
 		try {
 			if (oauth?.revoke) {
-				this.signingOut.set(providerId, (this.signingOut.get(providerId) ?? 0) + 1);
-				this.logoutControllers.get(providerId)?.abort(new Error("Account signed out"));
+				this.signOuts.begin(providerId, options?.slotId);
 				const result = await revokeStoredOAuth(this.credentials, providerId, oauth, options);
 				if (result) return result;
 			}
@@ -907,14 +911,7 @@ class ModelsImpl implements MutableModels {
 			if (error instanceof ModelsError && error.code === "stale_login") throw error;
 			throw new ModelsError("auth", `Credential store delete failed for ${providerId}`, { cause: error });
 		} finally {
-			if (oauth?.revoke) {
-				const remaining = (this.signingOut.get(providerId) ?? 1) - 1;
-				if (remaining > 0) this.signingOut.set(providerId, remaining);
-				else {
-					this.signingOut.delete(providerId);
-					this.logoutControllers.delete(providerId);
-				}
-			}
+			if (oauth?.revoke) this.signOuts.end(providerId, options?.slotId);
 		}
 	}
 
@@ -942,21 +939,19 @@ class ModelsImpl implements MutableModels {
 		requestOptions: Omit<TOptions, "transformHeaders"> & ProviderRequestOptions<TModel>;
 	}> {
 		this.requireProvider(model);
+		const slotName = options?.slotName;
 		if (this.providers.get(model.provider)?.auth.oauth?.revoke) {
-			let controller = this.logoutControllers.get(model.provider);
-			if (!controller) {
-				controller = new AbortController();
-				this.logoutControllers.set(model.provider, controller);
-			}
+			const signOut = this.signOuts.requestSignal(model.provider, slotName);
 			options = {
 				...options,
-				signal: AbortSignal.any([controller.signal, ...(options?.signal ? [options.signal] : [])]),
+				signal: AbortSignal.any([signOut, ...(options?.signal ? [options.signal] : [])]),
 			} as TOptions;
 		}
 		const resolution = await this.getAuth(model, {
 			apiKey: options?.apiKey,
 			env: options?.env,
 			signal: options?.signal,
+			...(slotName === undefined ? {} : { slotName }),
 		});
 		if (!resolution) {
 			throw new ModelsError("auth", providerNotConfiguredMessage(model.provider));
@@ -978,7 +973,7 @@ class ModelsImpl implements MutableModels {
 						...(auth.compat && isModelType(model, "chat") ? { compat: { ...model.compat, ...auth.compat } } : {}),
 					}
 				: model;
-		const { transformHeaders: _transformHeaders, ...providerOptions } = options ?? {};
+		const { transformHeaders: _transformHeaders, slotName: _slotName, ...providerOptions } = options ?? {};
 		const requestOptions = { ...providerOptions, apiKey, headers, env } as Omit<TOptions, "transformHeaders"> &
 			ProviderRequestOptions<TModel>;
 
