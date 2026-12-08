@@ -27,6 +27,9 @@ assertWorkspaceBuildPrerequisite(import.meta.url);
 
 const repoRoot = new URL("../../../../..", import.meta.url).pathname;
 
+// Probed while the file is collected: the assertions read the recorded graph, never the probe's duration (senpi#4880).
+const startupGraph = await probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/main.js`);
+
 /** Every specifier `dist/main.js` itself must no longer resolve, with the branch that owns it. */
 const DEFERRED_SPECIFIERS = [
 	{ specifier: "./package-manager-cli.js", branch: "install/remove/update/list/config (cli/deferred-commands.ts)" },
@@ -50,16 +53,14 @@ const APP_SERVER_SUBGRAPH = /\/dist\/modes\/app-server\//u;
 
 describe("main() lazy command and mode graphs", () => {
 	it("keeps command/mode-only modules out of the dist/main.js static import graph", () => {
-		const result = probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/main.js`);
-
 		// Guards the probe itself: a graph this small means the walk failed, not that the CLI got
 		// lean, and every assertion below would pass vacuously.
-		expect(result.entries.length).toBeGreaterThan(500);
+		expect(startupGraph.entries.length).toBeGreaterThan(500);
 
 		// Soft assertions: every pin below is independent, so one reintroduced import must not hide
 		// the others from the failure report.
 		for (const { specifier, branch } of DEFERRED_SPECIFIERS) {
-			const resolved = result.entries.filter((entry) => entry.specifier === specifier);
+			const resolved = startupGraph.entries.filter((entry) => entry.specifier === specifier);
 			expect
 				.soft(
 					resolved.map((entry) => entry.url),
@@ -69,13 +70,15 @@ describe("main() lazy command and mode graphs", () => {
 		}
 
 		for (const { pattern, owner } of FORBIDDEN_SUBGRAPHS) {
-			const reached = result.entries.filter((entry) => pattern.test(entry.url)).map((entry) => entry.url);
+			const reached = startupGraph.entries.filter((entry) => pattern.test(entry.url)).map((entry) => entry.url);
 			expect
 				.soft(reached, `${pattern.source} is reachable from dist/main.js but is only used by ${owner}`)
 				.toEqual([]);
 		}
 
-		const appServer = result.entries.filter((entry) => APP_SERVER_SUBGRAPH.test(entry.url)).map((entry) => entry.url);
+		const appServer = startupGraph.entries
+			.filter((entry) => APP_SERVER_SUBGRAPH.test(entry.url))
+			.map((entry) => entry.url);
 		expect
 			.soft(
 				new Set(appServer).size,

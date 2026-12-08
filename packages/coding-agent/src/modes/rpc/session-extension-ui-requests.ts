@@ -1,3 +1,4 @@
+import type { RpcRemoteOrigin } from "./remote-origin.ts";
 import type { UiRequestChange } from "./snapshot-types.ts";
 import type { RpcExtensionUIRequest, RpcExtensionUIResponse } from "./rpc-types.ts";
 
@@ -7,9 +8,45 @@ type PendingRequest = {
 	frame?: RpcExtensionUIRequest;
 };
 
-export const sessionDialogRequests = new WeakMap<object, SessionExtensionUiRequests>();
+type DialogBinding = {
+	readonly dialogs: SessionExtensionUiRequests;
+	readonly grantRequests: ReadonlyMap<string, string | undefined>;
+};
 
-/** Per-session extension UI request state; never share this map between bindings. */
+class SessionDialogRequests {
+	private readonly bindings = new Set<DialogBinding>();
+
+	register(binding: DialogBinding): () => void {
+		this.bindings.add(binding);
+		return () => {
+			this.bindings.delete(binding);
+		};
+	}
+
+	snapshot(): RpcExtensionUIRequest[] {
+		return [...this.bindings].flatMap(({ dialogs }) => dialogs.snapshot());
+	}
+
+	find(id: string): DialogBinding | undefined {
+		for (const binding of this.bindings) {
+			if (binding.dialogs.has(id)) return binding;
+		}
+		return undefined;
+	}
+}
+
+export const sessionDialogRequests = new WeakMap<object, SessionDialogRequests>();
+
+export function registerSessionDialogBinding(session: object, binding: DialogBinding): () => void {
+	let requests = sessionDialogRequests.get(session);
+	if (!requests) {
+		requests = new SessionDialogRequests();
+		sessionDialogRequests.set(session, requests);
+	}
+	return requests.register(binding);
+}
+
+/** Binding-owned request lifecycle; the session index exposes the live tables without copying requests. */
 export class SessionExtensionUiRequests {
 	private readonly pending = new Map<string, PendingRequest>();
 	private readonly claimed = new Set<string>();
@@ -32,6 +69,10 @@ export class SessionExtensionUiRequests {
 			this.changed?.({ type: "ui_request_settled", uiRequestId: id, disposition: "cancelled" });
 	}
 
+	has(id: string): boolean {
+		return this.pending.has(id);
+	}
+
 	snapshot(): RpcExtensionUIRequest[] {
 		return [...this.pending.values()].flatMap((request) => (request.frame ? [request.frame] : []));
 	}
@@ -41,7 +82,7 @@ export class SessionExtensionUiRequests {
 	 * `beforeAnswer` runs finds the request claimed and settles nothing. A claim whose `beforeAnswer` throws is
 	 * released and the request stays pending. The request stays listed in `snapshot()` until it settles.
 	 */
-	resolve(response: RpcExtensionUIResponse, beforeAnswer?: () => void): boolean {
+	resolve(response: RpcExtensionUIResponse, beforeAnswer?: () => void, answeredBy?: RpcRemoteOrigin): boolean {
 		const request = this.pending.get(response.id);
 		if (!request || this.claimed.has(response.id)) return false;
 		this.claimed.add(response.id);
@@ -53,10 +94,12 @@ export class SessionExtensionUiRequests {
 		// A cancel or close that ran inside `beforeAnswer` settled the request first.
 		if (this.pending.get(response.id) !== request) return false;
 		this.pending.delete(response.id);
+		const answered = !("cancelled" in response);
 		this.changed?.({
 			type: "ui_request_settled",
 			uiRequestId: response.id,
-			disposition: "cancelled" in response ? "cancelled" : "answered",
+			disposition: answered ? "answered" : "cancelled",
+			...(answered && answeredBy !== undefined ? { answeredBy } : {}),
 		});
 		request.resolve(response);
 		return true;
