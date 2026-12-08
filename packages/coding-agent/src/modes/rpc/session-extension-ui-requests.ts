@@ -1,3 +1,4 @@
+import type { RpcRemoteOrigin } from "./remote-origin.ts";
 import type { UiRequestChange } from "./snapshot-types.ts";
 import type { RpcExtensionUIRequest, RpcExtensionUIResponse } from "./rpc-types.ts";
 
@@ -81,7 +82,7 @@ export class SessionExtensionUiRequests {
 	 * `beforeAnswer` runs finds the request claimed and settles nothing. A claim whose `beforeAnswer` throws is
 	 * released and the request stays pending. The request stays listed in `snapshot()` until it settles.
 	 */
-	resolve(response: RpcExtensionUIResponse, beforeAnswer?: () => void): boolean {
+	resolve(response: RpcExtensionUIResponse, beforeAnswer?: () => void, answeredBy?: RpcRemoteOrigin): boolean {
 		const request = this.pending.get(response.id);
 		if (!request || this.claimed.has(response.id)) return false;
 		this.claimed.add(response.id);
@@ -93,10 +94,12 @@ export class SessionExtensionUiRequests {
 		// A cancel or close that ran inside `beforeAnswer` settled the request first.
 		if (this.pending.get(response.id) !== request) return false;
 		this.pending.delete(response.id);
+		const answered = !("cancelled" in response);
 		this.changed?.({
 			type: "ui_request_settled",
 			uiRequestId: response.id,
-			disposition: "cancelled" in response ? "cancelled" : "answered",
+			disposition: answered ? "answered" : "cancelled",
+			...(answered && answeredBy !== undefined ? { answeredBy } : {}),
 		});
 		request.resolve(response);
 		return true;
