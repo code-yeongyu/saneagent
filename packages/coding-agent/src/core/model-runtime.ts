@@ -933,6 +933,7 @@ export class ModelRuntime implements Models {
 				},
 			},
 			now,
+			sources.providerId,
 		);
 		return slot;
 	}

@@ -77,17 +77,18 @@ export function pickRotationSlot<TSlot extends RotationSlot>(
 /**
  * The account a session's next streamed request starts on, for callers that send a resolved key
  * outside the rotation stream (compaction, /btw, look-at, cache keepalive). It is the stream's own
- * first pick: the same candidates (unblocked accounts, else the rate-limited one due back first) and
- * the same order. When the stream would refuse, this throws the stream's refusal, so an auxiliary
- * request never authenticates as an account the stream would not use.
+ * first pick: the same candidates (unblocked accounts, else the rate-limited one due back first within
+ * the probe horizon) and the same order. When the stream would refuse, this throws the stream's refusal,
+ * so an auxiliary request never authenticates as an account the stream would not use.
  */
 export function selectSessionSlot<TSlot extends RotationSlot>(
 	slots: readonly TSlot[],
 	policy: SlotPickPolicy,
 	now: number,
+	providerId?: string,
 ): TSlot | undefined {
 	if (slots.length === 0) return undefined;
 	const candidates = attemptCandidates(slots, new Set(), now);
-	if (candidates.length === 0) throw noSlotsError(slots, now);
+	if (candidates.length === 0) throw noSlotsError(slots, now, providerId);
 	return pickRotationSlot(candidates, policy);
 }
