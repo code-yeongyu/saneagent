@@ -57,9 +57,12 @@ export function categoryForProviderCode(code: string): ProviderDiagnosticCategor
 		case "api_error":
 		case "timeout_error":
 			return "provider_unavailable";
+		// `account_pool_unavailable`: a pool held by blocks nothing lifts on its own (billing, organization, unknown), so
+		// someone must unblock or reset an account (senpi#8286). Not a limit: a goal never parks on it.
 		case "billing_error":
 		case "permission_error":
 		case "not_found_error":
+		case "account_pool_unavailable":
 			return "unknown";
 		default:
 			return undefined;

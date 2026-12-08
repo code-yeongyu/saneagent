@@ -653,3 +653,43 @@ describe("senpi#4436 no Claude CLI login outlives the account that owns it", () 
 		expect(lane.accountDirs()).not.toContain(oldDirId);
 	});
 });
+
+// senpi#3928: the browser's claude.ai session decides the account, so "Add account" can sign in as an account the pool
+// already holds. That login is refused and undone; signing in again under that account's own name still refreshes it,
+// and the same email in another organization is a different account.
+describe("senpi#3928 adding an account that is already connected", () => {
+	const known = { email: "User@Example.com", orgName: "Fixture Org", orgId: "org-fixture", checkedAt: 1 };
+	const answerName = (name: string) => async (prompt: { message: string; signal?: AbortSignal }) =>
+		prompt.message.startsWith(DESKTOP_NAME_PREFIX) ? name : heldOpen(prompt);
+
+	it("refuses it, names the slot that holds it, and leaves no slot or account dir behind", async () => {
+		const dirId = "e".repeat(32);
+		const lane = await setup({ slots: [cliSlot("default", dirId, { profile: known })] });
+		seedAccountDir(lane.agentDir, dirId);
+
+		await expect(lane.config.login({ onPrompt: answerName("account-2") })).rejects.toThrow(
+			/already connected as 'default'/,
+		);
+
+		expect((await lane.slots()).map((slot) => slot.name)).toEqual(["default"]);
+		expect(lane.accountDirs()).toEqual([dirId]);
+		expect(lane.records().filter((record) => record.argv?.join(" ") === "auth logout")).toHaveLength(1);
+	});
+
+	it("still refreshes that account when the login names it", async () => {
+		const lane = await setup({ slots: [cliSlot("default", "e".repeat(32), { profile: known })] });
+		const credential = (await lane.config.login({
+			onPrompt: answerName("default"),
+		})) as AnthropicSubscriptionCredential;
+		expect(credential.accounts?.map((slot) => slot.name)).toEqual(["default"]);
+	});
+
+	it("adds the same email in another organization as a new account", async () => {
+		const other = { ...known, orgName: "Other Org", orgId: "org-other" };
+		const lane = await setup({ slots: [cliSlot("default", "e".repeat(32), { profile: other })] });
+		const credential = (await lane.config.login({
+			onPrompt: answerName("account-2"),
+		})) as AnthropicSubscriptionCredential;
+		expect(credential.accounts?.map((slot) => slot.name)).toEqual(["default", "account-2"]);
+	});
+});
