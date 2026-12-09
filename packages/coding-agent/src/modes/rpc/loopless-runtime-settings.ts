@@ -64,6 +64,7 @@ export async function resolveLooplessSettings(
 		trustFromFullAccess,
 		projectTrustLocked: parsed.projectTrustOverride !== undefined,
 		trustLapsesWithProjectResources,
+		projectTrustBasis: savedProjectTrust,
 	});
 	const askProjectTrust: NonNullable<ResourceLoaderReloadOptions["resolveProjectTrust"]> = ({ extensionsResult }) =>
 		resolveProjectTrusted({

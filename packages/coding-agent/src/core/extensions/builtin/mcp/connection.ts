@@ -1,10 +1,8 @@
 import { dirname } from "node:path";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { AnySchema, SchemaOutput } from "@modelcontextprotocol/sdk/server/zod-compat.js";
-import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { Request } from "@modelcontextprotocol/sdk/types.js";
 import { resolveServerAuth } from "./auth/context.ts";
 import type { McpOAuthProvider } from "./auth/oauth-provider.ts";
+import { admitEveryRequest } from "./request-admission.ts";
 import type {
 	ServerConnectionListener,
 	ServerConnectionOptions,
@@ -100,9 +98,9 @@ export class ServerConnection {
 		return this.#projectPolicy;
 	}
 	/**
-	 * Awaited before every request the client sends, whatever its method (`#admitEveryRequest`), and before an operation
-	 * starts (a tool call, a resource read, a prompt): a project server whose trust was withdrawn after it connected
-	 * answers nothing more, though its transport stays open.
+	 * Awaited before every request that crosses the transport in either direction, whatever its method
+	 * (`admitEveryRequest`), and before an operation starts (a tool call, a resource read, a prompt): a project server
+	 * whose trust was withdrawn after it connected is asked and answered nothing more, though its transport stays open.
 	 */
 	async admitRequest(): Promise<void> {
 		await this.requestAdmission?.();
@@ -404,28 +402,10 @@ export class ServerConnection {
 		);
 	}
 
-	/**
-	 * Every request `client` sends, by any helper (`callTool`, `readResource`, `complete`, `ping`, ...) or `request()`
-	 * itself, first awaits this connection's admission: one gate for every method, a method added later included.
-	 */
-	#admitEveryRequest(client: Client): void {
-		if (this.requestAdmission === undefined) return;
-		const send = client.request.bind(client);
-		const admitted: Client["request"] = async <T extends AnySchema>(
-			request: Request,
-			schema: T,
-			options?: RequestOptions,
-		): Promise<SchemaOutput<T>> => {
-			await this.admitRequest();
-			return send(request, schema, options);
-		};
-		client.request = admitted;
-	}
-
 	async #connectTransport(connection: McpTransportConnection, generation: number): Promise<Client> {
 		try {
 			await connection.materialize();
-			this.#admitEveryRequest(connection.client);
+			if (this.requestAdmission !== undefined) admitEveryRequest(connection.transport, () => this.admitRequest());
 			this.#trackTransport(connection, generation);
 			await connectMcpTransport(connection);
 		} catch (error) {

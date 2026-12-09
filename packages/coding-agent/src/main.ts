@@ -983,6 +983,7 @@ export function createCliRuntimeFactory(
 			trustFromFullAccess,
 			projectTrustLocked: parsed.projectTrustOverride !== undefined,
 			trustLapsesWithProjectResources,
+			projectTrustBasis: savedProjectTrust,
 		});
 		// The opener's per-session fallback policy is an in-memory override: never saved, never shared.
 		if (launchProfile?.retryFallback) applyRetryFallbackProfile(runtimeSettingsManager, launchProfile.retryFallback);

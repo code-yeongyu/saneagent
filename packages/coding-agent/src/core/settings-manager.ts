@@ -73,6 +73,7 @@ import {
 } from "./retry-fallback/settings.ts";
 import { executableSettingPathsIn, savedProjectTrusted, withoutSettingPaths } from "./project-executable-settings.ts";
 import { ProjectTrustFolder } from "./project-trust-folder.ts";
+import type { ProjectTrustDecision } from "./trust-manager.ts";
 import { parseSettingsJson } from "./settings-json.ts";
 import { withoutOverride } from "./settings-overrides.ts";
 import { misplacedSettingsKeyWarnings } from "./settings-misplaced-keys.ts";
@@ -565,6 +566,12 @@ export interface SettingsManagerCreateOptions {
 	 * extension, an MCP file), so that content waits for a decision instead of running under the open's trust.
 	 */
 	trustLapsesWithProjectResources?: boolean;
+	/**
+	 * What the trust store held for the folder when `projectTrusted` was decided (`null`: nothing saved). A "Do not trust"
+	 * saved after that withdraws the trust at the next gated action; one already saved then does not. Without it, the
+	 * store is read when the manager is created, before anything else reads it.
+	 */
+	projectTrustBasis?: ProjectTrustDecision;
 }
 
 /** The project settings file as stored, read whether or not the project is trusted (reading runs nothing). */
@@ -931,12 +938,19 @@ export class SettingsManager {
 		// senpi#6362: settings that name an executable or a command line are honoured only from global settings or a
 		// trusted project. A reader that passes no trust decision gets the one the person saved for this folder, each
 		// time the project file is read (senpi#7635).
+		// Takes its basis before `build` reads the saved decision, so a "Do not trust" saved after that read is seen.
+		const trustFolder = new ProjectTrustFolder(
+			cwd,
+			agentDir,
+			options.trustLapsesWithProjectResources === true,
+			options.projectTrustBasis,
+		);
 		const manager = SettingsManager.build(
 			new FileSettingsStorage(cwd, agentDir),
 			options,
 			options.projectTrusted === undefined ? { cwd, agentDir } : undefined,
 		);
-		manager.trustFolder = new ProjectTrustFolder(cwd, agentDir, options.trustLapsesWithProjectResources === true);
+		manager.trustFolder = trustFolder;
 		return manager;
 	}
 
@@ -1399,10 +1413,12 @@ export class SettingsManager {
 
 	/**
 	 * True only from a real decision: the one given, else the one saved for the folder (`create()`); never a default.
-	 * Answers from the cache without touching the disk; a gated action awaits `refreshProjectTrust()` instead.
+	 * Answers from the cache without touching the disk; a gated action awaits `refreshProjectTrust()` instead. While the
+	 * last look at the trust store failed, only a trust the launch named holds.
 	 */
 	isProjectTrusted(): boolean {
 		this.withdrawStaleTrust();
+		if (this.trustFolder?.unreadable === true && !this.projectTrustLocked) return false;
 		return this.projectTrusted ?? this.savedTrust;
 	}
 
