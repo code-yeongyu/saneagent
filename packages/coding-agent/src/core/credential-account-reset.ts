@@ -55,22 +55,15 @@ export async function resetCredentialAccount(
 	const accounts = await getCredentialAccounts(storage, provider, env, repo);
 	const account = accounts.find((candidate) => candidate.name === name);
 	if (!account) throw new CredentialAccountNotFoundError(name);
-	let sidecarCleared = false;
-	await repo.mutateSlotState(provider, account.source === "env" ? "env" : "stored", name, (current) => {
-		sidecarCleared = current !== undefined;
-		return undefined;
-	});
+	await repo.mutateSlotState(provider, account.source === "env" ? "env" : "stored", name, () => undefined);
+	// The sidecar change is committed from here on: announce it even when the auth.json write fails (senpi#4884).
 	try {
 		if (storage.get(provider) !== undefined) {
 			await storage.modify(provider, async (current) =>
 				current === undefined ? current : clearStoredBlock(current, name),
 			);
 		}
-	} catch (error) {
-		// A sidecar state removed above is committed: announce it even though the auth.json write failed (senpi#4884).
-		// When the sidecar held nothing for the account, nothing changed and the failed reset announces nothing.
-		if (sidecarCleared) emitProviderAccountsChanged(provider, "reset");
-		throw error;
+	} finally {
+		emitProviderAccountsChanged(provider, "reset");
 	}
-	emitProviderAccountsChanged(provider, "reset");
 }
