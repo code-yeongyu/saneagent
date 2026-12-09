@@ -20,6 +20,8 @@ describe("OpenAI completions terminal errors keep the provider Retry-After", () 
 		{ status: 429, form: "http-date" },
 		{ status: 503, form: "seconds" },
 		{ status: 503, form: "http-date" },
+		{ status: 529, form: "seconds" },
+		{ status: 529, form: "http-date" },
 	] as const)("HTTP $status with a $form Retry-After header", async ({ status, form }) => {
 		const retryAfter =
 			form === "seconds" ? String(REQUESTED_WAIT_MS / 1000) : new Date(Date.now() + REQUESTED_WAIT_MS).toUTCString();
