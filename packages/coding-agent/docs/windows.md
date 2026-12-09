@@ -41,3 +41,7 @@ Whenever the `eval` tool is available, `bash`, `powershell` and `grep` run only 
   "shellPath": "C:\\cygwin64\\bin\\bash.exe"
 }
 ```
+
+## Bash in Eval Cells
+
+A bare `bash` or `sh` started from an `eval` cell (`Bun.$`, `Bun.spawn`, Python `subprocess`, `%%bash`) runs the bash the `bash` tool uses, not `C:\Windows\System32\bash.exe`, which starts WSL. Python cells always get it. JavaScript cells find it through PATH, so its directory goes first on the kernels' PATH only when it is a Git-style `bin` directory: it holds `bash.exe` and `sh.exe` and no `find.exe`, `sort.exe` or `timeout.exe` that would hide the Windows commands of the same name. Point `shellPath` or `SENPI_GIT_BASH_PATH` at `Git\bin\bash.exe`, not `Git\usr\bin\bash.exe`, so JavaScript cells get it too.
