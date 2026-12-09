@@ -5,7 +5,7 @@
 import { replacementLaunchProfile } from "../../core/opener-approvals.ts";
 import { SESSION_PATH_RETRY_AFTER_MS, type SessionPathReservations } from "./host-reservations.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
-import { outsideThisMachine } from "./session-path-on-this-machine.ts";
+import { canonicalSessionPathAsync, outsideThisMachine } from "./session-path-on-this-machine.ts";
 import { type RpcSessionEntry, RpcSessionRegistryError } from "./session-registry-types.ts";
 
 /** Opens between their in-process reservation and their entry, by path: their cross-generation claim is in flight. */
@@ -98,14 +98,15 @@ export function syncRuntimeMetadata(
  * Reserves the file a `switch_session` of `entry` names before the runtime replaces anything (senpi#6495): a file
  * another handle of this host holds (open, opening or closing) is refused, so two handles never run one transcript.
  * The returned give-back drops the reservation unless the switch left `entry` on that file; once it did,
- * `followRunningSession` owns it.
+ * `followRunningSession` owns it. The caller names the file, so its key is resolved off the host thread (senpi#4565);
+ * the check and the add that follow run in one synchronous step.
  */
-export function reserveSwitchTarget(
+export async function reserveSwitchTarget(
 	entry: RpcSessionEntry,
 	reservations: Set<string>,
 	sessionPath: string,
-): () => void {
-	const key = canonicalSessionPath(sessionPath, outsideThisMachine);
+): Promise<() => void> {
+	const key = await canonicalSessionPathAsync(sessionPath);
 	if (key === entry.reservationKey) return () => {};
 	if (reservations.has(key))
 		throw new RpcSessionRegistryError("session_path_in_use", "another handle of this host holds the session file", {
