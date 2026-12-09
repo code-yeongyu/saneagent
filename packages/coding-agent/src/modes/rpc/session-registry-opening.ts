@@ -33,7 +33,7 @@ export function buildOpeningEntry(input: {
 	readonly createRuntime: PreparableRuntimeFactory;
 	readonly sync: () => void;
 	readonly follow: (entry: RpcSessionEntry) => void;
-	readonly reserveSwitchTarget: (entry: RpcSessionEntry, sessionPath: string) => () => void;
+	readonly reserveSwitchTarget: (entry: RpcSessionEntry, sessionPath: string) => Promise<() => void>;
 }): OpeningEntry {
 	const { profile, sessionPath, requestedDurableId, options } = input;
 	// Resume vs create parity (D1 + omo SenpiSessionRuntime.ts:198-200):

@@ -16,7 +16,7 @@ export function createEntrySwitchSession(
 	createRuntime: PreparableRuntimeFactory,
 	syncRuntimeMetadata: () => void,
 	followRunningSession: () => void,
-	reserveTarget: (sessionPath: string) => () => void,
+	reserveTarget: (sessionPath: string) => Promise<() => void>,
 ): SessionRuntime["switchSession"] {
 	return (sessionPath, options) => {
 		const operation = entry.lifecycleMutex.then(async () => {
@@ -28,7 +28,7 @@ export function createEntrySwitchSession(
 			const cwdChanged = cwdOverride !== undefined && runtime.session.sessionManager.getCwd() !== cwdOverride;
 			// An unpersisted session can switch onto no file at all: that refusal stands before whose the file is.
 			assertSessionPersistable(runtime.launchProfile, "switch to a session file");
-			const giveBack = reserveTarget(sessionPath);
+			const giveBack = await reserveTarget(sessionPath);
 			let result: Awaited<ReturnType<SessionRuntime["switchSession"]>>;
 			try {
 				result = await runtime.switchSession(sessionPath, options);
