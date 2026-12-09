@@ -73,13 +73,25 @@ export class OverlapLane {
 	private readonly models: HeldAnthropicModel[] = [];
 	private readonly pids: number[] = [];
 
+	/** `keep` copies a failed case's scratch before it is deleted; replaceable so its failure can be exercised. */
+	private readonly keep: (qa: GenerationScratch) => Promise<void>;
+
+	constructor(keep: (qa: GenerationScratch) => Promise<void> = keepScratch) {
+		this.keep = keep;
+	}
+
 	async start(label: string, env?: Record<string, string>): Promise<{ host: HandoverRig; held: HeldAnthropicModel }> {
 		const held = await HeldAnthropicModel.start({ keyed: true });
 		this.models.push(held);
 		const host = await startHandoverRig(label, held.origin, env);
-		this.scratches.push(host.qa);
+		this.adopt(host.qa);
 		this.pids.push(host.firstPid);
 		return { host, held };
+	}
+
+	/** A scratch `cleanup` deletes (and keeps first when the case failed). */
+	adopt(qa: GenerationScratch): void {
+		this.scratches.push(qa);
 	}
 
 	/** A generation the case started itself; `cleanup` kills it with the rest. */
@@ -102,14 +114,23 @@ export class OverlapLane {
 		return successor;
 	}
 
-	/** `keepScratch`: the case failed, so its scratch is kept under `KEPT_SCRATCH_DIR` before it is deleted. */
+	/**
+	 * `keepScratch`: the case failed, so its scratch is kept under `KEPT_SCRATCH_DIR` before it is deleted. Keeping is
+	 * best-effort: a failed copy is logged, every scratch is still deleted, and the case's own failure stays the report.
+	 */
 	async cleanup(options: { keepScratch?: boolean } = {}): Promise<void> {
 		for (const peer of this.peers.splice(0)) peer.destroy();
 		for (const model of this.models.splice(0)) await model.close();
 		for (const pid of this.pids.splice(0)) if (signalGeneration(pid, "SIGKILL")) await waitForPidGone(pid, 20_000);
 		for (const qa of this.scratches.splice(0)) {
 			await reapProcessesUnder(qa.root);
-			if (options.keepScratch) await keepScratch(qa);
+			if (options.keepScratch) {
+				try {
+					await this.keep(qa);
+				} catch (error) {
+					console.error(`[senpi#8453] could not keep the failed case's scratch at ${qa.root}: ${String(error)}`);
+				}
+			}
 			await rm(qa.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 		}
 	}
