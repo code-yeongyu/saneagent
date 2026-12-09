@@ -4463,6 +4463,70 @@
 			"class": "per-copy-safe",
 			"reason": "the facts of the synchronous permission section running now; set and restored within one synchronous call of one copy, never read across copies or across an await"
 		},
+		"packages/coding-agent/src/core/reply-language-reading.ts#LANGUAGE_OF_SCRIPT": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/reply-language-reading.ts#SCRIPTS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/reply-language-reading.ts#SCRIPT_LANGUAGE_NAMES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/reply-language-request.ts#DIRECTIVES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/reply-language-request.ts#ENGLISH_NAMES": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/core/reply-language-request.ts#KOREAN_NAMES": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/core/reply-language-request.ts#KOREAN_NAME_TO_LANGUAGE": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/reply-language-request.ts#LEAD": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/core/reply-language-request.ts#REPORTED_CONTENT": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/reply-language-request.ts#REQUESTABLE_LANGUAGES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/reply-language-request.ts#REQUESTABLE_LANGUAGE_NAMES": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/core/user-language.ts#NOTED_LANGUAGE": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/core/user-language.ts#REPLY_LANGUAGE_NAMES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/user-language.ts#readings": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
+		"packages/coding-agent/src/core/user-language.ts#readingsComputed": {
+			"class": "per-copy-safe",
+			"reason": "counter or id sequence for this copy's own objects; a split cannot collide across them"
+		},
+		"packages/coding-agent/src/core/user-prose.ts#QUOTED_SPAN": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
 		"packages/coding-agent/src/extensions/html-render/bootstrap.ts#BOOTSTRAP_SCRIPT": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
