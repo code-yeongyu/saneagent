@@ -148,9 +148,18 @@ export function settledLanding(
 	return undefined;
 }
 
-/** Whether an import into `target` may proceed: only a receiving move whose commit has not begun, into its target. */
-export function landsAt(record: MoveRecord | undefined, landing: Landing, target: string): boolean {
-	return record?.state === "receiving" && landing.committing !== true && landing.target === target;
+/**
+ * Whether an import into `target` may proceed: only a receiving move whose commit has not begun, into its target as
+ * `sameTarget` compares two spellings of it.
+ */
+export async function landsAt(
+	record: MoveRecord | undefined,
+	landing: Landing,
+	target: string,
+	sameTarget: (recorded: string, asked: string) => Promise<boolean>,
+): Promise<boolean> {
+	if (record?.state !== "receiving" || landing.committing === true || landing.target === undefined) return false;
+	return sameTarget(landing.target, target);
 }
 
 export function landedElsewhere(record: MoveRecord | undefined, landing: Landing): string | undefined {

@@ -233,7 +233,7 @@ function stagingPath(path: string): string {
 }
 
 async function writeSocketSecretInPlace(path: string): Promise<Buffer> {
-	await mkdir(dirname(path), { recursive: true });
+	await mkdir(dirname(path), { recursive: true, mode: 0o700 });
 	const secret = randomBytes(SOCKET_SECRET_BYTES);
 	await writeFile(path, secret, { mode: 0o600 });
 	await chmod(path, 0o600);

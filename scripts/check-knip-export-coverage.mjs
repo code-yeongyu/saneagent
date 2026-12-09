@@ -9,13 +9,15 @@ import { appendProbes, copyRepo, knipUnusedExports, realTempDir } from "./knip-p
 
 // knip export coverage never shrinks (senpi#4421). A file is export-checked when knip, run with a given knip.jsonc,
 // reports a new unused export in it. This test appends one unused export to every source file of a temp copy of this
-// tree, runs knip once with this tree's knip.jsonc (the one CI runs) and once with the base branch's, and fails naming
-// every file the base config export-checked that this config no longer does (an added "exports" ignore, a dropped entry,
-// a workspace that lost includeEntryExports, a new `ignore` pattern).
+// tree, runs knip once with this tree's knip.jsonc (the one CI runs) and once with the knip.jsonc the branch forked from,
+// and fails naming every file that config export-checked that this config no longer does (an added "exports" ignore, a
+// dropped entry, a workspace that lost includeEntryExports, a new `ignore` pattern).
 //
-// The base is KNIP_COVERAGE_BASE (default origin/main), which must be fetched. When the base has no knip.jsonc yet, the
-// comparison uses the first knip.jsonc on the branch (oldest commit in <base>..KNIP_COVERAGE_HISTORY, default HEAD,
-// that added it). CI runs this from the Static checks job after fetching both (.github/workflows/ci.yml).
+// The branch forked from `git merge-base KNIP_COVERAGE_BASE KNIP_COVERAGE_HISTORY` (the base branch, default origin/main,
+// and the branch head, default HEAD): a widening that lands on the base after the fork is not the branch's loss, and it
+// binds the branch once the branch merges the base (senpi#8360). When the merge base has no knip.jsonc yet, the
+// comparison uses the first knip.jsonc on the branch (oldest commit in <base>..KNIP_COVERAGE_HISTORY that added it). CI
+// runs this from the Static checks job after fetching both down to their merge base (.github/workflows/ci.yml).
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
@@ -24,15 +26,19 @@ const gitOk = (...args) => spawnSync("git", args, { cwd: repo, stdio: "ignore" }
 
 function baseConfig() {
 	const base = process.env.KNIP_COVERAGE_BASE ?? "origin/main";
-	assert.ok(gitOk("rev-parse", "--verify", "--quiet", `${base}^{commit}`), `base ${base} is not available; fetch it (git fetch origin main) or set KNIP_COVERAGE_BASE`);
-	if (gitOk("cat-file", "-e", `${base}:knip.jsonc`)) return { source: `${base}:knip.jsonc`, text: git("show", `${base}:knip.jsonc`) };
 	const history = process.env.KNIP_COVERAGE_HISTORY ?? "HEAD";
+	assert.ok(gitOk("rev-parse", "--verify", "--quiet", `${base}^{commit}`), `base ${base} is not available; fetch it (git fetch origin main) or set KNIP_COVERAGE_BASE`);
+	const forkRun = spawnSync("git", ["merge-base", base, history], { cwd: repo, encoding: "utf8" });
+	const fork = forkRun.status === 0 ? forkRun.stdout.trim() : "";
+	assert.ok(fork, `${base} and ${history} have no merge base here; fetch enough history of both (CI deepens until one resolves) or set KNIP_COVERAGE_HISTORY`);
+	const forkName = `${fork.slice(0, 10)} (merge base of ${base} and ${history})`;
+	if (gitOk("cat-file", "-e", `${fork}:knip.jsonc`)) return { source: `${forkName}:knip.jsonc`, text: git("show", `${fork}:knip.jsonc`) };
 	const first = git("log", "--reverse", "--diff-filter=A", "--format=%H", `${base}..${history}`, "--", "knip.jsonc").split("\n").find(Boolean);
-	assert.ok(first, `${base} has no knip.jsonc and no commit in ${base}..${history} adds one; fetch the branch history or set KNIP_COVERAGE_HISTORY`);
-	return { source: `${first.slice(0, 10)}:knip.jsonc (first knip config on the branch; ${base} has none)`, text: git("show", `${first}:knip.jsonc`) };
+	assert.ok(first, `${forkName} has no knip.jsonc and no commit in ${base}..${history} adds one; fetch the branch history or set KNIP_COVERAGE_HISTORY`);
+	return { source: `${first.slice(0, 10)}:knip.jsonc (first knip config on the branch; ${forkName} has none)`, text: git("show", `${first}:knip.jsonc`) };
 }
 
-test("knip still export-checks every file the base branch's knip.jsonc export-checked", () => {
+test("knip still export-checks every file the knip.jsonc this branch forked from export-checked", () => {
 	const base = baseConfig();
 	const work = realTempDir("knip-export-coverage-");
 	try {
@@ -47,7 +53,7 @@ test("knip still export-checks every file the base branch's knip.jsonc export-ch
 		const lost = [...atBase].filter((file) => !atHead.has(file)).sort();
 		const gained = [...atHead].filter((file) => !atBase.has(file)).length;
 		console.log(`knip-export-coverage: ${probes.length} source files probed; ${base.source} export-checks ${atBase.size}, this tree ${atHead.size}; lost ${lost.length}, gained ${gained}`);
-		assert.deepEqual(lost, [], "files the base knip.jsonc export-checks that this knip.jsonc no longer does; drop the new ignore or entry change, or fix the dead export instead");
+		assert.deepEqual(lost, [], "files the fork point's knip.jsonc export-checks that this knip.jsonc no longer does; drop the new ignore or entry change, or fix the dead export instead");
 	} finally {
 		rmSync(work, { recursive: true, force: true });
 	}

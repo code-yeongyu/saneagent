@@ -54,6 +54,8 @@ describe("every extension event has a placement (RT11)", () => {
 				"session_before_tree",
 				"session_compact",
 				"session_compact_failed",
+				// Asked inside the loop's compaction lifecycle over the transcript branch, like session_before_compact.
+				"session_compact_requested",
 				"session_control_wake",
 				"session_hold_changed",
 				"session_info_changed",

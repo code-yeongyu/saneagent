@@ -387,6 +387,19 @@ describe("senpi#5632: delegated connections are decided by the engine's own clas
 			success: true,
 			data: { class: "device_admin", version: 1, digest: RPC_METHOD_CLASSES_DIGEST },
 		});
+		// senpi#6318: a single-field rule is answered as data a forwarder can apply itself; any other rule is not.
+		const setModel = await peer.send({ type: "classify_record", record: { type: "set_model", scope: "session" } });
+		expect(setModel).toMatchObject({
+			success: true,
+			data: {
+				class: "drive",
+				static: false,
+				rule: 1,
+				rule_data: { version: 1, field: "scope", map: { session: "drive" }, default: "device_admin" },
+			},
+		});
+		const prompt = await peer.send({ type: "classify_record", record: { type: "prompt", message: "hi" } });
+		expect(prompt.data).not.toHaveProperty("rule_data");
 		expect(await peer.send({ type: "classify_record", record: { type: "x5632_not_a_method" } })).toMatchObject({
 			success: true,
 			data: { class: null },

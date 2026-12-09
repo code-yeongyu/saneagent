@@ -34,6 +34,8 @@ export interface CompactionEntry extends EntryBase {
 	type: "compaction";
 	summary: string;
 	retainedTail: AgentMessage[];
+	/** The session's first user message, when it lies before the retained tail; projected verbatim (senpi#8307). */
+	firstUserMessage?: AgentMessage;
 	tokensBefore: number;
 	details?: JsonValue;
 	usage?: Usage;
@@ -363,6 +365,7 @@ export type DurableStructuralPreparation =
 			messagesToSummarize: CompactionPreparation["messagesToSummarize"];
 			turnPrefixMessages: CompactionPreparation["turnPrefixMessages"];
 			retainedTail: CompactionPreparation["retainedTail"];
+			firstUserMessage?: CompactionPreparation["firstUserMessage"];
 			isSplitTurn: boolean;
 			tokensBefore: number;
 			previousSummary?: string;

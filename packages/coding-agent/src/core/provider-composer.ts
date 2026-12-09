@@ -30,6 +30,7 @@ import {
 	transformContext,
 	wrapStreamWithToolCallMiddleware,
 } from "@earendil-works/pi-ai";
+import { findBuiltinModelCompat } from "@earendil-works/pi-ai/providers/all";
 import { classifierErrorResult, imageErrorResult } from "@earendil-works/pi-ai/utils/model-operations";
 import type { RetryPolicyProfile } from "@earendil-works/pi-ai/utils/retry-profile/types";
 import type { ModelConfig, ModelsJsonModel, ModelsJsonModelOverride, ModelsJsonProvider } from "./model-config.ts";
@@ -321,6 +322,7 @@ function modelFromJson(
 	providerConfig: ModelsJsonProvider,
 	defaults: { api?: Api; baseUrl?: string } | undefined,
 	catalogModel: AnyModel | undefined,
+	baseModel: AnyModel | undefined,
 	exactCatalogWindow?: (id: string) => number | undefined,
 ): ModelWithConfigMetadata {
 	const api = definition.api ?? providerConfig.api ?? defaults?.api;
@@ -342,6 +344,10 @@ function modelFromJson(
 		definition.discoveredContextWindow ??
 		(catalogModel && isModelType(catalogModel, "chat") ? catalogModel.contextWindow : undefined) ??
 		exactCatalogWindow?.(definition.id);
+	const catalogCompat =
+		baseModel && isModelType(baseModel, "chat") && baseModel.api === api
+			? baseModel.compat
+			: findBuiltinModelCompat(providerId, definition.id, api);
 	return {
 		id: definition.id,
 		name: definition.name ?? definition.id,
@@ -363,7 +369,7 @@ function modelFromJson(
 		samplingParams: definition.samplingParams,
 		headers: undefined,
 		cacheRetention: definition.cacheRetention ?? providerConfig.cacheRetention,
-		compat: mergeCompat(providerConfig.compat, definition.compat),
+		compat: mergeCompat(mergeCompat(catalogCompat, providerConfig.compat), definition.compat),
 	};
 }
 
@@ -473,6 +479,7 @@ function applyModelsJson(
 				baseUrl: extension?.baseUrl ?? defaults?.baseUrl,
 			},
 			existing,
+			configuredBaseModels[existingIndex],
 			exactCatalogWindow,
 		);
 		if (existingIndex >= 0) models[existingIndex] = model;

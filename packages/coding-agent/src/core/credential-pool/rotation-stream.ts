@@ -115,6 +115,7 @@ function blockPatch(
 			...base,
 			blockedUntil: now + Math.min(policy?.cooldownCapMs ?? block.cooldownMs, block.cooldownMs),
 			blockReason: "rate_limit",
+			blockedAt: now,
 			...(block.usageLimit ? { usageLimit: true as const } : {}),
 		};
 	}
@@ -183,9 +184,12 @@ export function streamWithCredentialRotation(
 	const pooled: PooledCredential | undefined = sources.credential;
 	const now = sources.now ?? Date.now;
 	const rememberAffinity = useAffinity && options.affinityKey !== undefined;
+	// A pinned pool never takes a round-robin turn: it peeks at the cursor for the fallback order (senpi#5100).
 	const roundRobin =
 		sources.policy?.accountStrategy === "round-robin"
-			? roundRobinState.session(sources.providerId, options.affinityKey)
+			? pooled?.pinned !== undefined
+				? roundRobinState.peek(sources.providerId, options.affinityKey)
+				: roundRobinState.session(sources.providerId, options.affinityKey)
 			: undefined;
 	// The account a failover just left. The switch is announced once the next account's attempt starts,
 	// so RPC clients and the TUI hear "from -> to" only for a switch that actually happens (senpi#2304).
@@ -194,11 +198,10 @@ export function streamWithCredentialRotation(
 	return runCredentialFailover<AssistantMessageEvent, RotationSlot>({
 		listSlots: () => listRotationSlots(sources, options.modelId === undefined ? {} : { modelId: options.modelId }),
 		select: (candidates) => {
-			const remembered =
-				roundRobin?.account ??
-				(rememberAffinity
-					? rememberedHeadroomAccount(sources.repository, sources.providerId, affinityKey)
-					: undefined);
+			const held = roundRobin?.account;
+			const remembered = rememberAffinity
+				? rememberedHeadroomAccount(sources.repository, sources.providerId, affinityKey)
+				: undefined;
 			const policy: SlotPickPolicy = {
 				affinityKey,
 				useAffinity,
@@ -210,18 +213,21 @@ export function streamWithCredentialRotation(
 					providerId: sources.providerId,
 					limits: subscriptionLimits.snapshot(),
 					now: now(),
+					...(held === undefined ? {} : { held }),
 					...(remembered === undefined ? {} : { remembered }),
 				},
 			};
 			const winner = pickRotationSlot(candidates, policy);
 			if (!winner) throw new Error("credential rotation selected from an empty candidate set");
 			// A pinned winner is the user's choice, not a headroom move or a round-robin turn, so it is never remembered.
+			// Only a headroom move is remembered: a winner the order itself picks (a failover's next account included)
+			// leaves the memory as it was (senpi#5100).
 			if (roundRobin !== undefined) {
 				if (winner.pinned !== true) roundRobin.account = winner.name;
 			} else if (
 				rememberAffinity &&
 				winner.pinned !== true &&
-				(remembered !== undefined || winner !== orderRotationSlots(candidates, policy)[0])
+				winner !== orderRotationSlots(candidates, policy)[0]
 			) {
 				rememberHeadroomAccount(sources.repository, sources.providerId, affinityKey, winner.name);
 			}
@@ -269,6 +275,7 @@ export function streamWithCredentialRotation(
 						lease: undefined,
 						blockedUntil: undefined,
 						blockReason: undefined,
+						blockedAt: undefined,
 						refusedGrant: undefined,
 						usageLimit: undefined,
 						// A healthy answer ends the failure run; a later limit starts its backoff afresh (senpi#3771).
@@ -322,6 +329,7 @@ export function streamWithCredentialRotation(
 					...(error === undefined ? {} : { excerpt: redactBlockExcerpt(credentialFailureText(error)) }),
 				});
 		},
+		providerId: sources.providerId,
 		now,
 	});
 }

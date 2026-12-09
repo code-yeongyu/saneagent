@@ -70,6 +70,7 @@ export class LifecycleStatus {
 				for (const item of source.items ?? []) parts.push(item.label ?? item.id);
 				if (source.omittedItems) parts.push(`+${source.omittedItems} named items`);
 			}
+			if (waits.backgroundOmitted) parts.push(`+${waits.backgroundOmitted} background sources`);
 			for (const child of waits.childReports ?? []) parts.push(`${child.label ?? child.taskId}: ${child.state}`);
 			if (waits.childReportsOmitted) parts.push(`+${waits.childReportsOmitted} child reports`);
 			for (const wait of waits.human) parts.push(wait.childLabel ? `${wait.kind}: ${wait.childLabel}` : wait.kind);
