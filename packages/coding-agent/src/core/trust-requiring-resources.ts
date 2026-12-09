@@ -1,4 +1,3 @@
-import { getAgentDir } from "../config.ts";
 import {
 	agentsSkillDirs,
 	listTrustGatedProjectContent,
@@ -20,14 +19,11 @@ export function projectAgentsSkillDirs(cwd: string, stopAt?: string): string[] {
  * entry, and a root `.mcp.json` while `agentDir`'s MCP settings import Claude configs. The user's home and every
  * folder above it are never a project (#2465).
  */
-export function hasTrustRequiringProjectResources(cwd: string, agentDir: string = getAgentDir()): boolean {
+export function hasTrustRequiringProjectResources(cwd: string, agentDir: string): boolean {
 	return listTrustGatedProjectContent(cwd, agentDir).length > 0;
 }
 
 /** `hasTrustRequiringProjectResources` without blocking: the same walk, answered through `node:fs/promises`. */
-export async function hasTrustRequiringProjectResourcesAsync(
-	cwd: string,
-	agentDir: string = getAgentDir(),
-): Promise<boolean> {
+export async function hasTrustRequiringProjectResourcesAsync(cwd: string, agentDir: string): Promise<boolean> {
 	return (await listTrustGatedProjectContentAsync(cwd, agentDir)).length > 0;
 }

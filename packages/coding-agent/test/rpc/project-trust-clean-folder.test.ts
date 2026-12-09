@@ -105,4 +105,37 @@ describe("a folder with nothing gated reads nothing and writes no gated content"
 			expect(existsSync(join(host.cwd, path))).toBe(true);
 		}
 	});
+
+	it("N3: write_project_file refuses trust-gated content on a vacuous basis", async () => {
+		const host = await startCleanHost();
+		for (const path of [
+			`${CONFIG_DIR_NAME}/settings.json`,
+			`${CONFIG_DIR_NAME}/extensions/x.ts`,
+			".agents/skills/x/SKILL.md",
+			".omo/rules/sub/.pi/SYSTEM.md",
+		]) {
+			const reply = await host.send({
+				type: "write_project_file",
+				sessionId: host.sessionId,
+				path,
+				content: "{}\n",
+				ifEtag: null,
+			});
+			expect({ path, success: reply.success }).toEqual({ path, success: false });
+			expect(existsSync(join(host.cwd, path))).toBe(false);
+		}
+	});
+
+	it("N3: an untrusted (refused) folder gets no instruction file either", async () => {
+		const host = await startCleanHost(["--no-approve"]);
+		const reply = await host.send({
+			type: "write_project_file",
+			sessionId: host.sessionId,
+			path: "AGENTS.md",
+			content: "# rules\n",
+			ifEtag: null,
+		});
+		expect(reply.success).toBe(false);
+		expect(existsSync(join(host.cwd, "AGENTS.md"))).toBe(false);
+	});
 });

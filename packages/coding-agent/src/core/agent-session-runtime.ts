@@ -338,7 +338,8 @@ export class AgentSessionRuntime {
 				const nothingToRebuild = async (): Promise<boolean> =>
 					loader instanceof DefaultResourceLoader &&
 					!loader.hasLoadedProjectContent() &&
-					(await listTrustGatedProjectContentAsync(session.sessionManager.getCwd())).length === 0;
+					(await listTrustGatedProjectContentAsync(session.sessionManager.getCwd(), session.agentDir)).length ===
+						0;
 				if (preset !== "full-access" && settings.isTrustFromFullAccess() && saved !== true) {
 					settings.setProjectTrusted(false);
 				} else if (preset === "full-access" && settings.canRestoreFullAccessTrust() && saved !== false) {

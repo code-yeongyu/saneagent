@@ -79,27 +79,28 @@ function ownerNote(path: string): string {
 }
 
 /** Gated content the folder would load from outside the folder itself, such as a parent's settings file. */
-function outsideContentLines(cwd: string): string[] {
+function outsideContentLines(cwd: string, agentDir: string): string[] {
 	const root = resolvePath(cwd);
 	const inside = (path: string) => path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
-	return listTrustGatedProjectContent(cwd)
+	return listTrustGatedProjectContent(cwd, agentDir)
 		.filter((path) => !inside(path))
 		.map((path) => `  ${path}${ownerNote(path)}`);
 }
 
-function formatProjectTrustPrompt(cwd: string): string {
-	const outside = outsideContentLines(cwd);
+function formatProjectTrustPrompt(cwd: string, agentDir: string): string {
+	const outside = outsideContentLines(cwd, agentDir);
 	const alsoLoads = outside.length === 0 ? "" : `\n\nTrusting it also loads:\n${outside.join("\n")}`;
 	return `Trust project folder?\n${cwd}\n\nThis allows ${APP_NAME} to load ${CONFIG_DIR_NAME} settings and resources, install missing project packages, and execute project extensions.${alsoLoads}`;
 }
 
 async function selectProjectTrustOption(
 	cwd: string,
+	agentDir: string,
 	ctx: ProjectTrustContext,
 ): Promise<ProjectTrustOption | undefined> {
 	const options = getProjectTrustOptions(cwd, { includeSessionOnly: true });
 	const selected = await ctx.ui.select(
-		formatProjectTrustPrompt(cwd),
+		formatProjectTrustPrompt(cwd, agentDir),
 		options.map((option) => option.label),
 	);
 	return options.find((option) => option.label === selected);
@@ -155,7 +156,7 @@ export async function resolveProjectTrusted(options: ResolveProjectTrustedOption
 		return false;
 	}
 
-	const selected = await selectProjectTrustOption(options.cwd, options.projectTrustContext);
+	const selected = await selectProjectTrustOption(options.cwd, options.agentDir, options.projectTrustContext);
 	if (selected !== undefined) {
 		await saveProjectTrustPromptResult(options.trustStore, selected);
 		return selected.trusted;

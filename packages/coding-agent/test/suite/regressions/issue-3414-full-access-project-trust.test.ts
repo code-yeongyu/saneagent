@@ -225,6 +225,39 @@ describe("Full access trusts the project without asking (#3414)", { timeout: 120
 		expect(rebuild).not.toHaveBeenCalled();
 	});
 
+	it("N7: leaving Full access rebuilds a folder whose only gated content is a root .mcp.json the session's agent dir imports", async () => {
+		// The process default agent dir imports nothing; only the session's own agent dir makes the root file count.
+		vi.stubEnv("SENPI_CODING_AGENT_DIR", join(scratch, "process-agent"));
+		await writeFile(join(agentDir, "mcp.json"), JSON.stringify({ settings: { importConfigs: ["claude"] } }));
+		const mcpOnly = join(home, "mcp-only");
+		await mkdir(mcpOnly, { recursive: true });
+		await writeFile(join(mcpOnly, ".mcp.json"), JSON.stringify({ mcpServers: {} }));
+		const runtime = runtimeOf(await open("full-access", mcpOnly));
+		expect(runtime.session.settingsManager.isProjectTrusted()).toBe(true);
+		const rebuild = vi.spyOn(runtime.session, "applyProjectTrustChange");
+
+		runtime.setPermissionPreset("ask");
+		await runtime.projectTrustChange;
+
+		expect(runtime.session.settingsManager.isProjectTrusted()).toBe(false);
+		expect(rebuild).toHaveBeenCalledOnce();
+	});
+
+	it("N7: leaving Full access rebuilds when a root .mcp.json the session's agent dir imports appeared after the last load", async () => {
+		vi.stubEnv("SENPI_CODING_AGENT_DIR", join(scratch, "process-agent"));
+		await writeFile(join(agentDir, "mcp.json"), JSON.stringify({ settings: { importConfigs: ["claude"] } }));
+		const late = join(home, "mcp-late");
+		await mkdir(late, { recursive: true });
+		const runtime = runtimeOf(await open("full-access", late));
+		await writeFile(join(late, ".mcp.json"), JSON.stringify({ mcpServers: {} }));
+		const rebuild = vi.spyOn(runtime.session, "applyProjectTrustChange");
+
+		runtime.setPermissionPreset("ask");
+		await runtime.projectTrustChange;
+
+		expect(rebuild).toHaveBeenCalledOnce();
+	});
+
 	it("a project extension loaded under Full access and deleted later is unloaded on leaving Full access", async () => {
 		const runtime = runtimeOf(await open("full-access"));
 		expect(loads()).toBe(1);

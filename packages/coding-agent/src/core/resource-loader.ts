@@ -653,7 +653,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		// Synchronous like the settings read above: an await here would let a session disposed mid-reload bail before
 		// its runner loads (#2852).
 		if (this.settingsManager.isProjectTrusted() && !this.projectContentLoaded)
-			this.projectContentLoaded = listTrustGatedProjectContent(this.cwd).length > 0;
+			this.projectContentLoaded = listTrustGatedProjectContent(this.cwd, this.agentDir).length > 0;
 		const { resolvedPaths, cliExtensionPaths } = await this.resolvePackagePaths({ refresh });
 		this.userSkillRoots = [...(resolvedPaths.skillRoots ?? []), ...(cliExtensionPaths.skillRoots ?? [])]
 			.filter((selection) => selection.kind === "user")

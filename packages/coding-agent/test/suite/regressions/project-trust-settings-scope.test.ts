@@ -98,11 +98,13 @@ describe("project trust covers every settings file the loader reads", () => {
 		});
 
 		it(`${layout.name}: the folder asks for trust exactly when the loader reads a settings file (sync)`, () => {
-			expect(hasTrustRequiringProjectResources(build(layout))).toBe(layout.settingsLoaded);
+			expect(hasTrustRequiringProjectResources(build(layout), join(home, "agent"))).toBe(layout.settingsLoaded);
 		});
 
 		it(`${layout.name}: the folder asks for trust exactly when the loader reads a settings file (async)`, async () => {
-			expect(await hasTrustRequiringProjectResourcesAsync(build(layout))).toBe(layout.settingsLoaded);
+			expect(await hasTrustRequiringProjectResourcesAsync(build(layout), join(home, "agent"))).toBe(
+				layout.settingsLoaded,
+			);
 		});
 	}
 });

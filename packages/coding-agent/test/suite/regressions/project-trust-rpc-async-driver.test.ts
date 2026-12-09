@@ -22,7 +22,7 @@ it("lists trust-gated content for an RPC client without blocking the event loop"
 	const cwd = join(parent, "sub");
 	mkdirSync(cwd, { recursive: true });
 	const order: string[] = [];
-	const listing = listTrustGatedProjectContentAsync(cwd).then((paths) => {
+	const listing = listTrustGatedProjectContentAsync(cwd, join(root, "agent")).then((paths) => {
 		order.push("listed");
 		return paths;
 	});

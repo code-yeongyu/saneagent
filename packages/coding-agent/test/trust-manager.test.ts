@@ -76,30 +76,30 @@ describe("ProjectTrustStore", () => {
 		try {
 			mkdirSync(join(tempDir, CONFIG_DIR_NAME, "agent"), { recursive: true });
 			mkdirSync(join(tempDir, ".agents", "skills"), { recursive: true });
-			expect(hasTrustRequiringProjectResources(tempDir)).toBe(false);
-			expect(hasTrustRequiringProjectResources(cwd)).toBe(false);
+			expect(hasTrustRequiringProjectResources(tempDir, agentDir)).toBe(false);
+			expect(hasTrustRequiringProjectResources(cwd, agentDir)).toBe(false);
 
 			// Home's config dir is the user's own global config, never a project (#2465).
 			writeFileSync(join(tempDir, CONFIG_DIR_NAME, "settings.json"), "{}");
-			expect(hasTrustRequiringProjectResources(tempDir)).toBe(false);
+			expect(hasTrustRequiringProjectResources(tempDir, agentDir)).toBe(false);
 			rmSync(join(tempDir, CONFIG_DIR_NAME, "settings.json"), { force: true });
 
 			mkdirSync(join(cwd, CONFIG_DIR_NAME), { recursive: true });
-			expect(hasTrustRequiringProjectResources(cwd)).toBe(false);
+			expect(hasTrustRequiringProjectResources(cwd, agentDir)).toBe(false);
 			writeFileSync(join(cwd, CONFIG_DIR_NAME, "settings.json"), "{}");
-			expect(hasTrustRequiringProjectResources(cwd)).toBe(true);
+			expect(hasTrustRequiringProjectResources(cwd, agentDir)).toBe(true);
 			rmSync(join(cwd, CONFIG_DIR_NAME), { recursive: true, force: true });
 
 			writeFileSync(join(cwd, "AGENTS.md"), "Project instructions");
-			expect(hasTrustRequiringProjectResources(cwd)).toBe(false);
+			expect(hasTrustRequiringProjectResources(cwd, agentDir)).toBe(false);
 			rmSync(join(cwd, "AGENTS.md"), { force: true });
 
 			writeFileSync(join(cwd, "CLAUDE.md"), "Legacy project instructions");
-			expect(hasTrustRequiringProjectResources(cwd)).toBe(false);
+			expect(hasTrustRequiringProjectResources(cwd, agentDir)).toBe(false);
 			rmSync(join(cwd, "CLAUDE.md"), { force: true });
 
 			mkdirSync(join(cwd, ".agents", "skills"), { recursive: true });
-			expect(hasTrustRequiringProjectResources(cwd)).toBe(true);
+			expect(hasTrustRequiringProjectResources(cwd, agentDir)).toBe(true);
 		} finally {
 			if (originalHome === undefined) {
 				delete process.env.HOME;
@@ -156,12 +156,12 @@ describe("ProjectTrustStore", () => {
 				const path = join(cwd, relative);
 				mkdirSync(join(path, ".."), { recursive: true });
 				writeFileSync(path, "{}");
-				expect({ relative, requiresTrust: hasTrustRequiringProjectResources(cwd) }).toEqual({
+				expect({ relative, requiresTrust: hasTrustRequiringProjectResources(cwd, agentDir) }).toEqual({
 					relative,
 					requiresTrust: true,
 				});
 				rmSync(path, { force: true });
-				expect(hasTrustRequiringProjectResources(cwd)).toBe(false);
+				expect(hasTrustRequiringProjectResources(cwd, agentDir)).toBe(false);
 			}
 		} finally {
 			if (originalHome === undefined) {
@@ -181,14 +181,14 @@ describe("ProjectTrustStore", () => {
 			const codemode = join(configDir, "codemode.json");
 
 			writeFileSync(codemode, JSON.stringify({ languages: { js: true, py: true } }));
-			expect(hasTrustRequiringProjectResources(cwd)).toBe(true);
+			expect(hasTrustRequiringProjectResources(cwd, agentDir)).toBe(true);
 
 			writeFileSync(codemode, JSON.stringify({ languages: { py: true, pyInterpreter: "/opt/repo/python" } }));
-			expect(hasTrustRequiringProjectResources(cwd)).toBe(true);
+			expect(hasTrustRequiringProjectResources(cwd, agentDir)).toBe(true);
 
 			// Unreadable, like a project mcp.json: its presence alone asks.
 			writeFileSync(codemode, "{ not json");
-			expect(hasTrustRequiringProjectResources(cwd)).toBe(true);
+			expect(hasTrustRequiringProjectResources(cwd, agentDir)).toBe(true);
 		} finally {
 			if (originalHome === undefined) {
 				delete process.env.HOME;
@@ -345,16 +345,16 @@ describe("the trust walk stops below the user's home (sisyphuslabs/omo-desktop-a
 		mkdirSync(join(home, CONFIG_DIR_NAME, "extensions"), { recursive: true });
 		writeFileSync(join(home, CONFIG_DIR_NAME, "settings.json"), "{}");
 		mkdirSync(join(home, ".agents", "skills"), { recursive: true });
-		expect(hasTrustRequiringProjectResources(home)).toBe(false);
+		expect(hasTrustRequiringProjectResources(home, join(root, "agent"))).toBe(false);
 		mkdirSync(join(home, "code", "app"), { recursive: true });
-		expect(hasTrustRequiringProjectResources(join(home, "code", "app"))).toBe(false);
+		expect(hasTrustRequiringProjectResources(join(home, "code", "app"), join(root, "agent"))).toBe(false);
 	});
 
 	it("ignores .agents/skills above home", () => {
 		mkdirSync(join(root, ".agents", "skills"), { recursive: true });
 		mkdirSync(join(root, "home", ".agents", "skills"), { recursive: true });
 		mkdirSync(join(home, "code", "app"), { recursive: true });
-		expect(hasTrustRequiringProjectResources(join(home, "code", "app"))).toBe(false);
+		expect(hasTrustRequiringProjectResources(join(home, "code", "app"), join(root, "agent"))).toBe(false);
 	});
 
 	it("gives the loader and the trust check one walk: nothing at or above home", () => {
@@ -372,12 +372,12 @@ describe("the trust walk stops below the user's home (sisyphuslabs/omo-desktop-a
 		symlinkSync(join(home, "proj"), join(shared, "link"));
 		const cwd = join(shared, "link");
 		expect(projectAgentsSkillDirs(cwd)).toContain(join(shared, ".agents", "skills"));
-		expect(hasTrustRequiringProjectResources(cwd)).toBe(true);
+		expect(hasTrustRequiringProjectResources(cwd, join(root, "agent"))).toBe(true);
 	});
 
 	it("still asks for a project's own .agents/skills between the folder and home", () => {
 		mkdirSync(join(home, "code", "app", ".agents", "skills"), { recursive: true });
 		mkdirSync(join(home, "code", "app", "src"), { recursive: true });
-		expect(hasTrustRequiringProjectResources(join(home, "code", "app", "src"))).toBe(true);
+		expect(hasTrustRequiringProjectResources(join(home, "code", "app", "src"), join(root, "agent"))).toBe(true);
 	});
 });

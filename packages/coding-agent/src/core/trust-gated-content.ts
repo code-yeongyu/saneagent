@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
-import { CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
+import { CONFIG_DIR_NAME } from "../config.ts";
 import { MAX_PARENT_CONFIG_SEARCH_DEPTH } from "../nearest-parent-config.ts";
 import { canonicalizePath, resolvePath } from "../utils/paths.ts";
 import { resolveInstructionScope } from "./instruction-scope.ts";
@@ -190,11 +190,15 @@ function* trustGatedContent(cwd: string, agentDir: string): Walk<string[]> {
 	return [...found];
 }
 
-export function listTrustGatedProjectContent(cwd: string, agentDir: string = getAgentDir()): string[] {
+/**
+ * The trust-gated content `cwd` holds for a session whose agent dir is `agentDir`. The agent dir is required: it decides
+ * whether a root `.mcp.json` is loaded, so a probe must name the session's own, never the process default.
+ */
+export function listTrustGatedProjectContent(cwd: string, agentDir: string): string[] {
 	return runSync(trustGatedContent(cwd, agentDir));
 }
 
-export function listTrustGatedProjectContentAsync(cwd: string, agentDir: string = getAgentDir()): Promise<string[]> {
+export function listTrustGatedProjectContentAsync(cwd: string, agentDir: string): Promise<string[]> {
 	return runAsync(trustGatedContent(cwd, agentDir));
 }
 

@@ -80,7 +80,7 @@ describe("the gated content of a folder", () => {
 		const cwd = join(root, "pkg");
 		mkdirSync(cwd, { recursive: true });
 		for (const dir of [root, cwd]) {
-			const listed = listTrustGatedProjectContent(dir);
+			const listed = listTrustGatedProjectContent(dir, join(home, "agent"));
 			expect(listed.length).toBeGreaterThan(0);
 			for (const path of listed) {
 				expect(isTrustGatedPath(relative(root, path).split(sep).join("/")), path).toBe(true);
