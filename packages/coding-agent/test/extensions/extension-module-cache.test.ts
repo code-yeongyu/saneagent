@@ -13,6 +13,7 @@ import {
 } from "../../src/core/extensions/extension-module-cache.ts";
 
 const fsSpies = vi.hoisted(() => ({ readFileSync: undefined as undefined | { mock: { calls: unknown[][] } } }));
+import { pinMtime, untilFilesystemClockPasses } from "./source-clock.ts";
 const remoteSource = vi.hoisted(() => ({ path: "", replacement: "", type: 0 }));
 vi.mock("node:fs", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs")>();
@@ -53,26 +54,6 @@ function writeSource(path: string, body: string): string {
 function touchForward(path: string): void {
 	const future = new Date(Date.now() + 2_000);
 	utimesSync(path, future, future);
-}
-
-/** A whole-second mtime, so restoring it after an edit leaves `mtimeNs` byte-identical. */
-const PINNED_MTIME_S = 1_700_000_000;
-
-function pinMtime(path: string): void {
-	utimesSync(path, PINNED_MTIME_S, PINNED_MTIME_S);
-}
-
-/**
- * Waits until the filesystem stamps a ctime later than `after` (its clock ticks coarsely), observed on a probe file,
- * so an inode change made next is guaranteed a different ctime. Bounded by attempts, not by elapsed time.
- */
-function untilFilesystemClockPasses(root: string, after: bigint): void {
-	const probe = join(root, ".clock-probe");
-	for (let attempt = 0; attempt < 1_000_000; attempt++) {
-		writeFileSync(probe, String(attempt));
-		if (statSync(probe, { bigint: true }).ctimeNs > after) return;
-	}
-	throw new Error("filesystem ctime never advanced");
 }
 
 function fakeImporter(files: string[], options: { reportsFiles?: boolean } = {}) {

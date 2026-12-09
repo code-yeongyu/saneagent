@@ -173,6 +173,7 @@ async function startLegacyHost(label: string): Promise<LegacyHost> {
 	if (startTime === undefined) throw new Error(`legacy host pid ${ensured.pid} has no readable start time`);
 	const paths = createHostDaemonPaths({ socket, agentDir: qa.agentDir });
 	await rm(paths.pointerFile, { force: true });
+	// Models a pre-layout-2 host, which wrote no per-generation record (senpi#4139).
 	for (const instanceId of await readdir(paths.generationsDir))
 		await rm(generationPaths(paths, instanceId).pidFile, { force: true });
 	const flatRecord = `${JSON.stringify({ pid: ensured.pid, processStartTime: startTime })}\n`;

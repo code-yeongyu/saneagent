@@ -22,8 +22,7 @@
  * @module core/extensions/extension-module-cache
  */
 
-import { createHash } from "node:crypto";
-import { readFileSync, statfsSync, statSync } from "node:fs";
+import { forgetVerifiedSources, sourceUnchanged } from "./extension-source-identity.ts";
 
 export type ExtensionModuleImporter = {
 	import(path: string, options: { default: true }): Promise<unknown>;
@@ -44,62 +43,6 @@ interface Generation {
 let generation: Generation | undefined;
 let pendingImporter: Promise<ExtensionModuleImporter> | undefined;
 let generationsCreated = 0;
-
-/** A timestamp younger than this may still be followed by a same-tick write that leaves it unchanged. */
-const RACY_TIMESTAMP_MS = 2_000;
-
-/** file -> `<fingerprint>\0<stat identity>` it was last proven to hold. */
-const verifiedSources = new Map<string, string>();
-const trustAttributesByDevice = new Map<bigint, boolean>();
-
-function canRememberIdentity(file: string, device: bigint): boolean {
-	const cached = trustAttributesByDevice.get(device);
-	if (cached !== undefined) return cached;
-	try {
-		const { type } = statfsSync(file);
-		// NFS_SUPER_MAGIC and FUSE_SUPER_MAGIC: on these mounts stat can remain stale after a remote write.
-		const trusted = type !== 0x6969 && type !== 0x65735546;
-		trustAttributesByDevice.set(device, trusted);
-		return trusted;
-	} catch {
-		// A failed mount probe isn't proof that stat is authoritative. Revalidate bytes on this lookup.
-		return false;
-	}
-}
-
-function fingerprintOf(file: string): string | undefined {
-	try {
-		return createHash("sha256").update(readFileSync(file, "utf8")).digest("hex");
-	} catch {
-		return undefined;
-	}
-}
-
-/** Stat identity, or undefined when the file is gone or too recently modified to be remembered. */
-function stableIdentityOf(file: string): { readonly key: string; readonly stable: boolean } | undefined {
-	try {
-		const stats = statSync(file, { bigint: true });
-		const newest = Number((stats.mtimeNs > stats.ctimeNs ? stats.mtimeNs : stats.ctimeNs) / 1_000_000n);
-		return {
-			key: `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`,
-			stable: Date.now() - newest > RACY_TIMESTAMP_MS && canRememberIdentity(file, stats.dev),
-		};
-	} catch {
-		return undefined;
-	}
-}
-
-function sourceUnchanged(file: string, fingerprint: string): boolean {
-	const identity = stableIdentityOf(file);
-	if (identity === undefined) return false;
-	const proven = `${fingerprint}\0${identity.key}`;
-	if (identity.stable && verifiedSources.get(file) === proven) return true;
-	if (fingerprintOf(file) !== fingerprint) return false;
-	// The identity was read BEFORE the hash: a write landing in between moves it, so the next lookup re-hashes.
-	if (identity.stable) verifiedSources.set(file, proven);
-	else verifiedSources.delete(file);
-	return true;
-}
 
 /** Stale means a file this generation already compiled changed or disappeared. */
 function sourcesUnchanged(live: Generation): boolean {
@@ -169,8 +112,7 @@ export function rememberExtensionFactory(
 
 export function clearExtensionCache(): void {
 	dropGeneration();
-	verifiedSources.clear();
-	trustAttributesByDevice.clear();
+	forgetVerifiedSources();
 }
 
 /** Test seam: how many module generations this process has compiled. */

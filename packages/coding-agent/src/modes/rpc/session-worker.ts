@@ -16,6 +16,7 @@ import { executionCallKey } from "../../core/session-call-keys.ts";
 import { recoveryCarrier, setSessionRecoveryEpoch } from "../../core/session-recovery-identity.ts";
 import { getDefaultSessionDir, type SessionManager } from "../../core/session-manager.ts";
 import { subscriptionLimits } from "../../core/subscription-limits/limit-store.ts";
+import { serveSubscriptionUsageRefresh } from "../../core/subscription-limits/usage-poller.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import { registerWebViewBroker } from "../../core/webview/webview-broker.ts";
 import { createCliRuntimeFactory } from "../../main.ts";
@@ -49,6 +50,7 @@ import { IssuedWorkerOwners } from "./session-worker-owners.ts";
 import { McpFormWorker } from "./mcp-form-worker.ts";
 import type { SecretInputRoute } from "./secret-input-requests.ts";
 import { WorkerSecretRoutes } from "./session-worker-secret-route.ts";
+import { WorkerUsageRefresh } from "./session-worker-usage-refresh.ts";
 
 if (isBunBinary) {
 	const { registerBunRuntimeModules } = await import("../../bun/runtime-modules.ts");
@@ -429,6 +431,9 @@ async function handle(message: HostToSessionWorker): Promise<void> {
 		case "subscription_limits":
 			for (const limits of message.accounts) subscriptionLimits.adopt(limits);
 			return;
+		case "usage_refreshed":
+			usageRefresh.settle(message.id, message.outcome);
+			return;
 		case "owners_retired":
 			issuedOwners.retire(message.owners);
 			return;
@@ -460,6 +465,10 @@ async function handle(message: HostToSessionWorker): Promise<void> {
 
 // A turn in this isolate reports into its own store; the host mirrors it so its clients see it (senpi#3695).
 subscriptionLimits.subscribeMirror((limits) => send({ type: "subscription_limits", limits }));
+// The poller runs on the host, so a forced re-read here (`/gpt-account try`, a person's turn on a held provider) is
+// the host's to run; its reading reaches this store through the mirror before the answer (senpi#3803).
+const usageRefresh = new WorkerUsageRefresh(send);
+serveSubscriptionUsageRefresh(usageRefresh.request);
 
 port.on("message", (message: HostToSessionWorker) => {
 	if (privateForms.receive(message)) return;

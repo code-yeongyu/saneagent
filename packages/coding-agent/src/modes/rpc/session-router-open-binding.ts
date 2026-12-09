@@ -38,6 +38,10 @@ export async function installOpenBinding(
 							host.pendingCapabilities.set(connectionId, [...capabilities]);
 						}
 					},
+					// senpi#6443: the client a connection names in its session-scoped set_client_info.
+					setClientId: (connectionId, clientId) => {
+						if (connectionId !== undefined) host.clientIds.set(connectionId, clientId);
+					},
 					connectionId: () => host.writer.currentConnection(),
 					relocationConnection: () => relocationConnection(host, openedSession.sessionId),
 					deliverTo: (connection, deliver) => host.writer.withConnection(connection, deliver),

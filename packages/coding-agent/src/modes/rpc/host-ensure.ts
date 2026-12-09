@@ -18,7 +18,7 @@ import {
 import { claimHostOwner } from "./host-daemon-state.ts";
 import { HostEnsureRefusedError } from "./host-decision.ts";
 import { decideEnsureAction as decide } from "./host-ensure-client.ts";
-import { unregisteredEndpointHeld } from "./host-ensure-liveness.ts";
+import { describeUnregisteredHolder, unregisteredEndpointHeld } from "./host-ensure-liveness.ts";
 import { hostEnsureLockOptions, hostEnsureLockTarget, prepareHostLockDirectory } from "./host-ensure-lock.ts";
 import {
 	EXISTING_HOST_PROBE_TIMEOUT_MS,
@@ -215,12 +215,7 @@ async function ensureHostLocked(
 	// holder is not ours to remove (I1): refuse with the reason instead. A stale entry nobody listens
 	// behind reads as free here, so the start below still replaces it.
 	if (await unregisteredEndpointHeld(socket))
-		throw new HostEnsureRefusedError(
-			socket,
-			"endpoint_occupied",
-			protocol,
-			"no host registration names this socket and its listener did not answer get_protocol_info",
-		);
+		throw new HostEnsureRefusedError(socket, "endpoint_occupied", protocol, await describeUnregisteredHolder(socket));
 	if (registeredHere) await clearHostRegistration(paths);
 	return startHost(paths, socket, options);
 }

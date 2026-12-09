@@ -71,6 +71,8 @@ export function createPublicProxy(options: PublicProxyOptions): Server {
 	// Half-open: the proxy ends a client after the host side ended, so a reply still in flight at the client's FIN is
 	// delivered (proxyWithAdmission bounds that wait).
 	const server = createServer({ allowHalfOpen: true }, (client) => {
+		// The engine judges by it whether this client arrived before a drain its hop may land after (senpi#5188).
+		const connectedAt = Date.now();
 		const auth = options.publicEndpoint
 			? new PublicRpcConnection(client, options.publicEndpoint, undefined, { ms: CHALLENGE_BUDGET_MS, schedule })
 			: undefined;
@@ -84,7 +86,9 @@ export function createPublicProxy(options: PublicProxyOptions): Server {
 				const socket = connectHop();
 				internal = socket;
 				return unlessUnresponsive(
-					internalKey ? connectInternalConnection(socket, internalKey) : connected(socket),
+					internalKey
+						? connectInternalConnection(socket, internalKey, { clientConnectedAt: connectedAt })
+						: connected(socket),
 					socket,
 					options.admission,
 				);

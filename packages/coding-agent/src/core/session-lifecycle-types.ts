@@ -42,9 +42,11 @@ export interface LifecycleWaits {
 		"taskId" | "childSessionId" | "runEpoch" | "state" | "label" | "since"
 	>[];
 	readonly childReportsOmitted?: number;
+	/** The first 32 background sources; `backgroundOmitted` counts the rest (senpi#5612). */
 	readonly background: readonly (LifecycleWaitSource & {
 		readonly retryAtMs?: number;
 	})[];
+	readonly backgroundOmitted?: number;
 	readonly human: readonly HumanWait[];
 }
 
