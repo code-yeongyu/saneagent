@@ -113,6 +113,8 @@ describe("job widget author: prefixed private-key bodies never reach the author"
 });
 
 const HEX = "3f786850e387550fdab836ed7e6dc881de23001b";
+/** Mixed-case base64 as wide as a PEM body line: a payload, not a key, because nothing around it is one. */
+const PAYLOAD = "eyJ1c2VyIjoiYWRhIiwicm9sZSI6ImFkbWluIiwic2NvcGUiOiJyZWFkOndyaXRlIn0Kx";
 
 /** Ordinary output that must pass unredacted, even right at a window cut. */
 const ORDINARY: readonly (readonly [string, readonly string[]])[] = [
@@ -122,6 +124,8 @@ const ORDINARY: readonly (readonly [string, readonly string[]])[] = [
 	["run of commit hashes", [`commit ${HEX}`, `commit ${HEX.split("").reverse().join("")}`, `commit ${HEX}`]],
 	["request log line", ["GET /api/v1/users 200 12ms"]],
 	["worker start line", ["Started worker pid=48213 queue=default"]],
+	// #4697: a base64 field in a log line is no key body line, whatever prefix the log adds.
+	["request log line with a base64 field", [`req 5 data=${PAYLOAD}`]],
 ];
 
 const NEGATIVE_PREFIXES: readonly (readonly [string, (index: number) => string])[] = [
@@ -129,9 +133,23 @@ const NEGATIVE_PREFIXES: readonly (readonly [string, (index: number) => string])
 	...PREFIXES,
 ];
 
-const NEGATIVE_CASES = NEGATIVE_PREFIXES.flatMap(([prefixName, prefix]) =>
-	ORDINARY.map(([name, lines]) => [`${name} / ${prefixName}`, prefix, lines] as const),
-);
+const negativeCases = (rows: typeof ORDINARY) =>
+	NEGATIVE_PREFIXES.flatMap(([prefixName, prefix]) =>
+		rows.map(([name, lines]) => [`${name} / ${prefixName}`, prefix, lines] as const),
+	);
+
+const NEGATIVE_CASES = negativeCases(ORDINARY);
+
+/**
+ * Ordinary output right after a gap, read through to the end of the source. A body-shaped run still
+ * open at a sample window's cut is redacted by design (its END marker may be in the unread text), so
+ * these rows are not also placed before a cut.
+ */
+const AFTER_GAP_CASES = negativeCases([
+	...ORDINARY,
+	// #4697: an ordinary `Name: value` line is no armor header, so it ends the gap before a payload run.
+	["status line, then base64 payload lines", ["Status: ok", PAYLOAD, PAYLOAD.split("").reverse().join("")]],
+]);
 
 describe("job widget author: ordinary prefixed output is kept", () => {
 	it.each(NEGATIVE_CASES)("%s", async (_name, prefix, ordinary) => {
@@ -258,7 +276,7 @@ describe("job widget views: prefixed private-key bodies are never published", ()
 			registry.dispose();
 		});
 
-		it.each(NEGATIVE_CASES)("keeps %s right after a gap the tap dropped", async (_name, prefix, ordinary) => {
+		it.each(AFTER_GAP_CASES)("keeps %s right after a gap the tap dropped", async (_name, prefix, ordinary) => {
 			const { registry, sent, refresh } = registryFor(makeAuthor);
 			const lines = prefixAll(ordinary, prefix, 60);
 			const pre = text(prefixAll(PRE, prefix));

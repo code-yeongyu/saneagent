@@ -10,7 +10,9 @@
  */
 import { chmod } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
+import { errorMessage } from "../rpc/host-supervisor-log.ts";
 import { attachJsonlLineReader, MAX_RPC_LINE_CHARACTERS, serializeJsonLine } from "../rpc/jsonl.ts";
+import { RPC_ERROR_INTERNAL } from "../rpc/rpc-error-types.ts";
 import { rpcCommandShapeError } from "../rpc/rpc-input-validation.ts";
 import type { SessionEventWriterConnection } from "../rpc/session-event-connection.ts";
 import { socketSink } from "../rpc/socket-sink.ts";
@@ -101,7 +103,18 @@ async function answer(connection: ControlConnection, line: string, handlers: Con
 		connection.send(failure(undefined, "parse", shapeError ?? "RPC command needs a string `type`."));
 		return;
 	}
-	const answer = await handlers.command(connection, parsed);
+	let answer: object | null;
+	try {
+		answer = await handlers.command(connection, parsed);
+	} catch (cause) {
+		// A handler that throws still owes the request its answer, as on a host (senpi#6483); dropped, the client
+		// waited forever (senpi#6074).
+		answer = {
+			...failure(parsed.id, parsed.type, RPC_ERROR_INTERNAL),
+			errorCode: RPC_ERROR_INTERNAL,
+			errorData: { detail: errorMessage(cause) },
+		};
+	}
 	if (answer === null) return;
 	connection.send(answer);
 }

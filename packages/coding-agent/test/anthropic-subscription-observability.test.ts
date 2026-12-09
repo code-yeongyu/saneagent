@@ -1,5 +1,5 @@
 import type { Api, AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	type Options,
 	overrideSdkBoundary,
@@ -12,6 +12,7 @@ import {
 import {
 	type ContinuityObservation,
 	consumePendingCloseCause,
+	observeSessionSyncDecision,
 	overrideContinuityObservabilityBoundary,
 	recordPendingCloseCause,
 	resetContinuityObservabilityBoundary,
@@ -25,6 +26,12 @@ import {
 	resetSessionRegistryBoundary,
 } from "../src/core/extensions/builtin/anthropic-subscription/session-registry.ts";
 import { streamAnthropicSubscription } from "../src/core/extensions/builtin/anthropic-subscription/stream.ts";
+
+// These cases assert continuity decisions on the flat replay; a native-frame seed would also write its transcript
+// under the real HOME, which these scripted lanes inherit (senpi#1977).
+beforeEach(() => {
+	process.env.SENPI_CLAUDE_SDK_OAUTH_REPLAY = "flat";
+});
 
 const model: Model<Api> = {
 	id: "claude-test",
@@ -50,8 +57,11 @@ class ResidentQuery implements SdkQueryHandle, AsyncIterator<SDKMessage> {
 	private readonly queued: SDKMessage[] = [];
 	private readonly readers: Array<(value: IteratorResult<SDKMessage>) => void> = [];
 
-	constructor(prompt: AsyncIterable<SDKUserMessage>, options: Options) {
+	private readonly resultExtras: Record<string, unknown>;
+
+	constructor(prompt: AsyncIterable<SDKUserMessage>, options: Options, resultExtras: Record<string, unknown> = {}) {
 		this.options = options;
+		this.resultExtras = resultExtras;
 		void this.consume(prompt);
 	}
 
@@ -105,6 +115,7 @@ class ResidentQuery implements SdkQueryHandle, AsyncIterator<SDKMessage> {
 					user_message_uuid: uuid,
 					uuid: `result-${uuid}`,
 					session_id: sessionId,
+					...this.resultExtras,
 				}),
 			);
 		}
@@ -165,6 +176,7 @@ function observationSink() {
 }
 
 afterEach(() => {
+	delete process.env.SENPI_CLAUDE_SDK_OAUTH_REPLAY;
 	for (const sessionId of sessionIds) closeSession(sessionId, "test_cleanup");
 	sessionIds.clear();
 	resetSessionRegistryBoundary();
@@ -353,12 +365,63 @@ describe("Claude SDK OAuth continuity observations", () => {
 					kind: "bootstrap",
 					reason: "registry_miss",
 					count: 1,
+					replayMode: "flat",
 					// The serving seat as a digest; a first turn has no earlier seat to compare (oh-my-openagent#10304).
 					seat: expect.stringMatching(/^[0-9a-f]{8}$/),
 					sessionId,
 				},
 			},
 		]);
+	});
+
+	it("carries the retained attempt's cache cost and native turn count on the observation and log line (#1976)", async () => {
+		residentBoundary(
+			(prompt, options) =>
+				new ResidentQuery(prompt, options, {
+					num_turns: 2,
+					usage: {
+						input_tokens: 12,
+						output_tokens: 40,
+						cache_read_input_tokens: 0,
+						cache_creation_input_tokens: 397_299,
+					},
+				}),
+		);
+		const sink = observationSink();
+		const sessionId = "observability-cost";
+		await streamAnthropicSubscription(
+			model,
+			{ messages: [{ role: "user", content: "one", timestamp: 1 }] },
+			{ cwd: process.cwd(), ...mainOptions(sessionId) },
+		).result();
+
+		const cost = { cacheRead: 0, cacheWrite: 397_299, inputTokens: 12, numTurns: 2 };
+		expect(sink.observations).toEqual([expect.objectContaining({ kind: "bootstrap", ...cost })]);
+		expect(sink.logged.find((line) => line.event === "claude_sdk_oauth_session_continuity")?.data).toEqual(
+			expect.objectContaining(cost),
+		);
+	});
+
+	it.each([
+		["tainted_compaction", true],
+		["model_changed", true],
+		["branch_diverged", true],
+		["tainted_fork", true],
+		["cross_root_unsupported", true],
+		["assistant_rewritten", false],
+		["registry_miss", false],
+		["sent_stream_diverged", false],
+		["resume_initialization_failed", false],
+	] as const)("classifies a %s flatten as an expected rebuild: %s (#1976)", (reason, expected) => {
+		const observation = observeSessionSyncDecision({
+			kind: "cold-seed",
+			reason,
+			deltaMessages: 3,
+			firstTurn: false,
+			senpiSessionId: `classify-${reason}`,
+		});
+		expect(observation.kind).toBe("flatten");
+		expect(observation.expectedRebuild).toBe(expected ? true : undefined);
 	});
 
 	it("sanitizes arbitrary close and pump errors into the fixed cause vocabulary", () => {

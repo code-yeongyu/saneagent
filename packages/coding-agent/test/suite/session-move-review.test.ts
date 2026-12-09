@@ -320,7 +320,7 @@ describe("session move review fixes (senpi#3631)", () => {
 		expect(admittedInputs(source)).toEqual(["queued follow-up"]);
 	});
 
-	it("#given an import that crashed after staging session_moved_in but before the re-queue #then running it again queues the input once", async () => {
+	it("#given an import that crashed after staging session_moved_in but before the re-queue #then running it again queues the input once and leaves none of that staging", async () => {
 		const { cwdB, bundleDir, ledger, readIdentity } = await setup();
 		const sessionDir = getDefaultSessionDir(cwdB);
 		const staged = join(sessionDir, ".move-staging", encodeURIComponent(MOVE), `x_${SESSION_ID}.jsonl`);
@@ -336,6 +336,7 @@ describe("session move review fixes (senpi#3631)", () => {
 		});
 		const { sessionFile } = await importMovedSession({ bundleDir, targetCwd: cwdB, ledger, readIdentity });
 		expect(admittedInputs(sessionFile)).toEqual(["queued follow-up"]);
+		expect(existsSync(join(sessionDir, ".move-staging", encodeURIComponent(MOVE)))).toBe(false);
 	});
 
 	it("#given a move the receiver was asked about before it arrived #then the late import is refused", async () => {

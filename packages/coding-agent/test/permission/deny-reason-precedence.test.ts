@@ -97,7 +97,7 @@ describe("LOW 5 (unit): the service reports the deciding deny rule", () => {
 			[{ permission: "*", pattern: "*", action: "allow" }, denyRule],
 			[{ permission: "edit", pattern: "/x/probe.txt", action: "allow" }],
 			createLocalEventEmitter(),
-			"full-access",
+			{ name: "full-access", layer: "cli" },
 		);
 
 		// when the denied call is decided at the one decision point

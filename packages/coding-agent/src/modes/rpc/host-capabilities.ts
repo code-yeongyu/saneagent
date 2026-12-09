@@ -26,6 +26,7 @@ import {
 	DETACH_CONNECTION_CAPABILITY,
 	DURABLE_SESSION_ID_CAPABILITY,
 	HOST_TOOLS_CAPABILITY,
+	INLINE_HTML_CAPABILITY,
 	PEER_AGENT_ROLE_CAPABILITY,
 	PERSON_INPUTS_CAPABILITY,
 	SAME_ACCOUNT_DELEGATION_CAPABILITY,
@@ -77,11 +78,14 @@ import {
 	MOVE_SESSION_IMPORT_OPEN_CAPABILITY,
 	MOVE_SESSION_IMPORT_SESSION_DIR_CAPABILITY,
 	MOVE_SESSION_INLINE_MAX_BYTES_CAPABILITY,
+	MOVE_SESSION_OWNERSHIP_CAPABILITY,
+	MOVE_SESSION_PREPARE_OCCUPIED_CAPABILITY,
 	MOVE_SESSION_PREPARE_REPOSITORY_CAPABILITY,
 	MOVE_SESSION_REVOKE_CAPABILITY,
 	MOVE_SESSION_STATUS_LANDED_PATH_CAPABILITY,
 	MOVE_SESSION_STATUS_LANDING_CAPABILITY,
 	MOVE_SESSION_STATUS_WRITABLE_CAPABILITY,
+	RELEASE_SESSION_EXPECT_ID_CAPABILITY,
 } from "./session-move-wire.ts";
 
 /** `unload_session` and `session_parked.reason` (senpi#3225). */
@@ -89,6 +93,12 @@ const UNLOAD_SESSION_CAPABILITY = "unload_session";
 
 /** `unload_session { deliveries: "refuse" }` and `pending.deliveries` on its `work_pending` refusal (senpi#7004). */
 const UNLOAD_REFUSE_DELIVERIES_CAPABILITY = "unload_refuse_deliveries";
+
+/** `unload_session { dryRun: true }`: what the unload would do now, and nothing else (senpi#6443). */
+const UNLOAD_SESSION_DRY_RUN_CAPABILITY = "unload_session_dry_run";
+
+/** `set_client_info { client_id }`: holds are counted per CLIENT, so a client's own second connection is not "another" (senpi#6443). */
+const CLIENT_IDENTITY_CAPABILITY = "client_identity";
 
 /** `get_subscription_limits` and the `subscription_limits` host record (senpi#3370). */
 const SUBSCRIPTION_LIMITS_CAPABILITY = "subscription_limits";
@@ -194,6 +204,8 @@ export function multiSessionHostCapabilities(options: {
 			UNLOAD_SESSION_CAPABILITY,
 			UNLOAD_REFUSE_DELIVERIES_CAPABILITY,
 			UNLOAD_GRACEFUL_CAPABILITY,
+			UNLOAD_SESSION_DRY_RUN_CAPABILITY,
+			CLIENT_IDENTITY_CAPABILITY,
 			// Only a multi-session host owns a move ledger and the hosted-session list export checks against.
 			MOVE_SESSION_CAPABILITY,
 			MOVE_SESSION_REVOKE_CAPABILITY,
@@ -207,12 +219,17 @@ export function multiSessionHostCapabilities(options: {
 			// ...and answers a session's or a folder's recorded repository, and checks it before a release (senpi#6435).
 			MOVE_SESSION_IDENTITY_CAPABILITY,
 			MOVE_SESSION_PREPARE_REPOSITORY_CAPABILITY,
+			// ...and refuses a landing file that is already taken, before the release (senpi#6471).
+			MOVE_SESSION_PREPARE_OCCUPIED_CAPABILITY,
 			// ...and says where an accepted move landed (senpi#6436).
 			MOVE_SESSION_STATUS_LANDED_PATH_CAPABILITY,
 			// ...and whether the copy there can still be written (senpi#6473).
 			MOVE_SESSION_STATUS_WRITABLE_CAPABILITY,
 			// ...and a `status` that names where the move would have landed is answered from the file there first.
 			MOVE_SESSION_STATUS_LANDING_CAPABILITY,
+			// ...and its release compares the session the caller expects (senpi#6484).
+			RELEASE_SESSION_EXPECT_ID_CAPABILITY,
+			MOVE_SESSION_OWNERSHIP_CAPABILITY,
 			// A host session asks the client that offers it to continue the session elsewhere (`host_request`).
 			SESSION_RELOCATION_CAPABILITY,
 			SESSION_CONTEXT_CAPABILITY,
@@ -232,6 +249,8 @@ export function multiSessionHostCapabilities(options: {
 			BROWSER_ENGINE_CAPABILITY,
 			// Every session attaches its host tools through the SDK, so an app may serve them (senpi#5045).
 			HOST_TOOLS_CAPABILITY,
+			// show_html_page reports an inline display only to a session whose client declared inline_html (senpi#6346).
+			INLINE_HTML_CAPABILITY,
 			// Each session's caller env lives on its own launch profile; the host process never holds it (senpi#4381).
 			SESSION_ENV_CAPABILITY,
 			// Each session's fallback chain is its own in-memory settings override, never the host's file.
