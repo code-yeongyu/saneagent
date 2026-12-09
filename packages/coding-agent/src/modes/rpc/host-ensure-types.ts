@@ -2,6 +2,7 @@
 import type { ServingProbeClock } from "./host-endpoint-serving.ts";
 import type { HostLifecyclePolicyInput } from "./host-lifecycle.ts";
 import type { StartupMark } from "./host-startup-policy.ts";
+import type { PresenterRelayResult } from "./mcp-presenter-bootstrap.ts";
 import type { Duplex } from "node:stream";
 
 /**
@@ -69,6 +70,8 @@ export interface EnsureHostOptions {
 }
 
 export interface EnsuredHost {
+	/** Present only when the caller supplied a presenter channel for this fresh launch. */
+	readonly presenterEnrollment?: PresenterRelayResult;
 	readonly pid: number;
 	readonly socket: string;
 	readonly reused: boolean;

@@ -33,7 +33,7 @@ export interface CodemodeMemorySettings {
 	readonly retainedImagesMb: number;
 	/**
 	 * Minutes with no cell running or queued before a kernel gives its memory back and restarts on the next cell. Absent:
-	 * 30 for a kernel that can tell whether anything is alive in it (JavaScript), never for the others. 0: never.
+	 * 30 for JavaScript, 10 for Python when idle with no user globals and nothing alive, never for Ruby/Julia. 0: never.
 	 */
 	readonly idleParkMinutes?: number;
 }

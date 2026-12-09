@@ -19,9 +19,10 @@
  *   answered (a permission prompt) is no refusal: the unload aborts it, which cancels the dialog, as if
  *   `interrupt` were set (senpi#6683). A run with a tool body executing is not parked, even when a dialog
  *   is open: the body may be doing real work beside the dialog.
- * - `extension_work`: a published wake source other than child tasks (background terminal jobs, monitors,
- *   detached eval cells, a pending question). The teardown stops that work and most of it does not come
- *   back on reopen, so only `force` unloads past it; the refusal names the sources.
+ * - `extension_work`: a published wake source other than child tasks (background terminal jobs, non-persistent
+ *   monitors, detached eval cells, a pending question). The teardown stops that work and a reopen does not bring it
+ *   back, so only `force` unloads past it; the refusal names the sources. Work its source reports restorable
+ *   (persistent monitors, persisted by the teardown and re-armed by the reopen; senpi#3872) never refuses.
  * - `children_live`: the session started child tasks that are still working (a `senpi-task` wake source)
  *   or worker sessions here name it as their parent or root. `children: "detach"` leaves them running.
  * - `attached`: other clients hold the session. `force` unloads anyway; they receive the park.
@@ -29,9 +30,9 @@
  */
 import type { AgentSession } from "../../core/agent-session.ts";
 import { ClientAdmissions } from "./client-admissions.ts";
-import { beginEffect, effectAnswer, isEffectBegin } from "./effect-commands.ts";
+import { beginEffect, effectAnswer, isEffectBegin, recordedEffect } from "./effect-answers.ts";
 import { EffectLedger } from "./effect-ledger.ts";
-import type { EffectActor } from "./effect-record.ts";
+import type { EffectActor, EffectStatus } from "./effect-record.ts";
 import type { RpcCommand, RpcResponse, RpcUnloadAnswer, UnloadRefusalReason } from "./rpc-types.ts";
 import { sessionDialogRequests } from "./session-extension-ui-requests.ts";
 import type { RpcSessionEntry } from "./session-registry.ts";
@@ -106,23 +107,22 @@ export async function unloadSession(port: SessionUnloadPort, command: UnloadSess
 	const first = loaded(port, command.sessionId);
 	if ("reason" in first) return answer(command, refused(first));
 	const { effectId } = command;
+	// Before the effect ledger: a dry run records nothing, so its effectId stays free for the real call. An id the
+	// ledger already holds is answered as the real call would be: the replay, or the conflict for another payload.
+	if (command.dryRun === true) {
+		const recorded =
+			effectId === undefined ? undefined : recordedEffect(first.session, "unload", { ...command, effectId });
+		if (recorded === undefined)
+			return dryRunAnswer(command, blockers(port, command, first.session, first.durableSessionId));
+		return "type" in recorded ? recorded : answer(command, replayed(recorded, command.sessionId));
+	}
 	if (effectId !== undefined) {
 		const begun = await beginEffect({ session: first.session, by: port.by, sessionId: command.sessionId }, "unload", {
 			...command,
 			effectId,
 		});
 		if (!isEffectBegin(begun)) return begun;
-		if ("replay" in begun)
-			return answer(command, {
-				outcome: begun.replay.state === "failed" ? "refused" : "unloaded",
-				// A replayed refusal answers the same reason, detail and action as the first one, and either answer names
-				// the deliveries the first one handed back.
-				...refusalFields(begun.replay.outcome),
-				...(begun.replay.pending === undefined ? {} : { pending: begun.replay.pending }),
-				...(begun.replay.dropped === undefined ? {} : { dropped: begun.replay.dropped }),
-				...(begun.replay.detached === undefined ? {} : { detached: begun.replay.detached }),
-				...effectAnswer(begun.replay, command.sessionId, true),
-			});
+		if ("replay" in begun) return answer(command, replayed(begun.replay, command.sessionId));
 	}
 	const blocked = blockers(port, command, first.session, first.durableSessionId);
 	if (command.graceful === true) return closeGracefully(port, command, first, blocked);
@@ -242,6 +242,53 @@ async function claimAndUnload(
 	});
 }
 
+/**
+ * A recorded unload answered again: a replayed refusal carries the same reason, detail and action as the first one,
+ * and either answer names the deliveries the first one handed back and the children it left running.
+ */
+function replayed(recorded: EffectStatus, sessionId: string): RpcUnloadAnswer {
+	return {
+		outcome: recorded.state === "failed" ? "refused" : "unloaded",
+		...refusalFields(recorded.outcome),
+		...(recorded.pending === undefined ? {} : { pending: recorded.pending }),
+		...(recorded.dropped === undefined ? {} : { dropped: recorded.dropped }),
+		...(recorded.detached === undefined ? {} : { detached: recorded.detached }),
+		...effectAnswer(recorded, sessionId, true),
+	};
+}
+
+/**
+ * What the real call would do now, from the same blockers and the same decisions, in the same order: `deliveries:
+ * "refuse"` with a running turn refuses on the unread deliveries first; a graceful close waits for the interruptible
+ * blockers and interrupts nothing; otherwise an interruptible blocker is interrupted with `interrupt` (a run parked on an
+ * unanswered dialog needs none) and the first standing one refuses. A standing blocker refuses before the interrupt
+ * step, so a refused answer names nothing in `interruptible`: the real call leaves that work running.
+ */
+function dryRunAnswer(command: UnloadSessionCommand, blocked: readonly Refusal[]): RpcResponse {
+	const unread = blocked.find((refusal) => refusal.deliveries !== undefined);
+	if (
+		command.graceful !== true &&
+		command.deliveries === "refuse" &&
+		unread !== undefined &&
+		blocked.some((refusal) => refusal.reason === "turn_active")
+	)
+		return answer(command, {
+			...refused({ ...unread, action: ACTIONS.work_pending_refused_deliveries }),
+			blockers: [...blocked],
+			interruptible: [],
+		});
+	const stops = (refusal: Refusal) =>
+		interruptible(refusal) && command.graceful !== true && (command.interrupt === true || refusal.parked === true);
+	const waitsFor = (refusal: Refusal) => interruptible(refusal) && command.graceful === true;
+	const standing = blocked.filter((refusal) => !stops(refusal) && !waitsFor(refusal));
+	const first = standing[0];
+	return answer(command, {
+		...(first === undefined ? { outcome: "ready" as const } : refused(first)),
+		blockers: standing,
+		interruptible: first === undefined ? blocked.filter(stops) : [],
+	});
+}
+
 function interruptible(refusal: Refusal): boolean {
 	return refusal.reason === "turn_active" || refusal.reason === "work_pending";
 }
@@ -291,9 +338,8 @@ function blockers(
 			action: ACTIONS.work_pending,
 			...(unwritten.length === 0 ? {} : { deliveries: [...unwritten] }),
 		});
-	const sources = session.activeWakeSources;
-	const childSources = sources.filter((source) => CHILD_TASK_SOURCE.test(source));
-	const otherSources = sources.filter((source) => !CHILD_TASK_SOURCE.test(source));
+	const childSources = session.activeWakeSources.filter((source) => CHILD_TASK_SOURCE.test(source));
+	const otherSources = session.unrestorableWakeSources.filter((source) => !CHILD_TASK_SOURCE.test(source));
 	// A graceful close stops this work cleanly in its teardown: monitors and loops are not restored on a reopen.
 	if (otherSources.length > 0 && command.force !== true && command.graceful !== true)
 		found.push({
@@ -326,7 +372,8 @@ function loaded(
 	if (entry.state !== "open") return { reason: "session_closing", detail: "the session is already closing" };
 	const session = entry.runtime?.session;
 	if (session === undefined) return { reason: "unsupported", detail: "a worker isolate owns this session's runtime" };
-	const sessionPath = entry.sessionPath ?? session.sessionFile;
+	// Read from the session this unload acts on, never from the host's record of the handle (senpi#6484).
+	const sessionPath = session.sessionFile;
 	if (sessionPath === undefined)
 		return {
 			reason: "unsupported",
@@ -384,5 +431,6 @@ function refused(refusal: Refusal): RpcUnloadAnswer {
 }
 
 function answer(command: UnloadSessionCommand, data: RpcUnloadAnswer): RpcResponse {
-	return { id: command.id, type: "response", command: "unload_session", success: true, data };
+	const marked = command.dryRun === true ? { ...data, dry_run: true as const } : data;
+	return { id: command.id, type: "response", command: "unload_session", success: true, data: marked };
 }

@@ -31,7 +31,7 @@ export function classifyRecord(record: object): DelegationResponse {
 				? {}
 				: typeof entry === "string"
 					? { static: true }
-					: { static: false, rule: entry.version }),
+					: { static: false, rule: entry.version, ...("data" in entry ? { rule_data: entry.data } : {}) }),
 		},
 	};
 }

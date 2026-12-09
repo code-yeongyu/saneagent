@@ -28,6 +28,7 @@ import {
 import { parseArgs } from "../../src/cli/args.ts";
 import type { InlineExtension } from "../../src/core/extensions/types.ts";
 import type { CliRuntimeConfiguration } from "../../src/main.ts";
+import { ProjectTrustStore } from "../../src/core/trust-manager.ts";
 import { createLooplessHandScopes } from "../../src/modes/rpc/remote-executor-scope.ts";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -82,6 +83,11 @@ export async function handDirs(prefix: string): Promise<HandDirs> {
 	await mkdir(cwd, { recursive: true });
 	cleanups.push(() => rm(scratch, { recursive: true, force: true }));
 	return { scratch, cwd, agentDir };
+}
+
+/** Saves the person's trust decision for the hand's project, as `/trust` does: its project hooks may run (senpi#8324). */
+export async function trustHandProject(dirs: HandDirs): Promise<void> {
+	await new ProjectTrustStore(dirs.agentDir).set(dirs.cwd, true);
 }
 
 export function handConfiguration(dirs: HandDirs, extraArgs: readonly string[] = []): CliRuntimeConfiguration {

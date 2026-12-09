@@ -25,6 +25,8 @@ it("a TUI secret prompt with a sealed route goes through the race, and the TUI a
 	const sealed = {
 		open: vi.fn(() => ({ id: "request-1", result: result.promise })),
 		requests: { answerLocal: vi.fn() },
+		// The presenter control is live: nothing withdrew the sealed offer (senpi#5990).
+		withdrawn: vi.fn(() => false),
 	};
 	const { ui, typed } = mode(sealed);
 	const answered = ui.input("API key", undefined, { secret: true });
@@ -39,6 +41,7 @@ it("a TUI secret prompt with a sealed route goes through the race, and the TUI a
 	expect(sealed.requests.answerLocal).toHaveBeenCalledWith("request-1", "typed-in-the-tui");
 	result.resolve("typed-in-the-tui");
 	expect(await answered).toBe("typed-in-the-tui");
+	expect(sealed.withdrawn).toHaveBeenCalledWith("request-1");
 });
 
 it("a non-secret TUI input never touches the sealed route", async () => {

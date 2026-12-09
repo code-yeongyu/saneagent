@@ -124,6 +124,9 @@ async function list(agentDir: string, json: boolean): Promise<number> {
 			? `Runner: active (pid ${watchers.map((runner) => runner.pid).join(", ")})`
 			: `Runner: none (start one with \`${APP_NAME} schedule run --watch\`)`,
 	);
+	const sessions = runners.filter((runner) => runner.holder === "session");
+	if (sessions.length > 0)
+		lines.push(`Open sessions delivering their own jobs: pid ${sessions.map((runner) => runner.pid).join(", ")}`);
 	process.stdout.write(`${lines.join("\n")}\n`);
 	return EXIT_OK;
 }

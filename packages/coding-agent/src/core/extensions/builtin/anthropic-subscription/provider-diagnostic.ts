@@ -1,10 +1,12 @@
 import {
+	type AccountPoolBlockedAccount,
+	accountPoolDetail,
 	type ProviderDiagnostic,
 	type ProviderDiagnosticCategory,
 	sanitizeProviderDiagnostic,
 } from "@earendil-works/pi-ai";
 import { isThinkingBindingMismatchText } from "@earendil-works/pi-ai/api/anthropic-thinking-binding";
-import { AllAccountsBlockedError } from "./affinity.ts";
+import { AllAccountsBlockedError, isUserActionBlock } from "./affinity.ts";
 import { classifySdkError, type SdkErrorKind } from "./errors.ts";
 import { ClassifiedSdkError } from "./failover.ts";
 
@@ -22,6 +24,22 @@ const SDK_KIND_DIAGNOSTICS: Partial<
 };
 
 const CAUSE_DEPTH = 8;
+
+/**
+ * The pool detail of a refusal: every account, and what to do next given when the pool comes back on its own. A
+ * failed login, billing or organization block is stored with a re-probe deadline but lasts until someone acts, so it
+ * is listed with no `blockedUntil`. A refusal with account fallback off speaks for its one account, not the pool: it
+ * keeps that account's own guidance and carries no pool detail.
+ */
+function accountPoolOf(pool: AllAccountsBlockedError, resetsAt: number | undefined) {
+	if (pool.unavailableAccount !== undefined) return {};
+	const accounts: AccountPoolBlockedAccount[] = pool.accounts.map((account) =>
+		account.until === undefined || isUserActionBlock(account.reason)
+			? { name: account.name, reason: account.reason }
+			: { name: account.name, reason: account.reason, blockedUntil: account.until },
+	);
+	return accountPoolDetail(accounts, resetsAt);
+}
 
 /** The pool refusal behind `error`: the error itself or one it carries as `cause`, so wrapping never hides it. */
 function poolRefusal(error: unknown): AllAccountsBlockedError | undefined {
@@ -50,14 +68,26 @@ export function anthropicSubscriptionDiagnostic(error: unknown): ProviderDiagnos
 				category: "auth",
 				code: "account_pool_auth_blocked",
 				evidence: "structured_code",
+				...accountPoolOf(pool, undefined),
 			});
 		}
-		if (pool.rateLimitedUntil === undefined) return undefined;
+		if (pool.rateLimitedUntil === undefined) {
+			// senpi#8286: nothing brings this pool back on its own, so its accounts and the one to unblock are named; it is
+			// `unknown`, never a limit, so a goal still does not park on it. A refusal with no accounts has nothing to name.
+			if (pool.accounts.length === 0) return undefined;
+			return sanitizeProviderDiagnostic({
+				category: "unknown",
+				code: "account_pool_unavailable",
+				evidence: "structured_code",
+				...accountPoolOf(pool, undefined),
+			});
+		}
 		return sanitizeProviderDiagnostic({
 			category: "rate_limit",
 			code: "account_pool_blocked",
 			evidence: "structured_code",
 			resetsAt: pool.rateLimitedUntil,
+			...accountPoolOf(pool, pool.rateLimitedUntil),
 		});
 	}
 	const original = error instanceof ClassifiedSdkError ? error.original : error;
