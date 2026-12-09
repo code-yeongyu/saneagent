@@ -1204,6 +1204,10 @@ async function answerHelp(
 	agentDir: string,
 	extensionFactories: InlineExtension[],
 ): Promise<never> {
+	// Help is answered before main()'s agent-dir guard, and the compiled binary reaches it without cli.ts's: its
+	// resource loading writes cache/ and extensions/ under the agent dir, whose nested `mkdir -p` would otherwise
+	// create it with the umask's group bits, which the RPC host refuses as its key root (senpi#6560).
+	ensureAgentDir(agentDir);
 	const projectTrusted = resolveHelpProjectTrust(parsed, cwd, agentDir);
 	const scope = helpFlagsScope(parsed, cwd, agentDir, projectTrusted);
 	const { flags, extensionPaths } = await resolveHelpExtensionFlags({

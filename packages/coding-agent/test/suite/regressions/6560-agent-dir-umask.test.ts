@@ -5,9 +5,11 @@
  * Guards the key-root security contract: a dir senpi creates is 0700 whatever the umask, and a loose dir it did
  * not create is still refused.
  */
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProjectTrustStore } from "../../../src/core/trust-manager.ts";
 import { recordLegacyPiAgentDirCopy } from "../../../src/migrations-state.ts";
@@ -36,6 +38,26 @@ async function underUmask(umask: number, run: () => unknown): Promise<void> {
 	} finally {
 		process.umask(previous);
 	}
+}
+
+// The compiled binary's entry (`build:binary`): it reaches `main()` without `cli.ts`, so `main()` itself answers --help.
+const compiledEntry = fileURLToPath(new URL("../../../src/bun/cli.ts", import.meta.url));
+
+function runCompiledEntry(root: string, agentDir: string, args: readonly string[]) {
+	return spawnSync("sh", ["-c", 'umask 002; exec "$@"', "sh", "bun", compiledEntry, ...args], {
+		cwd: root,
+		env: {
+			PATH: process.env.PATH,
+			HOME: join(root, "home"),
+			TMPDIR: process.env.TMPDIR,
+			SENPI_CODING_AGENT_DIR: agentDir,
+			PI_OFFLINE: "1",
+			PI_SKIP_VERSION_CHECK: "1",
+			BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(root, "runtime-cache"),
+		},
+		encoding: "utf8",
+		timeout: 20_000,
+	});
 }
 
 async function publishKey(agentDir: string): Promise<void> {
@@ -78,6 +100,27 @@ describe.skipIf(process.platform === "win32")("agent dir created under any umask
 			await expect(publishKey(agentDir)).resolves.toBeUndefined();
 		},
 	);
+
+	// Kanye's review of #8456: a first-token --help returned before main()'s guard, and its resource loading wrote
+	// cache/ and extensions/ under a 0775 agent dir, so the next host ensure failed with unsafe_key_record.
+	it("#given umask 0002 and no agent dir #when the compiled entry answers --help and then host ensure runs #then the agent dir and rpc/ are 0700 and the host starts", () => {
+		const root = scratchRoot();
+		const agentDir = join(root, "config", "agent");
+
+		const help = runCompiledEntry(root, agentDir, ["--help"]);
+		expect(help.status, help.stderr).toBe(0);
+		expect([modeOf(join(root, "config")), modeOf(agentDir)]).toEqual([0o700, 0o700]);
+
+		try {
+			const ensure = runCompiledEntry(root, agentDir, ["host", "ensure"]);
+			expect(ensure.status, ensure.stderr).toBe(0);
+			expect(JSON.parse(ensure.stdout)).toMatchObject({ action: "start", lifecycle: "ready" });
+			expect([modeOf(agentDir), modeOf(join(agentDir, "rpc"))]).toEqual([0o700, 0o700]);
+		} finally {
+			const stop = runCompiledEntry(root, agentDir, ["host", "stop"]);
+			expect(stop.status, stop.stderr).toBe(0);
+		}
+	});
 
 	// Neither ensureAgentDir nor the trust store's mkdir re-modes an existing dir: a loose one stays refused with its
 	// chmod hint instead of being silently tightened.
