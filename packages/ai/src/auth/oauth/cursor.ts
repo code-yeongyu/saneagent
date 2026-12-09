@@ -7,7 +7,7 @@
  * request uuid, the user approves the login in the browser, and the CLI
  * polls `https://api2.cursor.sh/auth/poll` with the uuid and PKCE verifier
  * until the tokens are released. Refresh renews the login session the way
- * the Cursor IDE does (`refresh_token` grant to `oauth/token`); a dashboard
+ * the Cursor CLI does (`refresh_token` grant to `oauth/token`); a dashboard
  * user API key (`crsr_...`) still trades at `auth/exchange_user_api_key`.
  */
 
@@ -19,8 +19,14 @@ const CURSOR_LOGIN_URL = "https://cursor.com/loginDeepControl";
 const CURSOR_POLL_URL = "https://api2.cursor.sh/auth/poll";
 const CURSOR_REFRESH_URL = "https://api2.cursor.sh/auth/exchange_user_api_key";
 const CURSOR_TOKEN_URL = "https://api2.cursor.sh/oauth/token";
-/** OAuth client the Cursor IDE renews its login session with (upstream oh-my-pi#14753). */
-const CURSOR_CLIENT_ID = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB";
+/**
+ * OAuth client the Cursor CLI renews its login session with. This provider logs in through the CLI's deep-control
+ * flow (`redirectTarget=cli`), and a refresh must present the client the token was issued to: the official CLI
+ * sends `client_id: "cli"` to `oauth/token` (the IDE's client id is not part of the CLI).
+ */
+const CURSOR_CLIENT_ID = "cli";
+/** A DPoP-bound refresh token from a newer CLI login: it renews only with that CLI's DPoP signer. */
+const DPOP_BOUND_REFRESH_PREFIX = "session_rt_";
 
 const POLL_INITIAL_INTERVAL_MS = 1000;
 const POLL_MAX_INTERVAL_MS = 10_000;
@@ -209,7 +215,7 @@ async function loginCursor(interaction: ProviderAuthInteraction): Promise<OAuthC
 }
 
 /**
- * Renews the stored credential. A login session renews through the IDE's
+ * Renews the stored credential. A login session renews through the CLI's
  * `refresh_token` grant; a dashboard user API key (`crsr_...`) is a
  * different credential and still trades at the key exchange. Cursor may
  * omit or rotate the refresh token in the response; an omitted token keeps
@@ -223,12 +229,16 @@ async function refreshCursorCredential(credential: OAuthCredential, signal: Abor
 	if (refreshToken.startsWith("crsr_")) {
 		return refreshCursorDashboardKey(refreshToken, signal);
 	}
+	// This provider's login issues plain refresh tokens; a DPoP-bound one cannot renew through a plain grant.
+	if (refreshToken.startsWith(DPOP_BOUND_REFRESH_PREFIX)) {
+		throw new OAuthReauthorizationRequiredError("invalid_grant", 400);
+	}
 	return refreshCursorSession(refreshToken, signal);
 }
 
 /**
- * Renews a login session the way the Cursor IDE does: a `refresh_token`
- * grant to `oauth/token` with the IDE's public OAuth client id. The
+ * Renews a login session the way the Cursor CLI does: a `refresh_token`
+ * grant to `oauth/token` with the CLI's OAuth client id (`cli`). The
  * response's `access_token` becomes the access credential; the stored
  * refresh token is kept unless the response rotates it (upstream
  * oh-my-pi f5b78e8: `refresh_token || refreshToken`). Cursor answers a session

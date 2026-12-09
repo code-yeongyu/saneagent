@@ -9,8 +9,8 @@ const neverAbortedSignal = new AbortController().signal;
 const POLL_URL = "https://api2.cursor.sh/auth/poll";
 const TOKEN_URL = "https://api2.cursor.sh/oauth/token";
 const REFRESH_URL = "https://api2.cursor.sh/auth/exchange_user_api_key";
-/** OAuth client the Cursor IDE renews its login session with (upstream oh-my-pi#14753). */
-const CURSOR_CLIENT_ID = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB";
+/** The Cursor CLI's OAuth client: the official CLI renews this provider's login (redirectTarget=cli) with it. */
+const CURSOR_CLIENT_ID = "cli";
 
 function jsonResponse(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
@@ -448,6 +448,21 @@ describe("Cursor OAuth refresh", () => {
 		expect(caught).toBeInstanceOf(OAuthReauthorizationRequiredError);
 		expect((caught as OAuthReauthorizationRequiredError).code).toBe("invalid_grant");
 		expect(classifyOAuthRefreshFailure(caught)).toBe("permanent");
+	});
+
+	it("never sends a DPoP-bound session_rt_ refresh token through the plain grant", async () => {
+		const fetchMock = vi.fn(async () => jsonResponse({ access_token: "unused" }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		let caught: unknown;
+		try {
+			await refreshCursorForTest("session_rt_dpop_bound");
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(OAuthReauthorizationRequiredError);
+		expect(classifyOAuthRefreshFailure(caught)).toBe("permanent");
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("treats a 5xx refresh failure as transient (senpi#2919)", async () => {
