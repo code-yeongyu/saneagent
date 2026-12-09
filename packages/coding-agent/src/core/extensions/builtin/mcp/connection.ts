@@ -48,6 +48,8 @@ export class ServerConnection {
 	readonly #resolveConfig: ServerConnectionOptions["resolveConfig"];
 	readonly #projectPolicy: ServerConnectionOptions["projectPolicy"];
 	readonly #admit: ServerConnectionOptions["admit"];
+	/** Not a `#` field: a stand-in built from the prototype (tests) holds none and admits every request. */
+	private readonly requestAdmission: ServerConnectionOptions["admit"];
 	#policyAbort: AbortController | undefined;
 	#requestLifetime = new AbortController();
 	get requestLifetimeSignal(): AbortSignal {
@@ -80,6 +82,7 @@ export class ServerConnection {
 		this.#resolveConfig = options.resolveConfig;
 		this.#projectPolicy = options.projectPolicy;
 		this.#admit = options.admit;
+		this.requestAdmission = options.admit ?? options.projectPolicy?.admit;
 		this.#startedGrantNames = options.projectPolicy?.initial.grantedNames ?? [];
 		this.#state = options.config.enabled ? "idle" : "disabled";
 	}
@@ -92,6 +95,13 @@ export class ServerConnection {
 	}
 	get projectPolicy(): ServerConnectionOptions["projectPolicy"] {
 		return this.#projectPolicy;
+	}
+	/**
+	 * Awaited before each request a session sends (a tool call, a resource read, a prompt): a project server whose trust
+	 * was withdrawn after it connected answers nothing more, though its transport stays open.
+	 */
+	async admitRequest(): Promise<void> {
+		await this.requestAdmission?.();
 	}
 	get startedGrantNames(): readonly string[] {
 		return this.#startedGrantNames;

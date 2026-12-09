@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import { hasFunctions, realmRegistry } from "@earendil-works/pi-realm-registry";
-import { resolvePath } from "../utils/paths.ts";
+import { canonicalizePathStrict, resolvePath } from "../utils/paths.ts";
 
 type SavedDecision = boolean | null | "no_inherit";
 
@@ -31,6 +31,24 @@ const writeLog = realmRegistry(
 	(value): value is TrustStoreWriteLog => hasFunctions(value, ["sequence", "record", "latest"]),
 );
 
+/**
+ * The canonical folder the trust store keys a decision by: the store's file entries, this log, and every reader of a
+ * folder's trust use this one key, so a folder opened through a symlink and the same folder saved by its real path agree.
+ */
+export function projectTrustKey(cwd: string): string {
+	const resolved = resolvePath(cwd);
+	try {
+		return canonicalizePathStrict(resolved);
+	} catch {
+		// A workspace path the filesystem will not confirm must not be keyed by its raw
+		// spelling: that is how a decision recorded for one directory leaks to another
+		// that merely writes the same way. Returning the resolved-but-unconfirmed path
+		// keeps the lookup total, and because no stored key can match a location the
+		// kernel does not agree on, the effect is "ask again" rather than "inherit".
+		return resolved;
+	}
+}
+
 export function trustStoreWriteSequence(): number {
 	return writeLog.sequence();
 }
@@ -43,12 +61,12 @@ export function recordTrustStoreWrites(
 }
 
 /**
- * True when the nearest folder at or above `cwd` that this realm saved a decision for was saved "Do not trust" after
- * `since`. The walk stops at that folder, as the store's nearest-entry lookup does.
+ * True when the nearest folder at or above `key` (a `projectTrustKey`) that this realm saved a decision for was saved
+ * "Do not trust" after `since`. The walk stops at that folder, as the store's nearest-entry lookup does.
  */
-export function trustWithdrawnSince(cwd: string, since: number): boolean {
+export function trustWithdrawnSince(key: string, since: number): boolean {
 	if (since === writeLog.sequence()) return false;
-	for (let dir = resolvePath(cwd); ; dir = dirname(dir)) {
+	for (let dir = key; ; dir = dirname(dir)) {
 		const write = writeLog.latest(dir);
 		if (write !== undefined) return write.sequence > since && write.decision === false;
 		if (dirname(dir) === dir) return false;

@@ -32,6 +32,8 @@ export interface ProjectMcpAuthority {
 	readonly policyDigest: string;
 	readonly provenanceDigest: string;
 	readonly initial: ProjectMcpMaterialization;
+	/** Refuses while the project is untrusted; awaited before each start and each request (`admitRequest`). */
+	readonly admit: () => Promise<void>;
 	resolve(signal: AbortSignal, allowDecision?: boolean): Promise<ProjectMcpMaterialization>;
 }
 const policies = new WeakMap<McpServerConfig | McpServerDeclaredConfig, ProjectMcpAuthority>();
@@ -196,6 +198,7 @@ export async function prepareProjectSkillServer(
 		identity,
 		storePath,
 		initial,
+		admit: refuseUntrusted,
 		provenanceDigest: declarationDigest({
 			provenance: declaration.provenance,
 			allowedSet: declaration.allowedSet?.digest,

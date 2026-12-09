@@ -1,6 +1,5 @@
-import { realpath } from "node:fs/promises";
 import { hasTrustRequiringProjectResourcesAsync } from "./trust-requiring-resources.ts";
-import { trustStoreWriteSequence, trustWithdrawnSince } from "./trust-store-write-log.ts";
+import { projectTrustKey, trustStoreWriteSequence, trustWithdrawnSince } from "./trust-store-write-log.ts";
 
 /**
  * The folder a settings manager decides trust for, and the cached facts that can withdraw that trust. Reading the cache
@@ -13,10 +12,12 @@ export class ProjectTrustFolder {
 	#implicit: boolean;
 	#lapsed = false;
 	#seenWrites = trustStoreWriteSequence();
-	#canonicalCwd: string | undefined;
+	/** The folder as the trust store keys it, fixed at open so the first read already matches a saved decision. */
+	readonly #key: string;
 
 	constructor(cwd: string, agentDir: string, implicit: boolean) {
 		this.cwd = cwd;
+		this.#key = projectTrustKey(cwd);
 		this.agentDir = agentDir;
 		this.#implicit = implicit;
 	}
@@ -38,14 +39,13 @@ export class ProjectTrustFolder {
 
 	/** In memory: a "Do not trust" for the folder was saved in this process since the last call. */
 	takeStoreWithdrawal(): boolean {
-		const withdrawn = trustWithdrawnSince(this.#canonicalCwd ?? this.cwd, this.#seenWrites);
+		const withdrawn = trustWithdrawnSince(this.#key, this.#seenWrites);
 		this.#seenWrites = trustStoreWriteSequence();
 		return withdrawn;
 	}
 
 	/** Refreshes the cache asynchronously; true when an implicit trust has lapsed. */
 	async probe(): Promise<boolean> {
-		this.#canonicalCwd ??= await realpath(this.cwd).catch(() => this.cwd);
 		if (!this.#implicit) return false;
 		const lapsed = await hasTrustRequiringProjectResourcesAsync(this.cwd, this.agentDir);
 		// A decision made while the probe ran wins over what it found.

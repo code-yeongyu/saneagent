@@ -84,6 +84,7 @@ function promptServer(server: string, prompts: McpPromptServer["prompts"], calls
 		server,
 		prompts,
 		connection: {
+			admitRequest: async () => {},
 			client: {
 				getPrompt: async (request: unknown) => {
 					calls.push(request);

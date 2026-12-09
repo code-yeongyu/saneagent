@@ -4,7 +4,7 @@
  * own decision or by a "Do not trust" saved to the trust store in this process, which invalidates every cached trust of
  * the folder at once.
  */
-import { existsSync } from "node:fs";
+import { existsSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { Type } from "typebox";
@@ -101,6 +101,69 @@ describe("a trust withdrawn mid-turn refuses the same turn's next gated action",
 	});
 });
 
+describe("a project MCP server already connected when the trust is withdrawn", () => {
+	it.each<Withdrawal>(["saved Do not trust", "session decision"])(
+		"refuses the next call of its tools, withdrawn by a %s",
+		async (how) => {
+			const folder = emptyRepo();
+			const calls = join(folder.scratch, "calls");
+			writeProjectConfig(folder.cwd, {
+				fx: { ...stdioServer(["--call-counter-file", calls]), exposure: "direct" },
+			});
+			let sessionRef: Session | undefined;
+			const ui = answeringTrustContext(folder.cwd, "trust");
+			const session = await openSession(folder, {
+				trustContext: ui.context,
+				responses: [
+					fauxAssistantMessage([fauxToolCall("mcp_fx_tool_1", { value: "before" })]),
+					fauxAssistantMessage([fauxToolCall("withdraw_trust", {})]),
+					fauxAssistantMessage([fauxToolCall("mcp_fx_tool_1", { value: "after" })]),
+					fauxAssistantMessage([fauxText("done")]),
+				],
+				extensions: [
+					(pi) =>
+						pi.registerTool({
+							name: "withdraw_trust",
+							label: "withdraw_trust",
+							description: "withdraws the project trust",
+							parameters: Type.Object({}),
+							async execute() {
+								if (sessionRef === undefined) throw new Error("session not open");
+								await withdraw(how, folder, sessionRef);
+								return { content: [{ type: "text", text: "withdrawn" }], details: {} };
+							},
+						}),
+				],
+			});
+			sessionRef = session;
+			await awaitMcpConnected(getMcpService(), "fx");
+			await getMcpService().whenAttachSettled(10_000);
+			expect(session.getAllTools().map(({ name }) => name)).toContain("mcp_fx_tool_1");
+
+			await session.prompt("go");
+
+			const results = session.messages.flatMap((message) =>
+				message.role === "toolResult" && message.toolName === "mcp_fx_tool_1"
+					? [
+							{
+								isError: message.isError,
+								refusedAsUntrusted: JSON.stringify(message.content).includes("not trusted"),
+							},
+						]
+					: [],
+			);
+			expect({ trustedAtOpen: ui.prompts.length, results, serverCalls: await readCounter(calls) }).toEqual({
+				trustedAtOpen: 1,
+				results: [
+					{ isError: false, refusedAsUntrusted: false },
+					{ isError: true, refusedAsUntrusted: true },
+				],
+				serverCalls: 1,
+			});
+		},
+	);
+});
+
 describe("the MCP connect gate reads the trust fresh", () => {
 	it("refuses a project server once content lapsed an implicit trust, before any reload or turn", async () => {
 		const folder = emptyRepo();
@@ -150,6 +213,23 @@ describe("a Do not trust saved in this process invalidates the cached trust of t
 		await new ProjectTrustStore(folder.agentDir).set(folder.scratch, false);
 		expect(settings.isProjectTrusted()).toBe(false);
 	});
+
+	it.each(["through the link", "through the real folder"] as const)(
+		"withdraws the trust of a folder opened through a symlink, saved %s, before any probe",
+		async (savedAs) => {
+			const folder = emptyRepo();
+			const link = join(folder.scratch, "link");
+			symlinkSync(folder.cwd, link);
+			const settings = SettingsManager.create(link, folder.agentDir, { projectTrusted: true });
+			await new ProjectTrustStore(folder.agentDir).set(savedAs === "through the link" ? link : folder.cwd, false);
+			// A cached reader (footer, service tier) reads first; the gate's fresh read follows.
+			const cachedRead = settings.isProjectTrusted();
+			expect({ cachedRead, gateRead: await settings.refreshProjectTrust() }).toEqual({
+				cachedRead: false,
+				gateRead: false,
+			});
+		},
+	);
 
 	it("keeps a trust the launch named (--approve)", async () => {
 		const folder = emptyRepo();

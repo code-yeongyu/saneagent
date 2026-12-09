@@ -26,7 +26,7 @@ interface SessionConnectionOptions {
 	readonly generation: McpConfigGeneration;
 	readonly declared: McpServerDeclaredConfig;
 	readonly session: McpSessionOptions;
-	/** Awaited before every new connection; a refusal fails the connect. */
+	/** Awaited before every new connection and every request; a refusal fails the connect or the request. */
 	readonly admit?: () => Promise<void>;
 	readonly elicitationEnabled: boolean;
 	readonly cwd: string;
