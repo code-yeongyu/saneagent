@@ -55,11 +55,14 @@ export async function resetCredentialAccount(
 	const accounts = await getCredentialAccounts(storage, provider, env, repo);
 	const account = accounts.find((candidate) => candidate.name === name);
 	if (!account) throw new CredentialAccountNotFoundError(name);
-	await repo.mutateSlotState(provider, account.source === "env" ? "env" : "stored", name, () => undefined);
+	// auth.json first: when that write fails nothing has changed, so the reset fails without a change notice
+	// (docs/rpc.md `account_reset`) and without a rollback another reset could race (senpi#4884). The sidecar clear
+	// follows; while it is pending the account still lists as blocked, as before the reset.
 	if (storage.get(provider) !== undefined) {
 		await storage.modify(provider, async (current) =>
 			current === undefined ? current : clearStoredBlock(current, name),
 		);
 	}
+	await repo.mutateSlotState(provider, account.source === "env" ? "env" : "stored", name, () => undefined);
 	emitProviderAccountsChanged(provider, "reset");
 }
