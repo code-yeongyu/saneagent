@@ -589,12 +589,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				},
 			});
 		},
-		onPayload: async (payload, _model, request) => {
+		onPayload: async (payload, model, request) => {
 			const runner = extensionRunnerRef.current;
 			if (!runner?.isActive || !runner.hasHandlers("before_provider_request")) {
 				return payload;
 			}
-			return runner.emitBeforeProviderRequest(payload, undefined, request);
+			return runner.emitBeforeProviderRequest(payload, undefined, request ?? { model });
 		},
 		onResponse: async (response, _model) => {
 			const runner = extensionRunnerRef.current;

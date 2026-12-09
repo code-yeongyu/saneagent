@@ -249,7 +249,7 @@ export async function generateSummaryMessage(options: {
 			extraBody: options.auth.extraBody,
 			onPayload: async (payload, model) => {
 				const sanitized = model.api === "anthropic-messages" ? sanitizeAnthropicPayload(payload) : payload;
-				return providerRequest ? await providerRequest.transformPayload(sanitized) : sanitized;
+				return providerRequest ? await providerRequest.transformPayload(sanitized, model) : sanitized;
 			},
 			maxTokens: summaryMaxTokens(options.snapshot.model, options.snapshot.contextWindow),
 			signal: requestController.signal,
