@@ -1121,6 +1121,16 @@ export interface OpenAICompletionsCompat {
 	supportsStore?: boolean;
 	/** Whether the provider supports the `developer` role (vs `system`). Default: auto-detected from URL. */
 	supportsDeveloperRole?: boolean;
+	/**
+	 * Whether to omit the `tools` field entirely when the request has no tools
+	 * instead of sending `tools: []` when the conversation has tool history.
+	 * Some OpenAI-compatible providers reject an empty tools array with HTTP 400
+	 * ("`tools` must not be an empty array. Either provide at least one tool or
+	 * omit the field entirely"). Default: auto-detected from URL — omit except
+	 * for api.openai.com and Anthropic-backed models, which keep `tools: []`
+	 * because the Anthropic side requires it when the history holds tool calls.
+	 */
+	omitEmptyTools?: boolean;
 	/** Whether the provider supports `reasoning_effort`. Default: auto-detected from URL. */
 	supportsReasoningEffort?: boolean;
 	/** Whether the provider supports `stream_options: { include_usage: true }` for token usage in streaming responses. Default: true. */

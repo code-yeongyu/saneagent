@@ -1258,8 +1258,11 @@ function buildParams(
 		if (compat.zaiToolStream) {
 			params.tool_stream = true;
 		}
-	} else if (hasToolHistory(context.messages)) {
-		// Anthropic (via LiteLLM/proxy) requires tools param when conversation has tool_calls/tool_results
+	} else if (hasToolHistory(context.messages) && !compat.omitEmptyTools) {
+		// Anthropic (via LiteLLM/proxy) requires tools param when conversation has tool_calls/tool_results.
+		// Other providers (e.g. Z.AI, MiniMax, MiMo, Qwen) reject an empty array
+		// with a 400, so `omitEmptyTools` (a compat switch) leaves the field out
+		// entirely for them. See code-yeongyu/oh-my-openagent#16137.
 		params.tools = [];
 	}
 

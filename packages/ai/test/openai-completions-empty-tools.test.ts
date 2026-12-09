@@ -1,6 +1,63 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getModel, streamSimple } from "../src/compat.ts";
+import type { Model } from "../src/types.ts";
+import { getOpenAICompletionsCompat } from "../src/utils/prompt-cache-ttl.ts";
+import { catalogModel } from "./catalog-model.ts";
 import { aiGatewayWorkersAiReasoningModel } from "./cloudflare-utils.ts";
+
+// A conversation with tool history but no request tools: the side-query shape
+// from code-yeongyu/oh-my-openagent#16137 (`/btw` after a tool-using turn).
+function toolHistoryMessages(): Array<Record<string, unknown>> {
+	return [
+		{ role: "user", content: "use the tool", timestamp: Date.now() },
+		{
+			role: "assistant",
+			content: [
+				{
+					type: "toolCall",
+					id: "t1",
+					name: "noop",
+					arguments: {},
+				},
+			],
+			stopReason: "toolUse",
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			api: "openai-completions",
+			provider: "openai",
+			model: "gpt-4o-mini",
+			timestamp: Date.now(),
+		},
+		{
+			role: "toolResult",
+			toolCallId: "t1",
+			toolName: "noop",
+			content: [{ type: "text", text: "done" }],
+			isError: false,
+			timestamp: Date.now(),
+		},
+	];
+}
+
+/** A Zhipu GLM reasoning model on its OpenAI-compatible endpoint (omo#16137). */
+function glmModel(compat?: Model<"openai-completions">["compat"]): Model<"openai-completions"> {
+	const { compat: _compat, ...baseModel } = catalogModel("openrouter", "openai-completions");
+	return {
+		...baseModel,
+		id: "glm/glm-5.3",
+		provider: "glm",
+		baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+		reasoning: true,
+		api: "openai-completions",
+		...(compat ? { compat } : {}),
+	} as Model<"openai-completions">;
+}
 
 // Empty tools arrays must NOT be serialized as `tools: []` — some OpenAI-compatible
 // backends (e.g. DashScope / Aliyun Qwen via compatible-mode) reject the request with
@@ -305,5 +362,92 @@ describe("openai-completions empty tools handling", () => {
 		const params = mockState.lastParams as { tools?: unknown[] };
 		expect(Array.isArray(params.tools)).toBe(true);
 		expect(params.tools).toEqual([]);
+	});
+
+	// Regression for code-yeongyu/oh-my-openagent#16137 (`/btw` after a tool-using
+	// turn): a custom OpenAI-compatible endpoint that rejects an empty tools array
+	// must not receive `tools: []` when the request has no tools.
+	it("omits tools field for a custom OpenAI-compatible endpoint when conversation has tool history", async () => {
+		const model = glmModel();
+
+		await streamSimple(
+			model,
+			{
+				systemPrompt: "You are helpful.",
+				messages: toolHistoryMessages() as never,
+				tools: [],
+			},
+			{ apiKey: "test" },
+		).result();
+
+		const params = mockState.lastParams as { tools?: unknown; messages?: Array<{ role?: string }> };
+		expect("tools" in (params as object)).toBe(false);
+		// The same endpoint also rejects the developer role; detection already
+		// resolves it to `system` for this URL (open.bigmodel.cn is a Z.AI host).
+		expect(params.messages?.[0]?.role).toBe("system");
+	});
+
+	// The keep-`[]` shape: an explicit opt-out still sends the empty array, so
+	// Anthropic-via-proxy setups that require it keep working.
+	it("still emits tools: [] when omitEmptyTools is explicitly false", async () => {
+		const model = glmModel({ omitEmptyTools: false });
+
+		await streamSimple(
+			model,
+			{
+				messages: toolHistoryMessages() as never,
+				tools: [],
+			},
+			{ apiKey: "test" },
+		).result();
+
+		const params = mockState.lastParams as { tools?: unknown[] };
+		expect(Array.isArray(params.tools)).toBe(true);
+		expect(params.tools).toEqual([]);
+	});
+
+	// The Anthropic-via-proxy shape: a Claude model routed through an
+	// OpenAI-compatible proxy still gets `tools: []`, which the Anthropic side
+	// requires when the history holds tool calls.
+	it("still emits tools: [] for an Anthropic model through a proxy when conversation has tool history", async () => {
+		const { compat: _compat, ...baseModel } = catalogModel("openrouter", "openai-completions");
+		const model = {
+			...baseModel,
+			id: "anthropic/claude-sonnet-4-5",
+			provider: "litellm",
+			baseUrl: "https://proxy.example.com/v1",
+			api: "openai-completions",
+		} as unknown as Model<"openai-completions">;
+
+		await streamSimple(
+			model,
+			{
+				messages: toolHistoryMessages() as never,
+				tools: [],
+			},
+			{ apiKey: "test" },
+		).result();
+
+		const params = mockState.lastParams as { tools?: unknown[] };
+		expect(Array.isArray(params.tools)).toBe(true);
+		expect(params.tools).toEqual([]);
+	});
+
+	it("resolves omitEmptyTools from URL detection", () => {
+		expect(getOpenAICompletionsCompat(glmModel()).omitEmptyTools).toBe(true);
+		const { compat: _compat, ...baseModel } = catalogModel("openrouter", "openai-completions");
+		const openaiModel = {
+			...baseModel,
+			id: "gpt-4o-mini",
+			provider: "openai",
+			baseUrl: "https://api.openai.com/v1",
+			api: "openai-completions",
+		} as Model<"openai-completions">;
+		expect(getOpenAICompletionsCompat(openaiModel).omitEmptyTools).toBe(false);
+	});
+
+	it("resolves omitEmptyTools from an explicit model compat override", () => {
+		expect(getOpenAICompletionsCompat(glmModel({ omitEmptyTools: false })).omitEmptyTools).toBe(false);
+		expect(getOpenAICompletionsCompat(glmModel({ omitEmptyTools: true })).omitEmptyTools).toBe(true);
 	});
 });
