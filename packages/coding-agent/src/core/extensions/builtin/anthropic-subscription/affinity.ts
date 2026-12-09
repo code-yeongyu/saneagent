@@ -232,6 +232,11 @@ function soonestUnblockAt(
 /** Account blocks that need the user (top-up, organization access, a new login), not a wait. */
 const OUT_OF_POOL_REASONS: ReadonlySet<string> = new Set(["billing", "org_not_allowed", "auth_error"]);
 
+/** Whether a block needs the user to act: its deadline is a re-probe time, never when the account is back. */
+export function isUserActionBlock(reason: string): boolean {
+	return OUT_OF_POOL_REASONS.has(reason);
+}
+
 function poolRateLimitedUntil(
 	accounts: readonly AccountSlot[],
 	now: number,
@@ -262,10 +267,15 @@ function limitedModel(accounts: readonly AccountSlot[], now: number, model: stri
 
 /** Selects a pinned, resident, or strategy-ranked account; only round-robin holds a distribution cursor. */
 export function selectAccount(accounts: readonly AccountSlot[], requestedOptions: AffinityOptions = {}): AccountSlot {
+	// A request without an affinity key takes a fresh turn, as on every lane; a pinned request or one with account
+	// fallback off reads the cursor without taking a turn (senpi#5100).
+	const turnKey = requestedOptions.affinityKey ?? requestedOptions.sessionId;
 	const roundRobin =
-		requestedOptions.accountStrategy === "round-robin"
-			? roundRobinState.session("anthropic-subscription", getAffinityKey(requestedOptions))
-			: undefined;
+		requestedOptions.accountStrategy !== "round-robin"
+			? undefined
+			: requestedOptions.pinnedAccount !== undefined || requestedOptions.accountFallback === false
+				? roundRobinState.peek("anthropic-subscription", turnKey)
+				: roundRobinState.session("anthropic-subscription", turnKey);
 	const options =
 		roundRobin?.account !== undefined && requestedOptions.preferredAccount === undefined
 			? { ...requestedOptions, preferredAccount: roundRobin.account }

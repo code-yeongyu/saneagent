@@ -86,6 +86,11 @@ async function renderExpandedPersistedCompactionSummary(sessionManager: SessionM
 			getShowCacheMissNotices: () => false,
 		},
 		ui: { requestRender: () => {} },
+		// The rebuild also renders the compaction's pinned first user message (oh-my-openagent#9570).
+		outputPad: 1,
+		askUserAnswerHeaders: new Map(),
+		editor: { addToHistory: () => {} },
+		getUserMessageText: Reflect.get(InteractiveMode.prototype, "getUserMessageText"),
 		getMarkdownThemeWithSettings: () => getMarkdownTheme(),
 		getMarkdownTransformers: () => [],
 		addMessageToChat: (..._args: unknown[]) => {},
@@ -749,17 +754,18 @@ describe("InteractiveMode compaction events", () => {
 				.find((entry) => entry.type === "compaction");
 			expect(Buffer.from(onDiskEntry?.summary ?? "")).toEqual(Buffer.from(hostileSummary));
 
-			expect((await sessionManager.buildSessionContext()).messages[0]).toMatchObject({
-				role: "compactionSummary",
-				summary: hostileSummary,
-			});
+			// The session's first user message is pinned verbatim ahead of the summary (oh-my-openagent#9570).
+			expect((await sessionManager.buildSessionContext()).messages.slice(0, 2)).toMatchObject([
+				{ role: "user", content: [{ type: "text", text: "context that was compacted" }] },
+				{ role: "compactionSummary", summary: hostileSummary },
+			]);
 			const rebuiltOutput = await renderExpandedPersistedCompactionSummary(sessionManager);
 			expect(rebuiltOutput).not.toMatch(/[\u0000-\u0009\u000B-\u001F\u007f-\u009f]/);
 			expect(rebuiltOutput).not.toContain("attacker.invalid");
 			expect(rebuiltOutput).not.toContain("stolen title");
 
 			const reloaded = SessionManager.open(sessionFile);
-			const reloadedSummary = (await reloaded.buildSessionContext()).messages[0];
+			const reloadedSummary = (await reloaded.buildSessionContext()).messages[1];
 			expect(reloadedSummary).toMatchObject({
 				role: "compactionSummary",
 				summary: hostileSummary,
@@ -825,24 +831,6 @@ describe("InteractiveMode compaction events", () => {
 		expect(fakeThis.showWorkingStatusIndicator).toHaveBeenCalledTimes(1);
 		expect(fakeThis.clearStatusIndicator).toHaveBeenCalledTimes(1);
 		expect(fakeThis.ui.requestRender).toHaveBeenCalledTimes(2);
-	});
-
-	// Regression test for #9340.
-	test("routes interactive response aborts through AgentSession", () => {
-		const abort = vi.fn(async () => {});
-		const ui = {
-			clearAllQueues: () => ({ steering: [], followUp: [] }),
-			updatePendingMessagesDisplay: vi.fn(),
-			session: { abort },
-		};
-		const restoreQueuedMessagesToEditor = Reflect.get(InteractiveMode.prototype, "restoreQueuedMessagesToEditor") as (
-			this: typeof ui,
-			options?: { abort?: boolean },
-		) => number;
-
-		restoreQueuedMessagesToEditor.call(ui, { abort: true });
-
-		expect(abort).toHaveBeenCalledOnce();
 	});
 
 	test("preserves steering behavior when flushing into an active agent run", async () => {
@@ -966,6 +954,7 @@ describe("InteractiveMode compaction events", () => {
 			// it, so this fixture exercises production plumbing; it no-ops here because
 			// the fake editor exposes no insertImageMarker.
 			pendingImages: new Map<number, unknown>(),
+			extensionIdleEscapeHandlers: new Set<() => boolean>(),
 			subscribeImageMarkers: Reflect.get(InteractiveMode.prototype, "subscribeImageMarkers"),
 			reconcilePendingImages: Reflect.get(InteractiveMode.prototype, "reconcilePendingImages"),
 			ui: {

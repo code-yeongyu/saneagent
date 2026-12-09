@@ -2,6 +2,46 @@
 
 Vendored from [`code-yeongyu/pi-webfetch`](https://github.com/code-yeongyu/pi-webfetch) (see `external-versions.json`).
 
+## 2026-12-08 - Browser reads return at their deadline; one HTML parse per fetch (senpi#6048)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/webfetch/webfetch/browser-skill.ts`: after a render fails or finishes, cancelling timed-out daemon calls and stopping the session (plus the abandoned-session lookup) run as one teardown that the render waits on only for the time left before its deadline; past it the teardown finishes detached and the session slot is released only when it ends, so the two-session cap still holds. The header comment now names where the signed-in host list lives (`signed-in-hosts.ts`) and who enforces it (`tool.ts`).
+- `packages/coding-agent/src/core/extensions/builtin/webfetch/webfetch/content.ts`: `convertHtml` parses the HTML once, runs the app-shell check on the untouched document, then converts it; `htmlToMarkdown`, `htmlToText` and `looksLikeAppShell` are thin wrappers over the same document functions.
+- `packages/coding-agent/src/core/extensions/builtin/webfetch/webfetch/content.lazy.ts`, `tool.ts`: the static conversion and the shell check go through `convertHtml`.
+
+### Why
+
+- A stalled daemon made webfetch return up to ~7 s (2 s cancel + 5 s stop) after the caller's timeout, and every markdown or text fetch parsed the same HTML twice.
+
+### Why an extension could not handle it
+
+- Both are inside the builtin webfetch tool.
+
+### Expected merge conflict zones
+
+- LOW: the `finally` block of `createBrowserSkillRenderer().render`; the HTML branch in `tool.ts` `execute`; the converter exports in `content.ts`.
+
+## 2026-11-22 - Denied, challenged and empty fetches are failed sources (senpi#4177)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/webfetch/webfetch/source-denial.ts` (new): `assertSourceRetrieved` throws `WebfetchSourceDeniedError` for a short bot-challenge page, an HTTP error status, or an empty response, naming the URL, status and reason and labelling a bounded excerpt as not source content. A challenge is markup only an interstitial carries (Cloudflare's challenge page, not its passive detection script; PerimeterX; DataDome's captcha delivery) or a challenge title; a form CAPTCHA widget or DataDome's passive tag counts only on a refused response, so an ordinary short page with one stays content.
+- `packages/coding-agent/src/core/extensions/builtin/webfetch/webfetch/tool.ts`: calls it after conversion and rendering, before output capping. A refused response (status 400 or higher) opens no browser for an app-shell read, and a rendered read is judged by the browser's page (scripts removed) rather than the static shell, so a challenge shown in the browser fails too.
+- `packages/coding-agent/src/core/extensions/builtin/webfetch/webfetch/errors.ts`: adds `WebfetchSourceDeniedError`.
+
+### Why
+
+- Challenge and denial pages reached the model as successful page content, so research answers cited text the site never served.
+
+### Why an extension could not handle it
+
+- The change is inside the builtin webfetch tool.
+
+### Expected merge conflict zones
+
+- LOW: the result assembly in `tool.ts` `execute`; the end of `errors.ts`.
+
 ## 2026-11-05 - Signed-in reads for user-listed hosts (senpi#5940)
 
 ### What changed

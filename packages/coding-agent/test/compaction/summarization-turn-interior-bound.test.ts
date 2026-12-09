@@ -5,7 +5,7 @@ import {
 	estimateTotalTokens,
 	shrinkSummarizationInputForOverflowRetry,
 	summarizationHistoryBudget,
-} from "../../src/core/extensions/builtin/compaction/overflow-retry.ts";
+} from "../../src/core/compaction/overflow-retry.ts";
 
 /**
  * senpi#4079: the summarization bound is shared by core and the builtin compaction. When one turn alone is over the

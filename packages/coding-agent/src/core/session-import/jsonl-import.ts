@@ -12,6 +12,7 @@ import {
 	type SessionState,
 } from "@earendil-works/pi-agent-core";
 import { type FileEntry, migrateSessionEntries } from "../session-manager.ts";
+import { entryAfterTornPrefix } from "../session-torn-line.ts";
 
 export type JsonlFileStamp = { size: number; mtimeMs: number; ctimeMs: number };
 type HatchMarker = { size: number; mtimeMs: number };
@@ -195,13 +196,21 @@ function parse(bytes: Uint8Array): {
 	let offset = 0;
 	for (let end = 0; end <= bytes.length; end++) {
 		if (end !== bytes.length && bytes[end] !== 10) continue;
-		const raw = Buffer.from(bytes.subarray(offset, end)).toString("utf8");
+		let raw = Buffer.from(bytes.subarray(offset, end)).toString("utf8");
 		let value: StoreValue;
 		try {
 			value = JSON.parse(raw) as StoreValue;
 		} catch {
-			offset = end + 1;
-			continue; // The legacy reader also skips blank and torn/malformed lines.
+			// Like the legacy reader: a torn/malformed line is skipped, except for the whole entry another writer
+			// appended after a torn fragment, which is kept as its own bytes.
+			const recovered = entryAfterTornPrefix<StoreValue>(raw);
+			if (!recovered) {
+				offset = end + 1;
+				continue;
+			}
+			offset += Buffer.byteLength(raw.slice(0, recovered.start));
+			raw = raw.slice(recovered.start);
+			value = recovered.entry;
 		}
 		// Like `parseSessionEntryLine`'s caller, a falsy value (null, 0, false, "") is dropped and every other value kept.
 		if (value) lines.push({ value, raw, offset, end });

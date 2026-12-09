@@ -1,4 +1,5 @@
 import type { AgentSession } from "../../core/agent-session.ts";
+import { movedAwayError } from "../../core/session-move/ownership.ts";
 import { INTERACTIVE_USER_CAPABILITY, PERSON_INPUTS_CAPABILITY } from "./custom-capability.ts";
 import type { RpcInputOrigin } from "./rpc-session-command-types.ts";
 
@@ -35,6 +36,9 @@ export function personInput(
 export function holdAutomaticInput(session: AgentSession, command: InputCommand, interactiveUser: boolean): boolean {
 	// A notice is delivered in a later turn, which a steer that names its turn must never reach: the session refuses it.
 	if (interactiveUser || command.expectedTurnId !== undefined) return false;
+	// A session this process no longer owns could only fail the notice at delivery: the input goes on to admission,
+	// which refuses it with `session_moved_away` now (senpi#5922).
+	if (movedAwayError(session.sessionManager) !== undefined) return false;
 	return session.noteAutomaticInput(command.message);
 }
 

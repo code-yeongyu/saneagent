@@ -2,11 +2,12 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent } from "@earendil-works/pi-agent-core";
-import { getModel, streamSimple } from "@earendil-works/pi-ai/compat";
+import { streamSimple } from "@earendil-works/pi-ai/compat";
 import { AgentSession } from "../../src/core/agent-session.ts";
 import { AuthStorage } from "../../src/core/auth-storage.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
+import { catalogModel } from "../../../ai/test/catalog-model.ts";
 
 type CompactionOwner = "auto" | "compaction";
 
@@ -27,7 +28,7 @@ function release(session: AgentSession, controller: AbortController): void {
 }
 
 async function main(): Promise<void> {
-	const model = getModel("anthropic", "claude-sonnet-4-5")!;
+	const model = catalogModel("anthropic", "anthropic-messages");
 	const agent = new Agent({
 		streamFn: streamSimple,
 		initialState: { model, systemPrompt: "QA", tools: [] },

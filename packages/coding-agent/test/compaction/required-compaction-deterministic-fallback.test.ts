@@ -691,7 +691,10 @@ describe("required compaction deterministic fallback", () => {
 				observedBranch,
 			),
 		).toBeUndefined();
-		expect(projectionCount).toBe(1);
+		// One projection for every candidate, never one per candidate, plus exactly one pre-checkpoint projection that
+		// locates the pinned brief (oh-my-openagent#9570). That lookup must honor the newest real compaction's pin,
+		// which the candidate projection under the synthetic checkpoint does not carry.
+		expect(projectionCount).toBe(2);
 	});
 
 	it("rejects retained context that clears the configured reserve but not the scaled hard-limit reserve", async () => {

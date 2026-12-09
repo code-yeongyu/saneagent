@@ -176,11 +176,11 @@ async function hermeticClaudeCode(baseUrl: string): Promise<string> {
 		HOME: join(dir, "home"),
 		TMPDIR: dir,
 		CLAUDE_CONFIG_DIR: join(dir, "claude-config"),
-		ANTHROPIC_BASE_URL: baseUrl,
-		ANTHROPIC_API_KEY: "omo-10304-probe-key",
 		CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
 	};
 	overrideAuthLaneBoundary({ env: () => env });
+	// The ambient lane drops a host endpoint and key (senpi#1195), so they are added at the spawn instead.
+	const endpoint = { ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_API_KEY: "omo-10304-probe-key" };
 	// Each Claude Code process is spawned here so cleanup can wait for it to exit before removing its files.
 	const realQuery = getSdkBoundary().query;
 	const trackedQuery: SdkQuery = (input) =>
@@ -189,7 +189,12 @@ async function hermeticClaudeCode(baseUrl: string): Promise<string> {
 			options: {
 				...input.options,
 				spawnClaudeCodeProcess: ({ command, args, cwd, env: childEnv, signal }) => {
-					const child = spawn(command, args, { cwd, env: childEnv, signal, stdio: ["pipe", "pipe", "ignore"] });
+					const child = spawn(command, args, {
+						cwd,
+						env: { ...childEnv, ...endpoint },
+						signal,
+						stdio: ["pipe", "pipe", "ignore"],
+					});
 					claudeCodeProcesses.push(child);
 					return child;
 				},

@@ -6,6 +6,7 @@ import {
 	type QuestionRequest,
 	type QuestionResponse,
 } from "./schema.ts";
+import { TYPED_MESSAGE } from "./typed-message.ts";
 import {
 	INLINE_WORDS,
 	readUserWordBlocks,
@@ -192,10 +193,12 @@ function formatBody(response: QuestionResponse, questions: Questions, words: Wor
 			return [...answeredLines(response, questions, words), ...unansweredLine(response, questions)].join("\n");
 		case "comment-submitted": {
 			const comment = response.comment?.trim() ?? "";
+			// A typed message answers the whole question, so no part of it reads as unanswered.
+			const typed = response.resolvedBy === TYPED_MESSAGE;
 			const lines = [
-				`The user responded: ${comment.length > 0 ? words.comment(comment) : ""}`,
+				`${typed ? "The user answered with a message" : "The user responded"}: ${comment.length > 0 ? words.comment(comment) : ""}`,
 				...answeredLines(response, questions, words),
-				...unansweredLine(response, questions),
+				...(typed ? [] : unansweredLine(response, questions)),
 			];
 			return lines.join("\n");
 		}

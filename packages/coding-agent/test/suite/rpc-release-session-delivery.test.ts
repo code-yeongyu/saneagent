@@ -12,7 +12,8 @@ import { SessionManager } from "../../src/core/session-manager.ts";
 import type { ExtensionFactory } from "../../src/core/extensions/types.ts";
 import { RELEASE_QUEUED_HINT, RELEASED_ADMISSION_CLOSED } from "../../src/modes/rpc/session-release.ts";
 import { gatewayFixture } from "./rpc-release-gateway-fixture.ts";
-import { afterReleased, heldTurn, nextEvent, startReleaseHost } from "./rpc-release-host-support.ts";
+import { heldTurn, nextEvent, startReleaseHost } from "./rpc-release-host-support.ts";
+import { afterReleased } from "./rpc-release-transcript-support.ts";
 
 describe("release_session and gateway deliveries (real host)", () => {
 	it("a drain pass that admits during the teardown is refused: nothing follows session_released", async () => {
@@ -208,6 +209,7 @@ describe("release_session and gateway deliveries (real host)", () => {
 				attachments: 1,
 				interrupted: true,
 				dropped: { deliveries: [], user_messages: ["USER FOLLOW TEXT"] },
+				taken_from: session.sessionId,
 			},
 		});
 		expect(await host.send({ type: "wake", id: "w", sessionId, delivery_ids: ["after-refusal"] })).toMatchObject({

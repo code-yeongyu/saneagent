@@ -21,22 +21,24 @@ import {
 	resolveEnabledLanguages,
 } from "../config/settings.ts";
 import { JsEnvironments } from "../environments/js-environments.ts";
+import { EnvironmentError } from "../environments/py-installer.ts";
 import { PythonEnvironments } from "../environments/python-environments.ts";
 import type { HandleRegistry } from "../handles/handle-registry.ts";
 import {
 	createInterpreterDetector,
-	getInterpreterAvailability,
 	type InterpreterAvailability,
+	type InterpreterDetector,
+	peekInterpreterAvailability,
 } from "../interpreters/detect.ts";
 import { processRuntimeInfo } from "../kernels/js/process-worker.ts";
 import { sessionEnvironmentFrom } from "../kernels/session-env.ts";
 import { resolveSessionArtifactsDir } from "../output/streaming-output.ts";
 import { toolResultIsError } from "../tool/tool-result-marshal.ts";
-import type { EnabledEvalLanguages, EvalLanguage, EvalRuntimes } from "../tool/types.ts";
+import type { EnabledEvalLanguages, EvalLanguage, EvalRuntimeInfo, EvalRuntimes } from "../tool/types.ts";
 import { createGitRunner, createNodeFsAccess } from "../written-files/scan-boundaries.ts";
 import { WrittenFiles } from "../written-files/written-files.ts";
 import { reachableToolNames } from "./reachable-tools.ts";
-import { jsRuntimeInfo, runtimesFromAvailability } from "./runtime-info.ts";
+import { jsRuntimeInfo, runtimeInfoFromDetected, runtimesFromAvailability } from "./runtime-info.ts";
 import {
 	type CodemodeSessionManager,
 	type CreateCodemodeSessionManagerOptions,
@@ -52,6 +54,7 @@ export interface CodemodeRuntimeAPI {
 }
 
 export interface RuntimeFactoryOptions {
+	readonly detector?: InterpreterDetector;
 	readonly createSessionManager?: (
 		options: CreateCodemodeSessionManagerOptions,
 	) => CodemodeSessionManager | Promise<CodemodeSessionManager>;
@@ -92,7 +95,17 @@ export async function createRuntime(
 		...trusted.settings,
 		languages: resolveEnabledLanguages(trusted.settings),
 	};
-	const availability = await getInterpreterAvailability(settings, createInterpreterDetector());
+	const detector = options.detector ?? createInterpreterDetector();
+	const peeked = peekInterpreterAvailability(settings, detector);
+	// Explicit languages.pyInterpreter is validated at session_start (and cached positively by path+mtime)
+	// so trusted/broken explicit interpreters surface their notice immediately; default PATH discovery stays lazy.
+	const availability: InterpreterAvailability =
+		settings.languages.py && settings.languages.pyInterpreter !== undefined
+			? {
+					...peeked,
+					py: { enabled: true, detected: await detector.detectExplicit(settings.languages.pyInterpreter) },
+				}
+			: peeked;
 	const pyReason = availability.py.detected.ok ? undefined : availability.py.detected.reason;
 	reportSettingsProblems(ctx, [
 		...loaded.warnings,
@@ -101,6 +114,13 @@ export async function createRuntime(
 	]);
 	const enabledLanguages = enabledLanguagesFrom(settings, availability);
 	const jsProcessIsolation = resolveJsIsolation(settings) === "process";
+	const runtimes: Partial<Record<EvalLanguage, EvalRuntimeInfo>> = {
+		...runtimesFromAvailability(
+			availability,
+			(jsProcessIsolation ? processRuntimeInfo(undefined) : undefined) ??
+				jsRuntimeInfo(process.versions, process.execPath, jsProcessIsolation),
+		),
+	};
 	const artifacts = resolveSessionArtifactsDir(ctx.sessionManager.getSessionFile());
 	const activeTools = reachableToolNames(pi);
 	// Kernels and their children never see the RPC host's supervisor hand-off (senpi#5635) or an engine-only name.
@@ -124,7 +144,7 @@ export async function createRuntime(
 	const pathEntry = bundledBunPathEntry();
 	// The kill guard's runtime layer (senpi#5349): kernels and their children get the shims first on PATH and
 	// bash's BASH_ENV wrapper, as the bash tool does.
-	const killGuardEnv = killGuard ? activeKillGuardEnvironment({ ...process.env, ...pathEntry }) : {};
+	const killGuardEnv = killGuard ? activeKillGuardEnvironment({ ...process.env, ...pathEntry }, ctx.agentDir) : {};
 	const sessionEnv = { ...sessionEnvironmentFrom(ctx), ...pathEntry, ...killGuardEnv, ...withheldCredentialEntries() };
 	const configuredPoolWidth = settings.parallelPoolWidth;
 	const parallelPoolWidth = Number.isFinite(configuredPoolWidth) ? Math.max(1, Math.trunc(configuredPoolWidth)) : 1;
@@ -133,7 +153,20 @@ export async function createRuntime(
 			? new PythonEnvironments({
 					artifactsDir: artifacts.dir,
 					cwd: ctx.cwd,
-					interpreter: availability.py.detected.path,
+					interpreter:
+						availability.py.detected.version !== ""
+							? availability.py.detected.path
+							: async () => {
+									const resolved = await detector.detect("py");
+									if (!resolved.ok) {
+										throw new EnvironmentError(
+											"environment_installer_unavailable",
+											resolved.reason ?? "No py interpreter is available",
+										);
+									}
+									runtimes.py = runtimeInfoFromDetected("py", resolved);
+									return resolved.path;
+								},
 					settings,
 					inheritedEnv,
 				})
@@ -147,6 +180,10 @@ export async function createRuntime(
 		killGuard,
 		settings,
 		availability,
+		detector,
+		onInterpreterResolved: (language, detected) => {
+			runtimes[language] = runtimeInfoFromDetected(language, detected);
+		},
 		artifactsDir: artifacts.dir,
 		executeTool,
 		listTools: () => pi.getAllTools(),
@@ -160,11 +197,7 @@ export async function createRuntime(
 		parallelPoolWidth,
 		manager,
 		enabledLanguages,
-		runtimes: runtimesFromAvailability(
-			availability,
-			(jsProcessIsolation ? processRuntimeInfo(undefined) : undefined) ??
-				jsRuntimeInfo(process.versions, process.execPath, jsProcessIsolation),
-		),
+		runtimes,
 		settings,
 		artifactsDir: artifacts.dir,
 		executeTool,
