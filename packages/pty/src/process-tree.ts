@@ -62,6 +62,10 @@ export function terminateWindowsTree(
 	const direct = () => {
 		if (child.exitCode === null && child.signalCode === null) child.kill(signal);
 	};
+	// A forced stop must reach the owned child inside its own deadline, never behind a CIM query (identity lookup or
+	// listing can take seconds). Descendants are anchored on the root's recorded creation time, so they are still
+	// selected after the root exits; one whose identity was not recorded yet is left alone (fail-closed).
+	if (signal === "SIGKILL") direct();
 	void rootIdentity
 		.then(async (createdAt) => {
 			// Descendants only when the root's identity was recorded; the root itself only through the owned handle,

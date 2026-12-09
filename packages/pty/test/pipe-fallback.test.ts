@@ -340,6 +340,38 @@ describe("PipeFallbackSession Windows process-tree cleanup", () => {
 		expect(requests).toEqual(expected);
 	});
 
+	// Review of #7315: a CIM query (root identity or process listing) can take seconds; the forced stop of
+	// TerminalSession.terminate() must still reach the owned child inside its forced grace.
+	it("delivers the forced stop through terminate() while every CIM query is still pending (#4053)", () => {
+		const moduleUrl = new URL("../src/session.ts", import.meta.url).href;
+		const script = `
+			import childProcess from "node:child_process";
+			import { syncBuiltinESMExports } from "node:module";
+			Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+			// No CIM answer ever arrives: neither the root identity nor a process listing.
+			childProcess.execFile = () => ({ kill() {} });
+			syncBuiltinESMExports();
+			const { TerminalSession } = await import(${JSON.stringify(moduleUrl)});
+			const session = new TerminalSession(
+				{ command: process.execPath, args: ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"] },
+				{
+					nativeLoadResult: { native: null, diagnostic: { code: "native-unavailable", runtime: "node", host: "test", attemptedPath: "/missing", attemptedPaths: ["/missing"] } },
+					env: { SENPI_PTY_FORCE_PIPE: "1" },
+				},
+			);
+			session.start();
+			const exit = await session.terminate({ graceMs: 100, forcedGraceMs: 2000 });
+			process.stdout.write(JSON.stringify({ backend: session.backend, settled: exit !== null }) + "\\n");
+			process.exit(0);
+		`;
+		const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", script], {
+			encoding: "utf8",
+			timeout: 10_000,
+		});
+		expect(result.status, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout.trim())).toEqual({ backend: "pipe-fallback", settled: true });
+	});
+
 	it("does not crash when taskkill is unavailable during kill", () => {
 		const moduleUrl = new URL("../src/pipe-fallback.ts", import.meta.url).href;
 		const script = `
