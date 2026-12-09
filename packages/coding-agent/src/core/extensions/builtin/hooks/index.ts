@@ -246,7 +246,6 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 	pi.on("before_agent_start", onBeforeAgentStart, { previewSafe: true });
 
 	pi.on("turn_start", async (_event, ctx) => {
-		await refreshTrust(ctx);
 		stateCache.beginTurn(ctx);
 	});
 

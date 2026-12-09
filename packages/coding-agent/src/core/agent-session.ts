@@ -5252,8 +5252,12 @@ export class AgentSession {
 				this._abortProvenance.endAgentEnd(extensionEvent);
 			}
 		} else if (event.type === "turn_start") {
-			// Every turn starts from a fresh trust read, so its hooks and tools never act on a trust withdrawn since.
-			await this.settingsManager.refreshProjectTrust();
+			// Every turn starts a fresh trust read without holding the turn's events; each gated action awaits its own.
+			void this.settingsManager.refreshProjectTrust().catch((error: unknown) => {
+				this._sessionLogger.warn("project_trust_refresh_failed", {
+					error: error instanceof Error ? error.message : String(error),
+				});
+			});
 			const extensionEvent: TurnStartEvent = {
 				type: "turn_start",
 				turnIndex: this._turnIndex,

@@ -208,7 +208,8 @@ export class McpService {
 			const sessionOptions: McpSessionOptions = {
 				...options,
 				agentDir: options.agentDir ?? getAgentDir(),
-				projectTrusted: options.projectTrusted ?? (await ctx.refreshProjectTrust?.()) ?? ctx.isProjectTrusted(),
+				// The cached decision: no project server starts from this config without its own fresh read (`admit`).
+				projectTrusted: options.projectTrusted ?? ctx.isProjectTrusted(),
 			};
 			const config = loadMcpConfig({
 				agentDir: sessionOptions.agentDir,
@@ -508,10 +509,7 @@ export class McpService {
 		const warnings: string[] = [];
 		const policyWarnings = new Map<string, string>();
 		// The declaring session's own trust and env, never those of whichever session attached last (senpi#2986).
-		const projectTrusted =
-			binding.options.projectTrusted ??
-			(await binding.context.refreshProjectTrust?.()) ??
-			binding.context.isProjectTrusted();
+		const projectTrusted = binding.options.projectTrusted ?? binding.context.isProjectTrusted();
 		let added = 0;
 		for (const [name, decl] of declared) {
 			const existing = config.servers[name];
