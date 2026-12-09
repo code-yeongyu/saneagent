@@ -35,6 +35,14 @@ class CellPermissionError(RuntimeError):
         super().__init__(f"Cell operation refused: {identity}: {reason}")
 
 
+class ImportRegistryTamperError(CellPermissionError):
+    """The module registry changed in a way the import machinery did not make it (senpi#4507)."""
+
+    def __init__(self, kind, key, rule=None):
+        self.kind, self.key = kind, key
+        super().__init__(f"import registry tampered: {kind} {key!r}", rule)
+
+
 def initialize(config, port, bridge_token):
     # The mapping and captured I/O never enter the user namespace.
     with open(config["path"], "rb") as file:
@@ -62,6 +70,9 @@ def initialize(config, port, bridge_token):
 
     def refuse(reason, deciding_rule=None) -> NoReturn:
         raise CellPermissionError(reason, deciding_rule or rule())
+
+    def tamper(kind, key) -> NoReturn:
+        raise ImportRegistryTamperError(kind, key, rule())
 
     def enforcing():
         token = context.get()
@@ -142,5 +153,5 @@ def initialize(config, port, bridge_token):
             if sock is not None:
                 close(sock)
 
-    install(check, enforcing, refuse, config["runtime"])
+    install(check, enforcing, refuse, tamper, config["runtime"])
     return context
