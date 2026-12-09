@@ -40,10 +40,13 @@ export function classify({ event }) {
  * @param {Record<string, { result: string }>} needs  the fan-in job's `needs` context
  * @param {string} full  platform-scope's `full` output; anything but "false" counts as a full run
  * @param {string} [heavy]  platform-scope's `heavy` output; anything but "false" requires the heavy Linux jobs
+ * @param {string} [eqCases]  prompt-eq-scope's `cases` output (ci-prompt-eq-scope.mjs); any selected case requires the
+ *   fused-equivalence run on a light run too (senpi#8311)
  * @returns {string[]} one error per job that blocks the gate
  */
-export function verifyNeeds(needs, full, heavy = "true") {
+export function verifyNeeds(needs, full, heavy = "true", eqCases = "") {
 	const skippable = new Set([...(full === "false" ? PLATFORM_JOBS : []), ...(heavy === "false" ? HEAVY_JOBS : [])]);
+	if (eqCases !== "") skippable.delete("fused-equivalence");
 	return Object.entries(needs)
 		.filter(([name, { result }]) => result !== "success" && !(result === "skipped" && skippable.has(name)))
 		.map(([name, { result }]) => `${name} finished with result '${result}'`);
@@ -67,8 +70,9 @@ function main(argv) {
 		const needs = JSON.parse(process.env.NEEDS_JSON ?? "");
 		const full = argument(rest, "full");
 		const heavy = rest.includes("--heavy") ? argument(rest, "heavy") : "true";
+		const eqCases = rest.includes("--eq-cases") ? argument(rest, "eq-cases") : "";
 		for (const [name, { result }] of Object.entries(needs)) console.log(`${name}: ${result}`);
-		const errors = verifyNeeds(needs, full, heavy);
+		const errors = verifyNeeds(needs, full, heavy, eqCases);
 		for (const error of errors) console.log(`::error::a required CI job ${error}`);
 		return errors.length === 0 ? 0 : 1;
 	}

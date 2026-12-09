@@ -4,7 +4,7 @@ import {
 	createContextReductionState,
 	readContextReductionState,
 } from "../../src/core/extensions/builtin/compaction/context-reduction-state.ts";
-import { estimateTotalTokens } from "../../src/core/extensions/builtin/compaction/overflow-retry.ts";
+import { estimateTotalTokens } from "../../src/core/compaction/overflow-retry.ts";
 import { reductionBytes, resultPair } from "../support/context-reduction-fixture.ts";
 
 const messages = Array.from({ length: 20 }, (_, index) => resultPair(index, "write", 900)).flat();

@@ -11,8 +11,8 @@ import {
 	type RemoteInvoke,
 	toRemoteToolResult,
 } from "./remote-protocol.ts";
-import { authorize, type HandAuthority } from "./grant-verify.ts";
-import { answerFloor, HAND_SELF_SENDER, type HandEpochFence } from "./remote-epoch.ts";
+import { authorize, fenceSender, type HandAuthority } from "./grant-verify.ts";
+import { answerFloor, echoFloor, fencedRefusal, HAND_SELF_SENDER, type HandEpochFence } from "./remote-epoch.ts";
 import type { HandLedger } from "./remote-hand-ledger.ts";
 import type { ExecutionScope } from "./tool-host.ts";
 
@@ -26,6 +26,10 @@ export interface HandCall {
 	readonly nested: NestedRequest;
 	/** The issuing session's prompt surface, when it sent one (see `RemoteInvoke.promptSurface`). */
 	readonly promptSurface?: string;
+	/** Whether the issuing session's client shows a page inline, when it sent that (see `RemoteInvoke.inlineHtml`). */
+	readonly inlineHtml?: boolean;
+	/** The nested planes the brain serves to this call (S26b); empty when it serves none. */
+	readonly planes?: readonly string[];
 }
 
 /**
@@ -105,13 +109,15 @@ interface ScopeState {
  */
 export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExecutor {
 	const { transport, openScope, ledger, authority, fence } = options;
-	const sender = authority.kind === "peer" ? authority.peer : HAND_SELF_SENDER;
+	const sender = fenceSender(authority, HAND_SELF_SENDER);
 	const admits = (lane: string, epoch: number | undefined): boolean =>
 		fence === undefined || fence.admits(lane, epoch, sender);
 	const scopes = new Map<string, ScopeState>();
 	const accepted: string[] = [];
 	const seen = new Set<string>();
 	const running = new Map<string, { readonly controller: AbortController; readonly root: string }>();
+	/** Calls this executor runs, until their outcome was sent on this link: a join on this link gets that reply. */
+	const replying = new Set<string>();
 	const planes = createPlaneClient({ transport });
 	let closed = false;
 	const stopWatching =
@@ -143,7 +149,7 @@ export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExec
 		if (lane !== call.scope.id) return refuse(lane, call.executionId, "scope_lane_mismatch");
 		const verdict = authorize(authority, call.scope.root);
 		if (!verdict.ok) return refuse(lane, call.executionId, verdict.reason);
-		if (!admits(lane, call.epoch)) return refuse(lane, call.executionId, "epoch_fenced");
+		if (!admits(lane, call.epoch)) return reply(lane, fencedRefusal(fence, lane, call));
 		if (ledger === undefined && seen.has(call.executionId))
 			return refuse(lane, call.executionId, "duplicate_execution");
 		seen.add(call.executionId);
@@ -156,11 +162,20 @@ export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExec
 			const reason = error instanceof Error ? error.message : String(error);
 			return refuse(lane, call.executionId, `scope_unavailable: ${reason}`);
 		}
-		if (ledger !== undefined) {
-			const admission = await ledger.admit(call, () => admits(lane, call.epoch));
-			if (admission.kind === "reply") return reply(lane, admission.message);
-			if (admission.kind === "in_flight") return;
+		for (let admission = await ledger?.admit(call, () => admits(lane, call.epoch)); admission !== undefined;) {
+			if (admission.kind === "run") break;
+			if (admission.kind === "reply") return reply(lane, echoFloor(fence, lane, call, admission.message));
+			// A call in flight: a join on the link that runs it gets that run's reply there. One that arrived on another link
+			// (a successor brain after a move) waits on the shared outcome and gets it here (senpi#6032 review).
+			if (admission.settled === undefined || replying.has(call.executionId)) return;
+			const outcome = await admission.settled;
+			if (replying.has(call.executionId)) return;
+			// The floor may have risen while this invoke waited: a fenced sender gets no outcome.
+			if (!admits(lane, call.epoch)) return reply(lane, fencedRefusal(fence, lane, call));
+			if (outcome !== undefined) return reply(lane, outcome);
+			admission = await ledger?.admit(call, () => admits(lane, call.epoch));
 		}
+		if (ledger !== undefined) replying.add(call.executionId);
 		accepted.push(call.executionId);
 		const controller = new AbortController();
 		running.set(call.executionId, { controller, root: verdict.root });
@@ -176,7 +191,7 @@ export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExec
 			// earlier calls fences it here. With a ledger, the guarded `dispatch` step already decided it atomically.
 			if (ledger === undefined && !admits(lane, call.epoch)) {
 				running.delete(call.executionId);
-				return refuse(lane, call.executionId, "epoch_fenced");
+				return reply(lane, fencedRefusal(fence, lane, call));
 			}
 			let result: AgentToolResult<unknown>;
 			try {
@@ -193,6 +208,8 @@ export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExec
 								signal: controller.signal,
 								nested: planes.requestFor(call.executionId, lane, controller.signal),
 								...(call.promptSurface === undefined ? {} : { promptSurface: call.promptSurface }),
+								...(call.inlineHtml === undefined ? {} : { inlineHtml: call.inlineHtml }),
+								planes: call.planes ?? [],
 							})
 						: scope.file === undefined
 							? fileRefusal("unsupported", "this hand serves no file channel")
@@ -222,12 +239,16 @@ export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExec
 				planes.parentEnded(call.executionId);
 			}
 			const settled = toRemoteToolResult(result);
-			reply(
-				lane,
-				ledger === undefined
-					? { kind: "settled", executionId: call.executionId, result: settled }
-					: await ledger.settle(call, settled),
-			);
+			try {
+				reply(
+					lane,
+					ledger === undefined
+						? { kind: "settled", executionId: call.executionId, result: settled }
+						: await ledger.settle(call, settled),
+				);
+			} finally {
+				replying.delete(call.executionId);
+			}
 		})();
 		done.catch((error: unknown) => options.onFault(error));
 		if (sequential) {

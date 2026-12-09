@@ -1,3 +1,114 @@
+## 2026-12-08 - A box-drawing divider streamed as JSON escapes is not a collapse loop (senpi#8260)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/ttsr/detectors/collapse-periods.ts`: `isEligibleUnit` decodes a repeating unit that contains `\` as JSON string content, trying every rotation because the unit can start inside an escape, and skips it when the decoded text is decorative and not whitespace-only. `readUnit` builds the unit in stream order instead of reversed.
+
+### Why
+
+- A model that streams non-ASCII tool-call arguments as `\u2500` escapes tripped `short-period` on a box-drawing divider comment (period 6, 43 repetitions over 256 scalars), so `edit`/`write` calls on such files were aborted and the session paused as looped. The raw divider was already exempt through `isDecorativeUnit`.
+
+### Why an extension could not handle it
+
+- This is the TTSR builtin itself.
+
+### Expected merge conflict zones
+
+- LOW: `isEligibleUnit` and `readUnit` in `collapse-periods.ts`.
+
+## 2026-12-07 - Explicit interrupting TTSR rules take precedence over repetitive-turns (senpi#8257, senpi#8255)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/ttsr/index.ts`: in `message_update`, check explicit `interruptMode: "always"` matches from `outcome.ruleMatches` (and return after claiming the abort) before calling `repetitiveTurns.observeTextDelta`.
+
+### Why
+
+- When a text delta simultaneously matched an explicit interrupting rule (`fabricated-unavailable-tool-call`) and crossed `REPETITIVE_TURNS_MIN_NORMALIZED_CHARS` (40 chars) against a similar prior turn — for example when a stream delivered two 20-char chunks or a single >=40-char chunk — `repetitive-turns` ran first, returned early, and stole the abort/activation entry from the specific rule (senpi#8255).
+
+### Why an extension could not handle it
+
+- This precedence ordering lives inside the built-in TTSR extension's `message_update` handler itself; an external extension cannot reorder its internal detector lanes.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/core/extensions/builtin/ttsr/index.ts` inside the `message_update` handler (`outcome.ruleMatches` vs `repetitiveTurns.observeTextDelta`).
+
+## 2026-11-23 - Document the existing TTSR settings switch (senpi#4621)
+
+### What changed
+
+- The settings reference documents `disabledBuiltinExtensions: ["ttsr"]`. An SDK regression exercises a stream with TTSR disabled at startup and re-enabled after a session reload.
+
+### Why
+
+- The desktop launches the runtime with fixed arguments, so users need a way to turn off TTSR without passing `--ttsr-disabled`.
+
+### Why an extension could not handle it
+
+- The existing settings switch skips loading the builtin itself. No runtime code changed.
+
+### Expected merge conflict zones
+
+- LOW: The resources section of the settings reference.
+
+## 2026-11-05 - The rule-activation entry records which detector fired (senpi#6063)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/ttsr/index.ts`: the stream-remediation path passes the detector match (`reason`, `detail`) and the stream kind into the `rule-activation` entry it appends. `rule-activation/types.ts` carries them as optional `stream`, `reason` and `detail` fields; a malformed optional field is dropped and never invalidates the entry. `rule-activation/renderer.ts` shows them when the entry is expanded.
+- The stop after a second hit in one turn is unchanged.
+
+### Why
+
+- A `collapse-repetition` hit persisted only owner, rules and remediation, so repeated hits on one agent could not be judged as a real runaway loop or a false positive. The detector already computes the mechanism, counts and a capped sample.
+
+### Why an extension could not handle it
+
+- The entry is written by the built-in TTSR extension from the match it alone holds; nothing outside it sees the detector result.
+
+### Expected merge conflict zones
+
+- LOW: `recordInjection` and the `pendingRemediation` block in `ttsr/index.ts`; senpi#4623 edits the stop block of the same file.
+
+## 2026-11-03 - A template restated under new recipient lines is not a collapse loop (omo#12213)
+
+### What changed
+- `detectors/collapse-novelty.ts` (new): `ParagraphNovelty` remembers the paragraphs one message has written, compared after `normalizeTurnText`, so a counter (`Attempt 2:`) is not new content and a recipient line (`Reply to Bob:`) is.
+- `detectors/collapse-paragraphs.ts`: an exact repeat counts only back to the last new paragraph, plus the one occurrence it repeats. Three occurrences with nothing new between them still fire; a template paragraph restated under a new recipient line each time starts over.
+- `detectors/collapse-near-duplicates.ts`: a short prose paragraph the message never wrote before clears the echo window. Echoes of long paragraphs, code lines and repeated interjections score as before.
+
+### Why
+- Drafting several replies from one template quoted the same paragraphs once per reply. The exact detector fired at the third reply and, after its one correction, the next draft fired again and stopped the run with no reply (omo#12213). The stop path itself (typed reason, episode renewal) is senpi#4623's.
+
+### Tests
+- `test/suite/regressions/12213-ttsr-template-repetition.test.ts` (RED on both detectors separately before the change): the templated draft is silent on text and thinking; the same draft with nothing new between replies, or only a counter, still fires both mechanisms. Every existing `test/ttsr` loop fixture still fires.
+
+### Paths
+- `packages/coding-agent/src/core/extensions/builtin/ttsr/detectors/collapse-novelty.ts`
+- `packages/coding-agent/src/core/extensions/builtin/ttsr/detectors/collapse-paragraphs.ts`
+- `packages/coding-agent/src/core/extensions/builtin/ttsr/detectors/collapse-near-duplicates.ts`
+
+## 2026-10-27 - repetitive-turns never cuts a reply off and ignores summaries separated by tool work (senpi#4537)
+
+### What changed
+
+- `repetitive-turns-lane.ts`: the lane compares each completed text-only reply with the previous one; a reply that calls a tool resets the comparison (`noteToolWork`, and the `persistedAssistantTexts` history reducer restores only the completed text-only replies since the last tool call). The streaming arm path `observeTextDelta` is removed.
+- `index.ts`: repetitive-turns no longer aborts the stream; it is judged at `message_end` and nudges after the complete reply, so explicit interrupting stream rules are the only stream interrupters (the senpi#8255 precedence holds trivially). `queueRuleNudge` writes the nudge activation only when the nudge will be sent.
+- `follow-up-limit.ts`: the `correctedRules` history reducer also ends the one-correction episode at a tool result after the correction (as well as at the next user-directed input). A partial call saved from an aborted or errored reply does not reset the correction or the repetition baseline.
+
+### Why
+
+- In a long autonomous goal, a progress summary in the mandated status format was compared with the previous summary across hours of tool work, cut off mid-sentence on one near-duplicate pair, and the session was paused because one correction stayed spent until the next user message (senpi#4537, reported by jamestesting).
+
+### Why an extension could not handle it
+
+- The rule is a built-in extension; its lane, follow-up bound and nudge path are internal to it.
+
+### Expected merge conflict zones
+
+- LOW: `message_update` / `message_end` handlers in `ttsr/index.ts`.
+
 ## 2026-11-28 - TTSR discovery honours the instruction scope (omo#15455, #7665)
 
 ### What changed

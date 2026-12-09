@@ -32,7 +32,7 @@ type ToolCall = EvalToolDetails["toolCalls"] extends readonly (infer Item)[] ? I
 
 export interface CellState {
 	readonly input: EvalToolInput;
-	readonly runtime?: EvalRuntimeInfo;
+	runtime?: EvalRuntimeInfo;
 	readonly startedAt: number;
 	runStartedAt?: number | undefined;
 	queuedBehind?: readonly string[] | undefined;
@@ -70,6 +70,7 @@ export class CellResultBuilder implements CellToolUpdateSink {
 	#memory: KernelMemoryReport | undefined;
 	#restartNotice: string | undefined;
 	#kernelState: EvalKernelState | undefined;
+	#lostGlobals: readonly string[] = [];
 	readonly #liveLines = new TailLineRing({ maxBytes: DEFAULT_MAX_BYTES * 2, maxLines: LIVE_UPDATE_LINES });
 	#lastOutputUpdateAt = 0;
 	#outputUpdateTimer: ReturnType<typeof setTimeout> | undefined;
@@ -113,6 +114,7 @@ export class CellResultBuilder implements CellToolUpdateSink {
 		this.#memory = result.memory;
 		this.#restartNotice = result.notice;
 		this.#kernelState = result.kernelState;
+		this.#lostGlobals = result.lostGlobals ?? [];
 		if (result.ok) {
 			if (result.valueRepr) this.#output.pushValue(`${result.valueRepr}\n`);
 			this.#state.status = "complete";
@@ -268,6 +270,9 @@ export class CellResultBuilder implements CellToolUpdateSink {
 						},
 					}),
 			...(output === undefined || this.#memory === undefined ? {} : { memory: memoryDetails(this.#memory) }),
+			...(output === undefined || this.#kernelState === undefined
+				? {}
+				: { kernel: { restarted: this.#kernelState === "restarted", lostGlobals: [...this.#lostGlobals] } }),
 			...(this.#kernelState === undefined ? {} : { kernelState: this.#kernelState }),
 		};
 	}

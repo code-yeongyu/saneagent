@@ -3,6 +3,7 @@ import { type ClaudeCliRun, runClaudeCliToExit } from "./claude-cli-process.ts";
 /** The local-only profile a CLI-store account shows; never logged or sent to telemetry. */
 export type ClaudeCliProfile = {
 	readonly email?: string;
+	readonly orgId?: string;
 	readonly orgName?: string;
 	readonly subscriptionType?: string;
 };
@@ -24,7 +25,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Reads `claude auth status --json` (2.1.306: `{loggedIn, authMethod, apiProvider, email, orgName,
+ * Reads `claude auth status --json` (2.1.306: `{loggedIn, authMethod, apiProvider, email, orgId, orgName,
  * subscriptionType, ...}`, exit 0 when logged in, 1 when not). Only a first-party claude.ai login with exit 0 is
  * signed in; an exit code and a `loggedIn` that disagree are unreadable, never trusted.
  */
@@ -41,12 +42,14 @@ export function parseClaudeCliAuthStatus(stdout: string, exitCode: number | null
 	if (parsed.authMethod !== "claude.ai") return { state: "rejected", reason: "auth_method" };
 	if (parsed.apiProvider !== "firstParty") return { state: "rejected", reason: "api_provider" };
 	const email = stringField(parsed, "email");
+	const orgId = stringField(parsed, "orgId");
 	const orgName = stringField(parsed, "orgName");
 	const subscriptionType = stringField(parsed, "subscriptionType");
 	return {
 		state: "signed_in",
 		profile: {
 			...(email === undefined ? {} : { email }),
+			...(orgId === undefined ? {} : { orgId }),
 			...(orgName === undefined ? {} : { orgName }),
 			...(subscriptionType === undefined ? {} : { subscriptionType }),
 		},

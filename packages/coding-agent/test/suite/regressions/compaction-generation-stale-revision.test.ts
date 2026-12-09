@@ -229,6 +229,22 @@ describe("Regression: stale compaction generation after a revision change", () =
 			content: [{ type: "text", text: "seed pending persistence boundary" }],
 			timestamp: payloadTimestamp - 1,
 		});
+		// senpi#3159: a trusted usage anchor admits the first prompt on measured usage, not on a projection.
+		harness.sessionManager.appendMessage({
+			...fauxAssistantMessage("seed answer"),
+			timestamp: payloadTimestamp - 1,
+			api: harness.getModel().api,
+			provider: harness.getModel().provider,
+			model: harness.getModel().id,
+			usage: {
+				input: 100,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 100,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+		});
 		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([
 			{
@@ -323,6 +339,22 @@ describe("Regression: stale compaction generation after a revision change", () =
 			role: "user",
 			content: [{ type: "text", text: "seed pending persistence boundary" }],
 			timestamp: payloadTimestamp - 1,
+		});
+		// senpi#3159: a trusted usage anchor admits the first prompt on measured usage, not on a projection.
+		harness.sessionManager.appendMessage({
+			...fauxAssistantMessage("seed answer"),
+			timestamp: payloadTimestamp - 1,
+			api: harness.getModel().api,
+			provider: harness.getModel().provider,
+			model: harness.getModel().id,
+			usage: {
+				input: 100,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 100,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
 		});
 		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([

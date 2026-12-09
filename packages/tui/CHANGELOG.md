@@ -12,6 +12,38 @@
 
 ### Removed
 
+## [2026.12.8] - 2026-12-08
+
+### Breaking Changes
+
+### Added
+
+- Exported `isWindowsTerminalWslSession()`, the direct-local Windows Terminal on WSL predicate (non-blank `WT_SESSION`, validated WSL interop socket, no SSH or multiplexer), sharing its boundary with `isWarpWslSession()` ([#619](https://github.com/code-yeongyu/senpi/issues/619))
+
+### Changed
+
+### Fixed
+
+- Terminal APC/DCS/OSC replies split across stdin reads or by the input flush timer, including their 8-bit forms, no longer leak their body into the prompt as typed text ([#7344](https://github.com/code-yeongyu/senpi/pull/7344))
+- While a turn holds the scrollback replay, a table that re-lays out above the viewport while it grows no longer drops a row that was on screen from the scrollback, and a long run of identical rows above the viewport no longer hides an insertion above ([#7350](https://github.com/code-yeongyu/senpi/pull/7350))
+- On Windows, the scrollback catch-up after a long turn no longer sends a scrollback clear that makes the console host re-emit its whole buffer ([#3926](https://github.com/code-yeongyu/senpi/issues/3926))
+- Fullscreen selection copy uses the shared OSC 52 transport, including tty delivery and tmux passthrough, with stdout fallback on Windows and when no tty is available (#4263).
+- Enter after a message typed key by key now submits it instead of inserting a working-directory entry from a completion list nobody opened ([#8402](https://github.com/code-yeongyu/senpi/pull/8402))
+
+### Removed
+
+## [2026.12.6] - 2026-12-06
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
 ## [2026.12.5] - 2026-12-05
 
 ### Breaking Changes

@@ -162,13 +162,33 @@ function writeTrustFile(path: string, data: TrustFile): void {
 			sorted[key] = value;
 		}
 	}
-	mkdirSync(dirname(path), { recursive: true });
+	// 0700 whatever the umask: this can be the first write under a fresh agent dir, which the RPC host takes as its key
+	// root (senpi#6560). The mode alone suffices (umask only clears bits); no chmod, the RPC session path's sync
+	// baseline is frozen (no-sync-in-session-path.baseline.json).
+	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 	writeFileSync(path, `${JSON.stringify(sorted, null, 2)}\n`, "utf-8");
 }
 
 function acquireTrustLockSync(path: string): () => void {
+	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+	return lockTrustDirSync(path);
+}
+
+/**
+ * The store lock, taken without creating the agent directory: `undefined` when that directory does not exist, so the
+ * store was never written and holds no decision (senpi#8324). Reading creates nothing, with no extra probe of the store.
+ */
+function acquireTrustReadLockSync(path: string): (() => void) | undefined {
+	try {
+		return lockTrustDirSync(path);
+	} catch (error) {
+		if (fsErrorCode(error) === "ENOENT") return undefined;
+		throw error;
+	}
+}
+
+function lockTrustDirSync(path: string): () => void {
 	const trustDir = dirname(path);
-	mkdirSync(trustDir, { recursive: true });
 	const maxAttempts = 10;
 	const delayMs = 20;
 	let lastError: unknown;
@@ -203,11 +223,13 @@ function absentAsUndefined(error: unknown): undefined {
 	throw error;
 }
 
-function withTrustFileLock<T>(path: string, fn: () => T): T {
-	if (trustStoreLockHeldInRealm(path)) return fn();
-	const release = acquireTrustLockSync(path);
+/** Runs `read` under the store lock; `absent` when the agent directory does not exist (nothing was ever saved). */
+function withTrustFileReadLock<T>(path: string, read: () => T, absent: T): T {
+	if (trustStoreLockHeldInRealm(path)) return read();
+	const release = acquireTrustReadLockSync(path);
+	if (release === undefined) return absent;
 	try {
-		return fn();
+		return read();
 	} finally {
 		release();
 	}
@@ -270,10 +292,12 @@ export class ProjectTrustStore {
 	}
 
 	getNearestEntry(cwd: string): ProjectTrustNearestEntry | null {
-		return withTrustFileLock(this.trustPath, () => {
-			const data = readTrustFile(this.trustPath);
-			return findNearestTrustEntry(data, cwd);
-		});
+		// A store never written holds no decision; reading it creates nothing (senpi#8324).
+		return withTrustFileReadLock(
+			this.trustPath,
+			() => findNearestTrustEntry(readTrustFile(this.trustPath), cwd),
+			null,
+		);
 	}
 
 	async set(cwd: string, decision: ProjectTrustDecision): Promise<void> {

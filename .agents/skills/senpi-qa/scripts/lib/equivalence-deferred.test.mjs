@@ -11,6 +11,7 @@ import {
 	deferredGoldenPath,
 	finishRecord,
 	goldenCellVerdict,
+	LEAVE_UNSELECTED,
 	staleDeferredEntries,
 	summarizeRun,
 	unrecordedGoldens,
@@ -111,6 +112,10 @@ test("a SKIPPED case is never PASS, is counted on its own, and does not fail the
 	});
 	assert.equal(summarizeRun([...results, { id: "E26", pass: false }], [], "compare").exitCode, 1);
 	assert.equal(summarizeRun([results[0]], [], "compare").exitCode, 1, "a run where every case was skipped ran nothing");
+	// senpi#5215: any mix of DEFERRED and SKIPPED with nothing executed ran nothing too.
+	const deferred = { id: "E25", pass: false, deferred: { owner: "o", issue: "i", due: "d" } };
+	assert.equal(summarizeRun([deferred], [], "compare").exitCode, 1, "every case deferred");
+	assert.equal(summarizeRun([deferred, results[0]], [], "compare").exitCode, 1, "deferred and skipped only");
 });
 
 test("E29 is SKIPPED naming each missing prerequisite, and required where the host has both (senpi#5265)", () => {
@@ -158,6 +163,36 @@ test("a record run fails for every golden it did not rewrite unless --leave-unre
 	const named = unrecordedGoldens({ goldenIds: ["E01", "E29"], results: written, leaveUnrecorded: ["E29"] });
 	assert.deepEqual(named, []);
 	assert.equal(summarizeRun(written, [], "record", named).exitCode, 0);
+});
+
+test("a golden whose case failed while recording counts once as failed (senpi#5215)", () => {
+	const results = [
+		{ id: "E01", pass: true, written: true },
+		{ id: "E05", pass: false, error: "diverged" },
+	];
+	const unrecorded = unrecordedGoldens({ goldenIds: ["E01", "E05", "E07"], results });
+
+	assert.deepEqual(summarizeRun(results, [], "record", unrecorded), {
+		line: "fused-equivalence-qa record: 1/2 passed, 0 deferred, 2 failed",
+		exitCode: 1,
+	});
+});
+
+test("--leave-unrecorded rest leaves every golden the run did not select, not one it failed (senpi#5215)", () => {
+	const results = [
+		{ id: "E27", pass: true, written: true },
+		{ id: "E29", pass: false, skipped: "host-capability: missing qemu" },
+	];
+	const left = unrecordedGoldens({
+		goldenIds: ["E01", "E02", "E27", "E29"],
+		results,
+		leaveUnrecorded: [LEAVE_UNSELECTED],
+	});
+
+	assert.deepEqual(
+		left.map((line) => line.split(":")[0]),
+		["E29"],
+	);
 });
 
 test("a record run's dir keeps its old baseline.json while a golden there is left unrecorded (senpi#5189)", () => {

@@ -31,7 +31,7 @@ import { deliverHandWake } from "@earendil-works/pi-agent-core";
 import { openHandWakeOutbox } from "../../src/modes/hand/hand-wakes.ts";
 import { brainInbox, connect } from "./hand-wake-fixture.ts";
 import { createHarness, type Harness } from "../suite/harness.ts";
-import { cleanupHands, handConfiguration, handDirs } from "./remote-hand-fixture.ts";
+import { cleanupHands, handConfiguration, handDirs, trustHandProject } from "./remote-hand-fixture.ts";
 
 /** A user extension that records what its loop-hook handlers see, so a hand event can be compared with the loop's. */
 const RECORDING_EXTENSION = `export default (pi) => {
@@ -208,6 +208,7 @@ const forwardLoopHooks =
 /** The user machine is a hand: its scope runtime (default builtins, so the hooks builtin) runs the loop hooks. */
 async function hostedSession(options: { block?: boolean; userExtension?: string } = {}) {
 	const dirs = await handDirs("s33-c8");
+	await trustHandProject(dirs);
 	writePromptHook(dirs.cwd, options.block);
 	const extension = join(dirs.cwd, "..", "user-ext.ts");
 	if (options.userExtension !== undefined) writeFileSync(extension, options.userExtension);

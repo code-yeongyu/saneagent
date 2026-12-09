@@ -104,7 +104,7 @@ describe("restart notices name the globals a lost Python kernel held", () => {
 		killed.finish(null, "SIGKILL");
 		const next = await kernel.run({ cellId: "after", code: "use" });
 
-		expect(next).toMatchObject({ ok: true, kernelState: "restarted" });
+		expect(next).toMatchObject({ ok: true, kernelState: "restarted", lostGlobals: ["helper", "load_rows"] });
 		expect(next.notice).toBe(
 			"[py kernel was restarted after signal 9 (its last reading was 14 MB in its process footprint), probably killed by the system, most often under memory pressure (system memory pressure critical, swap used 68.4 GB); every global is lost. Lost: helper, load_rows]",
 		);
@@ -121,7 +121,7 @@ describe("restart notices name the globals a lost Python kernel held", () => {
 		const fresh = await kernel.run({ cellId: "fresh", code: "use" });
 		const later = await kernel.run({ cellId: "later", code: "use" });
 
-		expect(fresh).toMatchObject({ ok: true, kernelState: "restarted" });
+		expect(fresh).toMatchObject({ ok: true, kernelState: "restarted", lostGlobals: ["helper"] });
 		expect(fresh.notice).toBe(
 			"[py kernel is new: this session's previous py kernel ended (session reload, host restart, or resume), so every global it held is gone. Lost: helper]",
 		);

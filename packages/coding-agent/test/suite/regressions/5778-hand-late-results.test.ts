@@ -1,6 +1,7 @@
 // senpi#5778 (H3): a spawned `--hand` sends what a call's work produces after the call ended over the wake lane of its
 // socket transport. A background command's exit notice reaches the brain's inbox; when the receipt is lost and the hand
 // restarts, the new process re-offers it from `<agentDir>/rpc/hand-wakes.json`, and the brain takes it exactly once.
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { join } from "node:path";
@@ -26,6 +27,9 @@ import { attachSocketCarrier } from "../../../src/modes/hand/socket-carrier.ts";
 import { arrivals, within } from "../../hand/hand-wake-fixture.ts";
 import { remoteHost, runTurn, toolCall } from "../../hand/remote-hand-fixture.ts";
 import { scratch, spawnRpc, stopChild, waitForStderr } from "../../helpers/rpc-socket-host-support.ts";
+
+/** The device this test's carriers prove to the hand (senpi#5924). */
+const DEVICE_KEY = generateKeyPairSync("ed25519").privateKey;
 
 const WAITER = `const socket = require("node:net").connect(Number(process.argv[2]), "127.0.0.1");
 socket.once("data", (data) => { process.stdout.write("H3_TAIL:" + data.toString() + "\\n"); socket.destroy(); });`;
@@ -70,6 +74,7 @@ async function brainLink(endpoint: string, wakes: (wake: Transport) => void) {
 			},
 		},
 		() => {},
+		DEVICE_KEY,
 	);
 	const close = (): void => {
 		socket.destroy();
