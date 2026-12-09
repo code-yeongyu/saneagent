@@ -33,6 +33,7 @@ export function buildOpeningEntry(input: {
 	readonly createRuntime: PreparableRuntimeFactory;
 	readonly sync: () => void;
 	readonly follow: (entry: RpcSessionEntry) => void;
+	readonly reserveSwitchTarget: (entry: RpcSessionEntry, sessionPath: string) => () => void;
 }): OpeningEntry {
 	const { profile, sessionPath, requestedDurableId, options } = input;
 	// Resume vs create parity (D1 + omo SenpiSessionRuntime.ts:198-200):
@@ -79,7 +80,13 @@ export function buildOpeningEntry(input: {
 		lifecycleMutex: Promise.resolve(),
 		openCompletion,
 	};
-	entry.switchSession = createEntrySwitchSession(entry, input.createRuntime, input.sync, () => input.follow(entry));
+	entry.switchSession = createEntrySwitchSession(
+		entry,
+		input.createRuntime,
+		input.sync,
+		() => input.follow(entry),
+		(target) => input.reserveSwitchTarget(entry, target),
+	);
 	// Recorded before the first await so the synchronous collision guard sees an open that is still
 	// being built. `manager.getSessionId()` overwrites it later with the authoritative value, which on
 	// a resume is the header's id, not the requested one.
