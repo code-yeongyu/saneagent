@@ -8,6 +8,7 @@ import { loadThemeFromPath, type Theme } from "../modes/interactive/theme/theme.
 import { resolveInstallPath } from "../runtime-snapshot/marker.ts";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
 import { GENERATED_SHIM_BANNER, generatedShimTarget } from "./generated-shim-banner.ts";
+import { listTrustGatedProjectContent } from "./trust-gated-content.ts";
 
 export type { ResourceCollision, ResourceDiagnostic } from "./diagnostics.ts";
 export { loadProjectContextFiles };
@@ -614,6 +615,14 @@ export class DefaultResourceLoader implements ResourceLoader {
 		return this.loadCurrentExtensionSet({ includeInlineFactories: true, ...options });
 	}
 
+	/** Set once any load under trust found gated project content; never cleared for the life of this loader. */
+	private projectContentLoaded = false;
+
+	/** Whether this loader ever loaded under trust while the folder had gated project content. */
+	hasLoadedProjectContent(): boolean {
+		return this.projectContentLoaded;
+	}
+
 	async reload(options?: ResourceLoaderReloadOptions): Promise<void> {
 		resetTimings("extensions");
 
@@ -641,6 +650,10 @@ export class DefaultResourceLoader implements ResourceLoader {
 		if (!settingsAreFresh) {
 			await this.settingsManager.reload();
 		}
+		// Synchronous like the settings read above: an await here would let a session disposed mid-reload bail before
+		// its runner loads (#2852).
+		if (this.settingsManager.isProjectTrusted() && !this.projectContentLoaded)
+			this.projectContentLoaded = listTrustGatedProjectContent(this.cwd, this.agentDir).length > 0;
 		const { resolvedPaths, cliExtensionPaths } = await this.resolvePackagePaths({ refresh });
 		this.userSkillRoots = [...(resolvedPaths.skillRoots ?? []), ...(cliExtensionPaths.skillRoots ?? [])]
 			.filter((selection) => selection.kind === "user")

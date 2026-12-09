@@ -233,16 +233,13 @@ describe("a project MCP server already connected when another process withdraws 
 });
 
 describe("the MCP connect gate reads the trust fresh", () => {
-	it("refuses a project server once content lapsed an implicit trust, before any reload or turn", async () => {
+	it("refuses a project server that appears in a vacuous folder, before any reload or turn", async () => {
 		const folder = emptyRepo();
 		const spawns = join(folder.scratch, "spawns");
-		const settings = SettingsManager.create(folder.cwd, folder.agentDir, {
-			projectTrusted: true,
-			trustLapsesWithProjectResources: true,
-		});
-		// The project config appears after the open; the cached trust has not seen it.
+		const settings = SettingsManager.create(folder.cwd, folder.agentDir, { projectTrustVacuous: true });
+		// The project config appears after the open; nobody decided, so it is never trusted until someone does.
 		writeProjectConfig(folder.cwd, { fx: { ...stdioServer(["--spawn-counter-file", spawns]), exposure: "direct" } });
-		expect(settings.isProjectTrusted()).toBe(true);
+		expect(settings.isProjectTrusted()).toBe(false);
 		const service = getMcpService();
 		await service.attachSession(
 			{ type: "session_start", reason: "startup" },

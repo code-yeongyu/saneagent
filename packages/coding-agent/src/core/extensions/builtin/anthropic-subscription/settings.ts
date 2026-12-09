@@ -260,13 +260,16 @@ function settingsFingerprint(path: string): string {
 
 let cachedAnthropicSubscriptionManager: { cwd: string; key: string; manager: SettingsManager } | undefined;
 
-/** The settings manager for a session's cwd, cached by (cwd, settings content revision). */
-function settingsManagerFor(sessionCwd: string): { readonly manager: SettingsManager; readonly agentDir: string } {
+/** The settings manager for a session's cwd under the caller's decided trust, cached by (cwd, trust, content revisions). */
+function settingsManagerFor(
+	sessionCwd: string,
+	projectTrusted: boolean,
+): { readonly manager: SettingsManager; readonly agentDir: string } {
 	const cwd = requireAnthropicSubscriptionCwd(sessionCwd);
 	// fallbackEligible() calls this per candidate probe; cache the manager by
 	// (cwd, settings content revision) and re-apply env live to avoid locked disk reads.
 	const agentDir = getAgentDir();
-	const key = `${cwd}|${settingsFingerprint(getSettingsPath(cwd, agentDir, "global"))}|${settingsFingerprint(
+	const key = `${cwd}|${projectTrusted ? "trusted" : "untrusted"}|${settingsFingerprint(getSettingsPath(cwd, agentDir, "global"))}|${settingsFingerprint(
 		getSettingsPath(cwd, agentDir, "project"),
 	)}|${settingsFingerprint(projectTrustFilePath(agentDir))}`;
 	let settingsManager =
@@ -274,21 +277,25 @@ function settingsManagerFor(sessionCwd: string): { readonly manager: SettingsMan
 			? cachedAnthropicSubscriptionManager.manager
 			: undefined;
 	if (!settingsManager) {
-		settingsManager = SettingsManager.create(cwd, agentDir);
+		settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted });
 		cachedAnthropicSubscriptionManager = { cwd, key, manager: settingsManager };
 	}
 	return { manager: settingsManager, agentDir };
 }
 
-/** Load settings from Senpi's configured global and project settings.json paths. */
+/**
+ * Load settings from Senpi's configured global and project settings.json paths. Project settings count only when
+ * `projectTrusted` (the caller's decided trust); a caller with no trust source passes false.
+ */
 export function loadAnthropicSubscriptionProviderSettingsFromDisk(
 	sessionCwd: string,
+	projectTrusted: boolean,
 ): AnthropicSubscriptionProviderSettings {
-	return loadAnthropicSubscriptionProviderSettings(settingsManagerFor(sessionCwd).manager);
+	return loadAnthropicSubscriptionProviderSettings(settingsManagerFor(sessionCwd, projectTrusted).manager);
 }
 
 /** Where the user's own instructions may come from for this session (omo#15455): the env, then the user's settings. */
-export function loadInstructionScopeFromDisk(sessionCwd: string): InstructionScope {
-	const { manager, agentDir } = settingsManagerFor(sessionCwd);
+export function loadInstructionScopeFromDisk(sessionCwd: string, projectTrusted: boolean): InstructionScope {
+	const { manager, agentDir } = settingsManagerFor(sessionCwd, projectTrusted);
 	return manager.getInstructionScope(agentDir);
 }

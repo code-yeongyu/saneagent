@@ -16,6 +16,7 @@ function directoryShownFor(request: Request): Promise<string | undefined> {
 			},
 			input: async () => undefined,
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 	return showPermissionPrompt(ctx, request).then(() => shown);
 }

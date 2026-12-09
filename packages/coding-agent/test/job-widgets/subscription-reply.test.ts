@@ -52,6 +52,7 @@ it("answers a new subscriber with the shown state and publishes nothing to the o
 		mode: "rpc",
 		hasUI: false,
 		sessionManager: { getSessionId: () => sessionId },
+		isProjectTrusted: () => false,
 	};
 	lifecycle.get("session_start")?.({}, ctx as unknown as ExtensionContext);
 	closeJobWidgetSession(sessionId);

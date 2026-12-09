@@ -21,7 +21,7 @@ const cliPinsBySession = new Map<string, string>();
 type CommandEnvironment = (name: string) => string | undefined;
 
 export interface ClaudeAccountCommandDeps {
-	loadSettings?: (cwd: string) => AnthropicSubscriptionProviderSettings;
+	loadSettings?: (cwd: string, projectTrusted: boolean) => AnthropicSubscriptionProviderSettings;
 	environment?: CommandEnvironment;
 	/** Browser launcher for the OAuth authorize URL; tests inject a recorder. */
 	openBrowser?: ((url: string) => void) | undefined;
@@ -95,7 +95,7 @@ export function registerClaudeAccountCommand(pi: ExtensionAPI, deps: ClaudeAccou
 			const args = parseArgs(rawArgs);
 			const action = args[0] ?? "list";
 			if (action === "list") {
-				showAccounts(ctx, loadSettings(ctx.cwd), environment);
+				showAccounts(ctx, loadSettings(ctx.cwd, ctx.isProjectTrusted()), environment);
 				return;
 			}
 			if (action === "add") {

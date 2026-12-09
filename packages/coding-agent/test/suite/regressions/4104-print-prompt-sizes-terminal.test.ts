@@ -37,6 +37,7 @@ function generation(cwd: string, sessionId: string, sessionDir: string) {
 			getSessionFile: () => join(sessionDir, `${sessionId}.jsonl`),
 			getSessionDir: () => sessionDir,
 		},
+		isProjectTrusted: () => false,
 	} as unknown as ExtensionContext;
 	registerTerminalExtension(pi);
 	return async (type: string, payload: Record<string, unknown>) => {

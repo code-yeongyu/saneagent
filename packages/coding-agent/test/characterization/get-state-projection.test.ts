@@ -26,6 +26,7 @@ const IDLE_KEYS = [
 	"contextUsage",
 	"cwd",
 	"effectivePermissionPreset",
+	"effectiveProjectTrust",
 	"fastMode",
 	"favoriteModels",
 	"followUp",
@@ -134,6 +135,10 @@ describe("X5: get_state projection", () => {
 			streamStartTimeoutMs: 0,
 			isBashRunning: false,
 			projectTrusted: false,
+			effectiveProjectTrust: {
+				trusted: fixture.session.settingsManager.isProjectTrusted(),
+				basis: fixture.session.settingsManager.getProjectTrustBasis(),
+			},
 			permissionPreset: "full-access",
 			permissionPresetSource: "host_default",
 			permissionPresetStatus: "applied",

@@ -15,6 +15,8 @@ export default {
 	title: "detached kill notice",
 	observables: WITHOUT_O8,
 	spec: {
+		// The project ships its own codemode settings (the hard limit), so the folder needs the person's trust first.
+		extraArgs: ["--approve"],
 		turns: [
 			{
 				toolCalls: [

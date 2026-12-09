@@ -13,6 +13,8 @@ export type LoopFileFingerprint = Omit<AnchoredLoopFileFingerprint, "anchorDeliv
 export interface LoopFileResolverDeps {
 	readonly cwd: string;
 	readonly homeDir: string;
+	/** False skips the project's loop file: project content is read only once the project is trusted. */
+	readonly projectTrusted: boolean;
 	readonly fs: {
 		stat(path: string): Promise<{ mtimeMs: number; size: number }>;
 		readFile(path: string): Promise<Buffer>;
@@ -118,7 +120,8 @@ async function tryResolveOne(path: string, fs: LoopFileResolverDeps["fs"]): Prom
 
 export async function resolveLoopFile(deps: LoopFileResolverDeps): Promise<LoopFileResult> {
 	const { cwd, homeDir, fs, path } = deps;
-	const candidates = [path.join(cwd, CONFIG_DIR_NAME, "loop.md"), path.join(resolveAgentDir(cwd, homeDir), "loop.md")];
+	const userFile = path.join(resolveAgentDir(cwd, homeDir), "loop.md");
+	const candidates = deps.projectTrusted ? [path.join(cwd, CONFIG_DIR_NAME, "loop.md"), userFile] : [userFile];
 
 	for (const candidate of candidates) {
 		const outcome = await tryResolveOne(candidate, fs);

@@ -83,6 +83,10 @@ export function buildRpcSessionState(session: AgentSession, lastAbortSource?: Ag
 		sessionName: session.sessionName,
 		cwd,
 		projectTrusted,
+		effectiveProjectTrust: {
+			trusted: session.settingsManager.isProjectTrusted(),
+			basis: session.settingsManager.getProjectTrustBasis(),
+		},
 		...(unwritten?.some(
 			(entry) =>
 				entry.type !== "model_change" &&

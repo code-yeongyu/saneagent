@@ -416,6 +416,7 @@ describe("terminal extension auto-detach wiring", () => {
 			mode: "tui",
 			model: { id: "fixture", api: "anthropic-messages" },
 			ui: { notify: () => {}, setStatus: () => {} },
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 		for (const handler of handlers.get("session_start") ?? []) await handler({}, ctx);
 

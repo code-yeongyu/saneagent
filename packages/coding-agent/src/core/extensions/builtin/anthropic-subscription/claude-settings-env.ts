@@ -47,10 +47,11 @@ export async function resolveClaudeSettingsEnv(
 export async function resolveQuerySettingsEnv(
 	cwd: string,
 	providerSettings: AnthropicSubscriptionProviderSettings,
+	projectTrusted: boolean,
 ): Promise<Readonly<Record<string, string>> | undefined> {
 	const settingSources = claudeSettingSources(providerSettings, {
 		mode: resolveSystemPromptMode(providerSettings).mode,
-		scope: loadInstructionScopeFromDisk(cwd),
+		scope: loadInstructionScopeFromDisk(cwd, projectTrusted),
 	});
 	if (settingSources.length === 0) return undefined;
 	return resolveClaudeSettingsEnv({ cwd, settingSources });

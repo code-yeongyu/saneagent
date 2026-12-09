@@ -83,6 +83,7 @@ describe("help builtin extension", () => {
 		const ctx = {
 			mode: "tui",
 			ui: { custom, notify: vi.fn() },
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionCommandContext;
 
 		await command.handler("", ctx);
@@ -128,6 +129,7 @@ describe("help builtin extension", () => {
 		const ctx = {
 			mode: "print",
 			ui: { notify, custom },
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionCommandContext;
 
 		await command.handler("", ctx);

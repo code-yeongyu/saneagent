@@ -5173,6 +5173,10 @@
      "sessionId": "<uuid:1>",
      "cwd": "<sandbox>/work",
      "projectTrusted": false,
+     "effectiveProjectTrust": {
+       "trusted": true,
+       "basis": "decided"
+     },
      "steering": [],
      "followUp": [],
      "ordered": [],

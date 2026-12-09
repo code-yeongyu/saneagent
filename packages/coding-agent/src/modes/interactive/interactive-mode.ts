@@ -1428,7 +1428,10 @@ export class InteractiveMode {
 					resolveAccountPin: (sessionId) =>
 						resolveClaudeAccountPin(
 							getSessionClaudeAccountPin(sessionId),
-							loadAnthropicSubscriptionProviderSettingsFromDisk(this.sessionManager.getCwd()).pinnedAccount,
+							loadAnthropicSubscriptionProviderSettingsFromDisk(
+								this.sessionManager.getCwd(),
+								this.settingsManager.isProjectTrusted(),
+							).pinnedAccount,
 							undefined,
 						),
 				});

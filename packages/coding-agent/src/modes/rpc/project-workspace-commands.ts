@@ -24,7 +24,8 @@
 import { createHeadlessProjectTrustContext } from "../../cli/project-trust-headless.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { emitProjectTrustEvent } from "../../core/extensions/runner.ts";
-import { getSettingsPath, type ProjectSettingsFile } from "../../core/settings-manager.ts";
+import { getSettingsPath, type ProjectSettingsFile, type ProjectTrustBasis } from "../../core/settings-manager.ts";
+import { listTrustGatedProjectContentAsync } from "../../core/trust-gated-content.ts";
 import {
 	getProjectTrustNoInheritOption,
 	getProjectTrustOptions,
@@ -56,10 +57,14 @@ export interface RpcProjectTrustChoice {
 
 export interface RpcProjectTrust {
 	cwd: string;
-	/** Whether this session runs with the project trusted now. */
+	/** Whether this session reads project content now (a decided trust). */
 	projectTrusted: boolean;
-	/** Whether the folder has anything trust gates; without it the project counts as trusted. */
+	/** Why: "decided", "vacuous" (nothing gated, nothing read) or "untrusted". */
+	basis: ProjectTrustBasis;
+	/** Whether the folder has anything trust gates (`trustGatedPaths` is non-empty). */
 	requiresTrust: boolean;
+	/** The gated content the folder would load, from `listTrustGatedProjectContent`; for display. */
+	trustGatedPaths: string[];
 	/** The nearest saved decision at or above the folder, as `/trust` shows it. */
 	saved: { path: string; trusted: boolean } | null;
 	/** The launch named the trust (`--approve`/`--no-approve`); `set_project_trust` is refused. */
@@ -88,10 +93,13 @@ function settableTrustChoices(cwd: string): Array<{ choice: ProjectTrustChoice; 
 export async function readProjectTrust(session: AgentSession): Promise<RpcProjectTrust> {
 	const cwd = session.sessionManager.getCwd();
 	const entry = new ProjectTrustStore(session.agentDir).getEntry(cwd);
+	const trustGatedPaths = await listTrustGatedProjectContentAsync(cwd, session.agentDir);
 	return {
 		cwd,
 		projectTrusted: session.settingsManager.isProjectTrusted(),
-		requiresTrust: await hasTrustRequiringProjectResourcesAsync(cwd, session.agentDir),
+		basis: session.settingsManager.getProjectTrustBasis(),
+		requiresTrust: trustGatedPaths.length > 0,
+		trustGatedPaths,
 		saved: entry === null ? null : { path: entry.path, trusted: entry.decision },
 		locked: session.settingsManager.isProjectTrustLocked(),
 		choices: trustChoices(cwd).map(({ choice, option }) => ({
@@ -147,7 +155,6 @@ export async function writeProjectTrust(
 		};
 	}
 	return inTrustChangeOrder(async (): Promise<ProjectCommandResult<RpcProjectTrust>> => {
-		// As resolveProjectTrusted: a folder with nothing trust gates is trusted whatever is saved or decided.
 		const requiresTrust = await hasTrustRequiringProjectResourcesAsync(cwd, session.agentDir);
 		const decided = requiresTrust ? await extensionTrustDecision(session, cwd) : undefined;
 		const noInherit = selected.choice === "no_inherit";
@@ -162,12 +169,11 @@ export async function writeProjectTrust(
 		// Read before the save: a saved "Do not trust" withdraws the cached trust itself, which must still count as a change.
 		const wasTrusted = settings.isProjectTrusted();
 		await new ProjectTrustStore(session.agentDir).setMany(selected.option.updates);
-		const trusted =
-			!requiresTrust || (decided ?? (noInherit ? settings.isTrustFromFullAccess() : selected.option.trusted));
-		if (wasTrusted !== trusted || settings.isProjectTrusted() !== trusted) {
-			settings.setProjectTrusted(trusted);
-			await session.applyProjectTrustChange();
-		}
+		// The saved choice decides, gated content or not: a clean folder trusted here reads its content once it has some.
+		const trusted = decided ?? (noInherit ? settings.isTrustFromFullAccess() : selected.option.trusted);
+		const changed = wasTrusted !== trusted || settings.isProjectTrusted() !== trusted;
+		settings.setProjectTrusted(trusted);
+		if (changed) await session.applyProjectTrustChange();
 		return { ok: true, data: await readProjectTrust(session) };
 	});
 }

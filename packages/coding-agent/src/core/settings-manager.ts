@@ -26,8 +26,8 @@ import { homedir } from "os";
 import { dirname, join, relative } from "path";
 import lockfile from "proper-lockfile";
 import { isDeepStrictEqual } from "util";
-import { assertSettingsWriteAllowedInTests, CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
-import { findNearestParentConfigDir } from "../nearest-parent-config.ts";
+import { assertSettingsWriteAllowedInTests, getAgentDir } from "../config.ts";
+import { resolveProjectSettingsDirectory, resolveProjectSettingsSource } from "./trust-gated-content.ts";
 import { normalizePath, resolvePath } from "../utils/paths.ts";
 import { envValue } from "./brand.ts";
 import type { CompactionModelSelector, CompactionSettings } from "./compaction-settings-access.ts";
@@ -84,6 +84,7 @@ import { withoutOverride } from "./settings-overrides.ts";
 import { misplacedSettingsKeyWarnings } from "./settings-misplaced-keys.ts";
 import { dropInvalidResourceLists } from "./settings-resource-lists.ts";
 import { removeRetiredSettingsKeys, writeRawScopedSettings } from "./settings-retired-keys.ts";
+import { exists, type FolderProbe, runSync, type Walk } from "./trust-walk.ts";
 import {
 	ASK_USER_DEFAULT_TIMEOUT_MINUTES,
 	ASK_USER_MAX_TIMEOUT_MINUTES,
@@ -501,11 +502,7 @@ function getSettingsDirectory(
 	stopAt: string | undefined = environmentStopAt(agentDir, homeDir),
 ): string {
 	if (scope === "global") return resolvePath(agentDir);
-	const resolvedCwd = resolvePath(cwd);
-	return (
-		findNearestParentConfigDir(resolvedCwd, homeDir, CONFIG_DIR_NAME, undefined, undefined, stopAt) ??
-		join(resolvedCwd, CONFIG_DIR_NAME)
-	);
+	return resolveProjectSettingsDirectory(cwd, homeDir, stopAt);
 }
 
 /** Resolve the existing settings source, preferring JSONC when both formats exist. */
@@ -516,23 +513,21 @@ export function resolveSettingsSource(
 	homeDir: string = homedir(),
 	stopAt?: string,
 ): SettingsSourceSelection | undefined {
-	const directory =
-		stopAt === undefined
-			? getSettingsDirectory(cwd, agentDir, scope, homeDir)
-			: getSettingsDirectory(cwd, agentDir, scope, homeDir, stopAt);
+	if (scope === "project") {
+		return resolveProjectSettingsSource(cwd, homeDir, stopAt ?? environmentStopAt(agentDir, homeDir));
+	}
+	return runSync(settingsSourceIn(getSettingsDirectory(cwd, agentDir, scope, homeDir), scope));
+}
+
+/** The settings file one folder selects: `settings.jsonc` wins over `settings.json`. */
+function* settingsSourceIn(
+	directory: string,
+	scope: SettingsScope,
+): Walk<SettingsSourceSelection | undefined, FolderProbe> {
 	const jsoncPath = join(directory, "settings.jsonc");
-	if (existsSync(jsoncPath)) {
-		return {
-			path: jsoncPath,
-			format: "jsonc",
-			reason: "explicit-jsonc",
-			scope,
-		};
-	}
+	if (yield* exists(jsoncPath)) return { path: jsoncPath, format: "jsonc", reason: "explicit-jsonc", scope };
 	const jsonPath = join(directory, "settings.json");
-	if (existsSync(jsonPath)) {
-		return { path: jsonPath, format: "json", reason: "json-only", scope };
-	}
+	if (yield* exists(jsonPath)) return { path: jsonPath, format: "json", reason: "json-only", scope };
 	return undefined;
 }
 
@@ -554,6 +549,13 @@ export function getInMemorySettingsPath(scope: SettingsScope): string {
 	return scope === "global" ? "/__senpi_in_memory__/settings.json" : "/__senpi_in_memory__/.senpi/settings.json";
 }
 
+/**
+ * Why project content may or may not be read: "decided" (a saved yes, `--approve`, Full access, an extension or an
+ * RPC decision), "vacuous" (nothing gated was found, so nothing was asked and nothing project-scoped is read), or
+ * "untrusted". Only "decided" reads project content.
+ */
+export type ProjectTrustBasis = "decided" | "vacuous" | "untrusted";
+
 export interface SettingsManagerCreateOptions {
 	/**
 	 * The person's trust decision for the project: `true` or `false` only from a real decision (the trust prompt, a saved
@@ -567,11 +569,11 @@ export interface SettingsManagerCreateOptions {
 	/** The launch named the project trust explicitly (`--approve`/`--no-approve`): nothing in the session may change it. */
 	projectTrustLocked?: boolean;
 	/**
-	 * The project trust exists only because the folder held nothing that asks for a trust decision when the session
-	 * opened: nobody decided. It lapses the moment the folder holds something that does (project hooks, settings, an
-	 * extension, an MCP file), so that content waits for a decision instead of running under the open's trust.
+	 * The folder held nothing gated when the session opened, so nothing was asked and nobody decided: the trust is "vacuous".
+	 * Overrides `projectTrusted` with `false` (nothing project-scoped is read); gated content that appears later needs a
+	 * decision (`needsProjectTrustDecision`).
 	 */
-	trustLapsesWithProjectResources?: boolean;
+	projectTrustVacuous?: boolean;
 	/**
 	 * What the trust store held for the folder when `projectTrusted` was decided (`null`: nothing saved). A "Do not trust"
 	 * saved after that withdraws the trust at the next gated action; one already saved then does not. A manager given no
@@ -579,6 +581,11 @@ export interface SettingsManagerCreateOptions {
 	 * reads nothing at creation (a throwaway reader, not a session's gate): its first look at the store is the basis.
 	 */
 	projectTrustBasis?: ProjectTrustDecision;
+}
+
+/** The decision a create option set names: a vacuous trust is `false`, whatever `projectTrusted` says. */
+function projectTrustedOf(options: SettingsManagerCreateOptions): boolean | undefined {
+	return options.projectTrustVacuous === true ? false : options.projectTrusted;
 }
 
 /** The project settings file as stored, read whether or not the project is trusted (reading runs nothing). */
@@ -947,7 +954,7 @@ export class SettingsManager {
 		// time the project file is read (senpi#7635).
 		// One synchronous read at most: a reader without a decision reads the saved one, and that read is also the basis a
 		// later "Do not trust" is compared with. A given decision reads nothing here: per-turn readers create one.
-		const savedTrustFolder = options.projectTrusted === undefined ? { cwd, agentDir } : undefined;
+		const savedTrustFolder = projectTrustedOf(options) === undefined ? { cwd, agentDir } : undefined;
 		const saved = savedTrustFolder === undefined ? undefined : readSavedProjectTrust(cwd, agentDir);
 		const manager = SettingsManager.build(
 			new FileSettingsStorage(cwd, agentDir),
@@ -959,7 +966,7 @@ export class SettingsManager {
 		manager.trustFolder = new ProjectTrustFolder(
 			cwd,
 			agentDir,
-			options.trustLapsesWithProjectResources === true,
+			options.projectTrustVacuous === true,
 			options.projectTrustBasis === undefined ? readBasis : options.projectTrustBasis,
 		);
 		return manager;
@@ -976,7 +983,7 @@ export class SettingsManager {
 		savedTrustFolder: SettingsManager["savedTrustFolder"],
 		saved?: boolean,
 	): SettingsManager {
-		const projectTrusted = options.projectTrusted;
+		const projectTrusted = projectTrustedOf(options);
 		const initialSources: SettingsSourceSelection[] = [];
 		const settingsPaths: SettingsPaths = {};
 		const globalSource = storage.selectSource?.("global");
@@ -1430,9 +1437,10 @@ export class SettingsManager {
 	}
 
 	/**
-	 * True only from a real decision: the one given, else the one saved for the folder (`create()`); never a default.
-	 * Answers from the cache without touching the disk; a gated action awaits `refreshProjectTrust()` instead. While the
-	 * last look at the trust store failed, only a trust the launch named holds.
+	 * True only when project trust is DECIDED: the one given, else the one saved for the folder (`create()`); never a
+	 * default, and never a vacuous trust. The one answer every reader of project content consults. Answers from the cache
+	 * without touching the disk; a gated action awaits `refreshProjectTrust()` instead. While the last look at the trust
+	 * store failed, only a trust the launch named holds.
 	 */
 	isProjectTrusted(): boolean {
 		this.withdrawStaleTrust();
@@ -1442,37 +1450,43 @@ export class SettingsManager {
 
 	/**
 	 * The trust decision read fresh, asynchronously: the trust store is read again when any process wrote it since the
-	 * last look, and an implicitly trusted folder is probed again for content that asks for a decision. Run at reload and
-	 * at every turn start, and awaited by every action project trust gates.
+	 * last look. Run at reload and at every turn start, and awaited by every action project trust gates.
 	 */
 	async refreshProjectTrust(): Promise<boolean> {
-		const folder = this.trustFolder;
-		if (folder !== undefined) await Promise.all([folder.refreshStore(), folder.probe()]);
+		await this.trustFolder?.refreshStore();
 		return this.isProjectTrusted();
 	}
 
 	/**
 	 * Withdraws, from the cache alone, a trust a "Do not trust" covers (saved in this process, or found saved by another one
-	 * at the last `refreshProjectTrust()`), or an implicit trust whose
-	 * folder the last probe found holding content that asks for a decision. A launch flag's trust is never withdrawn.
+	 * at the last `refreshProjectTrust()`). A launch flag's trust is never withdrawn. That "Do not trust" is also the
+	 * decision a vacuous trust waited for: the folder is untrusted from then on, and nothing more is written into it.
 	 */
 	private withdrawStaleTrust(): void {
 		const folder = this.trustFolder;
 		if (folder === undefined) return;
 		const withdrawn = folder.takeStoreWithdrawal();
+		if (withdrawn) folder.decided();
 		if (withdrawn && this.savedTrust && this.dropUntrustedProjectKeys(false))
 			this.updateSettings(this.mergedSettings());
 		if (this.projectTrusted !== true || this.projectTrustLocked) return;
-		if (withdrawn || folder.lapsed()) this.applyProjectTrusted(false);
+		if (withdrawn) this.applyProjectTrusted(false);
+	}
+
+	/** Why project content is or is not read: "vacuous" until a decision, else from `isProjectTrusted()`. */
+	getProjectTrustBasis(): ProjectTrustBasis {
+		// Read first: a withdrawal it takes ends a vacuous trust.
+		const trusted = this.isProjectTrusted();
+		if (this.trustFolder?.vacuous === true) return "vacuous";
+		return trusted ? "decided" : "untrusted";
 	}
 
 	/**
-	 * True when this session's trust was only implicit (the folder held nothing that asks for trust at open) and the folder
-	 * now holds content that does: a decision is needed, and until one is made the project is untrusted.
+	 * True while the session's trust is "vacuous" (its folder held nothing gated at open, so nothing was asked and
+	 * nothing project-scoped is read) and the folder now holds gated content: a decision is needed.
 	 */
 	async needsProjectTrustDecision(): Promise<boolean> {
-		const folder = this.trustFolder;
-		return folder !== undefined && folder.implicit && (await folder.probe());
+		return (await this.trustFolder?.probe()) === true;
 	}
 
 	private projectTrustLocked = false;
@@ -1504,7 +1518,7 @@ export class SettingsManager {
 		return this.trustEpoch;
 	}
 
-	/** A trust decision: the session's trust is no longer implicit. */
+	/** A trust decision: the session's trust is no longer vacuous. */
 	setProjectTrusted(trusted: boolean): void {
 		this.trustFolder?.decided();
 		this.applyProjectTrusted(trusted);

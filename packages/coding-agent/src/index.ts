@@ -583,6 +583,14 @@ export {
 	type RpcRemoteTarget,
 } from "./core/extensions/builtin/terminal/rpc-remote-source.ts";
 export {
+	classifyProjectPath,
+	isTrustGatedPath,
+	listTrustGatedProjectContent,
+	listTrustGatedProjectContentAsync,
+	type ProjectPathClass,
+	TRUST_GATED_PROJECT_CONTENT,
+} from "./core/trust-gated-content.ts";
+export {
 	hasTrustRequiringProjectResources,
 	type ProjectTrustDecision,
 	ProjectTrustStore,

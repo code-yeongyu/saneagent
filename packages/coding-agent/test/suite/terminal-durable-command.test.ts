@@ -470,6 +470,7 @@ describe("restartable-command durability class — reload", () => {
 				getSessionFile: () => join(sessionDir, `${sessionId}.jsonl`),
 				getSessionDir: () => sessionDir,
 			},
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 		const generation = {
 			tools,

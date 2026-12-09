@@ -99,6 +99,7 @@ function createContext(
 		ctx: {
 			hasUI: extra.hasUI ?? true,
 			cwd: "/tmp/cursor-account-command",
+			isProjectTrusted: () => false,
 			signal: undefined,
 			isIdle: () => true,
 			sessionManager: { getSessionId: () => sessionId },
