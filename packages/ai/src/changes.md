@@ -1,3 +1,114 @@
+## 2026-12-08 - Requests name their account; sign-out is per account (senpi#8390)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `ModelsRequestTransforms.slotName` authenticates a `Models` request as one account of a pooled credential and is never sent to the provider. `getAuth` and `applyAuth` consult `SignOutGate` with the request's account instead of a provider-wide flag and abort controller.
+
+### Why
+
+- `packages/ai/src/models.ts`: senpi#5107 (from #5025): signing out one account blocked and interrupted requests on every account.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/models.ts` owns request auth and logout.
+
+### Expected merge conflict zones
+
+- LOW: `ModelsRequestTransforms`, the `getAuth` gate, `logout`'s begin/end, and `applyAuth`'s signal and option strip in `packages/ai/src/models.ts`.
+
+## 2026-12-08 - Unknown-account sign-out and receipt origin in Models (senpi#8386)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `Models.logout` surfaces `UnknownCredentialAccountError` as itself; `Models.login` forwards the `replaced` receipt origin.
+- `packages/ai/src/cli-device-id.ts`: documents that the `pi-ai` CLI keeps its own device id on purpose.
+
+### Why
+
+- `packages/ai/src/models.ts`: callers must see why a sign-out changed nothing (senpi#5107).
+- `packages/ai/src/cli-device-id.ts`: the dev CLI and the coding agent are separate installations (decision recorded, senpi#5107).
+
+### Why an extension could not handle it
+
+- `packages/ai/src/models.ts` is the runtime's login and logout entry point; `packages/ai/src/cli-device-id.ts` belongs to the `pi-ai` CLI, which loads no extensions.
+
+### Expected merge conflict zones
+
+- LOW: the `logout` catch and the login receipt variable in `packages/ai/src/models.ts`; the doc comment in `packages/ai/src/cli-device-id.ts`.
+
+## 2026-12-08 - `AssistantMessage.abortSource` admits `"compaction"` (senpi#4172)
+
+### What changed
+
+- `packages/ai/src/types.ts`: `AssistantMessage.abortSource` is `"provider" | "compaction"`.
+
+### Why
+
+A compaction that stops the running turn to rebuild the context is an intentional, self-recovering pause; rendering it as `System operation aborted` and, after a transcript rebuild, `The operation was aborted` read as failures (#4172). The owner is persisted with the message so a replay renders it like the live view.
+
+### Why an extension could not handle it
+
+The message type is the provider-neutral contract every consumer reads.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/types.ts`: the `abortSource` field of `AssistantMessage`.
+
+## 2026-12-07 - The CLI device id is published atomically and a corrupt one is repaired (senpi#8234)
+
+### What changed
+
+- `packages/ai/src/cli-device-id.ts` (new): `getOrCreateDeviceId(directory)` writes a new id whole to a private temp file, links it into place when no file exists (concurrent first runs agree on the first link) and renames it over a file that is not a v4 UUID.
+- `packages/ai/src/cli.ts`: login passes `getOrCreateDeviceId` the CLI's own directory instead of creating the file in one non-atomic step.
+
+### Why
+
+- The CLI created the device-id file with `wx` and wrote it in the same step, so a concurrent CLI could read an empty id, and a corrupt or non-v4 id was never repaired (#5107).
+
+### Why an extension could not handle it
+
+- The device id belongs to the `pi-ai` CLI itself, which loads no extensions.
+
+### Expected merge conflict zones
+
+- LOW: the imports and the `getDeviceId` option of `login` in `cli.ts`.
+
+## 2026-12-06 - `sendsTransportKeepAlives` export (senpi#4608)
+
+### What changed
+
+- `packages/ai/src/index.ts`: exports `sendsTransportKeepAlives` from the new `utils/transport-keep-alive-routes.ts`.
+
+### Why
+
+- The agent loop enforces the transport-silence bound only on routes known to send keep-alives while the model thinks.
+
+### Why an extension could not handle it
+
+- The route table belongs with the adapters that report transport bytes; the browser-safe root is how the agent package reaches it.
+
+### Expected merge conflict zones
+
+- LOW: one export line beside `./utils/tool-pair-repair.ts`.
+
+## 2026-11-22 - Export `isToolCallRecoveryStreamFailure` (senpi#5723)
+
+### What changed
+
+- `packages/ai/src/index.ts`: exports `isToolCallRecoveryStreamFailure` from the tool-call middleware.
+
+### Why
+
+- `coding-agent` uses it to keep the model on a recovery stream failure.
+
+### Why an extension could not handle it
+
+- It is a package export.
+
+### Expected merge conflict zones
+
+- LOW: the tool-call-middleware export block of `index.ts`.
+
 ## 2026-12-05 - Nested call timing fields (#8073)
 
 ### What changed

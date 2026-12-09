@@ -30,6 +30,7 @@ import { dispatchKillGuardCommand } from "./cli/kill-guard-command.js";
 import { enableStartupCompileCache } from "./compile-cache.js";
 import { APP_NAME, DISPLAY_VERSION, findNodePackageDir, getAgentDir, getInstallPackageDir, isBundledNode, } from "./config.js";
 import { hasInheritedInspectorOption, releaseInheritedInspectorForChild } from "./inspector-policy.js";
+import { ensureAgentDir } from "./utils/ensure-agent-dir.js";
 import { runtimeExecArgv } from "./utils/runtime-exec-argv.js";
 import { prepareRuntimeSnapshot } from "./runtime-snapshot/enter.js";
 import { handleBootstrapSelfUpdate } from "./self-update-bootstrap.js";
@@ -215,6 +216,9 @@ async function spawnFullCli() {
 if (isRootCommand(args) && (args.includes("--version") || args.includes("-v"))) {
     await printThenExit(() => console.log(DISPLAY_VERSION));
 }
+// Before the help fast path's trust lookup and the runtime snapshot, either of which may be the first to write under
+// the agent dir: it must never get the umask's group bits, or the RPC host refuses it as a key root (senpi#6560).
+ensureAgentDir(getAgentDir());
 // Help is static text plus the flags extensions registered, so a launch that already knows those
 // flags must not import the engine graph to print them. The import stays dynamic for the same
 // reason `cli-main` is: a static one would evaluate that graph before this answer.

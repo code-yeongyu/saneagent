@@ -12,7 +12,7 @@ import {
 	toRemoteToolResult,
 } from "./remote-protocol.ts";
 import { authorize, fenceSender, type HandAuthority } from "./grant-verify.ts";
-import { answerFloor, HAND_SELF_SENDER, type HandEpochFence } from "./remote-epoch.ts";
+import { answerFloor, echoFloor, fencedRefusal, HAND_SELF_SENDER, type HandEpochFence } from "./remote-epoch.ts";
 import type { HandLedger } from "./remote-hand-ledger.ts";
 import type { ExecutionScope } from "./tool-host.ts";
 
@@ -148,7 +148,7 @@ export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExec
 		if (lane !== call.scope.id) return refuse(lane, call.executionId, "scope_lane_mismatch");
 		const verdict = authorize(authority, call.scope.root);
 		if (!verdict.ok) return refuse(lane, call.executionId, verdict.reason);
-		if (!admits(lane, call.epoch)) return refuse(lane, call.executionId, "epoch_fenced");
+		if (!admits(lane, call.epoch)) return reply(lane, fencedRefusal(fence, lane, call));
 		if (ledger === undefined && seen.has(call.executionId))
 			return refuse(lane, call.executionId, "duplicate_execution");
 		seen.add(call.executionId);
@@ -163,14 +163,14 @@ export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExec
 		}
 		for (let admission = await ledger?.admit(call, () => admits(lane, call.epoch)); admission !== undefined;) {
 			if (admission.kind === "run") break;
-			if (admission.kind === "reply") return reply(lane, admission.message);
+			if (admission.kind === "reply") return reply(lane, echoFloor(fence, lane, call, admission.message));
 			// A call in flight: a join on the link that runs it gets that run's reply there. One that arrived on another link
 			// (a successor brain after a move) waits on the shared outcome and gets it here (senpi#6032 review).
 			if (admission.settled === undefined || replying.has(call.executionId)) return;
 			const outcome = await admission.settled;
 			if (replying.has(call.executionId)) return;
 			// The floor may have risen while this invoke waited: a fenced sender gets no outcome.
-			if (!admits(lane, call.epoch)) return refuse(lane, call.executionId, "epoch_fenced");
+			if (!admits(lane, call.epoch)) return reply(lane, fencedRefusal(fence, lane, call));
 			if (outcome !== undefined) return reply(lane, outcome);
 			admission = await ledger?.admit(call, () => admits(lane, call.epoch));
 		}
@@ -190,7 +190,7 @@ export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExec
 			// earlier calls fences it here. With a ledger, the guarded `dispatch` step already decided it atomically.
 			if (ledger === undefined && !admits(lane, call.epoch)) {
 				running.delete(call.executionId);
-				return refuse(lane, call.executionId, "epoch_fenced");
+				return reply(lane, fencedRefusal(fence, lane, call));
 			}
 			let result: AgentToolResult<unknown>;
 			try {

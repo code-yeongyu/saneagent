@@ -12,6 +12,26 @@
 
 ### Removed
 
+## [2026.12.8] - 2026-12-08
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- Reverted the #5521 change to the JS kernel worker scope together with the PTY environment change it belonged to ([#8230](https://github.com/code-yeongyu/senpi/issues/8230)).
+
+### Fixed
+
+- A Python cell whose environment fails to activate reports the original error without timing out or resetting the kernel ([#7238](https://github.com/code-yeongyu/senpi/pull/7238)).
+- Cell-started Workers with a custom environment honor the host's `SENPI_KEEP_POWER_THROTTLING=1` preference ([#7274](https://github.com/code-yeongyu/senpi/pull/7274)).
+- The process-group signal notice charges an unquoted heredoc body once against its scan budget, so a long heredoc whose body mentions `kill -- -<pgid>` no longer raises a false notice ([#8154](https://github.com/code-yeongyu/senpi/pull/8154))
+- Python kernel permission checks: the value that was checked is the value that runs. Arguments are converted once, open modes are judged from their real value, `posix_spawn` file actions are checked, the working directory cannot change between check and run, helpers rebound inside an authorized spawn no longer run unchecked, cell code reached inside an authorized spawn cannot start an unchecked one, and a program found on a cell-controlled PATH is judged by its real path ([#8317](https://github.com/code-yeongyu/senpi/pull/8317))
+- Python kernel starts on Windows again: the permission layer no longer fails at startup on Python 3.12+ where `os.path.isfile` is a C builtin ([#8397](https://github.com/code-yeongyu/senpi/pull/8397))
+
+### Removed
+
 ## [2026.12.6] - 2026-12-06
 
 ### Breaking Changes

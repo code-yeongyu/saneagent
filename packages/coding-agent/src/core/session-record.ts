@@ -1,5 +1,6 @@
 import type { Message, TextContent } from "@earendil-works/pi-ai";
 import type { FileEntry } from "./session-manager.ts";
+import { entryAfterTornPrefix } from "./session-torn-line.ts";
 
 /** A user/assistant message's visible text and activity time. */
 export type VisibleMessage = {
@@ -14,7 +15,7 @@ export function parseEntryLine(line: string): FileEntry | null {
 	try {
 		return JSON.parse(line) as FileEntry;
 	} catch {
-		return null;
+		return entryAfterTornPrefix<FileEntry>(line)?.entry ?? null;
 	}
 }
 

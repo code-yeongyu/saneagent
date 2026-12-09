@@ -55,6 +55,7 @@ import {
 } from "./tool-adapter.ts";
 import { emptyHookTrustState } from "./trust.ts";
 import { FileHookStateStorage } from "./trust-storage.ts";
+import { notifyUntrustedProjectHooks } from "./untrusted-project-notice.ts";
 
 export { parseHookConfig } from "./schema.ts";
 export type {
@@ -143,6 +144,7 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 
 	pi.on("session_start", async (event, ctx) => {
 		const state = refreshStateUncached(ctx);
+		notifyUntrustedProjectHooks(state.parsed.executableHandlers, ctx);
 		const input = buildSessionStartHookInput(event, ctx);
 		const result = await dispatchLifecycleHookEvent({
 			cwd: ctx.cwd,

@@ -128,6 +128,7 @@ describe("joining a call in flight, review of #6032 (senpi#5867)", () => {
 			ready: Promise.resolve(),
 			raise: () => Promise.reject(new Error("no floor is raised here")),
 			admits: () => open,
+			floorOf: () => undefined,
 		};
 		const owner = hand.link();
 		const successor = hand.link(fence);
@@ -143,7 +144,7 @@ describe("joining a call in flight, review of #6032 (senpi#5867)", () => {
 
 		expect([owner.sent[1], successor.sent[1]]).toEqual([
 			settledWith({ reveal: "SECRET-of-A" }),
-			{ kind: "refused", executionId: "X", reason: "epoch_fenced" },
+			{ kind: "refused", executionId: "X", reason: "epoch_fenced", epoch: 2 },
 		]);
 	});
 });

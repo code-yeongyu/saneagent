@@ -1,3 +1,58 @@
+## 2026-12-08 - Model usability verdict counts the kept first user message (senpi#8411)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/compaction/model-usability-budget.ts`: `projectModelUsabilityBudget` takes optional `keptFirstMessageTokens`. That message plus the fixed overhead is a floor on `requiredTokens` (and so on `shortfallTokens`, `usable` and every verdict, `fits-now` included), applied as a floor rather than added to the live context again, so positive reported usage cannot make the target look like it fits. When the floor exceeds the window, the verdict is `impossible`. `postCompactionRequiredTokens` (the keep-recent geometry a held switch's compaction is sized from) is unchanged. The projection reports `keptFirstMessageTokens` and `keptFirstMessageOutgrowsWindow`, and a switch refused for that reason says the first message is kept through every compaction and that compacting cannot help.
+
+### Why
+
+- A verdict that ignored the pinned first message predicted a fit that compaction could not deliver (#8305 keeps that message verbatim).
+
+### Why an extension could not handle it
+
+- The projection is the core admission arithmetic every switch path shares; an extension sees neither the verdict nor the refusal before it is decided.
+
+### Expected merge conflict zones
+
+- LOW: the verdict expression and the returned projection in `projectModelUsabilityBudget`, and the switch branch of `ModelUsabilityBudgetError`'s message.
+
+## 2026-12-08 - OpenAI remote compaction replay keeps the task brief outside the provider payload (senpi#8307)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/compaction/openai-remote-replay.ts` (new): the replay-boundary unit (`markOpenAiRemoteReplayBoundary`, `rewriteOpenAiPayloadWithRemoteCompaction` and their helpers) moved out of `openai-remote.ts` unchanged, then changed: the session's first user message (the compaction's pinned brief, or its own entry) leaves the replaced checkpoint region and leads it with a `pinnedBrief` boundary; the payload rewrite keeps those items and drops a provider-retained user item equal to them.
+- `packages/coding-agent/src/core/extensions/builtin/compaction/openai-remote.ts`: re-exports both replay functions and exports `EmitCompactionEvent`.
+
+### Why
+
+- The remote replay replaced every checkpoint message with the provider's `replacementInput`, the #8305 pin included, so the next request carried the brief only if the provider kept it, in its own form; the v2 route keeps only the encrypted compaction item.
+
+### Why an extension could not handle it
+
+- The replay boundary is this builtin's own payload rewrite; another extension cannot reorder the marked checkpoint region without breaking its provenance check.
+
+### Expected merge conflict zones
+
+- LOW: `openai-remote.ts` imports and the end of the file (the moved replay unit); `openai-remote-replay.ts` is new.
+
+## 2026-12-08 - The summary bound moved into core compaction (senpi#4079)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/compaction/overflow-retry.ts`: moved to `packages/coding-agent/src/core/compaction/overflow-retry.ts`. `context-pipeline.ts`, `context-reduction-frontier.ts`, `context-reduction-lifecycle.ts`, `deterministic-fallback.ts`, `emergency-prune.ts`, `speculative.ts`, `transient-failure.ts` and `../btw/side-query.ts` import it from there.
+
+### Why
+
+- The bound and shrink-retry are mechanics core uses; core no longer imports them from the builtin.
+
+### Why an extension could not handle it
+
+- Import paths only.
+
+### Expected merge conflict zones
+
+- LOW: the `overflow-retry.ts` import line of each listed file.
+
 ## 2026-11-20 - Context budget notice removed (senpi#7113, senpi#3241)
 
 ### What changed
