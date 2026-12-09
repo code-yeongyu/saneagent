@@ -48,16 +48,17 @@ function fallbackRoot(root: string, agentDir: string): string {
 }
 
 it.skipIf(process.platform === "win32")(
-	"refuses a fallback root planted as a symlink and leaves its target's mode alone",
+	"refuses a fallback root planted as a symlink, even to a private directory of this user",
 	async () => {
 		const root = await tempRootOfBytes(LONGEST_OWNED_ROOT_BYTES);
 		const agentDir = join(root, "deep-".repeat(40));
 		const target = join(base, "target");
-		await mkdir(target, { mode: 0o755 });
-		await chmod(target, 0o755);
+		// A private directory of this user, so only refusing to follow the link can reject it.
+		await mkdir(target, { mode: 0o700 });
+		await chmod(target, 0o700);
 		await symlink(target, fallbackRoot(root, agentDir));
 		await expect(resolveTuiSocket(agentDir, crypto.randomUUID())).rejects.toThrow(/alt_root_unsafe/);
-		expect((await stat(target)).mode & 0o777).toBe(0o755);
+		expect((await stat(target)).mode & 0o777).toBe(0o700);
 	},
 );
 
