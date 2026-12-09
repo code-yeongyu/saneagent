@@ -33,6 +33,8 @@ import {
 // turns as a toolless stall. The refusal is built by the real pool engine behind the real lazy stream.
 const NOW = Date.UTC(2026, 9, 22, 9, 0);
 const HOUR = 60 * 60_000;
+// A block the all-cooling probe still reaches: it ends inside the one-hour horizon (senpi#5963).
+const PROBED_BLOCK = 30 * 60_000;
 const STALL_MARKER = "<goal_stall_check>";
 const STALL_EVENT = "goal_monitor_continuation_stall";
 
@@ -123,8 +125,8 @@ async function blockedPoolTurn(
 }
 
 /**
- * Both slots hold a long stored block. The soonest one still gets the cooling probe; the provider refuses it with
- * no reset, so the pool re-blocks it for one backoff window and that window is the soonest any slot can serve.
+ * Both slots hold a stored block; the soonest ends within the probe horizon, so it gets the cooling probe. The provider
+ * refuses it with no reset, so the pool re-blocks it for one backoff window and that window is the soonest any slot can serve.
  */
 function probedRetryAt(now: number): number {
 	return now + COOLDOWN_BASE_MS * 2;
@@ -183,7 +185,7 @@ describe("goal parks while every pool slot is blocked (#3975)", () => {
 		async (answer) => {
 			vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
 			const until = probedRetryAt(NOW);
-			const message = await blockedPoolTurn(rateLimitedUntil(NOW + 2 * HOUR), answer);
+			const message = await blockedPoolTurn(rateLimitedUntil(NOW + PROBED_BLOCK), answer);
 
 			expect(message.stopReason).toBe("error");
 			expect(message.providerDiagnostic).toMatchObject({ category: "rate_limit", resetsAt: until });
@@ -202,7 +204,7 @@ describe("goal parks while every pool slot is blocked (#3975)", () => {
 		"keeps a cooling probe's %s %o refusal as the provider classified it, not as the pool's rate limit",
 		async (answer, refusal) => {
 			vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
-			const message = await blockedPoolTurn(rateLimitedUntil(NOW + 2 * HOUR), answer, refusal);
+			const message = await blockedPoolTurn(rateLimitedUntil(NOW + PROBED_BLOCK), answer, refusal);
 
 			expect(message.providerDiagnostic?.category).not.toBe("rate_limit");
 			if (answer === "event") expect(message.providerDiagnostic?.httpStatus).toBe(refusal.status);
@@ -223,7 +225,7 @@ describe("goal parks while every pool slot is blocked (#3975)", () => {
 	it("parks on the rate-limited slot's reset, never on a slot out for auth that is due back sooner", async () => {
 		vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
 		const message = await blockedPoolTurn([
-			{ name: "limited", reason: "rate_limit", until: NOW + 2 * HOUR },
+			{ name: "limited", reason: "rate_limit", until: NOW + PROBED_BLOCK },
 			{ name: "signed-out", reason: "auth_error", until: NOW + 1_000 },
 		]);
 
@@ -281,7 +283,7 @@ describe("goal parks while every pool slot is blocked (#3975)", () => {
 		const until = probedRetryAt(NOW);
 		const { harness, notices, refusedTurn } = await goalSessionWithLiveMonitor("thread-3975-park");
 
-		await refusedTurn(await blockedPoolTurn(rateLimitedUntil(NOW + 2 * HOUR)));
+		await refusedTurn(await blockedPoolTurn(rateLimitedUntil(NOW + PROBED_BLOCK)));
 		await vi.advanceTimersByTimeAsync(until - NOW - 1);
 
 		expect(harness.sent).toHaveLength(0);
@@ -302,7 +304,7 @@ describe("goal parks while every pool slot is blocked (#3975)", () => {
 
 		for (let block = 1; block <= 3; block++) {
 			const until = probedRetryAt(Date.now());
-			await refusedTurn(await blockedPoolTurn(rateLimitedUntil(Date.now() + block * HOUR)));
+			await refusedTurn(await blockedPoolTurn(rateLimitedUntil(Date.now() + block * 10 * 60_000)));
 			const resumed = waitForSentCount(harness, block);
 			await vi.advanceTimersByTimeAsync(until - Date.now() + 1_001);
 			await resumed;

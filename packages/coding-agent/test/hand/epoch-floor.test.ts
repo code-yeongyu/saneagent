@@ -52,7 +52,7 @@ describe("epoch floor on a hand (S35, R7.e)", () => {
 		const owner = (epoch: number) => {
 			const link = openLink();
 			startHandOn(link, openScope, fence);
-			return createRemoteToolHost({ transport: link.brain, placement: "split-local", epoch });
+			return createRemoteToolHost({ transport: link.brain, placement: "split-local", epoch: () => epoch });
 		};
 		const oldOwner = owner(1);
 		const newOwner = owner(2);

@@ -14,6 +14,7 @@ describe("stored credential fields", () => {
 		["oauth", "refresh", "device-only"],
 		["oauth", "idToken", "device-only"],
 		["oauth", "scopes", "device-only"],
+		["oauth", "refreshContinuity", "device-only"],
 		["oauth", "planUsageEnabled", "public"],
 		["oauth", "route", "public"],
 	] as const)("%s.%s is %s", (type, key, expected) => {
@@ -49,13 +50,15 @@ describe("a ChatGPT sign-in with a route", () => {
 		planUsageEnabled: true,
 		route: "siwc",
 	} as const;
+	const { type: _type, ...siwcIdentity } = siwcLogin;
 
 	it("stays servable by sealed custody, in a stored login and in a pool slot", () => {
 		expect(credentialDeviceReasons(siwcLogin)).toEqual([]);
 		expect(
 			credentialDeviceReasons({
 				type: "oauth",
-				accounts: [{ name: "a", access: "a", route: "siwc" }],
+				// senpi#5107: a pool slot carries the same sign-in identity a stored login does.
+				accounts: [{ ...siwcIdentity, name: "a", loginId: "l", signedOut: false }],
 				order: ["a"],
 			}),
 		).toEqual([]);

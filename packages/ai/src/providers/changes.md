@@ -1,3 +1,59 @@
+## 2026-12-08 - Custom gateways inherit only model-intrinsic catalog compat (senpi#6286 follow-up to #7215)
+
+### What changed
+
+- `packages/ai/src/providers/all.ts`: `findBuiltinModelCompat` returns another provider's catalog compat only through an allowlist of model-intrinsic boolean fields (`MODEL_INTRINSIC_COMPAT_FIELDS`); several routes keep the fields they agree on by `===`. The same provider's own entry is still returned whole. The lookup uses `Object.hasOwn` and skips `undefined` values.
+
+### Why
+
+- `packages/ai/src/providers/all.ts`: a single route serving an id handed its whole compat to every custom gateway, so vendor body fields (`veniceParameters`), session-affinity headers, anthropic cache-control, Z.AI tool streaming, chat-template args, reasoning wire formats and token-field names reached gateways that reject them and that `models.json` cannot unset.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/providers/all.ts`: the catalog lookup runs inside core model composition for every `models.json` model, before any extension sees the model.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/providers/all.ts` (LOW): `findBuiltinModelCompat` and the allowlist above it.
+
+## 2026-11-02 - Keyless cloud resolutions carry requestTimeAuth (senpi#3840)
+
+### What changed
+
+- `packages/ai/src/providers/amazon-bedrock.ts`: every `{ auth: {} }` resolution (bearer token env, stored profile, and the ambient credential-chain branches) sets `requestTimeAuth: true`; `ambient` is unchanged.
+- `packages/ai/src/providers/google-vertex.ts`: both ADC resolutions (stored choice and ambient) set `requestTimeAuth: true`.
+- `packages/ai/src/providers/anthropic.ts`: the workload identity federation resolution sets `requestTimeAuth: true`.
+
+### Why
+
+- senpi#3840: these resolutions carry no key or credential header because the SDK authenticates at send time, so compaction refused the stored-profile and bearer-token Bedrock branches although normal turns worked.
+
+### Why an extension could not handle it
+
+- The built-in provider resolvers produce these results; only they know which branch authenticates at request time.
+
+### Expected merge conflict zones
+
+- LOW: the `resolve` return literals in each provider's api-key auth.
+
+## 2026-11-22 - Match custom gateway models to catalog compatibility flags (senpi#6286)
+
+### What changed
+
+- `packages/ai/src/providers/all.ts` looks up compatibility flags by exact model ID and API. A matching provider wins; otherwise, only fields shared by all matching routes are returned.
+
+### Why
+
+- Gateways need known model quirks without inheriting flags specific to another route.
+
+### Why an extension could not handle it
+
+- The built-in catalog owns the route data used to resolve ambiguous matches.
+
+### Expected merge conflict zones
+
+- Built-in model lookup and normalization in `all.ts`.
+
 ## 2026-11-22 - Reject blank Vertex login fields (senpi#5145)
 
 ### What changed

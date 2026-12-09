@@ -1,6 +1,7 @@
 import { finalizeClose, tryClaimClose } from "./session-router-close.ts";
+import type { DeferredDetach } from "./connection-detach.ts";
 import type { RouterContext } from "./session-router-context.ts";
-import { connectionLeft } from "./session-router-relocation.ts";
+import { connectionLeft, liveIncarnation } from "./session-router-relocation.ts";
 import { forgetAnswererConnection, syncAnswererPresence } from "./prompt-answerer-gate.ts";
 /** Disconnect semantics shared by socket loss and release_attachment. True means settlement owns the final release. */
 export async function releaseDisconnectAttachment(host: RouterContext, sessionId: string): Promise<boolean> {
@@ -62,35 +63,46 @@ export function recordAttachment(host: RouterContext, owner: string, sessionId: 
  * the same refcounted close as an explicit close_session, so a session another
  * connection is still attached to keeps running and only the last owner tears it down.
  * Resolves to the sessions whose attachment is still counted: the ones that release when
- * their running turn settles, or every owned one while the host drains.
+ * their running turn settles, or every owned one while the host drains, each with its reason.
  */
-export function releaseConnection(host: RouterContext, connectionId: string): Promise<string[]> {
+export function releaseConnection(
+	host: RouterContext,
+	connectionId: string,
+	incarnation: string | undefined,
+): Promise<DeferredDetach[]> {
 	host.routes.release(connectionId);
 	// Not async: with the flag off the caller gets the legacy body's own promise, with no extra microtask hop.
-	if (!host.admissions) return releaseConnectionHolds(host, connectionId);
-	return releaseAdmittedConnection(host, host.admissions, connectionId);
+	if (!host.admissions) return releaseConnectionHolds(host, connectionId, incarnation);
+	return releaseAdmittedConnection(host, host.admissions, connectionId, incarnation);
 }
 
 async function releaseAdmittedConnection(
 	host: RouterContext,
 	admissions: NonNullable<RouterContext["admissions"]>,
 	connectionId: string,
-): Promise<string[]> {
+	incarnation: string | undefined,
+): Promise<DeferredDetach[]> {
 	admissions.endConnection(connectionId);
 	try {
-		return await releaseConnectionHolds(host, connectionId);
+		return await releaseConnectionHolds(host, connectionId, incarnation);
 	} finally {
 		await admissions.forgetConnection(connectionId);
 	}
 }
 
-async function releaseConnectionHolds(host: RouterContext, connectionId: string): Promise<string[]> {
+async function releaseConnectionHolds(
+	host: RouterContext,
+	connectionId: string,
+	incarnation: string | undefined,
+): Promise<DeferredDetach[]> {
 	host.releasedConnections.add(connectionId);
 	host.writer.clearConnectionCapabilities(connectionId);
 	host.connectionRoles.release(connectionId);
+	// senpi#6443: the name follows the incarnation, as the roles do: a detach or a drop ends it, whatever was held.
+	host.clientIds.delete(connectionId);
 	for (const sessionId of host.sessionsByConnection.get(connectionId)?.keys() ?? []) {
 		host.writer.detachConnectionFromSession(connectionId, sessionId);
-		connectionLeft(host, sessionId, connectionId);
+		connectionLeft(host, sessionId, connectionId, incarnation);
 	}
 	// The socket is gone (dropped, not `detach_connection`): nothing will ever open with its capabilities again.
 	// The delegation record and its claims end here too (omo-relay-daemon#307): a `detach_connection` never reaches this.
@@ -109,7 +121,7 @@ async function releaseConnectionHolds(host: RouterContext, connectionId: string)
 		// Its attachment-draining claim releases these counts once work settles.
 		if (opens) await Promise.all([...opens]);
 		host.releasedConnections.delete(connectionId);
-		return [...(owned?.keys() ?? [])];
+		return [...(owned?.keys() ?? [])].map((sessionId) => ({ sessionId, reason: "host_draining" }));
 	}
 	if (owned === undefined) {
 		if (opens) await Promise.all([...opens]);
@@ -126,7 +138,7 @@ async function releaseConnectionHolds(host: RouterContext, connectionId: string)
 	);
 	if (opens) await Promise.all([...opens]);
 	host.releasedConnections.delete(connectionId);
-	return [...deferred];
+	return [...deferred].map((sessionId) => ({ sessionId, reason: "turn_running" }));
 }
 
 /**
@@ -173,7 +185,7 @@ export function releaseOwnerAttachment(host: RouterContext, owner: string, sessi
 	if (count === 1) {
 		host.writer.detachConnectionFromSession(owner, sessionId);
 		owned.delete(sessionId);
-		connectionLeft(host, sessionId, owner);
+		connectionLeft(host, sessionId, owner, liveIncarnation(host, owner));
 	} else owned.set(sessionId, count - 1);
 	if (owned.size === 0) host.sessionsByConnection.delete(owner);
 	syncAnswererPresence(host, sessionId);
@@ -187,4 +199,21 @@ export function forgetSessionOwnership(host: RouterContext, sessionId: string): 
 		owned.delete(sessionId);
 		if (owned.size === 0) host.sessionsByConnection.delete(connection);
 	}
+}
+
+/**
+ * Attachments held by OTHER clients (senpi#6443): every hold of every connection of the caller's own client is
+ * excluded, not only the asking connection's. One client holds a session through more than one connection of its own
+ * (a second connection for an automated send), and counting those as another client's refuses an unload for nobody.
+ * A connection that declared no `client_id` is its own client, which is the rule as it was.
+ */
+export function otherAttachments(host: RouterContext, caller: string | undefined, sessionId: string): number {
+	const total = host.registry.peek(sessionId)?.attachments ?? 0;
+	if (caller === undefined) return Math.max(0, total);
+	const client = host.clientIds.get(caller);
+	let own = 0;
+	for (const [connection, held] of host.sessionsByConnection)
+		if (connection === caller || (client !== undefined && host.clientIds.get(connection) === client))
+			own += held.get(sessionId) ?? 0;
+	return Math.max(0, total - own);
 }

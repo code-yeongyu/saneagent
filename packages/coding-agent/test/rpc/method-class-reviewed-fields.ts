@@ -252,6 +252,8 @@ export const REVIEWED_FIELDS = {
 			"retry",
 			"retryFallback",
 			"sessionPath",
+			// `spawnedBy` (senpi#5328) inherits the parent's caller env only where attach_session (thread) would accept the
+			// parent, so it reaches no caller that could not already attach and drive it: class unchanged.
 			"spawnedBy",
 			// `telemetry` (senpi#7446) is the caller's own consent answer: no path, credential or process, class unchanged.
 			"telemetry",
@@ -272,11 +274,13 @@ export const REVIEWED_FIELDS = {
 		// `deliveries` (senpi#7004) only chooses whether a busy session's unwritten deliveries refuse the unload: no path,
 		// credential or process, so the class stays `thread`. `graceful` and `waitMs` (oh-my-openagent#14313) only choose to
 		// wait for the turn instead of refusing or interrupting it, bounded: the same session end, so still `thread`.
+		// `dryRun` (senpi#6443) only answers what the unload would do and changes nothing: still `thread`.
 		fields: [
 			"admissionId",
 			"children",
 			"clearQueue",
 			"deliveries",
+			"dryRun",
 			"effectId",
 			"force",
 			"graceful",

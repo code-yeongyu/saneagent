@@ -12,6 +12,50 @@
 
 ### Removed
 
+## [2026.12.8] - 2026-12-08
+
+### Breaking Changes
+
+### Added
+
+- A remote tool invoke carries `inlineHtml`, whether the issuing session's client shows a `show_html_page` result inline, and `createRemoteToolHost` takes an `inlineHtml` reader ([#7345](https://github.com/code-yeongyu/senpi/pull/7345))
+- `createRemoteToolHost(...).openScope(scopeId, signal?)` opens a scope's epoch floor before its first tool call, so a moved session fences its old owner before loop hooks run ([#8146](https://github.com/code-yeongyu/senpi/pull/8146)).
+- `transportSilenceTimeoutMs` ends a provider request that receives no bytes at all for that long on routes that send keep-alives, with a retryable stall error, and `Agent.onTransportSilence` reports the wait after 15 s on every route ([#8232](https://github.com/code-yeongyu/senpi/pull/8232))
+- Remote execution: the `ui-dialog` nested plane, so a dialog a tool raises on a hand is asked by the loop that owns the call ([#8304](https://github.com/code-yeongyu/senpi/pull/8304))
+- `HandAuthority` `{ kind: "device", device }`: a hand link fenced by the device its endpoint authenticated ([#8312](https://github.com/code-yeongyu/senpi/pull/8312))
+
+### Changed
+
+- Reverted the bounded raw-subscriber waits from #4080 because they regressed abort-time draft commits and fused-equivalence usage reporting. The entry for [#4054](https://github.com/code-yeongyu/senpi/issues/4054) in this release does not apply until it relands ([#8230](https://github.com/code-yeongyu/senpi/issues/8230)).
+
+### Fixed
+
+- Async event subscribers can no longer hold a run open indefinitely. Each has a 60-second budget by default (`AgentOptions.listenerTimeoutMs`), and abort releases held subscriber waits. A timeout names the listener and event, ends the run as a local failure rather than a provider failure, and preserves the subscription for later runs ([#4054](https://github.com/code-yeongyu/senpi/issues/4054)).
+- A resumed or moved brain no longer runs a remote tool call or a loop hook twice (senpi#5867). A remote call's execution id is now `remoteExecutionId(scope, turn, index, toolCallId)`, built only from durable turn state (`ToolHostCall.turn`, the issuing assistant message's identity), so every dispatch of that call by any brain instance carries the same id (given a durable execution scope id, which a coding-agent session binds) and the hand answers a repeat from its record: a call still running is joined, an outcome the session did not record is handed over, and one it already recorded is refused `result_expired`, never run again. `LoopHookHost.run(event, payload, signal, callKey)` takes a durable key (`loopHookCallKey(session, turn, event, ordinal)`), so a new loop host re-issues a pending hook under the same id: a settled hook is answered from the hand's stored answer and a started one is joined. `close()` rejects with the new `LoopHookClosedError`.
+- Re-landed bounded subscriber waits: an async event subscriber can no longer hold a run open indefinitely. Each has a 60-second budget by default (`AgentOptions.listenerTimeoutMs`), and abort releases held subscriber waits; a timeout ends the run as a local failure and keeps the subscription for later runs ([#4054](https://github.com/code-yeongyu/senpi/issues/4054)).
+- `message_start` and `message_update` events now report the usage as of the provider chunk that produced them. Before, a subscriber could see usage from a later chunk, because the provider keeps writing the shared partial while subscribers run ([#4054](https://github.com/code-yeongyu/senpi/issues/4054)).
+- Harness compaction keeps the session's first user message verbatim, exactly once, and refuses overflow recovery when that message alone fills the context window ([#8314](https://github.com/code-yeongyu/senpi/pull/8314))
+- After a session moves, its old owner's late loop-hook call no longer runs the user's hooks (senpi#5916). The hand admits an epoch-bearing hook call only through the tool scope's epoch fence and answers a refusal with `hook.refused {callId, reason, epoch, floor}` (`floor_missing`, `epoch_fenced` or `callId_taken`; never recorded as an answer). A fenced hand refuses a call without an epoch as `hook.refused {callId, reason: "epoch_missing"}` on every path, so an absent epoch never skips the fence. A known call is replayed before the floor check, but only to the sender that presented it or the scope's owner; any other sender is refused (`callId_taken` without `epoch`/`floor` on a hand with no fence) and never gets the record's answer. `serveLoopHooks` gains `ownerOf` and `records`; a record started by another process answers `hook.restarted`. The loop host's `epoch` option is now `() => number`, read at each transmission; a refusal echoing an older epoch re-issues the same call once per epoch, and other refusals reject `LoopHookRefusedError`.
+
+### Removed
+
+## [2026.12.6] - 2026-12-06
+
+### Breaking Changes
+
+### Added
+
+- `Agent.removeQueuedMessage` accepts an optional queue (`"steer"` or `"followUp"`) to remove from that queue only ([#7316](https://github.com/code-yeongyu/senpi/pull/7316))
+- `runToolCall` can notify the caller when execution and post-processing begin ([#8073](https://github.com/code-yeongyu/senpi/pull/8073)).
+
+### Changed
+
+### Fixed
+
+- Session listing skips a session file that vanishes before its header is read, and `listDir` fails with `not_found` when its directory is removed mid-call ([#5621](https://github.com/code-yeongyu/senpi/issues/5621))
+
+### Removed
+
 ## [2026.12.5] - 2026-12-05
 
 ### Breaking Changes

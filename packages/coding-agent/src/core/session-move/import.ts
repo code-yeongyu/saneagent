@@ -1,28 +1,22 @@
-import { copyFile, mkdir, readdir, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { normalizePath, resolvePath } from "../../utils/paths.ts";
+import { FileLockLostError } from "../file-lock.ts";
 import type { RepositoryIdentity } from "../repository-identity.ts";
-import { getDefaultSessionDir, loadEntriesFromFileAsync, SessionManager } from "../session-manager.ts";
+import { getDefaultSessionDir, loadEntriesFromFileAsync } from "../session-manager.ts";
 import { readSessionCwd, rebindSessionFile } from "../session-rebind.ts";
 import { encodedSessionId, serializeByKey } from "../session-sidecar-store.ts";
 import { pathExists } from "../tools/path-utils.ts";
-import {
-	EXTENSION_STATE_PREFIX,
-	listedFiles,
-	MoveBundleInvalidError,
-	type MoveManifest,
-	readManifest,
-	sha256File,
-	verifyBundle,
-} from "./bundle.ts";
-import { EXTENSION_STATE_PAYLOAD, movedStateDir } from "./extension-state.ts";
+import { listedFiles, MoveBundleInvalidError, readManifest, verifyBundle } from "./bundle.ts";
+import { movedStateDir } from "./extension-state.ts";
+import { discardMoveStaging, placeExtensionState, stageSession, withStagingAttempt } from "./import-staging.ts";
 import { type LandedFile, outcomeIn, readLanding } from "./landed-file.ts";
+import { landingFile, MoveTargetOccupiedError } from "./landing-occupied.ts";
 import { type MoveAnswer, MoveFencedError, type MoveLedger } from "./move-ledger.ts";
 import { moveStep } from "./move-steps.ts";
 import { type NameFolding, refuseNamesThatFold } from "./name-folding.ts";
-import { STAGED_PAYLOADS, stagedName, stagedNames, stagedTwice } from "./staged-layout.ts";
-import { headerSessionId, type MoveId, SESSION_MOVED_IN, sessionOwnership } from "./ownership.ts";
-import { requeueInput } from "./requeue.ts";
+import { stagedNames, stagedTwice } from "./staged-layout.ts";
+import { type MoveId, SESSION_MOVED_IN } from "./ownership.ts";
 import { checkoutRefusal, checkoutVerdict } from "./repository-check.ts";
 import { moveLockKey } from "./session-lock.ts";
 
@@ -39,17 +33,6 @@ export interface ImportMovedSessionOptions {
 	readonly readIdentity?: (dir: string) => Promise<RepositoryIdentity | undefined>;
 	/** How the session folder's file system folds names (senpi#6472); asked of the folder itself unless a test says. */
 	readonly probeNameFolding?: (folder: string) => Promise<NameFolding>;
-}
-
-class MoveTargetOccupiedError extends Error {
-	readonly code = "move_target_occupied";
-
-	constructor(target: string) {
-		super(
-			`A session that can still be written already sits at ${target}; the moved session was not imported over it. Close or move that session first, then send it again.`,
-		);
-		this.name = "MoveTargetOccupiedError";
-	}
 }
 
 const movedInFor = async (file: string, moveId: MoveId): Promise<boolean> =>
@@ -124,8 +107,8 @@ export async function answerMoveStatusAndLanding(
 
 /**
  * Brings a moved session in. The bundle is verified, the folder must be the same repository (the `--rebind` rule),
- * and everything is assembled in a staging folder: the session file gains its queued input back and then
- * `session_moved_in`, so the rename into the session directory, run under the move's ledger lock, is the single
+ * and everything is assembled in a staging folder of this attempt's own (`import-staging.ts`): the session file gains
+ * `session_moved_in` and its queued input back, so the rename into the session directory, run under the move's ledger lock, is the single
  * commit point. A read-only copy of the same session already here (it moved away earlier) is replaced; a writable
  * one is refused. Importing a bundle already imported returns the session without changing it.
  */
@@ -165,6 +148,8 @@ export async function importMovedSession(
 		sessionDir,
 		options.probeNameFolding,
 	);
+	// A move this device never readied is declined as such before the bundle or the folder is judged (senpi#3680).
+	await options.ledger.refuseUnreadied(manifest.moveId);
 	try {
 		// Two different files staged under one name can be imported nowhere, so unlike names that only fold here this
 		// settles the move: the sender takes the session back.
@@ -194,31 +179,36 @@ export async function importMovedSession(
 		throw error;
 	}
 	moveStep("import:received");
-	const staging = join(sessionDir, ".move-staging", encodeURIComponent(manifest.moveId));
+	// Set once this import's own commit reaches its rename: from then on a landed file may be this import's own.
+	let renaming = false;
 	try {
-		const staged = await stage(options.bundleDir, manifest, staging, options.from ?? "");
-		const sessionFile = await options.ledger.commit(
-			manifest.moveId,
-			target,
-			(stampStands) => rebindSessionFile(staged, targetCwd, sessionDir, { beforeRename: stampStands }),
-			async () => {
-				const assertHeld = () => options.ledger.assertHeld(manifest.moveId);
-				await replacePredecessor(target, manifest.sessionId, sessionDir, assertHeld);
-				// Before the rename: a crash here re-copies on retry, and after it the state is already in place.
-				await placeExtensionState(staging, manifest, movedStateDir(target, manifest.moveId), assertHeld);
-			},
-		);
+		const sessionFile = await withStagingAttempt(sessionDir, manifest.moveId, async (staging) => {
+			const staged = await stageSession(options.bundleDir, manifest, staging, options.from ?? "");
+			return options.ledger.commit(
+				manifest.moveId,
+				target,
+				(stampStands) => {
+					renaming = true;
+					return rebindSessionFile(staged, targetCwd, sessionDir, { beforeRename: stampStands });
+				},
+				async () => {
+					const assertHeld = () => options.ledger.assertHeld(manifest.moveId);
+					await replacePredecessor(target, manifest.sessionId, sessionDir, assertHeld);
+					// Before the rename: a crash here re-copies on retry, and after it the state is already in place.
+					await placeExtensionState(staging, manifest, movedStateDir(target, manifest.moveId), assertHeld);
+				},
+			);
+		});
 		moveStep("import:accepted");
-		await rm(staging, { recursive: true, force: true });
+		await discardMoveStaging(sessionDir, manifest.moveId);
 		return { sessionFile };
 	} catch (error) {
-		// Another import landed this move; what this one staged after that import cleaned up is not kept. The folder is
-		// clutter only, so a removal that fails never replaces the answer the landed file gives.
-		if (error instanceof MoveFencedError && (await landed())) {
-			await rm(staging, { recursive: true, force: true }).catch(() => undefined);
-			return confirmLanded();
-		}
-		if (!(error instanceof MoveFencedError))
+		// Another import landed this move: whatever stopped this one before its own rename (its commit fenced, or the
+		// landing import's cleanup taking this attempt's staging), the landed file answers.
+		if ((error instanceof MoveFencedError || !renaming) && (await landed())) return confirmLanded();
+		// A lost lock (ELOCKLOST) means this import no longer owns the move: whoever took the lock may still be landing
+		// it, so this import settles nothing, as a process that died before its commit stamp (senpi#6519).
+		if (!(error instanceof MoveFencedError) && !(error instanceof FileLockLostError))
 			await options.ledger.fail(
 				manifest.moveId,
 				error instanceof MoveBundleInvalidError ? "bundle_invalid" : "import_failed",
@@ -239,11 +229,9 @@ async function replacePredecessor(
 	sessionDir: string,
 	assertHeld: () => void,
 ): Promise<void> {
-	if (!(await pathExists(target))) return;
-	const entries = await loadEntriesFromFileAsync(target);
-	if (headerSessionId(entries) !== sessionId || sessionOwnership(entries).writable) {
-		throw new MoveTargetOccupiedError(target);
-	}
+	const found = await landingFile(target, sessionId);
+	if (found === "free") return;
+	if (found === "occupied") throw new MoveTargetOccupiedError(target);
 	const extensions = join(sessionDir, "extensions");
 	if (await pathExists(extensions)) {
 		for (const extension of await readdir(extensions, { withFileTypes: true })) {
@@ -257,72 +245,4 @@ async function replacePredecessor(
 	await rm(join(sessionDir, "resident-blobs", sessionId), { recursive: true, force: true });
 	assertHeld();
 	await rm(target, { force: true });
-}
-
-/** Payload files are staged here, next to the staged session file, and placed from this checked copy. */
-
-const extensionStateFiles = (manifest: MoveManifest) =>
-	manifest.payloads.filter((payload) => payload.kind === EXTENSION_STATE_PAYLOAD).flatMap((p) => p.files);
-
-/** Copies the payload files into staging and checks each copy, so nothing changed after `verifyBundle` is placed. */
-async function stagePayloads(bundleDir: string, manifest: MoveManifest, staging: string): Promise<void> {
-	for (const file of manifest.payloads.flatMap((payload) => payload.files)) {
-		const to = join(staging, STAGED_PAYLOADS, file.path);
-		await mkdir(dirname(to), { recursive: true });
-		await copyFile(join(bundleDir, file.path), to);
-		if ((await sha256File(to)) !== file.sha256) throw new MoveBundleInvalidError(`${file.path} changed in transit`);
-	}
-}
-
-async function placeExtensionState(
-	staging: string,
-	manifest: MoveManifest,
-	dir: string,
-	assertHeld: () => void,
-): Promise<void> {
-	const files = extensionStateFiles(manifest);
-	if (files.length === 0) return;
-	assertHeld();
-	await rm(dir, { recursive: true, force: true });
-	for (const file of files) {
-		const to = join(dir, file.path.slice(EXTENSION_STATE_PREFIX.length));
-		assertHeld();
-		await mkdir(dirname(to), { recursive: true });
-		assertHeld();
-		await copyFile(join(staging, STAGED_PAYLOADS, file.path), to);
-	}
-}
-
-async function stage(bundleDir: string, manifest: MoveManifest, staging: string, from: string): Promise<string> {
-	const file = join(staging, manifest.sessionFileName);
-	if (!((await pathExists(file)) && (await movedInFor(file, manifest.moveId)))) {
-		await rm(staging, { recursive: true, force: true });
-		const listed = [manifest.session, ...manifest.sidecars];
-		const stagedAt = (item: (typeof listed)[number]) =>
-			item === manifest.session ? file : join(staging, stagedName(manifest, item));
-		for (const item of listed) {
-			await mkdir(dirname(stagedAt(item)), { recursive: true });
-			await copyFile(join(bundleDir, item.path), stagedAt(item));
-		}
-		await stagePayloads(bundleDir, manifest, staging);
-		// The entry below names the listed session's hash, a retry trusts a staged file that carries it, and sidecars
-		// land with the session. So every staged copy of the session file and of a sidecar is hashed first, once all
-		// are in place: neither the entry nor the landing carries bytes that are not the listed ones (senpi#6575).
-		// Payload files are hashed as they are staged.
-		for (const item of listed)
-			if ((await sha256File(stagedAt(item))) !== item.sha256)
-				throw new MoveBundleInvalidError(`${item.path} changed in transit`);
-		(await SessionManager.openAsync(file, staging)).appendCustomEntry(SESSION_MOVED_IN, {
-			move_id: manifest.moveId,
-			session_id: manifest.sessionId,
-			from,
-			// The hash of the session's bytes as they were staged from the bundle. The landed file is not those bytes:
-			// this entry and the queued input are appended to it. Nothing in this repository reads the field.
-			bundle_sha256: manifest.session.sha256,
-			moved_in_at: new Date().toISOString(),
-		});
-	}
-	// Ids are stable per move, so a staging pass that crashed after some of these replays them instead of doubling.
-	await requeueInput(file, manifest.moveId, manifest.droppedUserMessages);
-	return file;
 }

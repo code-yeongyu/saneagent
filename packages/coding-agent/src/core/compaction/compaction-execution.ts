@@ -4,9 +4,11 @@ import type { AssistantMessage, Model, Usage } from "@earendil-works/pi-ai/compa
 import {
 	allowOverflowRetry,
 	boundSummarizationInput,
+	estimateSerializedTokens,
 	SummarizationOverflowExhaustedError,
 	shrinkSummarizationInputForOverflowRetry,
-} from "../extensions/builtin/compaction/overflow-retry.ts";
+} from "./overflow-retry.ts";
+import { serializeSummarizationInput } from "./summarization-input-text.ts";
 import { convertToLlm } from "../messages.ts";
 import { combineUsage } from "../usage-totals.ts";
 import {
@@ -252,7 +254,7 @@ async function generateTurnPrefixSummary(
 		turnMessages = transformContext ? await transformContext(messages, signal) : messages;
 		summarizedMessages = turnMessages;
 		const serializedFits =
-			Math.ceil(serializeConversation(convertToLlm(turnMessages)).length / 4) + promptTokens + maxTokens <=
+			estimateSerializedTokens(serializeConversation(convertToLlm(turnMessages))) + promptTokens + maxTokens <=
 			model.contextWindow;
 		if (boundsTurn && !serializedFits) {
 			summarizedMessages = boundSummarizationInput(turnMessages, model.contextWindow, promptTokens);
@@ -266,10 +268,8 @@ async function generateTurnPrefixSummary(
 		if (sourceContext) {
 			promptText = SOURCE_CONTEXT_TURN_PREFIX_SUMMARIZATION_PROMPT;
 		} else {
-			const conversationText = serializeConversation(convertToLlm(summarizedMessages));
-			const omitted = turnMessages.length - summarizedMessages.length;
-			const omittedNote = omitted > 0 ? `<omitted-history messages="${omitted}" />\n` : "";
-			promptText = `# Conversation\n${omittedNote}${conversationText}\n\n# Instructions\n${TURN_PREFIX_SUMMARIZATION_PROMPT}`;
+			const conversationText = serializeSummarizationInput(turnMessages, summarizedMessages);
+			promptText = `# Conversation\n${conversationText}\n\n# Instructions\n${TURN_PREFIX_SUMMARIZATION_PROMPT}`;
 		}
 
 		response = await completeSummarization(
