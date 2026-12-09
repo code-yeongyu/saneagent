@@ -2,8 +2,10 @@
  * Shared rig of the senpi#8345 suites: a real supervised host on build A with a keyed held model (each turn holds until
  * `release(key)`), and the idle handover to build B that a CLI of build B asks for. Nothing about routing is mocked.
  */
+import { spawnSync } from "node:child_process";
 import { watch } from "node:fs";
-import { rm } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { expect } from "vitest";
 import { createHostDaemonPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
 import { type HostCrashRecord, readHostCrashRecords } from "../../../src/modes/rpc/host-crash-record.ts";
@@ -110,6 +112,27 @@ export async function heldTurn(
 
 export async function sessionRows(peer: JsonlPeer, id: string): Promise<readonly SessionRow[]> {
 	return dataOf(await peer.request({ id, type: "list_sessions" })).sessions as SessionRow[];
+}
+
+/**
+ * senpi#8453: what a predecessor that never exited was doing, for the failure message - its supervisor, the processes
+ * under it and the sandbox, and the endpoint's logs (the scratch, and with it every log, is deleted at cleanup).
+ */
+export async function predecessorStallReport(host: HandoverRig): Promise<string> {
+	const dir = createHostDaemonPaths({ socket: host.qa.socket, agentDir: host.qa.agentDir }).dir;
+	const [header = "", ...rows] = spawnSync("ps", ["-eo", "pid,ppid,stat,etimes,wchan:32,args"], {
+		encoding: "utf8",
+	}).stdout.split("\n");
+	const related = rows.filter((row) => {
+		const [pid, ppid] = row.trim().split(/\s+/).map(Number);
+		return pid === host.firstPid || ppid === host.firstPid || row.includes(host.qa.root);
+	});
+	const logs = await Promise.all(
+		(await readdir(dir).catch(() => [] as string[]))
+			.filter((name) => name.endsWith(".log"))
+			.map(async (name) => `--- ${name}\n${(await readFile(join(dir, name), "utf8").catch(String)).slice(-8_000)}`),
+	);
+	return [`predecessor supervisor ${host.firstPid} still alive`, "--- processes", header, ...related, ...logs].join("\n");
 }
 
 /**

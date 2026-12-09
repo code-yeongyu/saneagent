@@ -16,7 +16,13 @@ import {
 } from "../../helpers/rpc-generation-support.ts";
 import { dataOf, type HandoverRig } from "../../helpers/rpc-idle-handover-support.ts";
 import { probeSandboxHost } from "../../helpers/rpc-sandbox-host.ts";
-import { type HeldSession, heldTurn, OverlapLane, type Successor } from "./8345-drain-overlap-support.ts";
+import {
+	type HeldSession,
+	heldTurn,
+	OverlapLane,
+	predecessorStallReport,
+	type Successor,
+} from "./8345-drain-overlap-support.ts";
 
 /**
  * The successor generation dies whole: its supervisor AND the host child it runs. Killing only the supervisor leaves
@@ -68,7 +74,8 @@ describe.skipIf(process.platform === "win32")("senpi#8345: the successor dies af
 		const predecessorGone = waitForPidGone(host.firstPid, 25_000);
 		held.release("old");
 		expect(await parked).toMatchObject({ reason: "handoff_parked", sessionPath: running.sessionFile });
-		expect(await predecessorGone).toBe(true);
+		const gone = await predecessorGone;
+		expect(gone, gone ? undefined : await predecessorStallReport(host)).toBe(true);
 
 		const next = await ensureHost({
 			socket: host.qa.socket,
