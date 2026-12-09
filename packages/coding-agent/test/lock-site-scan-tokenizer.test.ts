@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { codeOnly } from "./support/js-literal-tokenizer.ts";
 import { lockSiteProblems, referenceViolations, vendoredSelfContainedViolations } from "./support/lock-site-scan.ts";
 
 // The lock-site scanners read source text through a tokenizer that must tell comments, strings, regex literals and
@@ -104,6 +105,32 @@ describe("lock-site scan tokenizer", () => {
 			"export async function save(path: string): Promise<void> {",
 			'\tconst lock = await lockWithLossHandling(path, { tag: "onLost" });',
 			'\tlog("lock.assertHeld()");',
+			"\trenameSync(a, b);",
+			"}",
+			"",
+		].join("\n");
+		const sites = { [`${file}#save`]: { reason: "test", writes: [{ file, fn: "save", op: "renameSync(" }] } };
+		expect(lockSiteProblems(new Map([[file, save]]), {})).toEqual([
+			`${file}#save: lock call without onLost is not an allowlisted site`,
+		]);
+		expect(lockSiteProblems(new Map([[file, save]]), sites)).toEqual([
+			`${file}#save -> ${file}#save renameSync(: write without its own assertHeld() before it`,
+		]);
+	});
+
+	// senpi#8321: template text is a literal like string text; only its substitutions are code.
+	it("RED: codeOnly blanks template text with its delimiters and keeps template substitutions", () => {
+		// oxlint-disable-next-line eslint/no-template-curly-in-string -- scanner input: the source text of a template.
+		const source = "const t = `onLost ( ${onLost} ...`;";
+		expect(codeOnly(source)).toBe("const t =             onLost      ;");
+	});
+
+	it("RED: assertHeld() spelled inside a template counts for nothing", () => {
+		const file = "src/store.ts";
+		const save = [
+			"export async function save(path: string): Promise<void> {",
+			"\tconst lock = await lockWithLossHandling(path, { tag: `onLost` });",
+			"\tlog(`lock.assertHeld()`);",
 			"\trenameSync(a, b);",
 			"}",
 			"",

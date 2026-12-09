@@ -8623,6 +8623,62 @@
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#BY_ROLE": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#agentMessageSchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#agentMessagesSchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#count": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#editableContentSchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#image": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#providerNative": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#text": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#textOrImage": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#thinking": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#timestamp": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#toolCall": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#usageSchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#userContentSchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/admission-id-book.ts#admittedHere": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -8917,6 +8973,22 @@
 		"packages/coding-agent/src/modes/rpc/compact-transport-refusal.ts#COMPACT_TRANSPORT_METHODS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/compaction-settings-schema.ts#SHAPE": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/compaction-settings-schema.ts#compactionSettingsSchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/compaction-settings-schema.ts#flag": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/compaction-settings-schema.ts#ratio": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
 		},
 		"packages/coding-agent/src/modes/rpc/connection-question-bridge.ts#sessionQuestionBridges": {
 			"class": "per-copy-safe",
@@ -9715,6 +9787,14 @@
 		"packages/coding-agent/src/modes/rpc/session-effect-status.ts#sinks": {
 			"class": "per-copy-safe",
 			"reason": "listener or subscriber set; subscribers register with the copy whose module emits"
+		},
+		"packages/coding-agent/src/modes/rpc/session-entry-schema.ts#BY_TYPE": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/session-entry-schema.ts#sessionEntrySchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
 		},
 		"packages/coding-agent/src/modes/rpc/session-event-fanout.ts#BROADCAST_LIFECYCLE_RECORDS": {
 			"class": "constant",
