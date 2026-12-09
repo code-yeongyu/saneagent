@@ -3708,7 +3708,7 @@ export class AgentSession {
 		model: Model<Api>,
 	): ReturnType<typeof projectModelUsabilityBudget> | undefined {
 		if (model.contextWindow <= 0) return undefined;
-		const compaction = this._getCompactionSettings();
+		const compaction = this._getCompactionSettings(model);
 		const charge = this._getSwitchFitCharge(model);
 		const projection = projectModelUsabilityBudget({
 			model,
@@ -10288,7 +10288,7 @@ export class AgentSession {
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
 			liveContextTokens,
-			compaction: this._getCompactionSettings(),
+			compaction: this._getCompactionSettings(model),
 			includeSpeculationLead: options?.includeSpeculationLead,
 			admission: options?.admission,
 			keptFirstMessageTokens: options?.keptFirstMessageTokens,
@@ -10313,7 +10313,7 @@ export class AgentSession {
 		charge: SwitchFitCharge,
 	): ModelUsabilityBudgetProjection | undefined {
 		if (model.contextWindow <= 0) return undefined;
-		const compaction = this._getCompactionSettings();
+		const compaction = this._getCompactionSettings(model);
 		if (!compaction.enabled) return undefined;
 		if (this._modelSwitchAdmission() !== "switch") return undefined;
 		const projection = projectModelUsabilityBudget({
@@ -10371,7 +10371,7 @@ export class AgentSession {
 	 * transcript stays intact in the session file.
 	 */
 	private async _reduceForSwitchTarget(model: Model<Api>, charge: SwitchFitCharge): Promise<SwitchFitCharge> {
-		if (!this._getCompactionSettings().enabled) return charge;
+		if (!this._getCompactionSettings(model).enabled) return charge;
 		// senpi#3447: on a downswitch the repair decision, the slice and the guard
 		// charge one measure, so the figure handed to the guard is the one the decision
 		// used. A rung that is not a downswitch carries no fit charge; it is still
@@ -10471,7 +10471,7 @@ export class AgentSession {
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
 			liveContextTokens: chargeContextTokens(this._switchContextMessages(), tokenScale),
-			compaction: this._getCompactionSettings(),
+			compaction: this._getCompactionSettings(model),
 			includeSpeculationLead: false,
 			admission: "switch",
 			keptFirstMessageTokens: this._keptFirstMessageTokens(tokenScale),
@@ -10635,18 +10635,17 @@ export class AgentSession {
 		const noCharge: SwitchFitCharge = { downswitch: false, liveContextTokens: 0 };
 		const currentModel = this.model;
 		if (!currentModel) return noCharge;
-		const compaction = this._getCompactionSettings();
 		const currentBudget = projectModelUsabilityBudget({
 			model: currentModel,
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
-			compaction,
+			compaction: this._getCompactionSettings(currentModel),
 		});
 		const targetBudget = projectModelUsabilityBudget({
 			model,
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
-			compaction,
+			compaction: this._getCompactionSettings(model),
 		});
 		const currentUsableContext = currentBudget.contextWindow - currentBudget.requiredTokens;
 		const targetUsableContext = targetBudget.contextWindow - targetBudget.requiredTokens;
