@@ -528,6 +528,16 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+      # Scratch dirs (host logs, session files) that failed tests kept as evidence (senpi#8453).
+      - name: Upload kept test scratch
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coding-agent-test-artifacts-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: packages/coding-agent/test-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: Workflow summary
         if: always()
         shell: bash

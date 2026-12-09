@@ -1,1 +1,3 @@
 *.bun-build
+# Scratch dirs a failed test keeps as evidence; CI uploads them as an artifact (senpi#8453).
+/test-artifacts/

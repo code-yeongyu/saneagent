@@ -49,6 +49,8 @@ describe.skipIf(process.platform === "win32")("senpi#8345: the successor dies af
 	let running: HeldSession;
 	let successor: Successor;
 	let onSuccessorFile: string;
+	// Set only when the case got to its end; a failed setup or case keeps its scratch as evidence (senpi#8453).
+	let passed = false;
 
 	beforeAll(async () => {
 		({ host, held } = await lane.start("8345-successor-dies"));
@@ -63,7 +65,7 @@ describe.skipIf(process.platform === "win32")("senpi#8345: the successor dies af
 		await fresh.request({ id: "prompt-new", type: "prompt", sessionId: newcomer, message: "work on the successor" });
 		await ended;
 	}, 240_000);
-	afterAll(() => lane.cleanup(), 120_000);
+	afterAll(() => lane.cleanup({ keepScratch: !passed }), 120_000);
 
 	it("reopens both the successor's session and the predecessor's parked session on the next generation", async () => {
 		await killGeneration(host, successor);
@@ -111,5 +113,6 @@ describe.skipIf(process.platform === "win32")("senpi#8345: the successor dies af
 				dump,
 			).toHaveLength(1);
 		}
+		passed = true;
 	});
 });

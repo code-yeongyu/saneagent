@@ -4,8 +4,8 @@
  */
 import { spawnSync } from "node:child_process";
 import { watch } from "node:fs";
-import { readdir, readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { cp, lstat, readdir, readFile, rm } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { expect } from "vitest";
 import { createHostDaemonPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
 import { type HostCrashRecord, readHostCrashRecords } from "../../../src/modes/rpc/host-crash-record.ts";
@@ -46,6 +46,26 @@ export interface SessionRow {
 	readonly hostInstanceId?: string;
 }
 
+/**
+ * senpi#8453: where a failed case keeps its scratch (host logs, session files), one directory per scratch. CI uploads
+ * this directory as an artifact when a coding-agent shard fails; it sits outside the OS temp dir the leak guard checks.
+ */
+const KEPT_SCRATCH_DIR = join(import.meta.dirname, "..", "..", "..", "test-artifacts", "8345");
+
+/** Copies the scratch's files and directories (not its sockets) under `KEPT_SCRATCH_DIR` and names where. */
+async function keepScratch(qa: GenerationScratch): Promise<void> {
+	const kept = join(KEPT_SCRATCH_DIR, basename(qa.root));
+	await cp(qa.root, kept, {
+		recursive: true,
+		verbatimSymlinks: true,
+		filter: async (source) => {
+			const entry = await lstat(source);
+			return entry.isDirectory() || entry.isFile() || entry.isSymbolicLink();
+		},
+	});
+	console.error(`[senpi#8453] kept the failed case's scratch at ${kept}`);
+}
+
 /** What one case started; `cleanup` ends all of it, whatever the case left running. */
 export class OverlapLane {
 	readonly peers: JsonlPeer[] = [];
@@ -82,12 +102,14 @@ export class OverlapLane {
 		return successor;
 	}
 
-	async cleanup(): Promise<void> {
+	/** `keepScratch`: the case failed, so its scratch is kept under `KEPT_SCRATCH_DIR` before it is deleted. */
+	async cleanup(options: { keepScratch?: boolean } = {}): Promise<void> {
 		for (const peer of this.peers.splice(0)) peer.destroy();
 		for (const model of this.models.splice(0)) await model.close();
 		for (const pid of this.pids.splice(0)) if (signalGeneration(pid, "SIGKILL")) await waitForPidGone(pid, 20_000);
 		for (const qa of this.scratches.splice(0)) {
 			await reapProcessesUnder(qa.root);
+			if (options.keepScratch) await keepScratch(qa);
 			await rm(qa.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 		}
 	}
@@ -116,7 +138,7 @@ export async function sessionRows(peer: JsonlPeer, id: string): Promise<readonly
 
 /**
  * senpi#8453: what a predecessor that never exited was doing, for the failure message - its supervisor, the processes
- * under it and the sandbox, and the endpoint's logs (the scratch, and with it every log, is deleted at cleanup).
+ * under it and the sandbox, and the endpoint's logs (the scratch is deleted at cleanup unless the case failed).
  */
 export async function predecessorStallReport(host: HandoverRig): Promise<string> {
 	const dir = createHostDaemonPaths({ socket: host.qa.socket, agentDir: host.qa.agentDir }).dir;
