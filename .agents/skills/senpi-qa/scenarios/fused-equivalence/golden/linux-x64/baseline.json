@@ -1,6 +1,6 @@
 {
  "repo": {
-  "head": "1cbe2f0ec083a49c096dd62684ffdb8705904838",
+  "head": "4bfca934b6b497a8c2eb3d3478f77a587dc0ccfb",
   "dirty": false
  },
  "platform": "linux-x64",
@@ -15,7 +15,7 @@
   "cases": "sha256:ca0959e3b554bb3ec180a7cf391f016253e914746febef60629b376a72c774a8",
   "fixtures": "sha256:406b03cc838ea251953667f945a0bc821242c6d378bfb290fbbf76402890fc7e"
  },
- "command": "node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --record --placement fused --cases E17,E27 --leave-unrecorded rest --evidence eqgold-main-red-eq",
+ "command": "node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --record --placement fused --leave-unrecorded E29 --evidence eq-rec",
  "hostPin": {
   "cpuModel": "EQ-Synthetic CPU",
   "cores": 997,
