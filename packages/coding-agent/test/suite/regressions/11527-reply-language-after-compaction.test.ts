@@ -1,18 +1,16 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-works/pi-ai";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { convertToLlm } from "../../../src/core/messages.ts";
-import { readReplyLanguage } from "../../../src/core/reply-language-reading.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
-import { REPLY_LANGUAGE_NOTE_MIN_CHARS, replyLanguageNote } from "../../../src/core/user-language.ts";
+import {
+	REPLY_LANGUAGE_NOTE_MIN_CHARS,
+	replyLanguageNote,
+	replyLanguageReadingCount,
+} from "../../../src/core/user-language.ts";
 import { assistantMsg, userMsg } from "../../utilities.ts";
 
 // omo#11527: a Korean-speaking user got English replies after compactions and tool-heavy turns.
-
-vi.mock("../../../src/core/reply-language-reading.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../../../src/core/reply-language-reading.ts")>();
-	return { ...actual, readReplyLanguage: vi.fn(actual.readReplyLanguage) };
-});
 
 const LONG_ENGLISH_OUTPUT = "The build finished and every check reported green on this head. ".repeat(
 	Math.ceil(REPLY_LANGUAGE_NOTE_MIN_CHARS / 60),
@@ -64,24 +62,24 @@ function compactedSession(userText: string): SessionManager {
 }
 
 describe("omo#11527 reply language after compaction and long tool output", () => {
-	it("keeps the user's language in context after a compaction replaced every Korean turn", () => {
+	it("keeps the user's language in context after a compaction replaced every Korean turn", async () => {
 		// given
 		const session = compactedSession("빌드 로그 확인하고 실패한 테스트 고쳐줘");
 
 		// when
-		const context = convertToLlm(session.buildSessionContext().messages);
+		const context = convertToLlm((await session.buildSessionContext()).messages);
 
 		// then no Korean user turn survives, but the summary names the reply language
 		expect(texts(context).some((text) => text.includes("빌드"))).toBe(false);
 		expect(texts(context).filter((text) => text.includes(KOREAN_NOTE))).toHaveLength(1);
 	});
 
-	it("carries an explicitly requested reply language through the compaction", () => {
+	it("carries an explicitly requested reply language through the compaction", async () => {
 		// given a Korean writer who asked for English replies
 		const session = compactedSession("앞으로 답변은 영어로 해줘. 빌드 로그 확인해줘");
 
 		// when
-		const context = convertToLlm(session.buildSessionContext().messages);
+		const context = convertToLlm((await session.buildSessionContext()).messages);
 
 		// then
 		expect(texts(context).filter((text) => text.includes(ENGLISH_REQUESTED_NOTE))).toHaveLength(1);
@@ -179,13 +177,13 @@ describe("omo#11527 reply language after compaction and long tool output", () =>
 			timestamp: 1,
 		};
 		const messages: AgentMessage[] = [message, toolCall("call-1"), toolResult("call-1", LONG_ENGLISH_OUTPUT)];
-		vi.mocked(readReplyLanguage).mockClear();
+		const before = replyLanguageReadingCount();
 
 		// when the history is converted three times
 		for (let round = 0; round < 3; round++) convertToLlm(messages);
 
 		// then
-		expect(readReplyLanguage).toHaveBeenCalledTimes(1);
+		expect(replyLanguageReadingCount() - before).toBe(1);
 		expect(notes(convertToLlm(messages))).toEqual([KOREAN_NOTE]);
 
 		// when a hook edits the same content array in place
@@ -193,7 +191,7 @@ describe("omo#11527 reply language after compaction and long tool output", () =>
 
 		// then the reading is redone and follows the edit
 		expect(notes(convertToLlm(messages))).toEqual([ENGLISH_REQUESTED_NOTE]);
-		expect(readReplyLanguage).toHaveBeenCalledTimes(2);
+		expect(replyLanguageReadingCount() - before).toBe(2);
 	});
 
 	it("reads a message again after an in-place edit that keeps every length", () => {

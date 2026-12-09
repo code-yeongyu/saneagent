@@ -99,10 +99,18 @@ const readings = new WeakMap<
 	{ readonly content: unknown; readonly hash: number; readonly reading: UserMessageReading }
 >();
 
+let readingsComputed = 0;
+
+/** Test seam: how many user-message readings this process has computed (cache misses). */
+export function replyLanguageReadingCount(): number {
+	return readingsComputed;
+}
+
 function readUserMessage(message: { readonly content: unknown }): UserMessageReading {
 	const hash = contentHash(message.content);
 	const cached = readings.get(message);
 	if (cached && cached.content === message.content && cached.hash === hash) return cached.reading;
+	readingsComputed++;
 	const text = textOf(message.content);
 	const noted = NOTED_LANGUAGE.exec(text);
 	const reading: UserMessageReading = noted

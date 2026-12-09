@@ -58,14 +58,14 @@ function persistedSession(userText: string): SessionManager {
 	return session;
 }
 
-function summarisedCompaction(session: SessionManager): void {
-	const branch = session.getBranch();
+async function summarisedCompaction(session: SessionManager): Promise<void> {
+	const branch = await session.getBranch();
 	const firstKept = branch.findLast((entry) => entry.type === "message" && entry.message.role === "assistant");
 	session.appendCompaction("## 1. User Requests (Verbatim)\n- Fix the failing test.", firstKept?.id ?? null, 1000);
 }
 
-function deterministicCheckpoint(session: SessionManager): CompactionEntry {
-	const branch = session.getBranch();
+async function deterministicCheckpoint(session: SessionManager): Promise<CompactionEntry> {
+	const branch = await session.getBranch();
 	const preparation = prepareCompaction(branch, { ...DEFAULT_COMPACTION_SETTINGS, keepRecentTokens: 1 }, true);
 	if (!preparation) throw new Error("expected a compaction preparation");
 	const diagnostics: DeterministicFallbackDiagnostic = {};
@@ -79,7 +79,9 @@ function deterministicCheckpoint(session: SessionManager): CompactionEntry {
 	);
 	if (!result) throw new Error(`expected a deterministic checkpoint: ${JSON.stringify(diagnostics)}`);
 	session.appendCompaction(result.summary, result.firstKeptEntryId, result.tokensBefore, result.details, true);
-	const checkpoint = session.getBranch().findLast((entry): entry is CompactionEntry => entry.type === "compaction");
+	const checkpoint = (await session.getBranch()).findLast(
+		(entry): entry is CompactionEntry => entry.type === "compaction",
+	);
 	if (!checkpoint) throw new Error("expected the checkpoint on the branch");
 	return checkpoint;
 }
@@ -92,12 +94,12 @@ function texts(messages: Message[]): string[] {
 	);
 }
 
-function context(session: SessionManager): Message[] {
-	return convertToLlm(session.buildSessionContext().messages);
+async function context(session: SessionManager): Promise<Message[]> {
+	return convertToLlm((await session.buildSessionContext()).messages);
 }
 
-function summaryNotes(session: SessionManager): string[] {
-	return texts(context(session)).filter(
+async function summaryNotes(session: SessionManager): Promise<string[]> {
+	return texts(await context(session)).filter(
 		(text) => text.startsWith(COMPACTION_SUMMARY_PREFIX) && text.includes(KOREAN_NOTE),
 	);
 }
@@ -107,67 +109,67 @@ function reopened(session: SessionManager): SessionManager {
 }
 
 describe("omo#12625 reply language across compactions of a persisted session", () => {
-	it("names the user's language after a summarised compaction that cut every Korean turn", () => {
+	it("names the user's language after a summarised compaction that cut every Korean turn", async () => {
 		// given a persisted Korean session whose compaction window is one English tool step
 		const session = persistedSession(KOREAN_REQUEST);
 
 		// when
-		summarisedCompaction(session);
+		await summarisedCompaction(session);
 
 		// then no Korean turn is resident, yet the summary names Korean, live and after a reopen
 		for (const current of [session, reopened(session)]) {
-			expect(texts(context(current)).some((text) => text.includes("빌드"))).toBe(false);
-			expect(summaryNotes(current)).toHaveLength(1);
+			expect(texts(await context(current)).some((text) => text.includes("빌드"))).toBe(false);
+			expect(await summaryNotes(current)).toHaveLength(1);
 		}
 	});
 
-	it("names the user's language after chained deterministic checkpoints of one tool-heavy turn", () => {
+	it("names the user's language after chained deterministic checkpoints of one tool-heavy turn", async () => {
 		// given a Korean request followed by one long English tool-heavy turn
 		const session = persistedSession(KOREAN_REQUEST);
 
 		// when the summary provider fails three times in a row, each checkpoint wrapping the previous one
-		const checkpoints = [deterministicCheckpoint(session)];
+		const checkpoints = [await deterministicCheckpoint(session)];
 		for (let round = 0; round < 2; round++) {
 			appendToolStep(session);
 			appendToolStep(session);
-			checkpoints.push(deterministicCheckpoint(session));
+			checkpoints.push(await deterministicCheckpoint(session));
 		}
 
 		// then every checkpoint records the language and the context names it, live and after a reopen
 		expect(checkpoints.map((checkpoint) => checkpoint.userLanguage)).toEqual(["Korean", "Korean", "Korean"]);
 		for (const current of [session, reopened(session)]) {
-			expect(texts(context(current)).some((text) => text.includes("빌드"))).toBe(false);
-			expect(summaryNotes(current)).toHaveLength(1);
+			expect(texts(await context(current)).some((text) => text.includes("빌드"))).toBe(false);
+			expect(await summaryNotes(current)).toHaveLength(1);
 		}
 	});
 
-	it("notes the user's language after long English tool output that follows a checkpoint", () => {
+	it("notes the user's language after long English tool output that follows a checkpoint", async () => {
 		// given a deterministic checkpoint that cut the Korean request
 		const session = persistedSession(KOREAN_REQUEST);
-		deterministicCheckpoint(session);
+		await deterministicCheckpoint(session);
 
 		// when the turn goes on with long English tool output
 		appendToolStep(session);
 
 		// then the note follows that output, right before the next reply
-		const last = context(session).at(-1);
+		const last = (await context(session)).at(-1);
 		expect(last?.role).toBe("user");
 		expect(texts(last ? [last] : [])).toEqual([expect.stringContaining(KOREAN_NOTE)]);
 	});
 
-	it("records no language for an English user", () => {
+	it("records no language for an English user", async () => {
 		// given
 		const session = persistedSession("check the build log and fix the failing test");
 
 		// when
-		const checkpoint = deterministicCheckpoint(session);
+		const checkpoint = await deterministicCheckpoint(session);
 
 		// then
 		expect(checkpoint.userLanguage).toBeUndefined();
-		expect(texts(context(session)).some((text) => text.includes("Reply language:"))).toBe(false);
+		expect(texts(await context(session)).some((text) => text.includes("Reply language:"))).toBe(false);
 	});
 
-	it("ignores a recorded language that is not one of the fixed names", () => {
+	it("ignores a recorded language that is not one of the fixed names", async () => {
 		// given a session file whose compaction entry was edited to carry arbitrary text
 		const entries: SessionEntry[] = [
 			{
@@ -191,7 +193,9 @@ describe("omo#12625 reply language across compactions of a persisted session", (
 
 		// when
 		const rendered = texts(
-			convertToLlm(SessionManager.inMemory(process.cwd(), undefined, entries).buildSessionContext().messages),
+			convertToLlm(
+				(await SessionManager.inMemory(process.cwd(), undefined, entries).buildSessionContext()).messages,
+			),
 		);
 
 		// then
