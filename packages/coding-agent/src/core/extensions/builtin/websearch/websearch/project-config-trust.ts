@@ -14,6 +14,6 @@ export async function searchableConfig(
 	ctx: ExtensionContext | undefined,
 ): Promise<ConfigLoadResult> {
 	if (loaded.source === undefined || !projectWebsearchConfigPaths(loadedCwd).includes(loaded.source)) return loaded;
-	if (ctx !== undefined && ((await ctx.refreshProjectTrust?.()) ?? ctx.isProjectTrusted())) return loaded;
+	if ((await ctx?.refreshProjectTrust?.()) === true) return loaded;
 	return loadWebsearchConfig({ cwd: loadedCwd, projectTrusted: false });
 }

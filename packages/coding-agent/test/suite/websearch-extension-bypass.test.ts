@@ -53,7 +53,13 @@ function createHarness(cwd: string): Harness {
 	}
 
 	// The search runs in this trusted folder (its .pi/websearch.json is the config); no model, so no native route.
-	const searchContext = { cwd, hasUI: false, sessionManager, isProjectTrusted: () => true };
+	const searchContext = {
+		cwd,
+		hasUI: false,
+		sessionManager,
+		isProjectTrusted: () => true,
+		refreshProjectTrust: async () => true,
+	};
 	const registered = tool;
 	return {
 		tool: {

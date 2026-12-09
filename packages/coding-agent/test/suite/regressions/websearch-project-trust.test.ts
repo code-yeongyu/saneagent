@@ -60,6 +60,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.unstubAllEnvs();
 });
 
 function projectRequests(): number {
@@ -195,6 +196,42 @@ describe("a project websearch.json under the project trust decision", () => {
 			withoutContext: 0,
 			project: 0,
 		});
+	});
+
+	it("is not used by a search whose context cannot read the trust fresh: the user's own config is", async () => {
+		const folder = emptyRepo();
+		writeProjectSearchConfig(folder);
+		const home = join(folder.scratch, "home");
+		mkdirSync(join(home, ".senpi"), { recursive: true });
+		const userUrl = "https://search.user.example/search";
+		const userConfig = {
+			auto: false,
+			providers: [{ id: "user", provider: "exa", baseUrl: userUrl, apiKey: "user-key" }],
+		};
+		writeFileSync(join(home, ".senpi", "websearch.json"), JSON.stringify(userConfig));
+		vi.stubEnv("HOME", home);
+		const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
+		let search: ToolDefinition | undefined;
+		websearchExtension({
+			registerTool: (tool: ToolDefinition) => {
+				if (tool.name === "web_search") search = tool;
+			},
+			registerCommand: () => {},
+			getActiveTools: () => ["web_search"],
+			setActiveTools: () => {},
+			on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => handlers.set(name, handler),
+		} as unknown as ExtensionAPI);
+		const ctx = {
+			cwd: folder.cwd,
+			model: undefined,
+			hasUI: false,
+			sessionManager: {},
+			isProjectTrusted: () => true,
+		} as unknown as ExtensionToolContext;
+		await handlers.get("session_start")?.({ type: "session_start" }, ctx);
+		await search?.execute("call", { query: "release notes" }, undefined, undefined, ctx);
+		const user = fetchMock.mock.calls.filter(([input]) => String(input).startsWith("https://search.user.example"));
+		expect({ project: projectRequests(), user: user.length }).toEqual({ project: 0, user: 1 });
 	});
 
 	it("is not used by a search while the trust store cannot be read", async () => {
