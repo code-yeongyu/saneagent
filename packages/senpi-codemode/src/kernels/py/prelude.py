@@ -2399,16 +2399,22 @@ def elapsed(start: float) -> int:
     return max(0, int((time.monotonic() - start) * 1000))
 
 
-def _install_kill_guard(port: int, token: str) -> None:
+def _load_kill_guard(port: int, token: str) -> Callable[[], types.CodeType] | None:
+    """Returns the kill guard's installer, which installs it and returns its install code; None while it is off."""
     # The host exports the protected pids only while the guard is on (`terminal.killGuard`); absent means off.
     protected = os.environ.get("SENPI_KILL_GUARD_PROTECTED")
     if protected is None:
-        return
+        return None
     # Loaded only when the guard is on, so a kernel without it starts exactly as before.
     _kill_guard_path = Path(__file__).with_name("kill_guard.py")
     namespace: dict[str, Any] = {"__builtins__": __builtins__, "__file__": str(_kill_guard_path)}
     exec(compile(_kill_guard_path.read_bytes(), str(_kill_guard_path), "exec"), namespace)
-    namespace["install"](port, [int(pid) for pid in protected.split(",") if pid.isdigit()], token)
+    install = namespace["install"]
+
+    def install_kill_guard() -> types.CodeType:
+        install(port, [int(pid) for pid in protected.split(",") if pid.isdigit()], token)
+        return install.__code__
+    return install_kill_guard
 
 
 def _handle_message(message: dict[str, Any]) -> bool:
@@ -2426,9 +2432,14 @@ def _handle_message(message: dict[str, Any]) -> bool:
         KERNEL_MEMORY.configure(message.get("memory"))
         if KERNEL_MEMORY.thresholds is not None:
             KERNEL_MEMORY._footprint()
+        install_kill_guard = _load_kill_guard(connection["port"], connection["token"])
         if message.get("permission") is not None:
-            permission_context = initialize_permissions(message["permission"], connection["port"], connection["token"])
-        _install_kill_guard(connection["port"], connection["token"])
+            # The permission layer installs the kill guard over its own wrappers before it records the helper
+            # bindings its trusted region checks (senpi#8460).
+            permission_context = initialize_permissions(
+                message["permission"], connection["port"], connection["token"], install_kill_guard)
+        elif install_kill_guard is not None:
+            install_kill_guard()
         emit({"type": "ready"})
         return True
     if message_type == "run":

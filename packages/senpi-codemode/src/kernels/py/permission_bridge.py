@@ -35,7 +35,7 @@ class CellPermissionError(RuntimeError):
         super().__init__(f"Cell operation refused: {identity}: {reason}")
 
 
-def initialize(config, port, bridge_token):
+def initialize(config, port, bridge_token, outer_layer=None):
     # The mapping and captured I/O never enter the user namespace.
     with open(config["path"], "rb") as file:
         words = mmap.mmap(file.fileno(), config["size"], access=mmap.ACCESS_READ)
@@ -142,5 +142,5 @@ def initialize(config, port, bridge_token):
             if sock is not None:
                 close(sock)
 
-    install(check, enforcing, refuse, config["runtime"])
+    install(check, enforcing, refuse, config["runtime"], outer_layer)
     return context

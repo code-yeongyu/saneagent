@@ -110,7 +110,10 @@ authorized implementation (Popen, `os.spawn*`, `pty.spawn`, the bytecode writer)
 runs its own operations unchecked only when every frame between the guarded
 primitive and the region's entry is one of its own code objects (captured before
 interposition) or the layer's, and only while every code-bearing name that code
-reads is still bound as recorded at install (`trusted_region.py`). Cell code
+reads is still bound as recorded at install (`trusted_region.py`). The kill guard
+wraps the same helpers, so when it is on it installs inside the permission
+layer's install, before the bindings are recorded: its wrappers are recorded as
+in force and its frames count as layer code (senpi#8460). Cell code
 reached inside that region, and everything it calls (an implementation entry
 point such as `subprocess.run` included), is checked as usual, and a rebound
 helper refuses the operation. A spawn's environment, standard handles and
