@@ -2884,8 +2884,11 @@ the one exception: it calls `list_sessions { observe: true }`, so polling it nev
   total, leafId, nextSince }` (or, with `--messages`, `{ action: "read", sessionId, messages, count }` from
   `get_messages`, the runtime context rather than the durable log). `--since` is EXCLUSIVE (entries after that id)
   and is applied before `--tail`; `nextSince` is the id of the LAST entry this call actually returned, in append
-  order - it is the cursor for the next call. `leafId` is the current branch leaf and is informational only; it is
-  never the right value to pass as the next `--since`. An unknown `--since` id is refused `unknown_cursor`.
+  order - it is the cursor for the next call. `leafId` is the branch leaf as of the start of the read: the
+  entries returned are a snapshot of the history taken when the read began, so entries appended while the page
+  streamed are not part of it, and on a paged or windowed read the leaf can sit beyond the returned window. It is
+  informational only; it is never the right value to pass as the next `--since`. An unknown `--since` id is refused
+  `unknown_cursor`.
 - `state <ref>` prints `{ action: "state", sessionId, durableSessionId, state }`, the session's `get_state` object
   untouched.
 - `accounts <ref>` prints `{ action: "accounts", sessionId, providers }`: one `{ provider, accounts }` per configured
@@ -6928,7 +6931,7 @@ Response:
 }
 ```
 
-`leafId` is the id of the current leaf entry (`null` for an empty session), so a client can tell in one round trip whether the active branch moved. If `since` does not match any entry id, the response is `success: false`.
+`leafId` is the id of the leaf entry as of the start of the read (`null` for an empty session), so a client can tell in one round trip whether the active branch moved. The entries are a snapshot of the history taken when the read began, so an entry appended while the page streams is in no page of that read; an unpaged read that walks to the end reports the leaf it reached inside `entries`, while a paged or windowed read can report a leaf beyond the returned window. `nextSince` is the cursor for paging, never `leafId`. If `since` does not match any entry id, the response is `success: false`.
 
 **Pages.** One answer travels as one line on the connection's event queue, which closes the connection past 64 MiB. Pass `limit` (entries) and/or `maxBytes` (serialized bytes, capped at 48 MiB; 8 MiB when only `limit` is given) to read a long history in pages. A paged answer carries `hasMore`, and `nextSince` (the last entry id it returned) while more entries follow; ask again with `since: nextSince` until `hasMore` is `false`. A page always holds at least one entry, so it always moves forward. Both bounds must be positive integers, otherwise the request fails with `errorCode: "invalid_argument"`.
 
