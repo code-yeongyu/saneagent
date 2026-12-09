@@ -57,6 +57,7 @@ import type {
 	EditUserMessageResult,
 	RpcCommand,
 	RpcBackgroundSet,
+	RpcDetachDeferredReason,
 	RpcEvalCell,
 	RpcEvalCellSnapshot,
 	RpcExtensionUIProgress,
@@ -202,6 +203,7 @@ export class RpcClient {
 	private pendingSessionEventBytes = 0;
 	private stderr = "";
 	private exitError: Error | null = null;
+	private requestExpired = false;
 	private disconnectNotified = false;
 	private stopping = false;
 	private options: RpcClientOptions;
@@ -247,6 +249,7 @@ export class RpcClient {
 		this.compactions.clear();
 		this.stopping = false;
 		this.disconnectNotified = false;
+		this.requestExpired = false;
 		if (this.options.socketPath) {
 			await this.startSocket(this.options.socketPath);
 			return;
@@ -424,8 +427,12 @@ export class RpcClient {
 	// Command Methods
 	// =========================================================================
 
-	async setClientInfo(width: number, capabilities?: string[]): Promise<void> {
-		await this.send({ type: "set_client_info", width, capabilities }, this.sessionId !== undefined);
+	/** `clientId` names this client on every connection it opens (capability `client_identity`); send it each time. */
+	async setClientInfo(width: number, capabilities?: string[], clientId?: string): Promise<void> {
+		await this.send(
+			{ type: "set_client_info", width, capabilities, ...(clientId !== undefined && { client_id: clientId }) },
+			this.sessionId !== undefined,
+		);
 	}
 
 	async openSession(options: RpcOpenOptions & { admissionId: string }): Promise<CompactOpenResult>;
@@ -557,19 +564,48 @@ export class RpcClient {
 	}
 
 	/**
+	 * True once any request on this client passed its deadline: the host stopped answering on this connection, even
+	 * when the caller caught that timeout and returned a value of its own (senpi#3283).
+	 */
+	get hasExpiredRequest(): boolean {
+		return this.requestExpired;
+	}
+
+	/**
 	 * Drop this connection's session attachments and wait until the host confirms they are gone (senpi#3238).
 	 * A host without `detach_connection` is left to today's release on socket close: `"unsupported"`.
-	 * Otherwise `deferred` names the sessions that still count this connection (see `detach_connection`).
+	 * Otherwise `deferred` names the sessions that still count this connection and `deferredReasons` why each one does
+	 * (see `detach_connection`); an older host names no reasons.
 	 */
-	async detachConnection(): Promise<{ readonly deferred: readonly string[] } | "unsupported"> {
+	async detachConnection(): Promise<
+		| {
+				readonly deferred: readonly string[];
+				readonly deferredReasons: Readonly<Record<string, RpcDetachDeferredReason>>;
+		  }
+		| "unsupported"
+	> {
 		const info = this.getData<{ capabilities?: unknown }>(await this.send({ type: "get_protocol_info" }, false));
 		if (!Array.isArray(info.capabilities) || !info.capabilities.includes(DETACH_CONNECTION_CAPABILITY))
 			return "unsupported";
-		const data = this.getData<{ deferred?: unknown }>(await this.send({ type: "detach_connection" }, false));
+		const data = this.getData<{ deferred?: unknown; deferredReasons?: unknown }>(
+			await this.send({ type: "detach_connection" }, false),
+		);
 		const deferred = Array.isArray(data?.deferred)
 			? data.deferred.filter((id): id is string => typeof id === "string")
 			: [];
-		return { deferred };
+		const reasons =
+			typeof data?.deferredReasons === "object" &&
+			data.deferredReasons !== null &&
+			!Array.isArray(data.deferredReasons)
+				? data.deferredReasons
+				: {};
+		const deferredReasons = Object.fromEntries(
+			Object.entries(reasons).filter(
+				(entry): entry is [string, RpcDetachDeferredReason] =>
+					entry[1] === "turn_running" || entry[1] === "host_draining",
+			),
+		);
+		return { deferred, deferredReasons };
 	}
 
 	async listSessions(options?: { observe?: boolean; include_workers?: boolean }): Promise<
@@ -1545,6 +1581,7 @@ export class RpcClient {
 			let promptCap: ReturnType<typeof setTimeout> | undefined;
 			let promptReceived = false;
 			const expire = (timeoutError: Error) => {
+				this.requestExpired = true;
 				clearTimeout(promptCap);
 				const pending = this.pendingRequests.get(id);
 				this.pendingRequests.delete(id);

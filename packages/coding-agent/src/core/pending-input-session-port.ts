@@ -7,6 +7,19 @@ export interface SessionQueuedInputPortOptions {
 	readonly ownerId: string;
 	readonly writerGeneration: number;
 	readonly nextAttemptId: () => string;
+	readonly clearGeneration?: () => number;
+}
+
+/** The agent's queue port, plus the copies a failed claim or release holds until the next claim (senpi#4045). */
+export interface SessionQueuedInputPort extends QueuedInputPort {
+	holdsRetained(message: AgentMessage): boolean;
+	/** Edits a held copy in place, keeping its reservation, so the next claim delivers the edited text. */
+	replaceRetained(message: AgentMessage, next: AgentMessage): boolean;
+	removeRetained(message: AgentMessage): boolean;
+	/** The identified inputs a failed claim or release still holds; no turn consumes them until a later claim. */
+	retainedClientMessageIds(): string[];
+	/** Forgets held copies whose records were just cancelled, so no later claim reserves or cancels them again. */
+	dropRetained(clientMessageIds: ReadonlySet<string>): void;
 }
 
 /**
@@ -14,13 +27,20 @@ export interface SessionQueuedInputPortOptions {
  * turn, every consumption commits them, and every give-back releases them, each under the store's gate together
  * with the native buffer change. Input the store never admitted (no client id, or a legacy id) passes through.
  */
-export function createSessionQueuedInputPort(options: SessionQueuedInputPortOptions): QueuedInputPort {
+export function createSessionQueuedInputPort(options: SessionQueuedInputPortOptions): SessionQueuedInputPort {
 	const attempts = new Map<AgentMessage, DeliveryToken>();
+	const retained = new Map<
+		"steering" | "followUp",
+		{ readonly messages: AgentMessage[]; readonly restorable: () => boolean }
+	>();
 
 	const reserve = async (tx: PendingInputTransaction, message: AgentMessage): Promise<boolean> => {
 		const clientMessageId = clientMessageIdOf(message);
 		const input = clientMessageId === undefined ? undefined : tx.current(clientMessageId);
 		if (clientMessageId === undefined || input === undefined) return true;
+		const previous = attempts.get(message);
+		if (input.phase === "sending" && previous !== undefined && input.attempt?.attemptId === previous.attemptId)
+			return true;
 		const token: DeliveryToken = {
 			ownerId: options.ownerId,
 			writerGeneration: options.writerGeneration,
@@ -28,9 +48,12 @@ export function createSessionQueuedInputPort(options: SessionQueuedInputPortOpti
 			attemptId: options.nextAttemptId(),
 			clientMessageId,
 		};
-		await tx.apply(clientMessageId, { type: "reserve", token });
-		if (tx.current(clientMessageId)?.attempt?.attemptId !== token.attemptId) return false;
 		attempts.set(message, token);
+		await tx.apply(clientMessageId, { type: "reserve", token });
+		if (tx.current(clientMessageId)?.attempt?.attemptId !== token.attemptId) {
+			attempts.delete(message);
+			return false;
+		}
 		return true;
 	};
 
@@ -71,14 +94,74 @@ export function createSessionQueuedInputPort(options: SessionQueuedInputPortOpti
 		if (ids.length > 0) await tx.applyAll(ids.map(cancelOf));
 	};
 
+	const retainedAt = (message: AgentMessage) => {
+		for (const entry of retained.values()) {
+			const index = entry.restorable() ? entry.messages.indexOf(message) : -1;
+			if (index !== -1) return { messages: entry.messages, index };
+		}
+		return undefined;
+	};
+
 	return {
-		claim: (_queue, drain) =>
+		claim: (queue, drain) =>
 			options.store.transaction(async (tx) => {
+				const pending = retained.get(queue);
+				if (pending !== undefined && !pending.restorable()) {
+					await cancelReleased(tx, pending.messages);
+					for (const message of pending.messages) attempts.delete(message);
+				}
+				const generation = options.clearGeneration?.();
+				const messages = [...(pending?.restorable() ? pending.messages : []), ...drain()];
+				// In flight from here: an edit or removal must not reach a batch this claim is still reserving.
+				retained.delete(queue);
 				const claimed: AgentMessage[] = [];
-				// A copy the store no longer authorizes (removed, delivered, failed) is stale and is not delivered.
-				for (const message of drain()) if (await reserve(tx, message)) claimed.push(message);
+				try {
+					// A copy the store no longer authorizes (removed, delivered, failed) is stale and is not delivered.
+					for (const message of messages) if (await reserve(tx, message)) claimed.push(message);
+				} catch (error) {
+					// A failed reservation has already drained the native queue. Keep its exact message objects
+					// and tokens until a later claim recovers them; edits and removals apply here, and a clear still wins.
+					retained.set(queue, { messages, restorable: () => options.clearGeneration?.() === generation });
+					throw error;
+				}
 				return claimed;
 			}),
+		holdsRetained: (message) => retainedAt(message) !== undefined,
+		replaceRetained: (message, next) => {
+			const at = retainedAt(message);
+			if (at === undefined) return false;
+			at.messages[at.index] = next;
+			const token = attempts.get(message);
+			attempts.delete(message);
+			if (token !== undefined) attempts.set(next, token);
+			return true;
+		},
+		retainedClientMessageIds: () =>
+			[...retained.values()].flatMap((entry) =>
+				entry.messages.flatMap((message) => {
+					const clientMessageId = clientMessageIdOf(message);
+					return clientMessageId === undefined ? [] : [clientMessageId];
+				}),
+			),
+		dropRetained: (clientMessageIds) => {
+			for (const [queue, entry] of retained) {
+				const kept = entry.messages.filter((message) => {
+					const clientMessageId = clientMessageIdOf(message);
+					if (clientMessageId === undefined || !clientMessageIds.has(clientMessageId)) return true;
+					attempts.delete(message);
+					return false;
+				});
+				if (kept.length === 0) retained.delete(queue);
+				else entry.messages.splice(0, entry.messages.length, ...kept);
+			}
+		},
+		removeRetained: (message) => {
+			const at = retainedAt(message);
+			if (at === undefined) return false;
+			at.messages.splice(at.index, 1);
+			attempts.delete(message);
+			return true;
+		},
 		commitConsumption: (_queue, messages) =>
 			options.store.transaction(async (tx) => {
 				await settle(tx, messages, "consumed");
@@ -87,15 +170,20 @@ export function createSessionQueuedInputPort(options: SessionQueuedInputPortOpti
 		// not put back natively, so it can never be delivered twice. A clear that won keeps the messages out of the
 		// queue and their records removed, in one record. Only a clear landing during the release's own append
 		// needs the second, removing record.
-		release: (_queue, messages, giveBack) =>
-			options.store.transaction(async (tx) => {
-				if (!giveBack.restorable()) {
-					await cancelClaims(tx, messages);
-					return;
-				}
-				await settle(tx, messages, "release");
-				if (!giveBack.restore()) await cancelReleased(tx, messages);
-			}),
+		release: (queue, messages, giveBack) =>
+			options.store
+				.transaction(async (tx) => {
+					if (!giveBack.restorable()) {
+						await cancelClaims(tx, messages);
+						return;
+					}
+					await settle(tx, messages, "release");
+					if (!giveBack.restore()) await cancelReleased(tx, messages);
+				})
+				.catch((error: unknown) => {
+					retained.set(queue, { messages, restorable: () => giveBack.restorable() });
+					throw error;
+				}),
 	};
 }
 

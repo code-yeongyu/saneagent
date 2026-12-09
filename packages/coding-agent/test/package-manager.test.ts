@@ -8,6 +8,10 @@ import { DefaultPackageManager, type ProgressEvent, type ResolvedResource } from
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import * as childProcessUtils from "../src/utils/child-process.ts";
 
+/** These fixtures model a project the person trusted (senpi#8324: no decision is untrusted). */
+const trustedSettings = (settings: Parameters<typeof SettingsManager.inMemory>[0] = {}) =>
+	SettingsManager.inMemory(settings, { projectTrusted: true });
+
 function normalizeForMatch(value: string): string {
 	return value.replace(/\\/g, "/");
 }
@@ -84,7 +88,7 @@ describe("DefaultPackageManager", () => {
 		agentDir = join(tempDir, "agent");
 		mkdirSync(agentDir, { recursive: true });
 
-		settingsManager = SettingsManager.inMemory();
+		settingsManager = trustedSettings();
 		packageManager = new DefaultPackageManager({
 			cwd: tempDir,
 			agentDir,
@@ -532,7 +536,7 @@ Content`,
 			try {
 				const cwd = join(tempDir, "scratch", "nested");
 				const localAgentDir = join(tempDir, ".pi", "agent");
-				const localSettingsManager = SettingsManager.inMemory();
+				const localSettingsManager = trustedSettings();
 				mkdirSync(cwd, { recursive: true });
 				mkdirSync(localAgentDir, { recursive: true });
 
@@ -610,6 +614,18 @@ Content`,
 			const result = await packageManager.resolve();
 			expect(result.skills.some((r) => r.path.includes("good-skill") && r.enabled)).toBe(true);
 			expect(result.skills.some((r) => r.path.includes("venv") && r.enabled)).toBe(false);
+		});
+
+		it("discovers direct ESM files in the user's extensions directory (#4049)", async () => {
+			const dir = join(agentDir, "extensions");
+			mkdirSync(dir, { recursive: true });
+			const names = ["alpha.mjs", "beta.mts"];
+			for (const name of names) writeFileSync(join(dir, name), "export default function() {}");
+			writeFileSync(join(dir, "legacy.cts"), "");
+			const result = await packageManager.resolve();
+			expect(result.unsupportedExtensionFiles).toContain(join(dir, "legacy.cts"));
+			for (const name of names)
+				expect(result.extensions.some((r) => r.path === join(dir, name) && r.enabled)).toBe(true);
 		});
 
 		it("should not apply parent .gitignore to .pi auto-discovery", async () => {
@@ -789,7 +805,7 @@ Content`,
 
 	describe("npmCommand", () => {
 		it("should use npmCommand argv for npm installs", async () => {
-			settingsManager = SettingsManager.inMemory({
+			settingsManager = trustedSettings({
 				npmCommand: ["mise", "exec", "node@20", "--", "npm"],
 			});
 			packageManager = new DefaultPackageManager({
@@ -833,7 +849,7 @@ Content`,
 		});
 
 		it("should use bun --cwd for npm package installs", async () => {
-			settingsManager = SettingsManager.inMemory({
+			settingsManager = trustedSettings({
 				npmCommand: ["mise", "exec", "bun@1", "--", "bun"],
 			});
 			packageManager = new DefaultPackageManager({
@@ -973,7 +989,7 @@ Content`,
 
 		it("should prefer the package manager after a separator over the outer executable", () => {
 			// Regression for #9863.
-			settingsManager = SettingsManager.inMemory({
+			settingsManager = trustedSettings({
 				npmCommand: ["npm", "exec", "--", "pnpm"],
 			});
 			packageManager = new DefaultPackageManager({
@@ -995,7 +1011,7 @@ Content`,
 
 		it("should detect pnpm through a corepack wrapper without a separator", async () => {
 			// Regression for #9863.
-			settingsManager = SettingsManager.inMemory({
+			settingsManager = trustedSettings({
 				npmCommand: ["corepack", "pnpm"],
 			});
 			packageManager = new DefaultPackageManager({
@@ -1033,7 +1049,7 @@ Content`,
 		});
 
 		it("should disable peer installation for git package dependencies with bun", async () => {
-			settingsManager = SettingsManager.inMemory({
+			settingsManager = trustedSettings({
 				npmCommand: ["bun"],
 			});
 			packageManager = new DefaultPackageManager({
@@ -1152,7 +1168,7 @@ Content`,
 		});
 
 		it("should disable peer installation through wrapped pnpm when updating git dependencies", async () => {
-			settingsManager = SettingsManager.inMemory({
+			settingsManager = trustedSettings({
 				npmCommand: ["mise", "exec", "node@20", "--", "pnpm"],
 			});
 			packageManager = new DefaultPackageManager({
@@ -1202,7 +1218,7 @@ Content`,
 		});
 
 		it("should use npmCommand argv for npm root lookup and invalidate cached root when npmCommand changes", () => {
-			settingsManager = SettingsManager.inMemory({
+			settingsManager = trustedSettings({
 				npmCommand: ["mise", "exec", "node@20", "--", "npm"],
 			});
 			packageManager = new DefaultPackageManager({
@@ -1241,7 +1257,7 @@ Content`,
 		});
 
 		it("should install user npm packages into the pi-managed npm root", async () => {
-			settingsManager = SettingsManager.inMemory({
+			settingsManager = trustedSettings({
 				npmCommand: ["pnpm"],
 				packages: ["npm:pnpm-pkg"],
 			});
@@ -1288,7 +1304,7 @@ Content`,
 		});
 
 		it("should load legacy pnpm global package paths from pnpm list output", async () => {
-			settingsManager = SettingsManager.inMemory({
+			settingsManager = trustedSettings({
 				npmCommand: ["pnpm"],
 				packages: ["npm:pnpm-pkg"],
 			});
@@ -1331,7 +1347,7 @@ Content`,
 		});
 
 		it("should resolve wrapped pnpm global package paths from pnpm list output", () => {
-			settingsManager = SettingsManager.inMemory({
+			settingsManager = trustedSettings({
 				npmCommand: ["mise", "exec", "node@20", "--", "pnpm"],
 			});
 			packageManager = new DefaultPackageManager({
@@ -1357,7 +1373,7 @@ Content`,
 		});
 
 		it("should ignore malformed legacy pnpm global package lists", () => {
-			settingsManager = SettingsManager.inMemory({
+			settingsManager = trustedSettings({
 				npmCommand: ["pnpm"],
 			});
 			packageManager = new DefaultPackageManager({
@@ -2801,7 +2817,7 @@ export default function(api) { api.registerTool({ name: "test", description: "te
 		});
 
 		it("should use npmCommand argv for npm update checks", async () => {
-			settingsManager = SettingsManager.inMemory({
+			settingsManager = trustedSettings({
 				npmCommand: ["mise", "exec", "node@20", "--", "npm"],
 			});
 			packageManager = new DefaultPackageManager({

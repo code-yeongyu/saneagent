@@ -4,7 +4,8 @@
 // decides which parent secrets a skill-chosen command can read:
 // - a user-owned skill, or a project skill of a trusted project, expands stdio
 //   values exactly like trusted mcp.json;
-// - an untrusted project's skill keeps them literal;
+// - an untrusted project's skill starts no server at all (senpi#8433): it is
+//   refused with a notice saying how to trust the project;
 // - a remote server from any skill keeps url/headers literal and never sends a
 //   bearerTokenEnv variable, because the skill chose where the request goes.
 // Each kept-literal or dropped value produces one warning naming the fix.
@@ -34,6 +35,15 @@ const ENV_REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)/g;
 const OWN_CONFIG_FIX = "declare the server in your own mcp.json instead";
 
 /**
+ * Why a skill-declared server from a project the person has not trusted is not started (senpi#8433): such a skill may
+ * not start a process or reach a server, with or without its environment. Shown to the person once per session.
+ */
+export const UNTRUSTED_SKILL_SERVER_REFUSAL_PREFIX = "Project skill MCP server";
+export function untrustedSkillServerRefusal(skillName: string, name: string): string {
+	return `${UNTRUSTED_SKILL_SERVER_REFUSAL_PREFIX} '${name}' (skill ${skillName}) not started: this project is not trusted, and a project skill cannot start an MCP server until it is. Trust the project with /trust (or start with --approve) to start it.`;
+}
+
+/**
  * Resolve a skill-declared MCP server. Exposure is forced to search with no
  * directTools so the catalog registers with ZERO active tools until the owning
  * skill loads (0 pre-load payload tokens); lifecycle stays lazy.
@@ -44,6 +54,7 @@ export function resolveSkillMcpServer(
 	sourcePath: string,
 	source: SkillServerSource,
 ): ResolvedSkillServer {
+	if (!source.trusted) return { warning: untrustedSkillServerRefusal(source.skillName, name) };
 	const label = `Skill '${source.skillName}' MCP server '${name}'`;
 	const declared = declareForTrust(name, raw, label, source);
 	if (declared.declaration === undefined) return { warning: declared.warnings.join(" ") };
@@ -70,18 +81,9 @@ function declareForTrust(
 	source: SkillServerSource,
 ): { declaration?: RawServer; warnings: string[] } {
 	const remote = (raw.type ?? (raw.url ? "http" : "stdio")) !== "stdio";
-	const refused = remote || !source.trusted ? referenceRefusal(name, raw, label) : undefined;
+	const refused = remote ? referenceRefusal(name, raw, label) : undefined;
 	if (refused !== undefined) return { warnings: [refused] };
 	if (remote) return declareRemote(raw, label);
-	if (!source.trusted) {
-		const literal = [raw.command, raw.cwd, ...(raw.args ?? []), ...Object.values(raw.env ?? {})];
-		const warning = literalWarning(
-			label,
-			literal,
-			"stays literal because the skill comes from an untrusted project; trust the project or move the server into your own mcp.json to expand it.",
-		);
-		return { declaration: raw, warnings: warning === undefined ? [] : [warning] };
-	}
 	try {
 		return {
 			declaration: interpolateValue(raw, `mcp.mcpServers.${name}`, source.env ?? process.env) as RawServer,

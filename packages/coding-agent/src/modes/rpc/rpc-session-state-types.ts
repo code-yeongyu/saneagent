@@ -84,6 +84,8 @@ export interface RpcProviderAccount {
 	/** Epoch ms when the block lifts; absent for `disabled` and for a block that names no time. */
 	blockedUntil?: number;
 	pinned: boolean;
+	/** Epoch ms of the account's last request the pool saw succeed; absent when none is recorded (senpi#4092). */
+	lastSuccessAt?: number;
 	/** Same ChatGPT registration metadata rendered by /gpt-account. */
 	route?: "siwc" | "legacy";
 	planUsageEnabled?: boolean;

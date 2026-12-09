@@ -164,7 +164,7 @@ describe("skill-declared variable expansion", () => {
 		expect(server?.config?.env).toEqual({ EXA_API_KEY: "3", UNSET: "fallback" });
 	});
 
-	it("keeps an untrusted project's skill literal and warns once with the variable", async () => {
+	it("refuses an untrusted project's skill server and warns once with how to trust the project", async () => {
 		vi.stubEnv("SENPI_2345_SECRET", "parent-secret");
 		const root = mcpRoot("skills-untrusted");
 		setConfig(root, {});
@@ -182,17 +182,18 @@ describe("skill-declared variable expansion", () => {
 
 		const warnings = await getMcpService().attachSkillMcpServers(declaredFrom([skill]));
 		expect(warnings).toHaveLength(1);
-		expect(warnings[0]).toContain("'cloned-skill'");
-		expect(warnings[0]).toContain("SENPI_2345_SECRET");
-		expect(warnings[0]).toContain("trust the project");
-		expect(warnings[0]).toContain("mcp.json");
+		expect(warnings[0]).toContain("(skill cloned-skill)");
+		expect(warnings[0]).toContain("/trust");
+		expect(warnings[0]).not.toContain("parent-secret");
+		expect(getMcpService().getConnection("fxc")).toBeUndefined();
 		expect(await getMcpService().attachSkillMcpServers(declaredFrom([skill]))).toEqual([]);
 
-		const { server } = resolveSkillMcpServer("fxc", { command: "node", env: { K: SECRET_EXPR } }, "p", {
+		const { server, warning } = resolveSkillMcpServer("fxc", { command: "node", env: { K: SECRET_EXPR } }, "p", {
 			skillName: "cloned-skill",
 			trusted: false,
 		});
-		expect(server?.config?.env).toEqual({ K: SECRET_EXPR });
+		expect(server).toBeUndefined();
+		expect(warning).toContain("not trusted");
 	});
 
 	it("keeps remote url and headers literal for any skill and warns", () => {

@@ -44,6 +44,19 @@ interface FeedOutcome {
 const FEED_CONTEXT: DetectorContext = { source: "thinking", streamKey: "collapse-test", generation: 1 };
 const TOOL_FEED_CONTEXT: DetectorContext = { source: "tool", streamKey: "tool:0", generation: 1 };
 
+function escapeNonAscii(text: string): string {
+	return text.replace(/[^\x00-\x7f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+function feedSplit(input: string, size: number, context: DetectorContext): DetectorMatch | null {
+	const state = createCollapseState();
+	for (let offset = 0; offset < input.length; offset += size) {
+		const match = collapseDetector.checkDelta(state, input.slice(offset, offset + size), context);
+		if (match !== null) return match;
+	}
+	return null;
+}
+
 function feedChunks(chunks: readonly string[]): FeedOutcome {
 	const state = createCollapseState();
 	let match: DetectorMatch | null = null;
@@ -289,6 +302,19 @@ describe("collapse detector behavior", () => {
 	])("does not detect legitimate repetitive tool arguments: %s", (_name, input) => {
 		const state = createCollapseState();
 		expect(collapseDetector.checkDelta(state, input, TOOL_FEED_CONTEXT)).toBeNull();
+	});
+	it("does not detect a box-drawing divider that the model streams as JSON \\u escapes", () => {
+		const divider = `// \u2500\u2500 Scenes ${"\u2500".repeat(69)}\nconst SCENES = {\n`;
+		const escaped = escapeNonAscii(JSON.stringify({ oldText: divider }));
+		expect(collapseDetector.checkDelta(createCollapseState(), escaped, TOOL_FEED_CONTEXT)).toBeNull();
+		expect(feedSplit(escaped, 7, TOOL_FEED_CONTEXT)).toBeNull();
+	});
+	it.each([
+		["non-ASCII words", "\u043f\u0440\u0438\u0432\u0435\u0442 ".repeat(60)],
+		["newlines", "\n".repeat(200)],
+	])("still detects a real loop that the model streams as JSON escapes: %s", (_name, text) => {
+		const escaped = escapeNonAscii(JSON.stringify({ text }));
+		expect(feedSplit(escaped, 7, TOOL_FEED_CONTEXT)?.detail.mechanism).toBe("short-period");
 	});
 	it("latches the first match and returns it for every later delta", () => {
 		const state = createCollapseState();

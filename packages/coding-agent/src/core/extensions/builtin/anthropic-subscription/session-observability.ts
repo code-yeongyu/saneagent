@@ -1,5 +1,6 @@
 import { getAgentDir } from "../../../../config.ts";
 import { createSessionLogger, type SessionLogger } from "../../../session-log.ts";
+import type { ContinuityTurnCost } from "./continuity-turn-cost.ts";
 import type { ResumeModeSource } from "./settings.ts";
 
 /**
@@ -19,6 +20,8 @@ export type ContinuityReason =
 	| "prefix_matched"
 	| "registry_miss"
 	| "idle_ttl"
+	| "idle_cap"
+	| "child_settled"
 	| "capacity"
 	| "model_selected"
 	| "thinking_level_selected"
@@ -52,9 +55,10 @@ export type ContinuityReason =
 	| "extensions_removed"
 	| "session_shutdown"
 	| "timeout_retry"
+	| "frames_seed_rejected"
 	| "other";
 
-export type ContinuityObservation = {
+export type ContinuityObservation = ContinuityTurnCost & {
 	kind: ContinuityKind;
 	reason: ContinuityReason;
 	deltaMessages?: number;
@@ -71,7 +75,20 @@ export type ContinuityObservation = {
 	seatChanged?: boolean;
 	/** senpi#1975: first diverged field path behind an assistant_rewritten decision. Paths only, never values. */
 	divergedPath?: string;
+	/** senpi#1977: how a `flatten`/`bootstrap` re-sent the history, as native frames or one flat message. */
+	replayMode?: "frames" | "flat";
+	/** A flatten the user or session tree asked for (compaction, model switch, navigation), not lost continuity (senpi#1976). */
+	expectedRebuild?: true;
 };
+
+/** Reasons whose flatten is an expected context rebuild; every other flatten reason is lost continuity (senpi#1976). */
+const EXPECTED_REBUILD_REASONS: ReadonlySet<ContinuityReason> = new Set<ContinuityReason>([
+	"tainted_compaction",
+	"model_changed",
+	"branch_diverged",
+	"tainted_fork",
+	"cross_root_unsupported",
+]);
 
 export type ContinuityObservabilityBoundary = {
 	emit: (observation: ContinuityObservation) => void;
@@ -82,6 +99,8 @@ const SANITIZED_REASONS = new Set<string>([
 	"prefix_matched",
 	"registry_miss",
 	"idle_ttl",
+	"idle_cap",
+	"child_settled",
 	"capacity",
 	"model_selected",
 	"thinking_level_selected",
@@ -115,6 +134,7 @@ const SANITIZED_REASONS = new Set<string>([
 	"extensions_removed",
 	"session_shutdown",
 	"timeout_retry",
+	"frames_seed_rejected",
 	"other",
 ]);
 
@@ -227,6 +247,7 @@ export function observeSessionSyncDecision(input: {
 	payloadBytes?: number;
 	collapsedDirectives?: number;
 	divergedPath?: string;
+	replayMode?: "frames" | "flat";
 }): ContinuityObservation {
 	const diverged = input.divergedPath === undefined ? {} : { divergedPath: input.divergedPath };
 	if (input.kind === "incremental") {
@@ -250,16 +271,18 @@ export function observeSessionSyncDecision(input: {
 	return {
 		kind: input.firstTurn && reason === "registry_miss" ? "bootstrap" : "flatten",
 		reason,
+		...(EXPECTED_REBUILD_REASONS.has(reason) ? { expectedRebuild: true as const } : {}),
 		deltaMessages: input.deltaMessages,
 		...(input.payloadBytes !== undefined ? { payloadBytes: input.payloadBytes } : {}),
 		...(input.collapsedDirectives !== undefined ? { collapsedDirectives: input.collapsedDirectives } : {}),
+		...(input.replayMode !== undefined ? { replayMode: input.replayMode } : {}),
 		...diverged,
 	};
 }
 
 export type StagedContinuityDecision = {
 	observation: ContinuityObservation;
-	emit: () => void;
+	emit: (cost?: ContinuityTurnCost) => void;
 };
 
 /** Stages an attempt's decision; `emit` fires only when the attempt is retained. */
@@ -272,11 +295,11 @@ export function stageContinuityDecision(
 	let emitted = false;
 	return {
 		observation,
-		emit: () => {
+		emit: (cost) => {
 			if (emitted) return;
 			emitted = true;
 			beforeEmit?.();
-			emitContinuityObservation(observation, sessionId, onDecision);
+			emitContinuityObservation({ ...observation, ...cost }, sessionId, onDecision);
 		},
 	};
 }
@@ -296,6 +319,12 @@ export function emitContinuityObservation(
 		...(observation.seat === undefined ? {} : { seat: observation.seat }),
 		...(observation.seatChanged === undefined ? {} : { seatChanged: observation.seatChanged }),
 		...(observation.divergedPath === undefined ? {} : { divergedPath: observation.divergedPath }),
+		...(observation.replayMode === undefined ? {} : { replayMode: observation.replayMode }),
+		...(observation.expectedRebuild === undefined ? {} : { expectedRebuild: observation.expectedRebuild }),
+		...(observation.cacheRead === undefined ? {} : { cacheRead: observation.cacheRead }),
+		...(observation.cacheWrite === undefined ? {} : { cacheWrite: observation.cacheWrite }),
+		...(observation.inputTokens === undefined ? {} : { inputTokens: observation.inputTokens }),
+		...(observation.numTurns === undefined ? {} : { numTurns: observation.numTurns }),
 		...(sessionId === undefined ? {} : { sessionId }),
 	});
 }
