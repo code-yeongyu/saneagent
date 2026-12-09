@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { normalizeHostSystemPath, type SystemPathFiles } from "../../../src/modes/rpc/host-system-path.ts";
 import { hostSpawnEnv } from "../../helpers/rpc-host-spawn-env.ts";
 import { assertWorkspaceBuildPrerequisite } from "../../support/workspace-build-prerequisite.ts";
@@ -16,6 +16,8 @@ assertWorkspaceBuildPrerequisite(import.meta.url);
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const repoDir = resolve(packageDir, "..", "..");
 const WAIT_MS = 25_000;
+// senpi#8442: the host's own startup and session creation, two answers bounded by WAIT_MS each, plus spawn slack.
+const SESSION_BOUND_MS = 2 * WAIT_MS + 10_000;
 
 function files(entries: Record<string, string>): SystemPathFiles {
 	return {
@@ -93,7 +95,7 @@ function probeExtension(): string {
 
 const hosts: ChildProcessWithoutNullStreams[] = [];
 const scratches: string[] = [];
-afterEach(async () => {
+async function releaseHosts(): Promise<void> {
 	// A killed host can still be writing its scratch dir until it exits; removing it before then raced (ENOTEMPTY).
 	await Promise.all(
 		hosts.splice(0).map((host) => {
@@ -104,7 +106,7 @@ afterEach(async () => {
 		}),
 	);
 	for (const scratch of scratches.splice(0)) rmSync(scratch, { recursive: true, force: true });
-});
+}
 
 function startHost(launchPath: string) {
 	const scratch = mkdtempSync(join(tmpdir(), "senpi-8027-"));
@@ -197,13 +199,19 @@ function startHost(launchPath: string) {
 	return { send, next };
 }
 
-/** The probe cell's output, read from the eval tool's result as the session reported it. */
-async function probe(launchPath: string) {
+type ProbeSession = { host: ReturnType<typeof startHost>; sessionId: string };
+
+/** The probe's precondition: a started host with an open session. Its cost is startup, not the PATH behavior. */
+async function openProbeSession(launchPath: string): Promise<ProbeSession> {
 	const host = startHost(launchPath);
 	// senpi#8045: answered by the host before any session or extension exists, so its offset is host startup alone.
 	await host.send({ type: "get_protocol_info" });
 	const opened = await host.send({ type: "open_session" });
-	const sessionId = (opened.data as { sessionId: string }).sessionId;
+	return { host, sessionId: (opened.data as { sessionId: string }).sessionId };
+}
+
+/** The probe cell's output, read from the eval tool's result as the session reported it. */
+async function probe({ host, sessionId }: ProbeSession) {
 	await host.send({ type: "prompt", sessionId, message: "Probe PATH." });
 	const ended = await host.next(
 		(record) => record.type === "tool_execution_end" && record.toolName === "eval" && record.sessionId === sessionId,
@@ -218,13 +226,22 @@ async function probe(launchPath: string) {
 	return { text, kernelPath: after("KERNEL_PATH="), sysctl: lines[bashAt - 1] ?? "", bashPath: after("BASH_PATH=") };
 }
 
-describe("a host launched with a launchd-style PATH", () => {
+describe.skipIf(process.platform === "win32")("a host launched with a launchd-style PATH", () => {
 	const launchPath = `${dirname(process.execPath)}:/usr/bin:/bin`;
+	let session: ProbeSession;
+
+	// senpi#8442: a cold CLI host on a slow runner spent up to 16 s before its first answer, inside the test's 30 s
+	// timer. The host and its session start here, under their own bound; each test times only the probe itself.
+	beforeAll(async () => {
+		session = await openProbeSession(launchPath);
+	}, SESSION_BOUND_MS);
+	// Also after a failed setup: the host a test would have used is stopped and its scratch removed.
+	afterAll(releaseHosts);
 
 	it.runIf(process.platform === "darwin")(
 		"resolves sysctl in tool.bash and gives eval kernels the system directories",
 		async () => {
-			const seen = await probe(launchPath);
+			const seen = await probe(session);
 			expect(seen.sysctl, seen.text).toBe("/usr/sbin/sysctl");
 			for (const path of [seen.kernelPath, seen.bashPath]) {
 				expect(path.includes(`:${launchPath}:`), seen.text).toBe(true);
@@ -233,13 +250,10 @@ describe("a host launched with a launchd-style PATH", () => {
 		},
 	);
 
-	it.skipIf(process.platform === "darwin" || process.platform === "win32")(
-		"keeps the launcher's PATH exactly on other platforms",
-		async () => {
-			const seen = await probe(launchPath);
-			// The host's kill-guard shims go first on every platform; the launcher's PATH follows them unchanged.
-			for (const path of [seen.kernelPath, seen.bashPath])
-				expect(path.endsWith(`:${launchPath}`), seen.text).toBe(true);
-		},
-	);
+	it.skipIf(process.platform === "darwin")("keeps the launcher's PATH exactly on other platforms", async () => {
+		const seen = await probe(session);
+		// The host's kill-guard shims go first on every platform; the launcher's PATH follows them unchanged.
+		for (const path of [seen.kernelPath, seen.bashPath])
+			expect(path.endsWith(`:${launchPath}`), seen.text).toBe(true);
+	});
 });

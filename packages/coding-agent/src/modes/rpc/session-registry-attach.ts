@@ -119,9 +119,15 @@ export async function attachToOpenSession(
 			"the session runs under another persona",
 			personaMismatch,
 		);
+	// An open entry always carries its durable id (set before `state = "open"`). Refused before any
+	// attachment is counted, and never bare, so the caller always knows to retry (senpi#3491).
+	if (!entry.durableSessionId)
+		throw new RpcSessionRegistryError("session_path_in_use", "the session is still opening", {
+			reason: "open_in_progress",
+			retry_after_ms: OPEN_IN_PROGRESS_WAIT_RETRY_MS,
+		});
 	if (options?.unattached === true) {
 		// A restore that finds the session already open has nothing to add: no client, no attachment.
-		if (!entry.durableSessionId) throw new RpcSessionRegistryError("session_path_in_use");
 		return {
 			sessionId: handle,
 			durableSessionId: entry.durableSessionId,
@@ -139,7 +145,6 @@ export async function attachToOpenSession(
 	// Retention is a property of the live session: any attach may ask for it, and
 	// no attach may revoke it for the clients that already rely on it.
 	if (options?.retainOnDisconnect) entry.retainOnDisconnect = true;
-	if (!entry.durableSessionId) throw new RpcSessionRegistryError("session_path_in_use");
 	applyAttachedProfile(entry, profile);
 	entry.lastCommandAt = now;
 	if (wasParked) {
@@ -157,17 +162,17 @@ export async function attachToOpenSession(
 /** The live launch choices shared by attach-on-open and claiming an already-built session. */
 export function applyAttachedProfile(entry: RpcSessionEntry, profile: RpcSessionLaunchProfile): void {
 	// The surface, browser engine and permission preset follow the client: an attach that names one
-	// moves the live session to it; an attach without one keeps what the session has.
-	if (profile.promptSurface !== undefined && profile.promptSurface !== entry.profile.promptSurface) {
+	// moves the live session to it; an attach without one keeps what the session has. Each is applied even
+	// when the record already names it: the record is not the live session, so a resent attach also repairs a
+	// session that drifted from it (senpi#2842 for the preset, senpi#2852 for the surface and engine).
+	if (profile.promptSurface !== undefined) {
 		entry.profile = frozenProfile({ ...entry.profile, promptSurface: profile.promptSurface });
 		entry.runtime?.setPromptSurface(profile.promptSurface);
 	}
-	if (profile.browserEngine !== undefined && profile.browserEngine !== entry.profile.browserEngine) {
+	if (profile.browserEngine !== undefined) {
 		entry.profile = frozenProfile({ ...entry.profile, browserEngine: profile.browserEngine });
 		entry.runtime?.setBrowserEngine(profile.browserEngine);
 	}
-	// The preset is applied even when the record already names it: the record is not the live session,
-	// so a resent attach also repairs a session that drifted from it (senpi#2842).
 	// Only a preset the client named moves the session: an embedder's host default folded into a preset-less attach is
 	// not a choice, and applying it would turn the host default into a client-named mode (remote approval-mode rule).
 	const namedPreset = clientNamedPreset(profile);

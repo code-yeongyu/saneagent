@@ -16,6 +16,7 @@ describe("regression #8989", () => {
 
 		expect(((await session.getEntry(compactionId)) as CompactionEntry).firstKeptEntryId).toBe(keptId);
 		expect((await session.buildSessionContext()).messages).toMatchObject([
+			{ role: "user", content: "old" },
 			{ role: "compactionSummary", summary: "summary" },
 			{ role: "user", content: "kept" },
 			{ role: "user", content: "after" },

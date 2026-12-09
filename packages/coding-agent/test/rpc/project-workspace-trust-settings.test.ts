@@ -51,7 +51,8 @@ async function startHost(
 	mkdirSync(agentDir);
 	writeFileSync(
 		join(configDir, "skills", "wsp-skill", "SKILL.md"),
-		"---\nname: wsp-skill\ndescription: Workspace parity probe.\n---\nProbe.\n",
+		// allowed-tools makes it a skill that waits for trust; a text-only skill loads untrusted (senpi#8422).
+		"---\nname: wsp-skill\ndescription: Workspace parity probe.\nallowed-tools: Bash\n---\nProbe.\n",
 	);
 	const projectSettingsPath = join(configDir, "settings.json");
 	writeFileSync(projectSettingsPath, JSON.stringify({ steeringMode: "one-at-a-time" }));

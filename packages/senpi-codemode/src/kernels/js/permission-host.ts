@@ -5,6 +5,7 @@ import {
 	type InvocationSession,
 	registerInvocationSession,
 } from "../shared/invocation-authority.ts";
+import { assertEnforceableKernel } from "./enforcement-runtime.ts";
 import type { WorkerRetirement } from "./interrupt-bounds.ts";
 import type { CellAuthorityToken, JavaScriptKernelOptions } from "./kernel-contract.ts";
 import type { KernelToolsInvokeOptions, KernelToolsInvokeRequest } from "./kernel-tools-types.ts";
@@ -64,6 +65,7 @@ export class KernelPermissionHost {
 		await this.#session.pending;
 		await this.#retiring;
 		this.assertSessionLive();
+		assertEnforceableKernel(this.#options);
 	}
 
 	assertSessionLive(): void {
@@ -291,6 +293,10 @@ export class KernelPermissionHost {
 		try {
 			worker = new Worker(new URL("./permission-worker-entry.js", import.meta.url), {
 				...workerOptions,
+				// A custom worker environment replaces the host environment, but must not undo its EcoQoS preference.
+				...(typeof workerOptions.env === "object" && process.env.SENPI_KEEP_POWER_THROTTLING === "1"
+					? { env: { ...workerOptions.env, SENPI_KEEP_POWER_THROTTLING: "1" } }
+					: {}),
 				workerData: {
 					permission: { ...permission, messageKey },
 					enforced: token !== undefined,

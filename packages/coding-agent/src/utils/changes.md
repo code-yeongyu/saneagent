@@ -1,5 +1,41 @@
 # changes
 
+## 2026-12-08 - Clipboard OSC 52 reaches the controlling terminal (senpi#4263)
+
+### What changed
+
+- `packages/coding-agent/src/utils/clipboard.ts`: delegate OSC 52 delivery to the shared TUI clipboard transport while retaining the encoded-size limit.
+
+### Why
+
+- `packages/coding-agent/src/utils/clipboard.ts`: ipmaru diagnosed and supplied a patch for clipboard escapes diverted into a log by stdout redirection and consumed by tmux without DCS passthrough.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/utils/clipboard.ts`: the clipboard utility owns the terminal write before callers report copy success.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/utils/clipboard.ts`: imports and the final write in `emitOsc52`.
+
+## 2026-12-06 - Reuse the path utility for the settings guard hook (#6246, #8213)
+
+### What changed
+
+- `paths.ts` owns `AGENT_DIR_GUARD_PATH_FORMS_KEY`, shared by config and the test preload. The standalone key module is removed.
+
+### Why
+
+- The extra module made the supervisor's measured base graph 56 modules against its unchanged 55-module ceiling. Reusing config's existing path dependency removes that load without moving synchronous canonicalization into production code or importing config before quarantine.
+
+### Why an extension could not handle it
+
+- The test preload installs the hook before extensions and config load.
+
+### Expected merge conflict zones
+
+- LOW: the exported key above the path helpers.
+
 ## 2026-12-04 - processIsRunning reads a zombie state from the kernel instead of a ps child (oh-my-openagent#16191)
 
 ### What changed

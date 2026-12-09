@@ -117,6 +117,7 @@ async function interruptedHost(customType?: string, interruptedDuringBinding = f
 		},
 		opened,
 		send,
+		messages: collected.messages,
 		registry,
 		sessionPath,
 		current() {
@@ -138,6 +139,18 @@ it("installs the interrupted hold when restore discovers consumed work during bi
 	expect(session.holds.map((hold) => hold.key)).toEqual(["interrupted-run"]);
 	expect(fixture.h.faux.state.callCount).toBe(0);
 });
+
+// #4800: opening an interrupted session looks the same whichever path discovers the interruption: bindExtensions'
+// early check or recovery during binding. Both install the hold quietly; the pause footer names it.
+it.each([false, true])(
+	"opens an interrupted session without a warning (discovered during binding: %s)",
+	async (late) => {
+		const fixture = await interruptedHost(undefined, late);
+		expect(fixture.opened).toMatchObject({ success: true });
+		expect(fixture.current().session.holds.map((hold) => hold.key)).toEqual(["interrupted-run"]);
+		expect(fixture.messages().filter((record) => record.method === "notify")).toEqual([]);
+	},
+);
 
 // #4731: the real open_session registry/binding path restores custody and replays notifications before replying.
 // A replayed Resume directive is not fresh human input, even though its custom type is user-directed.

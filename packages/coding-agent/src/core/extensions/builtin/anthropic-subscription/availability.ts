@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { signalSpawnedChild } from "../../../../utils/child-signal.ts";
+import { stripAmbientAuthEnvironment } from "./auth-environment.ts";
 import {
 	defaultExecutableDeps,
 	describeClaudeCodeExecutable,
@@ -91,10 +92,17 @@ export type AmbientProbeOptions = {
 	spawnProbe?: (command: string, args: readonly string[]) => ProbeChildProcess;
 };
 
+/** Probes with the ambient lane's own environment, so a host key the turn would never see cannot read as a login. */
 export async function probeAmbientClaudeAuthStatus(options: AmbientProbeOptions = {}): Promise<boolean> {
 	const timeoutMs = options.timeoutMs ?? AMBIENT_PROBE_TIMEOUT_MS;
 	const spawnProbe =
-		options.spawnProbe ?? ((command, args) => spawn(command, [...args], { stdio: "ignore", windowsHide: true }));
+		options.spawnProbe ??
+		((command, args) =>
+			spawn(command, [...args], {
+				env: stripAmbientAuthEnvironment(process.env),
+				stdio: "ignore",
+				windowsHide: true,
+			}));
 	let executable: string;
 	try {
 		executable = resolveClaudeCodeExecutable(defaultExecutableDeps());

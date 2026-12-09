@@ -141,7 +141,8 @@ describe("post-compaction queue ownership", () => {
 		expect(context.compactionQueuedMessages).toEqual([]);
 		expect(harness.session.pendingMessageCount).toBe(1);
 		expect(harness.session.agent.hasQueuedMessages()).toBe(true);
-		expect(getUserTexts(harness)).toEqual([]);
+		// The seed prompt is the session's first user message, which compaction pins (oh-my-openagent#9570).
+		expect(getUserTexts(harness)).toEqual(["seed continuation context ".repeat(40)]);
 		expect(continuationErrors).toEqual(["Failed to continue queued messages: synthetic continuation launch failure"]);
 	});
 

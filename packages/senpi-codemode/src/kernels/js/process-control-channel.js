@@ -1,6 +1,8 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
-import { Worker } from "node:worker_threads";
+
+// The CJS object: an ESM import here would fix Bun's worker_threads namespace before cell ownership patches it (senpi#4527).
+const { Worker } = process.getBuiltinModule("node:worker_threads");
 
 const CONTROL_READER = `const { readSync } = require("node:fs");
 const { StringDecoder } = require("node:string_decoder");
