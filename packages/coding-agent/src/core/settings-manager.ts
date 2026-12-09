@@ -1407,16 +1407,19 @@ export class SettingsManager {
 	}
 
 	/**
-	 * The trust decision read fresh: an implicitly trusted folder is probed again (asynchronously) for content that asks
-	 * for a decision. Run at reload and at every turn start, and awaited by every action project trust gates.
+	 * The trust decision read fresh, asynchronously: the trust store is read again when any process wrote it since the
+	 * last look, and an implicitly trusted folder is probed again for content that asks for a decision. Run at reload and
+	 * at every turn start, and awaited by every action project trust gates.
 	 */
 	async refreshProjectTrust(): Promise<boolean> {
-		await this.trustFolder?.probe();
+		const folder = this.trustFolder;
+		if (folder !== undefined) await Promise.all([folder.refreshStore(), folder.probe()]);
 		return this.isProjectTrusted();
 	}
 
 	/**
-	 * Withdraws, from the cache alone, a trust a "Do not trust" saved in this process covers, or an implicit trust whose
+	 * Withdraws, from the cache alone, a trust a "Do not trust" covers (saved in this process, or found saved by another one
+	 * at the last `refreshProjectTrust()`), or an implicit trust whose
 	 * folder the last probe found holding content that asks for a decision. A launch flag's trust is never withdrawn.
 	 */
 	private withdrawStaleTrust(): void {

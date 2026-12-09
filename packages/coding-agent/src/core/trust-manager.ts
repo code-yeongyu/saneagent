@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile, rename, stat, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 import { resolvePath } from "../utils/paths.ts";
@@ -46,7 +47,12 @@ type TrustFile = Record<string, boolean | null | undefined>;
  * before, and never fail on it.
  */
 function findNearestTrustEntry(data: TrustFile, cwd: string): ProjectTrustNearestEntry | null {
-	let currentDir = projectTrustKey(cwd);
+	return nearestTrustEntryAt(data, projectTrustKey(cwd));
+}
+
+/** `findNearestTrustEntry` from a folder already keyed as the store keys it (`projectTrustKey`). */
+function nearestTrustEntryAt(data: TrustFile, key: string): ProjectTrustNearestEntry | null {
+	let currentDir = key;
 	while (true) {
 		const value = data[currentDir];
 		if (value === true || value === false || value === null) {
@@ -118,10 +124,13 @@ function readTrustFile(path: string): TrustFile {
 	if (!existsSync(path)) {
 		return {};
 	}
+	return parseTrustFile(path, readFileSync(path, "utf-8"));
+}
 
+function parseTrustFile(path: string, text: string): TrustFile {
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(stripBom(readFileSync(path, "utf-8")));
+		parsed = JSON.parse(stripBom(text));
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		throw new Error(`Failed to read trust store ${path}: ${message}`);
@@ -263,6 +272,36 @@ export class ProjectTrustStore {
 		if (text === undefined) return 0;
 		const generation = Number.parseInt(text, 10);
 		return Number.isSafeInteger(generation) && generation >= 0 ? generation : 0;
+	}
+
+	/**
+	 * The nearest entry at or above `key` (a `projectTrustKey`) with the revision it was read at, read without blocking
+	 * and without the store lock, which a synchronous reader or writer of this process may be spinning on: a read is kept
+	 * only when the revision did not move across it and the file parses, so a write in progress (by any process) is read
+	 * again, never half done. Rejects when the store stays unreadable. `entry` is `null` when nothing is saved.
+	 */
+	async readNearestEntry(
+		key: string,
+	): Promise<{ readonly revision: string; readonly entry: ProjectTrustNearestEntry | null }> {
+		const maxAttempts = 10;
+		for (let attempt = 1; ; attempt++) {
+			const before = await this.revision();
+			const text = await readFile(this.trustPath, "utf-8").catch(absentAsUndefined);
+			const revision = await this.revision();
+			let failure: unknown = new Error(`Trust store ${this.trustPath} kept changing while it was read`);
+			if (revision === before) {
+				try {
+					return {
+						revision,
+						entry: text === undefined ? null : nearestTrustEntryAt(parseTrustFile(this.trustPath, text), key),
+					};
+				} catch (error) {
+					failure = error;
+				}
+			}
+			if (attempt === maxAttempts) throw failure;
+			await delay(20);
+		}
 	}
 
 	get(cwd: string): ProjectTrustDecision {
