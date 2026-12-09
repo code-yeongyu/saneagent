@@ -52,8 +52,14 @@ function createHarness(cwd: string): Harness {
 		return { model, cwd, hasUI: false, sessionManager, isProjectTrusted: () => true } as unknown as ExtensionContext;
 	}
 
+	// The search runs in this trusted folder (its .pi/websearch.json is the config); no model, so no native route.
+	const searchContext = { cwd, hasUI: false, sessionManager, isProjectTrusted: () => true };
+	const registered = tool;
 	return {
-		tool,
+		tool: {
+			execute: (toolCallId, params, signal, onUpdate) =>
+				registered.execute(toolCallId, params, signal, onUpdate, searchContext),
+		},
 		async sessionStart(model: unknown) {
 			await handlers.get("session_start")?.({ type: "session_start" }, contextFor(model));
 		},
