@@ -160,7 +160,7 @@ it("#given a handler that refuses every provider of the chain #when the session 
 		stopReason: "error",
 		errorMessage: expect.stringContaining("provider faux-spare is not allowed"),
 	});
-}, 30_000);
+});
 
 it("#given a policy narrowed after a turn ran #when the next prompt goes out #then the refused request is never sent and the turn moves to the listed fallback", async () => {
 	// given
@@ -176,7 +176,7 @@ it("#given a policy narrowed after a turn ran #when the next prompt goes out #th
 	expect(answered).toEqual(["faux-refusal/primary", "faux-spare/spare"]);
 	expect(policy.seenProviders).toEqual(["faux-refusal", "faux-refusal", "faux-spare"]);
 	expect(lastAssistant(session).text).toBe("answered by spare");
-}, 30_000);
+});
 
 it("#given a fallback chain whose spare provider is refused #when the primary hits a usage limit #then the fallback request is refused before it is sent", async () => {
 	// given
@@ -190,7 +190,7 @@ it("#given a fallback chain whose spare provider is refused #when the primary hi
 	expect(answered).toEqual(["faux-refusal/primary"]);
 	expect(policy.seenProviders).toEqual(["faux-refusal", "faux-spare"]);
 	expect(lastAssistant(session).errorMessage).toContain("provider faux-spare is not allowed");
-}, 30_000);
+});
 
 it("#given a handler that throws an ordinary error #when the session prompts #then the request is still sent", async () => {
 	// given
@@ -203,4 +203,4 @@ it("#given a handler that throws an ordinary error #when the session prompts #th
 	// then
 	expect(answered).toEqual(["faux-refusal/primary"]);
 	expect(lastAssistant(session).text).toBe("answered by primary");
-}, 30_000);
+});
