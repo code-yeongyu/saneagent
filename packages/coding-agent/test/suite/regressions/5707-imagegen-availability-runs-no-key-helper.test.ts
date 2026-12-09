@@ -220,7 +220,11 @@ describe("senpi#5707: image-generation availability is decided without running c
 		vi.stubEnv("PI_IMAGE_GEN_PROVIDER", "");
 		const { cwd, marker, registry } = fixture();
 		setImageGenRegistry(registry);
-		const ctx = { cwd, modelRegistry: registry } as unknown as Parameters<typeof generateImageTool.execute>[4];
+		const ctx = {
+			cwd,
+			modelRegistry: registry,
+			sessionManager: { getSessionId: () => "session-5707" },
+		} as unknown as Parameters<typeof generateImageTool.execute>[4];
 
 		const result = await generateImageTool.execute("call-1", { prompt: "a red fox" }, undefined, undefined, ctx);
 
@@ -398,7 +402,11 @@ describe("senpi#5707 with senpi#5674: generate_image orders credential_unavailab
 	])("$name", async ({ models, unresolved, reason, unsupported, calls }) => {
 		const registry = staticRegistry(models, unresolved);
 		setImageGenRegistry(registry);
-		const ctx = { cwd, modelRegistry: registry } as unknown as Parameters<typeof generateImageTool.execute>[4];
+		const ctx = {
+			cwd,
+			modelRegistry: registry,
+			sessionManager: { getSessionId: () => "session-5707" },
+		} as unknown as Parameters<typeof generateImageTool.execute>[4];
 
 		const result = await generateImageTool.execute("call-1", { prompt: "a red fox" }, undefined, undefined, ctx);
 

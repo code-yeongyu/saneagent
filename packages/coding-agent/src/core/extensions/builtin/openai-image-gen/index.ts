@@ -37,7 +37,10 @@ async function resolveState(model: NativeImageGenTarget, ctx: ExtensionContext):
 		return { kind: "native", modelKey, source: model.baseUrl };
 	}
 
-	const availability = await imageGenAvailability({ modelRegistry: imageGenRegistryOverride() ?? ctx.modelRegistry });
+	const availability = await imageGenAvailability({
+		modelRegistry: imageGenRegistryOverride() ?? ctx.modelRegistry,
+		sessionId: ctx.sessionManager.getSessionId(),
+	});
 	if (availability.kind !== "none") {
 		return {
 			kind: "client",
