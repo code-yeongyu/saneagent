@@ -43,7 +43,7 @@ class ImportRegistryTamperError(CellPermissionError):
         super().__init__(f"import registry tampered: {kind} {key!r}", rule)
 
 
-def initialize(config, port, bridge_token):
+def initialize(config, port, bridge_token, outer_layer=None):
     # The mapping and captured I/O never enter the user namespace.
     with open(config["path"], "rb") as file:
         words = mmap.mmap(file.fileno(), config["size"], access=mmap.ACCESS_READ)
@@ -153,5 +153,5 @@ def initialize(config, port, bridge_token):
             if sock is not None:
                 close(sock)
 
-    install(check, enforcing, refuse, tamper, config["runtime"])
+    install(check, enforcing, refuse, tamper, config["runtime"], outer_layer)
     return context
