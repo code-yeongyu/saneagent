@@ -53,6 +53,7 @@ function harness(cwd: string) {
 		hasUI: false,
 		sessionManager: {},
 		isProjectTrusted: () => true,
+		refreshProjectTrust: async () => true,
 	} as unknown as ExtensionContext;
 	return {
 		sendMessage,
