@@ -56,11 +56,12 @@ def trusted_codes(roots):
     return frozenset(codes)
 
 
-def create_trusted_region(roots, trusted, layer_code, entry_code, getframe, refuse):
+def create_trusted_region(roots, trusted, layer_codes, entry_code, getframe, refuse):
     """
-    `trusted` is `trusted_codes(roots)` from before install; `layer_code` the permission layer's own install code, whose
-    frames may sit between trusted frames; `entry_code` the layer function that enters the region and calls the
-    original. Taken after install, so the recorded bindings are the ones in force (the layer's wrappers included).
+    `trusted` is `trusted_codes(roots)` from before install; `layer_codes` the install code of every senpi layer that
+    wraps these helpers (the permission layer's, the kill guard's), whose frames may sit between trusted frames;
+    `entry_code` the layer function that enters the region and calls the original. Taken after every layer is
+    installed, so the recorded bindings are the ones in force (each layer's wrappers included).
     Returns `honors()`, true when every frame from the guarded primitive back to the region's entry is trusted or layer
     code and nothing trusted code reads was rebound (it refuses on a rebinding), and `verify()`, which refuses on a
     rebinding. A stack without the entry (another thread, a frame chain cut short) is never honored.
@@ -76,7 +77,8 @@ def create_trusted_region(roots, trusted, layer_code, entry_code, getframe, refu
     if builtins_module not in owners:
         owners.append(builtins_module)
     layer = set()
-    _codes(layer_code, layer)
+    for layer_code in layer_codes:
+        _codes(layer_code, layer)
     # Only code-bearing bindings are recorded: a helper rebound to another implementation would run with the bypass,
     # while cell code reached through a rebound data value (a flag, a list) runs in a frame of its own and is checked.
     # Names a root module would resolve as globals are recorded even when absent, so a binding added later (shadowing

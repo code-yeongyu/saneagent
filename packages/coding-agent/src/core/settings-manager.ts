@@ -82,6 +82,7 @@ import type { ProjectTrustDecision } from "./trust-manager.ts";
 import { parseSettingsJson } from "./settings-json.ts";
 import { withoutOverride } from "./settings-overrides.ts";
 import { misplacedSettingsKeyWarnings } from "./settings-misplaced-keys.ts";
+import { dropInvalidResourceLists } from "./settings-resource-lists.ts";
 import { removeRetiredSettingsKeys, writeRawScopedSettings } from "./settings-retired-keys.ts";
 import { exists, type FolderProbe, runSync, type Walk } from "./trust-walk.ts";
 import {
@@ -990,14 +991,14 @@ export class SettingsManager {
 			initialSources.push(globalSource);
 			settingsPaths.global = globalSource.path;
 		}
-		const globalLoad = SettingsManager.tryLoadFromStorage(storage, "global");
+		const globalLoad = SettingsManager.tryLoadFromStorage(storage, "global", settingsPaths.global);
 		storage.useInstructionSettings?.(globalLoad.settings.contextFiles);
 		const projectSource = projectTrusted !== false ? storage.selectSource?.("project") : undefined;
 		if (projectSource) {
 			initialSources.push(projectSource);
 			settingsPaths.project = projectSource.path;
 		}
-		const projectLoad = SettingsManager.tryLoadProject(storage, projectTrusted);
+		const projectLoad = SettingsManager.tryLoadProject(storage, projectTrusted, settingsPaths.project);
 		const initialErrors: SettingsError[] = [];
 		if (globalLoad.error) {
 			initialErrors.push(toSettingsError("global", globalLoad.error, settingsPaths.global));
@@ -1033,10 +1034,11 @@ export class SettingsManager {
 	private static tryLoadProject(
 		storage: SettingsStorage,
 		projectTrusted: boolean | undefined,
+		path: string | undefined,
 	): { settings: Settings; error: Error | null; warnings: Error[] } {
 		return projectTrusted === false
 			? { settings: {}, error: null, warnings: [] }
-			: SettingsManager.tryLoadFromStorage(storage, "project");
+			: SettingsManager.tryLoadFromStorage(storage, "project", path);
 	}
 
 	/**
@@ -1095,10 +1097,15 @@ export class SettingsManager {
 	private static tryLoadFromStorage(
 		storage: SettingsStorage,
 		scope: SettingsScope,
+		path: string | undefined,
 	): { settings: Settings; error: Error | null; warnings: Error[] } {
 		try {
 			const settings = SettingsManager.loadFromStorage(storage, scope);
-			return { settings, error: null, warnings: misplacedSettingsKeyWarnings(settings) };
+			const warnings = [
+				...dropInvalidResourceLists(settings, path ?? `${scope} settings`),
+				...misplacedSettingsKeyWarnings(settings),
+			];
+			return { settings, error: null, warnings };
 		} catch (error) {
 			return { settings: {}, error: error as Error, warnings: [] };
 		}
@@ -1535,7 +1542,7 @@ export class SettingsManager {
 		}
 
 		this.selectAndPublishSource("project");
-		const projectLoad = SettingsManager.tryLoadProject(this.storage, trusted);
+		const projectLoad = SettingsManager.tryLoadProject(this.storage, trusted, this.selectedPath("project"));
 		this.projectSettings = projectLoad.settings;
 		this.projectSettingsLoadError = projectLoad.error;
 		if (projectLoad.error) {
@@ -1550,7 +1557,7 @@ export class SettingsManager {
 		await this.writeQueue;
 		await this.refreshProjectTrust();
 		this.selectAndPublishSource("global");
-		const globalLoad = SettingsManager.tryLoadFromStorage(this.storage, "global");
+		const globalLoad = SettingsManager.tryLoadFromStorage(this.storage, "global", this.selectedPath("global"));
 		if (!globalLoad.error) {
 			this.globalSettings = globalLoad.settings;
 			this.globalSettingsLoadError = null;
@@ -1566,7 +1573,11 @@ export class SettingsManager {
 		this.modifiedProjectNestedFields.clear();
 
 		if (this.projectTrusted !== false) this.selectAndPublishSource("project");
-		const projectLoad = SettingsManager.tryLoadProject(this.storage, this.projectTrusted);
+		const projectLoad = SettingsManager.tryLoadProject(
+			this.storage,
+			this.projectTrusted,
+			this.selectedPath("project"),
+		);
 		if (!projectLoad.error) {
 			this.projectSettings = projectLoad.settings;
 			this.projectSettingsLoadError = null;
@@ -1590,6 +1601,10 @@ export class SettingsManager {
 			const index = this.sourceListeners.indexOf(listener);
 			if (index !== -1) this.sourceListeners.splice(index, 1);
 		};
+	}
+
+	private selectedPath(scope: SettingsScope): string | undefined {
+		return this.selectedSources.get(scope)?.path ?? this.settingsPaths[scope];
 	}
 
 	private selectAndPublishSource(scope: SettingsScope): void {

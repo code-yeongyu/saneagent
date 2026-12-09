@@ -46,7 +46,7 @@ function toolContext(active: Model<Api> | undefined, modelRegistry: ModelRegistr
 		hasUI: false,
 		cwd: process.cwd(),
 		agentDir: AGENT_DIR,
-		sessionManager: Object.create(null) as ExtensionContext["sessionManager"],
+		sessionManager: { getSessionId: () => "websearch-hosted-routing" } as ExtensionContext["sessionManager"],
 		modelRegistry,
 		model: active,
 		serviceTier: undefined,

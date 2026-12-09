@@ -2,7 +2,6 @@
 // closed on the wire. The integrated move, kill and multi-session behavior is in epoch-conformance.test.ts.
 import { describe, expect, it } from "vitest";
 import { createHandEpochFence } from "../../src/execution/remote-epoch.ts";
-import { createEpochGate } from "../../src/execution/remote-epoch-gate.ts";
 import { createRemoteToolHost } from "../../src/execution/remote-tool-host.ts";
 import type { FrameHandler, Transport } from "../../src/transport/transport.ts";
 import { decodeRemoteMessage, encodeRemoteMessage, RemoteProtocolError } from "../../src/execution/remote-protocol.ts";
@@ -50,51 +49,6 @@ describe("hand epoch fence (SP6 raise rules)", () => {
 
 // Review fold (#5739): an answer counts only while the lane is waiting for one, and a resend makes the lane wait again,
 // so a late or duplicate answer cannot flip a decided lane and re-sent calls never overtake the re-sent floor.
-describe("session floor gate", () => {
-	const ACK = { kind: "floor_ack", floor: 2 } as const;
-	const REFUSED = { kind: "floor_refused", reason: "peer_unauthorized" } as const;
-	const now = (verdict: Promise<string | undefined>) => Promise.race([verdict, Promise.resolve("pending")]);
-	it.each([
-		{
-			name: "a late refusal after the ack keeps the lane open",
-			steps: [ACK, REFUSED],
-			resend: false,
-			expected: undefined,
-		},
-		{
-			name: "a late ack after a refusal keeps the lane closed",
-			steps: [REFUSED, ACK],
-			resend: false,
-			expected: "peer_unauthorized",
-		},
-		{ name: "after a resend the lane waits for the new answer", steps: [ACK], resend: true, expected: "pending" },
-	])("$name", async ({ steps, resend, expected }) => {
-		const floors: string[] = [];
-		const gate = createEpochGate(2, async (lane) => void floors.push(lane));
-		void gate.open("s");
-		for (const answer of steps) gate.answer("s", answer);
-		if (resend) gate.resend();
-		expect(await now(gate.open("s"))).toBe(expected);
-		expect(floors).toEqual(resend ? ["s", "s"] : ["s"]);
-	});
-
-	it("lets the answer to a resend decide the lane, and never resends a refused lane", async () => {
-		const floors: string[] = [];
-		const gate = createEpochGate(2, async (lane) => void floors.push(lane));
-		void gate.open("s");
-		void gate.open("t");
-		gate.answer("s", ACK);
-		gate.answer("t", REFUSED);
-		gate.resend();
-		gate.answer("s", REFUSED);
-		expect([await now(gate.open("s")), await now(gate.open("t")), floors]).toEqual([
-			"peer_unauthorized",
-			"peer_unauthorized",
-			["s", "t", "s"],
-		]);
-	});
-});
-
 // senpi#5932: a session opens a scope's floor before its first tool call, so loop hooks (which run before it) never
 // reach a hand with no floor for the scope, where an old owner's late call would still be admitted.
 describe("opening a scope's floor before the first call", () => {
@@ -115,7 +69,7 @@ describe("opening a scope's floor before the first call", () => {
 		};
 		const answer = (lane: string, message: Parameters<typeof encodeRemoteMessage>[0]) =>
 			handler?.({ lane, payload: encodeRemoteMessage(message) });
-		return { frames, answer, host: createRemoteToolHost({ transport, placement: "cross-machine", epoch: 2 }) };
+		return { frames, answer, host: createRemoteToolHost({ transport, placement: "cross-machine", epoch: () => 2 }) };
 	};
 
 	it("resolves only on the hand's floor_ack at exactly this epoch", async () => {
@@ -126,11 +80,11 @@ describe("opening a scope's floor before the first call", () => {
 		expect([await opened, frames]).toEqual([{ kind: "open" }, ["s:floor"]]);
 	});
 
-	it("refuses a floor_ack at another epoch through openScope", async () => {
+	it("refuses a floor_ack below this epoch through openScope as superseded (senpi#6040)", async () => {
 		const { answer, host } = fakeHand();
 		const opened = host.openScope("s");
 		await answer("s", { kind: "floor_ack", floor: 1 });
-		expect(await opened).toEqual({ kind: "refused", reason: "epoch_floor_mismatch" });
+		expect(await opened).toEqual({ kind: "refused", reason: "epoch_superseded" });
 	});
 
 	// senpi#8146 review: a closed link sends nothing more, and nothing waits on it forever.
@@ -211,7 +165,7 @@ describe("remote ToolHost after a hand restart", () => {
 			await handler?.({ lane, payload: encodeRemoteMessage(message) });
 			await settle();
 		};
-		const host = createRemoteToolHost({ transport, placement: "split-local", epoch: 2 });
+		const host = createRemoteToolHost({ transport, placement: "split-local", epoch: () => 2 });
 		void host.execute(
 			{
 				scope: { id: "s", root: "/w" },

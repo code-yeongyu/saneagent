@@ -1,3 +1,98 @@
+## 2026-12-08 - Skipped project hooks in an untrusted project say why (senpi#8422)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/hooks/untrusted-project-notice.ts` (new): at `session_start`, when the project is not trusted and project hook sources declare handlers, the hooks builtin shows one warning that names the sources and says to use `/trust` or `--approve`.
+- `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`: calls it from the `session_start` handler.
+
+### Why
+
+- An untrusted project's hooks never run, and nothing said so: a skipped hook looked like a broken one.
+
+### Why an extension could not handle it
+
+- It is the hooks builtin's own behavior.
+
+### Expected merge conflict zones
+
+- LOW: the `session_start` handler in `hooks/index.ts`.
+
+## 2026-12-08 - /gpt-account rows and re-login messages (senpi#8386)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/gpt-account.ts`: rows with a state override keep the block, limit and `unused` detail; `add` of a saved account says it "signed in again" and does not ask for a display name.
+
+### Why
+
+- senpi#5107 (from #5080, #5081).
+
+### Why an extension could not handle it
+
+- This is the builtin command itself.
+
+### Expected merge conflict zones
+
+- LOW: `showAccounts` and the `addAccount` notice.
+
+## 2026-12-08 - /gpt-account try names a timed-out usage re-read (senpi#8341)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/gpt-account.ts`: a `timed_out` refresh keeps the block and the notice says the re-read got no answer in time.
+
+### Why
+
+- The notice must not claim the account is still at its limit when no reading arrived.
+
+### Why an extension could not handle it
+
+- This is the builtin extension's own command.
+
+### Expected merge conflict zones
+
+- LOW: the closing notices of `tryAccount`.
+
+## 2026-12-06 - A typed or messenger message answers a waiting blocking question (senpi#8229)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/extension.ts`: an `input` handler settles a waiting blocking question with the submitted message (not for extension input, slash commands or `!`).
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/typed-message.ts` (new): the `typed_message` resolver id, the image-only answer text, the abort reason a question UI receives, and the images side table.
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/tool.ts`, `pending.ts`, `registry.ts`: `answerWithMessage` settles the pending question as `comment-submitted` with `resolvedBy: "typed_message"`, images ride in the tool result; `hasBlockingQuestion` reports whether one waits.
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/format.ts`, `render.ts`: the tool result and the TUI card read "answered with your message" and list no part as unanswered.
+- `packages/coding-agent/src/core/extensions/builtin/handoff-hint/index.ts`, `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`: ignore `session_control` input, which is not a person's own prompt.
+
+### Why
+
+- While a blocking ask-user question waited, a message the user typed or sent through a messenger was queued as a steer behind the blocking tool, so the question waited for its 30-minute timeout and Stop dropped the message (#3774, #3786). Ported from #3777.
+
+### Why an extension could not handle it
+
+- The answer has to settle the builtin's own pending question and tool result, and the other builtins must tell a delivered message from a person's prompt.
+
+### Expected merge conflict zones
+
+- LOW: the ask-user `input` handler and the `comment-submitted` branch of `formatBody`.
+
+## 2026-10-27 - The repetitive-turns activation no longer says output was interrupted (senpi#4537)
+
+### What changed
+
+- `rule-activation/renderer.ts`: a `nudge` activation owned by `repetitive-turns` reads "Reply repeated the previous one; a corrective nudge was queued." Other stream rules keep "Output interrupted; a corrective nudge was queued."
+
+### Why
+
+- repetitive-turns now judges a completed reply and never cuts it off, so "Output interrupted" would be false (senpi#4537).
+
+### Why an extension could not handle it
+
+- The renderer belongs to the built-in rule-activation extension.
+
+### Expected merge conflict zones
+
+- LOW: `summaryLine` in `rule-activation/renderer.ts`.
+
 ## 2026-12-05 - Turn-scoped mtime cache and single missing-trust warning for builtin hooks (senpi#8110)
 
 ### What changed

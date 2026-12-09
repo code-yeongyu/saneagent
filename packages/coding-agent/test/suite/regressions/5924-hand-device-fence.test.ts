@@ -28,7 +28,7 @@ afterEach(releaseHandDevices);
 async function markAs(hand: SpawnedHand, key: KeyObject | undefined, epoch: number, file: string): Promise<string[]> {
 	const brain = brainSide();
 	attachSocketCarrier(await dial(hand.endpoint), brain, () => {}, key);
-	const toolHost = createRemoteToolHost({ transport: brain, placement: "split-local", epoch });
+	const toolHost = createRemoteToolHost({ transport: brain, placement: "split-local", epoch: () => epoch });
 	const { agent } = await bounded(
 		runTurn({ calls: [toolCall(`call-${file}`, "mark", { file })], toolHost, root: hand.cwd, scopeId: "scope-5924" }),
 		`the turn marking ${file}`,
@@ -105,7 +105,7 @@ it("a carrier that proves no device is refused fail-closed: its call never runs"
 	const refused = waitForStderr(hand.child, "carrier refused: device proof invalid");
 	const socket = await dial(hand.endpoint);
 	attachSocketCarrier(socket, brain, () => {});
-	const toolHost = createRemoteToolHost({ transport: brain, placement: "split-local", epoch: 1 });
+	const toolHost = createRemoteToolHost({ transport: brain, placement: "split-local", epoch: () => 1 });
 	void runTurn({
 		calls: [toolCall("call-unauth", "mark", { file: "unauth.txt" })],
 		toolHost,

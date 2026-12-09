@@ -249,6 +249,8 @@ export type {
 	SessionBeforeTreeResult,
 	SessionBoundaryDraft,
 	SessionCompactEvent,
+	SessionCompactRequestedEvent,
+	SessionCompactRequestedResult,
 	SessionCompactFailedEvent,
 	SessionInfoChangedEvent,
 	SessionParkedEvent,
@@ -341,6 +343,13 @@ export {
 export * from "./core/extensions/session-control-types.ts";
 // Footer data provider (git branch + extension statuses - data not otherwise available to extensions)
 export type { ReadonlyFooterDataProvider } from "./core/footer-data-provider.ts";
+// The handoff block as a typed reply part (senpi#4077): history readers parse stored replies the way `message_end` does
+export {
+	findHandoffBlocks,
+	type HandoffBlock,
+	type HandoffShape,
+	type MessageHandoffBlock,
+} from "./core/handoff-block.ts";
 export { convertToLlm } from "./core/messages.ts";
 export { ModelRegistry } from "./core/model-registry.ts";
 export {
@@ -659,6 +668,7 @@ export {
 	type InteractiveModeOptions,
 	isTransportGoneError,
 	type JsonAgentSessionEvent,
+	type JsonMessageEndEvent,
 	listHostEndpoints,
 	loadHostLaunchSpec,
 	type ModelInfo,

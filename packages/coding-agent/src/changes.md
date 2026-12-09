@@ -1,3 +1,239 @@
+## 2026-12-08 - Print, json and RPC runs report held-back project skills (senpi#8422)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: non-interactive runs print `skill-untrusted` warnings on stderr, beside the size-limit warnings.
+
+### Why
+
+- Outside the TUI, a skill held back by trust would otherwise be silent.
+
+### Why an extension could not handle it
+
+- Startup diagnostics are reported by `main.ts`.
+
+### Expected merge conflict zones
+
+- LOW: the non-interactive diagnostic filter in `main.ts`.
+
+## 2026-12-08 - Credential notices are taken before auth errors are drained (senpi#3499)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: `collectAuthDiagnostics` takes the notices before draining auth errors, so a failed seen-record write reaches model listing and print mode; `interactiveAuthNotices` prunes stale seen ids at once when there is no notice to paint.
+
+### Why
+
+- Model listing drained auth errors before recording the notices as seen, so a failed write was dropped.
+
+### Why an extension could not handle it
+
+- Startup auth wiring in `main.ts` runs before any extension.
+
+### Expected merge conflict zones
+
+- LOW: `collectAuthDiagnostics` and `interactiveAuthNotices` in `main.ts`.
+
+## 2026-12-08 - interactiveAuthNotices returns record failures (senpi#3499)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: `interactiveAuthNotices().markSeen` records the notices and returns the auth errors drained after the write.
+
+### Why
+
+- The TUI drained auth errors before `markSeen` ran, so a failed seen-file write was never shown.
+
+### Why an extension could not handle it
+
+- Startup auth wiring in `main.ts` runs before any extension.
+
+### Expected merge conflict zones
+
+- LOW: `interactiveAuthNotices` in `main.ts`.
+
+## 2026-12-08 - Export the RPC lifecycle wire types (senpi#4286)
+
+### What changed
+
+- `packages/coding-agent/src/modes/index.ts` and `packages/coding-agent/src/index.ts`: export `RpcSessionLifecycle` and `RpcSessionLifecycleEvent` (from `modes/rpc/lifecycle-delivery.ts`) next to `RpcClientEvent`.
+
+### Why
+
+- `RpcClientEvent` now types the `session_lifecycle` push with the wire lifecycle that carries `observedAt`; a typed client needs the named types to annotate its handlers.
+
+### Why an extension could not handle it
+
+- Package exports are the public type surface; an extension cannot add them.
+
+### Expected merge conflict zones
+
+- LOW: the RPC type export lists in `src/modes/index.ts` and `src/index.ts`.
+
+## 2026-12-08 - `--hand` fences every frame by the device its carrier authenticated (senpi#5924)
+
+### What changed
+
+- `packages/coding-agent/src/modes/hand/hand-device-auth.ts` (new): the hand's device challenge (32 random bytes per connection) and the strict Ed25519 check of a carrier's `device_proof`, signed over the tag, that connection's nonce and the link id of the brain transport it carries; the sender is `dk-` + the key's RFC 7638 thumbprint, and a proof with any other field is refused.
+- `packages/coding-agent/src/modes/hand/socket-carrier.ts`: `serveSocketCarrier` challenges every connection (after the Windows pipe secret) and carries only one that proved a device, on the side `bind({ device, link })` returns; `attachSocketCarrier` takes the client's device key, answers the challenge with one link id per brain transport object, and reports a connection that fails before the challenge instead of leaving the socket error unhandled.
+- `packages/coding-agent/src/modes/hand/hand-device-links.ts` (new): one served link (executor, loop hooks, wake link) at a time over each authenticated device's reliable transport; a move drops the old device's connection and aborts its calls but keeps its transport, so the device returning on the same brain transport is served on it again (and refused by the new owner's floor at once), while a new link id gets a fresh transport.
+- `packages/coding-agent/src/modes/hand/hand-entry.ts`: one durable epoch fence per hand (`<agentDir>/rpc/hand-epochs.json`), owned by the device the hand serves now through `createHandDeviceLinks`.
+
+### Why
+
+- S35's floors never applied on a real hand: `--hand` built its executors with no fence and had no authenticated sender (senpi#5924).
+
+### Why an extension could not handle it
+
+- The `--hand` entry and its carrier are the engine's own transport endpoint.
+
+### Expected merge conflict zones
+
+- MEDIUM: `runHand` in `hand-entry.ts` (its link construction moved into `hand-device-links.ts`); `serveSocketCarrier`/`attachSocketCarrier` in `socket-carrier.ts`.
+
+## 2026-12-08 - Bun entry runs the cwd guard before its internal bootstrap (senpi#4170)
+
+### What changed
+
+- `packages/coding-agent/src/bun/cli.ts`: imports `../valid-cwd.ts` first, ahead of `program-resume-startup.ts`, the sandbox environment restore and the internal bootstrap, the same order `src/cli.ts` uses.
+
+### Why
+
+- A shell whose working directory was deleted still starts the Bun binary; the internal bootstrap evaluates modules that read `process.cwd()`, so the recovery must run before any of them.
+
+### Why an extension could not handle it
+
+- Entry-point import order runs before any extension is loaded.
+
+### Expected merge conflict zones
+
+- LOW: the leading import block of `src/bun/cli.ts`.
+
+## 2026-10-30 - Print mode and package commands keep stacks off the terminal (senpi#4990)
+
+### What changed
+
+- `packages/coding-agent/src/modes/print-mode.ts`: the runner `onError` writes the notice lines to stderr instead of `Extension error (<path>): <message>`.
+- `packages/coding-agent/src/package-manager-cli.ts`: a settings error's stack goes to the debug log and the terminal shows `Details: <debug log>`.
+- `packages/coding-agent/src/index.ts`: exports `UserFacingError`, `userFacingErrorOf` and `UserFacingErrorInfo`.
+
+### Why
+
+- `packages/coding-agent/src/modes/print-mode.ts`: same calm notice on every surface.
+- `packages/coding-agent/src/package-manager-cli.ts`: a stack on the terminal is not something the user can act on.
+- `packages/coding-agent/src/index.ts`: extensions need the contract from the package root.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/modes/print-mode.ts`: print mode owns the runner's error listener.
+- `packages/coding-agent/src/package-manager-cli.ts`: package commands run before any extension loads.
+- `packages/coding-agent/src/index.ts`: the package export surface is core.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/modes/print-mode.ts`: the `onError` option of `bindExtensions` and the import block.
+- `packages/coding-agent/src/package-manager-cli.ts`: `reportSettingsErrors` and the import block.
+- `packages/coding-agent/src/index.ts`: the `./core/extensions/index.ts` export list.
+
+## 2026-12-08 - The experimental server refuses a socket path past the Unix limit (senpi#6522)
+
+### What changed
+
+- `packages/coding-agent/src/experimental/server.ts`: new `assertServerSocketPathsFit`, run by `activateServer` before it spawns and by `startServer` right after it acquires its profile. A server directory whose longest socket (`server-<id>-<nonce>.sock`) exceeds `sun_path` (107 bytes on Linux, 103 on macOS and the BSDs) is refused with `code: "server_socket_path_too_long"`.
+
+### Why
+
+- Past that limit the server's socket cannot be dialed, so an auto-activated server exited 0 before listening and the client heard only "exited during startup".
+
+### Why an extension could not handle it
+
+- Server activation and startup are core experimental-server code.
+
+### Expected merge conflict zones
+
+- LOW: the profile acquisition at the top of `activateServer` and `startServer`; the `serverNonce` line.
+
+## 2026-12-05 - A test run refuses settings writes into the real config dir (#8139)
+
+### What changed
+- `packages/coding-agent/src/config.ts`: the account-home check behind `assertAgentDirAllowedInTests` is shared with the new `assertSettingsWriteAllowedInTests(path)`. In a guarded senpi test run (`SENPI_TEST_AGENT_DIR_GUARD=1`), a settings write inside the real account home's `.senpi`, `.omo`, `.pi` or active-brand config dir throws `RealAgentDirInTestError`, whose message now names what it refused (agent directory or settings file).
+- `packages/coding-agent/src/config.ts` (security review): the account-home lookup runs only inside a guarded run, once per process, and falls back to `$HOME` when the account database cannot answer; a refusal also writes one stderr line naming the path. Paths are compared through the forms a hook under `AGENT_DIR_GUARD_PATH_FORMS_KEY` (in the existing `src/utils/paths.ts` dependency) returns; senpi's test preload installs the canonicalization there (links, Windows short names, case folding), so its synchronous file system calls never sit on the session path. Without the hook the guard compares absolute paths as written.
+
+### Why
+- A settings-manager fixture wrote `npm:test-pkg` into a real `~/.senpi/settings.json`, the project settings file of a project rooted at the home directory, and every later session opened in that home failed its package install (senpi#6246). The #3867 guard covered only `getAgentDir()`, not settings paths built from an explicit cwd and agent dir.
+
+### Why an extension could not handle it
+- The guard sits in the settings storage write path and the config module that already owns the test-run agent-dir guard; extensions never see those writes.
+
+### Expected merge conflict zones
+- LOW: `RealAgentDirInTestError` constructor and the body of `assertAgentDirAllowedInTests`, plus one new exported function next to it.
+
+## 2026-12-05 - --continue opens the session it admitted (#8151)
+
+### What changed
+- `packages/coding-agent/src/main.ts`: the `--continue` branch of `createSessionManager` opens the recent session file it admitted with `SessionManager.open(recentPath, sessionDir, cwd)` instead of calling `SessionManager.continueRecent`, which looked the most recent file up a second time. With no recent file it starts `SessionManager.create(cwd, sessionDir)`, as `continueRecent` did.
+
+### Why
+- senpi#6183 (review of #5970): a session another live process wrote between the admission lookup and `continueRecent`'s own lookup was opened without admission, and its torn tail could be truncated. Same check-then-act class as #5988.
+
+### Why an extension could not handle it
+- Startup session selection runs in `main.ts` before any extension loads.
+
+### Expected merge conflict zones
+- LOW: the `parsed.continue` block of `createSessionManager`, a few lines.
+
+## 2026-12-05 - Export the permission prompt request type (#8149)
+
+### What changed
+- `packages/coding-agent/src/index.ts`: re-exports `PermissionPromptRequest`.
+
+### Why
+- SDK clients that read `extension_ui_request.permissionRequest` can name its type (senpi#2710).
+
+### Why an extension could not handle it
+- Package exports live only in the package index.
+
+### Expected merge conflict zones
+- LOW: one line in the extension type export list.
+
+## 2026-11-22 - show_html_page reports an inline display from the client's inline_html capability (senpi#6346)
+
+### What changed
+
+- `packages/coding-agent/src/extensions/html-render/tool.ts`
+- `packages/coding-agent/src/extensions/html-render/hand-page-budget.ts`
+- `packages/coding-agent/src/modes/headless/hand-selection.ts`: the standalone tool and the brain's hand page budget decide "shown inline" from `ctx.inlineHtml` / `session.rendersHtmlInline` instead of the `app` prompt surface or `SENPI_PROMPT_SURFACE`; the hand selection sends the session's value with each call.
+
+### Why
+
+- show_html_page read the `app` prompt surface as "this host renders the page inline", but the prompt surface only says how replies are formatted, so a client that opens with `app` and renders no pages got a result claiming the reader saw the page (senpi#6346).
+
+### Why an extension could not handle it
+
+- The tool's result depends on what the connected RPC client declared in the handshake, and only the RPC connection handler, the extension runner's tool context and the brain/hand call wire carry that to the tool.
+
+### Expected merge conflict zones
+
+- LOW: the touched spots are fork-only additions next to the senpi#6921 `promptSurface` plumbing.
+
+## 2026-10-17 - Print mode with an empty prompt exits non-zero (senpi#3521)
+
+### What changed
+
+- `main.ts`: print and JSON non-interactive modes check for an empty prompt (`!initialMessage && parsed.messages.length === 0`) and exit 1 with a usage message instead of completing an empty run.
+
+### Why
+
+A print-mode run with no prompt should fail with a clear usage error, not exit 0 silently (#3521).
+
+### Why an extension could not handle it
+
+CLI startup mode routing and usage exit handling are core responsibilities.
+
+### Expected merge conflict zones
+
+- `main.ts`: non-interactive startup validation before creating agent sessions.
+
 ## 2026-10-11 - An early-exit branch of `main()` returns after its exit (senpi#2955)
 
 ### What changed

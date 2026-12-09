@@ -12,7 +12,10 @@ const IMAGEGEN_BASE_DIR = dirname(fileURLToPath(import.meta.url));
 let loggedMissingSkill = false;
 
 async function isImageGenActive(ctx: ExtensionContext): Promise<boolean> {
-	const availability = await imageGenAvailability({ modelRegistry: imageGenRegistryOverride() ?? ctx.modelRegistry });
+	const availability = await imageGenAvailability({
+		modelRegistry: imageGenRegistryOverride() ?? ctx.modelRegistry,
+		sessionId: ctx.sessionManager.getSessionId(),
+	});
 	return availability.kind !== "none";
 }
 

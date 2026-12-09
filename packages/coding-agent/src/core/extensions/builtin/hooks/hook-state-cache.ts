@@ -124,11 +124,9 @@ export function createHookStateCache(options: { readonly fs?: HooksSyncFs } = {}
 			},
 			globalHookSourcePaths: sources.globalHookSourcePaths,
 			globalHooksPath: sources.globalHooksPath,
-			globalSettingsHooks: sources.globalSettingsHooks,
 			preSessionHookSourcePaths: sources.preSessionHookSourcePaths,
 			projectHookSourcePaths: sources.projectHookSourcePaths,
 			projectHooksPath: sources.projectHooksPath,
-			projectSettingsHooks: sources.projectSettingsHooks,
 			runtimeHookSourcePaths: sources.runtimeHookSourcePaths,
 		});
 		const parsed = withoutUntrustedProjectHandlers(loaded, projectTrusted);
@@ -205,7 +203,5 @@ function buildFingerprint(sources: LoadedHookSources, projectTrusted: boolean, f
 			parts.push(stat === undefined ? `${path}:missing` : `${path}:${stat.mtimeMs}:${stat.size}`);
 		}
 	}
-	if (sources.globalSettingsHooks !== undefined) parts.push(`g:${JSON.stringify(sources.globalSettingsHooks)}`);
-	if (sources.projectSettingsHooks !== undefined) parts.push(`p:${JSON.stringify(sources.projectSettingsHooks)}`);
 	return parts.join("\0");
 }

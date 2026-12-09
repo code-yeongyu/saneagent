@@ -30,7 +30,8 @@ export interface CredentialResolver<TModel extends CredentialModel = CredentialM
 	readonly authStorage: { get(provider: string): unknown };
 	getAll(): TModel[];
 	getAvailable?(): TModel[];
-	getApiKeyAndHeaders(model: TModel): Promise<CredentialAuthResult>;
+	/** `sessionId` names the calling session, so the key belongs to the account that session's turns use. */
+	getApiKeyAndHeaders(model: TModel, options?: { sessionId?: string }): Promise<CredentialAuthResult>;
 	getProviderAuth(provider: string): Promise<ProviderCredential | undefined>;
 	getProviderAuthStatus?(provider: string): ProviderAuthStatus;
 	/** Configuration names credential headers and no API key, so no key can be resolved for it. */
@@ -45,7 +46,8 @@ export function credentialResolverFromRegistry<TModel extends CredentialModel>(
 		authStorage: { get: (provider) => registry.authStorage.get(provider) },
 		getAll: () => registry.getAll(),
 		...(getAvailable === undefined ? {} : { getAvailable: () => getAvailable.call(registry) }),
-		getApiKeyAndHeaders: (model) => registry.getApiKeyAndHeaders(model),
+		getApiKeyAndHeaders: (model, options) =>
+			options === undefined ? registry.getApiKeyAndHeaders(model) : registry.getApiKeyAndHeaders(model, options),
 		getProviderAuth: (provider) => registry.getProviderAuth(provider),
 		...(getProviderAuthStatus === undefined
 			? {}

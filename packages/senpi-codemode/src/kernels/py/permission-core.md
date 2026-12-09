@@ -110,7 +110,10 @@ authorized implementation (Popen, `os.spawn*`, `pty.spawn`, the bytecode writer)
 runs its own operations unchecked only when every frame between the guarded
 primitive and the region's entry is one of its own code objects (captured before
 interposition) or the layer's, and only while every code-bearing name that code
-reads is still bound as recorded at install (`trusted_region.py`). Cell code
+reads is still bound as recorded at install (`trusted_region.py`). The kill guard
+wraps the same helpers, so when it is on it installs inside the permission
+layer's install, before the bindings are recorded: its wrappers are recorded as
+in force and its frames count as layer code (senpi#8460). Cell code
 reached inside that region, and everything it calls (an implementation entry
 point such as `subprocess.run` included), is checked as usual, and a rebound
 helper refuses the operation. A spawn's environment, standard handles and
@@ -137,6 +140,49 @@ authorized child, or a process outside the kernel) can use it. Closing it would
 mean executing from a held descriptor (`fexecve`), which `posix_spawn`, Popen
 and Windows do not offer and macOS does not have. Every path the layer checks
 before handing it to its original has the same window.
+
+The whole module registry is checked, not only the names present at install
+(senpi#4507). The layer first makes the imports its own guarded paths would
+make on first use (`FIRST_USE_IMPORTS`), then records every name in the
+interpreter's real module dict and the exact object it maps to
+(`registry_ledger.py`). Only `importlib._bootstrap._find_and_load`, which every
+load passes through (Python and C importers alike), adds to that record, and
+only for a name that was absent when the load began; a name it is still loading
+may be present unrecorded. Every enforced decision then refuses with
+`ImportRegistryTamperError` (code `cell_permission_denied`) when a name was
+added outside a load, or a recorded name was removed or bound to another object,
+for as long as the mismatch stands. Changes made while nothing is enforced belong to the
+session, so the registry as it stands is recorded again at the first enforced
+decision after such a period; a cell that tampers with the real dict before its
+first decision in the first enforced cell after rules were turned on is
+therefore not caught.
+
+Admission rests on that recording load being the one the interpreter calls, so
+the ledger also pins, by identity and whether or not anything is enforced, the
+`_find_and_load` binding and the class of `importlib._bootstrap`, the code,
+defaults and closure contents of each of its functions (the original loader,
+the record and the names loading included), every global or builtin they read,
+the three `sys` registry attributes and the entries of `sys.meta_path` and
+`sys.path_hooks`. A change to any of them is refused as tampering (`rebound`,
+`replaced` or `changed`). A rebound recording load or a changed hook list
+latches once an enforced decision detects it: it is reported at every later
+enforced decision, even once undone, because while it stood the machinery could
+admit modules the record can no longer vouch for. A change made and undone
+between two decisions is not observed. A change to the module dict or a `sys`
+registry attribute refuses while it stands, and a registry restored to the
+record by identity decides again (senpi#4392). The contents of the
+ledger's own containers are trusted like the layer's other private state.
+
+A cell may still decide where one of its own imports is served from (a finder in
+`sys.path_importer_cache`, a directory on `sys.path`), and the machinery then
+records that module legitimately. That never reaches a guarded path: measured
+under enforcement with an import audit hook over every guarded path, none
+imports anything after install once `FIRST_USE_IMPORTS` is loaded (without it,
+`importlib.resources.files` loads `importlib.readers`, and from Python 3.13
+`importlib.resources._adapters`), every module the guards
+and the authorized implementations use is held by a reference taken at install,
+and code a fake module runs inside an authorized spawn is not trusted code, so
+the spawn's own operations are checked again (`trusted_region.py`).
 
 This is API interposition, not a sandbox against deliberate introspection or
 already-loaded native code.

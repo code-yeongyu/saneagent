@@ -17,6 +17,7 @@ import { adoptRuntimePersona, personaRefusal } from "./session-entry-persona.ts"
 import {
 	type PendingClaims,
 	followRunningSession,
+	reserveSwitchTarget,
 	settleClosingReservation,
 	settlePendingClaim,
 	takeCrossGenerationClaim,
@@ -123,6 +124,7 @@ export async function openRegistrySession(
 			createRuntime: host.options.createRuntime,
 			sync: () => host.syncRuntimeMetadata(),
 			follow: (opened) => followRunningSession(opened, host.reservations, host.options.pathReservations),
+			reserveSwitchTarget: (opened, target) => reserveSwitchTarget(opened, host.reservations, target),
 		});
 	} catch (cause) {
 		// Give the path back before waking waiters, or they find a reservation no entry backs. A failed

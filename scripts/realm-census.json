@@ -6558,6 +6558,14 @@
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
+		"packages/coding-agent/src/core/handoff-block.ts#CLAUDE_SHAPES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/handoff-block.ts#LABEL": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
 		"packages/coding-agent/src/core/held-inputs.ts#heldInputHistory": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
@@ -6886,6 +6894,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/model-runtime.ts#exactWindows": {
+			"class": "per-copy-safe",
+			"reason": "derived-value cache; a split only recomputes or misses"
+		},
 		"packages/coding-agent/src/core/models-store.ts#sharedModelsFileReadState": {
 			"class": "per-copy-safe",
 			"reason": "credential-bearing client or read cache of the copy that makes the call; each copy re-reads and re-validates from the store"
@@ -6986,6 +6998,10 @@
 		"packages/coding-agent/src/core/provider-composer.ts#clearApiKeyCache": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
+		},
+		"packages/coding-agent/src/core/provider-composer.ts#unknownContextWindow": {
+			"class": "constant",
+			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
 		},
 		"packages/coding-agent/src/core/provider-default-selection.ts#SUBSCRIPTION_LANES": {
 			"class": "constant",
@@ -8223,14 +8239,6 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/modes/interactive/components/handoff-fold.ts#CLAUDE_SHAPES": {
-			"class": "constant",
-			"reason": "lookup data literal; never written after load"
-		},
-		"packages/coding-agent/src/modes/interactive/components/handoff-fold.ts#LABEL": {
-			"class": "per-copy-safe",
-			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
-		},
 		"packages/coding-agent/src/modes/interactive/components/keybinding-hints.ts#KEY_DISPLAY_ALIASES": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
@@ -8639,6 +8647,62 @@
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#BY_ROLE": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#agentMessageSchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#agentMessagesSchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#count": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#editableContentSchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#image": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#providerNative": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#text": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#textOrImage": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#thinking": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#timestamp": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#toolCall": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#usageSchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/agent-message-schema.ts#userContentSchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/admission-id-book.ts#admittedHere": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -8933,6 +8997,22 @@
 		"packages/coding-agent/src/modes/rpc/compact-transport-refusal.ts#COMPACT_TRANSPORT_METHODS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/compaction-settings-schema.ts#SHAPE": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/compaction-settings-schema.ts#compactionSettingsSchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/compaction-settings-schema.ts#flag": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/compaction-settings-schema.ts#ratio": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
 		},
 		"packages/coding-agent/src/modes/rpc/connection-question-bridge.ts#sessionQuestionBridges": {
 			"class": "per-copy-safe",
@@ -9731,6 +9811,14 @@
 		"packages/coding-agent/src/modes/rpc/session-effect-status.ts#sinks": {
 			"class": "per-copy-safe",
 			"reason": "listener or subscriber set; subscribers register with the copy whose module emits"
+		},
+		"packages/coding-agent/src/modes/rpc/session-entry-schema.ts#BY_TYPE": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/session-entry-schema.ts#sessionEntrySchema": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
 		},
 		"packages/coding-agent/src/modes/rpc/session-event-fanout.ts#BROADCAST_LIFECYCLE_RECORDS": {
 			"class": "constant",
@@ -10982,6 +11070,14 @@
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
+		"packages/senpi-codemode/src/kernels/js/permission-runtime.js#MessageChannel": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
+		},
+		"packages/senpi-codemode/src/kernels/js/permission-runtime.js#parentPort": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
+		},
 		"packages/senpi-codemode/src/kernels/js/permission-slots.mjs#STRIDE": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
@@ -10993,6 +11089,10 @@
 		"packages/senpi-codemode/src/kernels/js/permission-slots.mjs#encoder": {
 			"class": "constant",
 			"reason": "stateless helper instance; holds no mutable state"
+		},
+		"packages/senpi-codemode/src/kernels/js/process-control-channel.js#Worker": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
 		"packages/senpi-codemode/src/kernels/js/process-entry.js#DRAINER": {
 			"class": "per-copy-safe",
@@ -11118,6 +11218,10 @@
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
+		"packages/senpi-codemode/src/kernels/js/process-entry.js#Worker": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
+		},
 		"packages/senpi-codemode/src/kernels/js/process-tree.js#cleanupExecFile": {
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
@@ -11159,6 +11263,10 @@
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
 		"packages/senpi-codemode/src/kernels/js/worker-cwd.js#FS_PATH_ARGS": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
+		},
+		"packages/senpi-codemode/src/kernels/js/worker-cwd.js#isMainThread": {
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
@@ -12514,6 +12622,10 @@
 		"packages/coding-agent/src/core/extensions/user-facing-error.ts#CONTROL_CHARACTERS": {
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/modes/interactive/session-control-method-exclusions.ts#TUI_METHOD_CLASS_EXCLUSIONS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
 		}
 	}
 }

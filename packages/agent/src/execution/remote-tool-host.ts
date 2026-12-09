@@ -51,11 +51,13 @@ export interface RemoteToolHostOptions {
 	 */
 	readonly filePlanes?: readonly string[];
 	/**
-	 * The session's owner epoch (brain/hand S35). With it, each scope lane first raises the hand's floor to this epoch
-	 * and dispatches only after the hand acked exactly it; every invoke, file operation, abort and ack carries it.
-	 * Without it, nothing about epochs is sent (a session that never moves).
+	 * The session's owner epoch (brain/hand S35), read at each transmission (senpi#6034). With it, each scope lane first
+	 * raises the hand's floor to the current epoch and dispatches only after the hand acked exactly it, raising it again
+	 * once the epoch rose; every invoke, file operation, abort and ack carries the epoch current when it is sent, and a
+	 * call refused at an older epoch is re-issued at the current one (see `createHandLink`). Without it, nothing about
+	 * epochs is sent (a session that never moves).
 	 */
-	readonly epoch?: number;
+	readonly epoch?: () => number;
 	/** The session's prompt surface, read for each batch and sent with every call of it (senpi#6921). */
 	readonly promptSurface?: () => string | undefined;
 	/** Whether the session's client shows a page inline, read for each batch and sent with every call (senpi#6346). */

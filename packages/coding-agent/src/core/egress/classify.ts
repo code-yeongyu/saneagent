@@ -128,6 +128,7 @@ function modelDefinition(): Readonly<Record<string, FieldClass>> {
 			"promptCache.short",
 			"promptCache.long",
 			"contextWindow",
+			"discoveredContextWindow",
 			"maxTokens",
 			"cacheRetention",
 			...compatFields().map((field) => `compat.${field}`),
