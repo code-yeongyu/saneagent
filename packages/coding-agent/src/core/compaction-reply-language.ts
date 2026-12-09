@@ -8,9 +8,9 @@ import { type ReplyLanguage, recordedReplyLanguage, replyLanguageOf } from "./us
  * to the new window (senpi#3519): after that trim the turns that set the language are gone, so a
  * chained compaction (every deterministic checkpoint of one long tool-heavy turn) could not read it.
  */
-export function compactionReplyLanguageFields(
-	context: readonly AgentMessage[],
-): Pick<CompactionEntry, "userLanguage" | "userLanguageRequested"> {
+export type CompactionReplyLanguageFields = Pick<CompactionEntry, "userLanguage" | "userLanguageRequested">;
+
+export function compactionReplyLanguageFields(context: readonly AgentMessage[]): CompactionReplyLanguageFields {
 	const replyLanguage = replyLanguageOf(context);
 	return replyLanguage === undefined
 		? {}

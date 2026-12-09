@@ -8,6 +8,10 @@ import {
 	createRequiredCompactionFallback,
 	type DeterministicFallbackDiagnostic,
 } from "../../../src/core/extensions/builtin/compaction/deterministic-fallback.ts";
+import {
+	type CompactionReplyLanguageFields,
+	compactionReplyLanguageFields,
+} from "../../../src/core/compaction-reply-language.ts";
 import { COMPACTION_SUMMARY_PREFIX, convertToLlm } from "../../../src/core/messages.ts";
 import { type CompactionEntry, type SessionEntry, SessionManager } from "../../../src/core/session-manager.ts";
 import { assistantMsg, userMsg } from "../../utilities.ts";
@@ -60,10 +64,23 @@ function persistedSession(userText: string): SessionManager {
 	return session;
 }
 
+/** The reply language a compaction caller reads from the awaited projection it replaces and hands to the append. */
+async function replyLanguage(session: SessionManager): Promise<CompactionReplyLanguageFields> {
+	return compactionReplyLanguageFields((await session.buildSessionProjection()).messages);
+}
+
 async function summarisedCompaction(session: SessionManager): Promise<void> {
 	const branch = await session.getBranch();
 	const firstKept = branch.findLast((entry) => entry.type === "message" && entry.message.role === "assistant");
-	session.appendCompaction("## 1. User Requests (Verbatim)\n- Fix the failing test.", firstKept?.id ?? null, 1000);
+	session.appendCompaction(
+		"## 1. User Requests (Verbatim)\n- Fix the failing test.",
+		firstKept?.id ?? null,
+		1000,
+		undefined,
+		undefined,
+		undefined,
+		await replyLanguage(session),
+	);
 }
 
 async function deterministicCheckpoint(session: SessionManager): Promise<CompactionEntry> {
@@ -80,7 +97,15 @@ async function deterministicCheckpoint(session: SessionManager): Promise<Compact
 		diagnostics,
 	);
 	if (!result) throw new Error(`expected a deterministic checkpoint: ${JSON.stringify(diagnostics)}`);
-	session.appendCompaction(result.summary, result.firstKeptEntryId, result.tokensBefore, result.details, true);
+	session.appendCompaction(
+		result.summary,
+		result.firstKeptEntryId,
+		result.tokensBefore,
+		result.details,
+		true,
+		undefined,
+		await replyLanguage(session),
+	);
 	const checkpoint = (await session.getBranch()).findLast(
 		(entry): entry is CompactionEntry => entry.type === "compaction",
 	);
