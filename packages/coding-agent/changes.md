@@ -1,3 +1,57 @@
+## 2026-12-08 - A heavy-run worker budget lowers the Vitest worker bound, never raises it (senpi#8011)
+
+### What changed
+
+- `packages/coding-agent/vitest.config.ts`: `maxWorkers` comes from `vitestMaxWorkers()` (`scripts/heavy-run-workers.mjs`): the config's own bound (2 under CI) lowered to `HEAVY_RUN_WORKERS` when that is set, else unchanged.
+
+### Why
+
+- `scripts/run-tests.mjs` used to pass the budget as `--maxWorkers`, which replaces a config's own bound; an 8-worker budget turned the CI bound of 2 into 8 forks and starved the subprocess-heavy suites (coding-agent shard 2/13 RPC deadline timeouts on E2B whole runs). The budget now applies in the config, where the minimum of both is known.
+
+### Why an extension could not handle it
+
+- Test-runner configuration; no extension surface reaches it.
+
+### Expected merge conflict zones
+
+- LOW: the `maxWorkers` line of the test config; upstream sets no worker bound there.
+
+## 2026-12-05 - The presenter-authority package entry exports registration only (senpi#5901)
+
+### What changed
+
+- `packages/coding-agent/package.json`: the `./presenter-authority` export's `types` (and so its bundle entry) points at the new `dist/presenter-authority.d.ts` (`src/presenter-authority.ts`), which re-exports only `registerPresenterAccountAuthority` and its refusal type. `takePresenterAccountAuthority` stays in the internal `presenter-authority-slot.ts`, which `main()` imports directly.
+
+### Why
+
+- The entry also exported `takePresenterAccountAuthority`, so any code in the host process (an extension included) could read the sealed authority back. Only registration is a public operation.
+
+### Why an extension could not handle it
+
+- The package's export map decides what every consumer, extensions included, can import; no extension hook changes it.
+
+### Expected merge conflict zones
+
+- LOW: the `./presenter-authority` entry in the `exports` map of `packages/coding-agent/package.json`.
+
+## 2026-12-01 - cross-spawn 7.0.6 -> 7.1.2 for GHSA-ghv9-86vm-4v8m (senpi#7948)
+
+### What changed
+
+- `packages/coding-agent/package.json`: the exact `cross-spawn` pin moves 7.0.6 -> 7.1.2. `packages/coding-agent/install-lock/package-lock.json` is regenerated to match.
+
+### Why
+
+- `@modelcontextprotocol/sdk` (`cross-spawn ^7.0.5`, a production dependency) dedupes onto this pinned copy, so `npm audit --omit=dev` flagged GHSA-ghv9-86vm-4v8m (critical, Windows batch-file command injection, fixed in 7.1.0) and `scripts/npm-audit-gate.mjs` failed on main. 7.1.x keeps the 7.x API that `src/utils/child-process.ts` uses (`crossSpawn`, `crossSpawn.sync`). The one behaviour change: on Windows, batch-file arguments are double-quoted, `%` is neutralized, and line breaks are rejected with a `TypeError`.
+
+### Why an extension could not handle it
+
+- Package dependencies and the install lock are not extension surfaces.
+
+### Expected merge conflict zones
+
+- LOW: the `cross-spawn` line in `packages/coding-agent/package.json` devDependencies.
+
 ## 2026-12-05 - Bundled Claude Agent SDK 0.3.337 and the next-line copy-code URL (senpi#3789, PR #8141)
 
 ### What changed

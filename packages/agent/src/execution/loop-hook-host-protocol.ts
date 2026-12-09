@@ -13,6 +13,7 @@ import type { JsonValue } from "@earendil-works/pi-ai";
  */
 export type LoopHookMessage =
 	| LoopHookCall
+	| LoopHookCancel
 	| LoopHookHello
 	| LoopHookStarted
 	| LoopHookReply
@@ -28,6 +29,16 @@ export interface LoopHookCall {
 	readonly payload: JsonValue;
 	/** The caller's owner epoch, stamped at each transmission (senpi#5916); the hand checks it against the tool scope's floor. */
 	readonly epoch?: number;
+}
+
+/**
+ * Loop host to hand: the caller stopped waiting for `callId`, so the hooks still running for it are told to stop (their
+ * signal aborts). Same lane as the call, so it never overtakes it. Nothing answers it; the call's own answer, if the hooks
+ * still send one, is dropped by the host.
+ */
+export interface LoopHookCancel {
+	readonly kind: "hook.cancel";
+	readonly callId: string;
 }
 
 /** Hand to loop host, once per hand process, before it serves anything. */
@@ -93,6 +104,7 @@ export interface LoopHookRestarted {
 
 const KINDS: readonly LoopHookMessage["kind"][] = [
 	"hook.call",
+	"hook.cancel",
 	"hook.hello",
 	"hook.started",
 	"hook.reply",
@@ -146,6 +158,8 @@ export function decodeLoopHookMessage(payload: Uint8Array): LoopHookMessage | un
 				payload: value.payload as JsonValue,
 				...(value.epoch === undefined ? {} : { epoch: value.epoch as number }),
 			};
+		case "hook.cancel":
+			return isId(value.callId) ? { kind: "hook.cancel", callId: value.callId } : undefined;
 		case "hook.hello":
 			return isId(value.instance) ? { kind: "hook.hello", instance: value.instance } : undefined;
 		case "hook.started":
