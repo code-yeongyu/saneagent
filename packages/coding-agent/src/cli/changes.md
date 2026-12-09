@@ -1,3 +1,21 @@
+## 2026-11-22 - The prompt-size report and help say SessionStart command hooks are not named (senpi#4104)
+
+### What changed
+
+- `packages/coding-agent/src/cli/args.ts`: the `--print-prompt-sizes` help line says trusted SessionStart command hooks still run and are not named.
+
+### Why
+
+- Trusted SessionStart command hooks run during `--print-prompt-sizes` but never appear in the report's named list, which the text claimed they did.
+
+### Why an extension could not handle it
+
+- The text is the CLI's own help and report wording.
+
+### Expected merge conflict zones
+
+- LOW: the one changed string.
+
 ## 2026-11-25 - auth check body shared with engine.auth.check (senpi#7451)
 
 ### What changed

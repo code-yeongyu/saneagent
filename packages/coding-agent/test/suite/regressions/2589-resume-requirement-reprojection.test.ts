@@ -50,6 +50,9 @@ const COMPACTION_SETTINGS = {
 
 async function seedTranscript(harness: Harness, earlyTextRepeat: number): Promise<void> {
 	const model = harness.getModel();
+	// The early context is history to summarize, not the session's brief: compaction pins the first user message
+	// verbatim (oh-my-openagent#9570), so a small brief leads.
+	harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: 0 });
 	harness.sessionManager.appendMessage({
 		role: "user",
 		content: [{ type: "text", text: "restored context ".repeat(earlyTextRepeat) }],

@@ -169,11 +169,9 @@ describe("builtin hooks lifecycle adapters", () => {
 				cwd: activeCwd,
 				globalHookSourcePaths: [],
 				globalHooksPath: join(activeCwd, "agent", "hooks.json"),
-				globalSettingsHooks: undefined,
 				preSessionHookSourcePaths: [],
 				projectHookSourcePaths: [],
 				projectHooksPath: join(activeCwd, ".senpi", "hooks.json"),
-				projectSettingsHooks: undefined,
 				runtimeHookSourcePaths: runtimeHookPaths,
 			}),
 		};

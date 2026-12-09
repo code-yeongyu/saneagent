@@ -2,7 +2,7 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { access, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readHostCrashRecords } from "../../../src/modes/rpc/host-crash-record.ts";
 import {
 	createDaemonDirectories,
@@ -32,6 +32,12 @@ const children: Array<{ child: ChildProcess; command: string; exited: Promise<un
 const hostPids = new Set<number>();
 const roots: GenerationScratch[] = [];
 const peers: JsonlPeer[] = [];
+/** A message the case's own behavior produces: a clock check, a detach. */
+const MESSAGE_WAIT_MS = 20_000;
+// senpi#8442: a spawned owner or supervisor reporting ready is startup, not the grace behavior these cases assert; a
+// slow runner took over 20 s for it. Startup runs in beforeEach under its own bound, never on a case's 30 s timer.
+const READINESS_MS = 60_000;
+const RIG_BOUND_MS = 2 * READINESS_MS + MESSAGE_WAIT_MS + 10_000;
 
 class Messages {
 	readonly seen: Record<string, unknown>[] = [];
@@ -49,7 +55,7 @@ class Messages {
 		});
 	}
 
-	wait(type: string, after = 0): Promise<Record<string, unknown>> {
+	wait(type: string, after = 0, timeoutMs = MESSAGE_WAIT_MS): Promise<Record<string, unknown>> {
 		const found = this.seen.slice(after).find((record) => record.type === type);
 		if (found) return Promise.resolve(found);
 		return new Promise((resolve, reject) => {
@@ -71,7 +77,7 @@ class Messages {
 			const timer = setTimeout(() => {
 				cleanup();
 				reject(new Error(`missing ${type}`));
-			}, 20_000);
+			}, timeoutMs);
 			this.child.on("message", onMessage);
 			this.child.once("exit", onExit);
 		});
@@ -94,7 +100,7 @@ async function rig(owned = true, watchMode = "normal") {
 	const owner = owned ? launch(["owner"], env) : undefined;
 	let identity: HostLifetimeOwner | null = null;
 	if (owner) {
-		const message = await owner.messages.wait("owner");
+		const message = await owner.messages.wait("owner", 0, READINESS_MS);
 		const value = message.owner;
 		if (
 			typeof value !== "object" ||
@@ -138,7 +144,7 @@ async function rig(owned = true, watchMode = "normal") {
 			process.cwd(),
 		).profile_id,
 	});
-	await supervisor.messages.wait("ready");
+	await supervisor.messages.wait("ready", 0, READINESS_MS);
 	const observer = await JsonlPeer.connect(qa.socket);
 	peers.push(observer);
 	expect(await observer.request({ id: "observe", type: "get_protocol_info", observe: true })).toMatchObject({
@@ -155,6 +161,21 @@ async function rig(owned = true, watchMode = "normal") {
 		await owner.exited;
 	};
 	return { qa, paths, generation, instanceId, supervisor, clock, exitOwner, observer };
+}
+
+type OwnerRig = Awaited<ReturnType<typeof rig>>;
+
+/** A fresh rig for each case of the enclosing describe, started before the case's own timer runs (senpi#8442). */
+function rigBeforeEach(owned?: boolean, watchMode?: string): () => OwnerRig {
+	let current: OwnerRig | undefined;
+	beforeEach(async () => {
+		current = undefined;
+		current = await rig(owned, watchMode);
+	}, RIG_BOUND_MS);
+	return () => {
+		if (!current) throw new Error("rig did not start");
+		return current;
+	};
 }
 
 afterEach(async () => {
@@ -176,128 +197,140 @@ afterEach(async () => {
 
 // #3045: deterministic OS-error and clock probes against the real supervisor and host.
 describe.skipIf(process.platform === "win32")("owner review regressions", () => {
-	it("starts an unowned host without opening an owner watcher even when watches are exhausted", async () => {
-		const r = await rig(false, "throw");
-		expect(r.supervisor.messages.seen.filter((event) => event.type === "watch")).toHaveLength(0);
-		expect((await r.clock(30_000)).exit).toBe(false);
-		expect(r.supervisor.messages.seen.filter((event) => event.type === "probe")).toHaveLength(0);
-		expect(await readHostOwner(r.generation.dir)).toBeNull();
+	describe("an unowned host whose watches are exhausted", () => {
+		const prepared = rigBeforeEach(false, "throw");
+
+		it("starts an unowned host without opening an owner watcher even when watches are exhausted", async () => {
+			const r = prepared();
+			expect(r.supervisor.messages.seen.filter((event) => event.type === "watch")).toHaveLength(0);
+			expect((await r.clock(30_000)).exit).toBe(false);
+			expect(r.supervisor.messages.seen.filter((event) => event.type === "probe")).toHaveLength(0);
+			expect(await readHostOwner(r.generation.dir)).toBeNull();
+		});
 	});
 
-	it("starts with an exhausted watcher and detects owner death through polling", async () => {
-		const r = await rig(true, "throw");
-		expect(r.supervisor.messages.seen.filter((event) => event.type === "watch")).toHaveLength(1);
-		await r.exitOwner();
-		expect((await r.clock(0)).exit).toBe(false);
-		expect((await r.clock(2_000)).exit).toBe(true);
-		await r.supervisor.exited;
-		expect(r.supervisor.messages.seen.some((event) => event.type === "probe")).toBe(true);
+	describe("an owned host whose watcher is exhausted", () => {
+		const prepared = rigBeforeEach(true, "throw");
+
+		it("starts with an exhausted watcher and detects owner death through polling", async () => {
+			const r = prepared();
+			expect(r.supervisor.messages.seen.filter((event) => event.type === "watch")).toHaveLength(1);
+			await r.exitOwner();
+			expect((await r.clock(0)).exit).toBe(false);
+			expect((await r.clock(2_000)).exit).toBe(true);
+			await r.supervisor.exited;
+			expect(r.supervisor.messages.seen.some((event) => event.type === "probe")).toBe(true);
+		});
 	});
 
-	it("waits the full two seconds and removes registration through owner_gone shutdown", async () => {
-		const r = await rig();
-		await r.exitOwner();
-		expect((await r.clock(0)).exit).toBe(false);
-		expect((await r.clock(1_999)).exit).toBe(false);
-		expect((await r.clock(2_000)).exit).toBe(true);
-		await r.supervisor.exited;
-		expect(readHostCrashRecords(r.paths.dir)).toContainEqual(
-			expect.objectContaining({
-				generation: r.instanceId,
-				detection: "engine_stop",
-				reason: "owner_gone",
-			}),
-		);
-		for (const path of [r.paths.pointerFile, r.paths.settingsFile, r.generation.dir]) {
-			await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
-		}
-	});
+	describe("an owned host", () => {
+		const prepared = rigBeforeEach();
 
-	it("resets grace for an attachment entirely between supervisor ticks", async () => {
-		const r = await rig();
-		await r.exitOwner();
-		expect((await r.clock(0)).exit).toBe(false);
-		await r.clock(1_500, false);
-		const peer = await JsonlPeer.connect(r.qa.socket);
-		peers.push(peer);
-		await peer.request({ id: "attach", type: "get_protocol_info" });
-		const detached = r.supervisor.messages.wait("detached", r.supervisor.messages.seen.length);
-		peer.destroy();
-		await detached;
-		expect((await r.clock(2_000)).exit).toBe(false);
-		expect((await r.clock(3_999)).exit).toBe(false);
-		expect((await r.clock(4_000)).exit).toBe(true);
-		await r.supervisor.exited;
-	});
+		it("waits the full two seconds and removes registration through owner_gone shutdown", async () => {
+			const r = prepared();
+			await r.exitOwner();
+			expect((await r.clock(0)).exit).toBe(false);
+			expect((await r.clock(1_999)).exit).toBe(false);
+			expect((await r.clock(2_000)).exit).toBe(true);
+			await r.supervisor.exited;
+			expect(readHostCrashRecords(r.paths.dir)).toContainEqual(
+				expect.objectContaining({
+					generation: r.instanceId,
+					detection: "engine_stop",
+					reason: "owner_gone",
+				}),
+			);
+			for (const path of [r.paths.pointerFile, r.paths.settingsFile, r.generation.dir]) {
+				await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
+			}
+		});
 
-	it("exits within owner grace despite status reads every 500 milliseconds", async () => {
-		const r = await rig();
-		await r.exitOwner();
-		expect((await r.clock(0)).exit).toBe(false);
-		for (const now of [500, 1_000, 1_500, 1_999]) {
-			await r.clock(now, false);
+		it("resets grace for an attachment entirely between supervisor ticks", async () => {
+			const r = prepared();
+			await r.exitOwner();
+			expect((await r.clock(0)).exit).toBe(false);
+			await r.clock(1_500, false);
 			const peer = await JsonlPeer.connect(r.qa.socket);
 			peers.push(peer);
-			expect(
-				await peer.request({ id: `status-info-${now}`, type: "get_protocol_info", observe: true }),
-			).toMatchObject({
-				success: true,
-			});
-			expect(
-				await peer.request({ id: `status-sessions-${now}`, type: "list_sessions", observe: true }),
-			).toMatchObject({
-				success: true,
-			});
+			await peer.request({ id: "attach", type: "get_protocol_info" });
 			const detached = r.supervisor.messages.wait("detached", r.supervisor.messages.seen.length);
 			peer.destroy();
 			await detached;
-			expect((await r.clock(now)).exit).toBe(false);
-		}
-		expect((await r.clock(2_000)).exit).toBe(true);
-		await r.supervisor.exited;
-	});
-
-	it("resets grace for an unclassified peer dropped entirely between ticks", async () => {
-		const r = await rig();
-		await r.exitOwner();
-		expect((await r.clock(0)).exit).toBe(false);
-		await r.clock(1_500, false);
-		const peer = await JsonlPeer.connect(r.qa.socket);
-		peers.push(peer);
-		const detached = r.supervisor.messages.wait("detached", r.supervisor.messages.seen.length);
-		peer.destroy();
-		await detached;
-		expect((await r.clock(2_000)).exit).toBe(false);
-		expect((await r.clock(3_999)).exit).toBe(false);
-		expect((await r.clock(4_000)).exit).toBe(true);
-		await r.supervisor.exited;
-	});
-
-	it("resets grace through refresh when an existing observer becomes attached between ticks", async () => {
-		const r = await rig();
-		await r.exitOwner();
-		expect((await r.clock(0)).exit).toBe(false);
-		await r.clock(1_500, false);
-		expect(await r.observer.request({ id: "attach-existing", type: "get_protocol_info" })).toMatchObject({
-			success: true,
+			expect((await r.clock(2_000)).exit).toBe(false);
+			expect((await r.clock(3_999)).exit).toBe(false);
+			expect((await r.clock(4_000)).exit).toBe(true);
+			await r.supervisor.exited;
 		});
-		const detached = r.supervisor.messages.wait("detached", r.supervisor.messages.seen.length);
-		r.observer.destroy();
-		await detached;
-		expect((await r.clock(2_000)).exit).toBe(false);
-		expect((await r.clock(3_999)).exit).toBe(false);
-		expect((await r.clock(4_000)).exit).toBe(true);
-		await r.supervisor.exited;
-	});
 
-	it("backs off live pipeless owner probes without exceeding a five second detection cadence", async () => {
-		const r = await rig();
-		for (let now = 0; now <= 27_000; now += 1_000) expect((await r.clock(now)).exit).toBe(false);
-		const probes = r.supervisor.messages.seen.filter((event) => event.type === "probe");
-		expect(probes.length).toBeGreaterThanOrEqual(6);
-		expect(probes.length).toBeLessThanOrEqual(9);
-		for (let index = 1; index < probes.length; index++) {
-			expect(Number(probes[index].now) - Number(probes[index - 1].now)).toBeLessThanOrEqual(5_000);
-		}
+		it("exits within owner grace despite status reads every 500 milliseconds", async () => {
+			const r = prepared();
+			await r.exitOwner();
+			expect((await r.clock(0)).exit).toBe(false);
+			for (const now of [500, 1_000, 1_500, 1_999]) {
+				await r.clock(now, false);
+				const peer = await JsonlPeer.connect(r.qa.socket);
+				peers.push(peer);
+				expect(
+					await peer.request({ id: `status-info-${now}`, type: "get_protocol_info", observe: true }),
+				).toMatchObject({
+					success: true,
+				});
+				expect(
+					await peer.request({ id: `status-sessions-${now}`, type: "list_sessions", observe: true }),
+				).toMatchObject({
+					success: true,
+				});
+				const detached = r.supervisor.messages.wait("detached", r.supervisor.messages.seen.length);
+				peer.destroy();
+				await detached;
+				expect((await r.clock(now)).exit).toBe(false);
+			}
+			expect((await r.clock(2_000)).exit).toBe(true);
+			await r.supervisor.exited;
+		});
+
+		it("resets grace for an unclassified peer dropped entirely between ticks", async () => {
+			const r = prepared();
+			await r.exitOwner();
+			expect((await r.clock(0)).exit).toBe(false);
+			await r.clock(1_500, false);
+			const peer = await JsonlPeer.connect(r.qa.socket);
+			peers.push(peer);
+			const detached = r.supervisor.messages.wait("detached", r.supervisor.messages.seen.length);
+			peer.destroy();
+			await detached;
+			expect((await r.clock(2_000)).exit).toBe(false);
+			expect((await r.clock(3_999)).exit).toBe(false);
+			expect((await r.clock(4_000)).exit).toBe(true);
+			await r.supervisor.exited;
+		});
+
+		it("resets grace through refresh when an existing observer becomes attached between ticks", async () => {
+			const r = prepared();
+			await r.exitOwner();
+			expect((await r.clock(0)).exit).toBe(false);
+			await r.clock(1_500, false);
+			expect(await r.observer.request({ id: "attach-existing", type: "get_protocol_info" })).toMatchObject({
+				success: true,
+			});
+			const detached = r.supervisor.messages.wait("detached", r.supervisor.messages.seen.length);
+			r.observer.destroy();
+			await detached;
+			expect((await r.clock(2_000)).exit).toBe(false);
+			expect((await r.clock(3_999)).exit).toBe(false);
+			expect((await r.clock(4_000)).exit).toBe(true);
+			await r.supervisor.exited;
+		});
+
+		it("backs off live pipeless owner probes without exceeding a five second detection cadence", async () => {
+			const r = prepared();
+			for (let now = 0; now <= 27_000; now += 1_000) expect((await r.clock(now)).exit).toBe(false);
+			const probes = r.supervisor.messages.seen.filter((event) => event.type === "probe");
+			expect(probes.length).toBeGreaterThanOrEqual(6);
+			expect(probes.length).toBeLessThanOrEqual(9);
+			for (let index = 1; index < probes.length; index++) {
+				expect(Number(probes[index].now) - Number(probes[index - 1].now)).toBeLessThanOrEqual(5_000);
+			}
+		});
 	});
 });

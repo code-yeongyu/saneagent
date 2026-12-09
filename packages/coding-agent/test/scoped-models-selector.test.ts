@@ -58,6 +58,31 @@ describe("scoped models selector", () => {
 		return selector;
 	}
 
+	it("indents every line of a multi-line refresh status", async () => {
+		harness = await createHarness({ models: [{ id: "model-a", name: "Model A" }] });
+		// The picker shows a status line while it refreshes catalogs on open, as /scoped-models does.
+		const selector = new ScopedModelsSelectorComponent(
+			{ allModels: [...harness.models], enabledModelIds: null, refreshStatus: "Refreshing model catalogs..." },
+			{ onChange: () => {}, onPersist: () => {}, onCancel: () => {} },
+		);
+
+		selector.setRefreshStatus(
+			"Could not refresh 2 model catalogs:\n  openai: timeout\n  ollama: 401\nShowing cached models; reopen /scoped-models to retry.",
+			"warning",
+		);
+
+		const lines = stripAnsi(selector.render(120).join("\n"))
+			.split("\n")
+			.map((line) => line.trimEnd());
+		const start = lines.indexOf("  Could not refresh 2 model catalogs:");
+		expect(lines.slice(start, start + 4)).toEqual([
+			"  Could not refresh 2 model catalogs:",
+			"    openai: timeout",
+			"    ollama: 401",
+			"  Showing cached models; reopen /scoped-models to retry.",
+		]);
+	});
+
 	it("marks every model after enabling all", async () => {
 		const models = [
 			{ id: "model-a", name: "Model A", enabled: true },

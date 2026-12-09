@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerApiProvider } from "@earendil-works/pi-ai/compat";
 import { afterEach, describe, expect, test, vi } from "vitest";
+// Pays the engine's cold start in a beforeAll, outside the first test's timer (senpi#6512).
+import "./suite/rpc-release-host-support.ts";
 import {
 	AgentSessionRuntime,
 	createAgentSessionRuntime,

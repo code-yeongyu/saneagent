@@ -199,3 +199,42 @@ describe("generic credential failover runner", () => {
 		expect(failure.cause).toBe(original);
 	});
 });
+
+describe("probe lease release (senpi#5894)", () => {
+	test("releases every listed slot when a later pass finds no candidate", async () => {
+		const released: string[] = [];
+		const stream = runCredentialFailover<Event, RunSlot>({
+			// The listing takes a probe lease on every listed slot, including one this request already attempted.
+			listSlots: () => [{ name: "alpha" }],
+			select: firstAvailable,
+			runAttempt: () => failWith(rateLimited()),
+			isCommittedOutput: committedUnlessBookkeeping,
+			persistBlock: () => {},
+			releaseSlot: (slot) => {
+				released.push(slot.name);
+			},
+		});
+
+		await expect(collect(stream)).rejects.toBeInstanceOf(CredentialFailoverError);
+		expect(released).toEqual(["alpha"]);
+	});
+
+	test("still releases the selected slot and the other listed slots when one release fails", async () => {
+		const released: string[] = [];
+		const backend = new Error("lease backend unavailable");
+		const stream = runCredentialFailover<Event, RunSlot>({
+			listSlots: () => [{ name: "alpha" }, { name: "beta" }, { name: "gamma" }],
+			select: firstAvailable,
+			runAttempt: () => events({ type: "text_delta" }),
+			isCommittedOutput: committedUnlessBookkeeping,
+			persistBlock: () => {},
+			releaseSlot: (slot) => {
+				released.push(slot.name);
+				if (slot.name === "beta") throw backend;
+			},
+		});
+
+		await expect(collect(stream)).rejects.toBe(backend);
+		expect(released).toEqual(["beta", "gamma", "alpha"]);
+	});
+});

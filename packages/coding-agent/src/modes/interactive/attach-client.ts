@@ -14,6 +14,7 @@ import type {
 	RpcSecretInputSettledEvent,
 	RpcResponse,
 	RpcSessionStatusEvent,
+	RpcUiRequestEvent,
 } from "../rpc/rpc-types.ts";
 
 export type AttachRecord = (
@@ -26,6 +27,7 @@ export type AttachRecord = (
 	| RpcQuestionResolvedEvent
 	| RpcQuestionUpdatedEvent
 	| RpcSecretInputSettledEvent
+	| RpcUiRequestEvent
 ) & { readonly sessionId?: string; readonly entryId?: string };
 type Answer = Extract<RpcResponse, { success: true }>;
 

@@ -33,7 +33,8 @@ export class UsageHttpError extends Error {
 
 export type UsageFetch = (url: string, headers: Readonly<Record<string, string>>) => Promise<unknown>;
 
-const USAGE_TIMEOUT_MS = 10_000;
+/** How long one usage read may take; a pass reads every account at once, so it also bounds a forced re-read. */
+export const USAGE_TIMEOUT_MS = 10_000;
 
 /** `redirect: "error"`: a redirecting usage endpoint is a login wall, and the bearer token must not follow it. */
 export const fetchUsageJson: UsageFetch = async (url, headers) => {
