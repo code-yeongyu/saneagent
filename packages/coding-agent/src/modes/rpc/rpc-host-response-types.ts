@@ -17,6 +17,12 @@ export interface RpcSessionPresence {
 	readonly held: number;
 }
 
+/**
+ * Why `detach_connection` still counts a session for the detaching connection (senpi#3283): `turn_running` releases
+ * when the session's running turn settles, `host_draining` when the drain releases it.
+ */
+export type RpcDetachDeferredReason = "turn_running" | "host_draining";
+
 export type RpcHostCommandResponse =
 	| {
 			id?: string;
@@ -107,7 +113,10 @@ export type RpcHostCommandResponse =
 			 */
 			data: {
 				released: true;
+				/** The file of the session that was sealed. */
 				session_path: string;
+				/** The durable id of the session that was sealed (the id its `session_released` entry records). */
+				session_id: string;
 				attachments: number;
 				dropped: { deliveries: readonly string[]; user_messages: readonly string[] };
 			};
@@ -147,8 +156,9 @@ export type RpcHostCommandResponse =
 			/**
 			 * Sessions that still count this connection: releasing it would end a turn still running (it
 			 * releases when the turn settles), or the host is draining. Empty when every attachment is gone.
+			 * `deferredReasons` names why each of them still counts it.
 			 */
-			data: { deferred: string[] };
+			data: { deferred: string[]; deferredReasons: Record<string, RpcDetachDeferredReason> };
 	  }
 	| {
 			id?: string;

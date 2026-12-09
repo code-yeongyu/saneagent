@@ -7,12 +7,12 @@ import { fileAppears, removeSupervisedScratches, supervisedScratch } from "../he
 afterEach(removeSupervisedScratches, 60_000);
 
 describe("supervised host file readiness (senpi#4260)", () => {
-	it("observes publication between the absence check and subscription", async () => {
+	it("observes a file published before the watch subscribes", async () => {
 		const qa = await supervisedScratch("publication-race");
 		const dir = join(qa.root, "generation");
 		await mkdir(dir);
 		const file = join(dir, "drain-watch.json");
-		// Test-only interleaving hook: the supervisor wins immediately after the caller's check.
+		// The supervisor publishes after the caller's own absence check and before `fileAppears` subscribes.
 		const beforeSubscribe = async () => {
 			await writeFile(`${file}.tmp`, '{"pid":123}\n');
 			await rename(`${file}.tmp`, file);

@@ -2,14 +2,19 @@
 // start and every agent shell environment (`getShellEnv`: PTY bash, core bash, monitors) carries them; the user's
 // `terminal.killGuard: "off"` leaves the environment untouched. Only the senpi#5371 case runs a real command (`printf`)
 // through the default bash operations.
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { builtinExtensions } from "../../src/core/extensions/builtin/index.ts";
 import { emitSessionShutdownEvent } from "../../src/core/extensions/runner.ts";
 import type { ExtensionFactory } from "../../src/core/extensions/types.ts";
-import { activateKillGuardRuntime, releaseKillGuardRuntime } from "../../src/core/kill-guard/runtime.ts";
+import {
+	activateKillGuardRuntime,
+	activeKillGuardEnvironment,
+	KILL_GUARD_SHIM_MARKER,
+	releaseKillGuardRuntime,
+} from "../../src/core/kill-guard/runtime.ts";
 import { type BashOperations, createBashTool } from "../../src/core/tools/bash.ts";
 import { getShellEnv, getUserShellEnv } from "../../src/utils/shell.ts";
 import { createHarness, createTestUiContext, type Harness } from "./harness.ts";
@@ -69,6 +74,31 @@ const shimRoot = (agentDir: string) => `${join(agentDir, "kill-guard")}${sep}`;
 const firstPathEntry = (env: NodeJS.ProcessEnv | undefined) => env?.PATH?.split(":")[0] ?? "";
 
 describe.runIf(posix)("kill guard runtime layer delivery", () => {
+	// senpi#5364: a shim directory deleted while senpi runs (a cache clean, a manual rm) is restored for the commands
+	// started after it, by the check the next environment hand-out starts.
+	it("restores a deleted shim directory once an environment is handed out", async () => {
+		await start();
+		const dir = firstPathEntry(getShellEnv());
+		rmSync(dir, { recursive: true, force: true });
+		const watcher = watch(dirname(dir));
+		const restored = new Promise<void>((resolve, reject) => {
+			const deadline = setTimeout(() => reject(new Error(`shim directory ${dir} was not restored`)), 10_000);
+			watcher.on("change", () => {
+				if (!existsSync(join(dir, KILL_GUARD_SHIM_MARKER))) return;
+				clearTimeout(deadline);
+				resolve();
+			});
+		});
+
+		const env = getShellEnv();
+		await restored.finally(() => watcher.close());
+
+		expect(firstPathEntry(env)).toBe(dir);
+		for (const name of ["kill", "pkill", "killall", "bash_env.sh", "bash_kill.sh"])
+			expect(existsSync(join(dir, name))).toBe(true);
+		expect(existsSync(env.BASH_ENV ?? "")).toBe(true);
+	});
+
 	it("puts the shim directory first on PATH and exports BASH_ENV, the judge and the protected pids", async () => {
 		const { agentDir } = await start();
 		const env = getShellEnv();
@@ -181,5 +211,18 @@ describe.runIf(posix)("kill guard runtime layer delivery", () => {
 		const windows = activateKillGuardRuntime({ holder, agentDir, protectedPids: () => [1], platform: "win32" });
 		expect(windows).toBeUndefined();
 		expect(getShellEnv().PATH?.includes(shimRoot(agentDir))).toBe(false);
+	});
+});
+
+// Last: a held record stays installed for its agent dir, and the first record seeds later records' protected pids.
+describe.runIf(posix)("kill guard runtime layer per agent dir", () => {
+	// senpi#5369: a kernel takes the layer of its own session's agent dir, not the most recently activated one.
+	it("gives an agent dir its own runtime layer while another agent dir activated later", () => {
+		const first = agentDirectory();
+		const second = agentDirectory();
+		hold(first);
+		hold(second);
+		expect(activeKillGuardEnvironment({ PATH: "" }, first).BASH_ENV?.startsWith(shimRoot(first))).toBe(true);
+		expect(activeKillGuardEnvironment({ PATH: "" }).BASH_ENV?.startsWith(shimRoot(second))).toBe(true);
 	});
 });

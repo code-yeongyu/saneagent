@@ -26,6 +26,8 @@ const OAUTH_CREDENTIAL_FIELDS = {
 	planUsageEnabled: "public",
 	// The ChatGPT sign-in route: a two-value protocol selector ("siwc" | "codex") the request needs, no secret material.
 	route: "public",
+	// A hash over the refresh input and output tokens, read only by the on-device refresh, like `refresh` itself.
+	refreshContinuity: "device-only",
 	loginId: "device-only",
 } as const satisfies Classified<OAuthCredential>;
 
@@ -39,7 +41,18 @@ export const CREDENTIAL_SLOT_FIELDS = {
 	expires: "public",
 	// The slot's ChatGPT sign-in route: a two-value protocol selector ("siwc" | "codex"), no secret material.
 	route: "public",
+	refreshContinuity: "device-only",
 	env: "forces-device",
+	// A signed-in account's identity, classed as on a stored login (senpi#5107).
+	idToken: "device-only",
+	subject: "device-only",
+	email: "device-only",
+	issuer: "device-only",
+	clientId: "device-only",
+	scopes: "device-only",
+	loginId: "device-only",
+	planUsageEnabled: "public",
+	signedOut: "public",
 } as const satisfies Classified<CredentialSlot>;
 
 type PoolExtras = Omit<PooledCredential, keyof ApiKeyCredential | keyof OAuthCredential>;

@@ -46,7 +46,14 @@ import {
 } from "./claude-cli-connection-test.ts";
 import { recordClaudeCliLoginOutcome } from "./claude-cli-login-outcome.ts";
 import type { ClaudeCliRun } from "./claude-cli-process.ts";
-import { signedInSlot, storedSubscription, withCheck, withoutThisLogin, withSlot } from "./claude-cli-login-slots.ts";
+import {
+	signedInSlot,
+	storedSubscription,
+	withCheck,
+	withoutThisLogin,
+	withSlot,
+	connectedAs,
+} from "./claude-cli-login-slots.ts";
 import { defaultExecutableDeps, resolveClaudeCodeExecutable } from "./executable.ts";
 import type { AnthropicSubscriptionProviderSettings } from "./settings.ts";
 
@@ -130,6 +137,13 @@ function requestClaudeEnvironment(value: unknown): Record<string, string> {
 		if (ENV_TOKEN_NAME_SET.has(name) && typeof entry === "string") environment[name] = entry;
 	}
 	return environment;
+}
+
+/** The browser's claude.ai session picked an account this pool already holds (senpi#3928). */
+function alreadyConnected(holder: string): Error {
+	return new Error(
+		`That Claude account is already connected as '${holder}'. To add a different account, sign out of claude.ai in your browser (or use a private window) and try again; to sign '${holder}' in again, type its name at the account prompt.`,
+	);
 }
 
 /** A blank answer adds a new account; typing an existing name signs that account in again. */
@@ -401,6 +415,8 @@ export function createOAuthConfig(deps: {
 				let recordError: string | undefined;
 				await credentials.modify(ANTHROPIC_SUBSCRIPTION_PROVIDER_ID, async (stored) => {
 					const base = storedSubscription(stored) ?? current;
+					const holder = connectedAs(base.accounts ?? [], name, status.profile);
+					if (holder !== undefined) throw alreadyConnected(holder);
 					previous = base.accounts?.find((candidate) => candidate.name === name);
 					claimed.slot = signedInSlot(previous, name, dirId, status.profile, signedInAt);
 					written = claimed.slot;
