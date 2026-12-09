@@ -507,7 +507,7 @@ Key methods for working with sessions programmatically.
 - `appendOwnedMessage(message)` - Add a message the session's own agent produced: the history keeps a shallow copy sharing the message's content (falls back to the JSON copy for a message with a resident string or a non-JSON value)
 - `appendThinkingLevelChange(level)` - Record thinking change
 - `appendModelChange(provider, modelId)` - Record model change
-- `appendCompaction(summary, firstKeptEntryId, tokensBefore, details?, fromHook?, usage?)` - Add compaction; pass `null` as `firstKeptEntryId` to retain no earlier entries
+- `appendCompaction(summary, firstKeptEntryId, tokensBefore, details?, fromHook?, usage?, replyLanguage?)` - Add compaction; pass `null` as `firstKeptEntryId` to retain no earlier entries. `replyLanguage` is the `userLanguage` / `userLanguageRequested` pair the entry records, read by the caller from the context the compaction replaces (`compactionReplyLanguageFields`); the append reads no history itself
 - `appendContextEdit(targetId, replacement)` - Omit (`null`) or replace one entry's message in future model context without changing raw history
 - `appendCustomEntry(customType, data?, options?)` - Extension state (not in context); `options.startupBookkeeping` marks startup bookkeeping
 - `appendSessionInfo(name)` - Set session display name

@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
+import { compactionReplyLanguageFields } from "../../../src/core/compaction-reply-language.ts";
 import { convertToLlm } from "../../../src/core/messages.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import {
@@ -50,21 +51,31 @@ function notes(messages: Message[]): string[] {
 	return texts(messages).filter((text) => text.includes("Reply language:"));
 }
 
-function compactedSession(userText: string): SessionManager {
+async function compactedSession(userText: string): Promise<SessionManager> {
 	const session = SessionManager.inMemory();
 	session.appendMessage(userMsg(userText));
 	session.appendMessage(toolCall("call-1"));
 	session.appendMessage(toolResult("call-1", LONG_ENGLISH_OUTPUT));
 	const firstKeptEntryId = session.appendMessage(toolCall("call-2"));
 	session.appendMessage(toolResult("call-2", "ok"));
-	session.appendCompaction("## 1. User Requests (Verbatim)\n- Fix the failing test.", firstKeptEntryId, 1000);
+	// The caller reads the reply language from the awaited projection the compaction replaces.
+	const replyLanguage = compactionReplyLanguageFields((await session.buildSessionProjection()).messages);
+	session.appendCompaction(
+		"## 1. User Requests (Verbatim)\n- Fix the failing test.",
+		firstKeptEntryId,
+		1000,
+		undefined,
+		undefined,
+		undefined,
+		replyLanguage,
+	);
 	return session;
 }
 
 describe("omo#11527 reply language after compaction and long tool output", () => {
 	it("keeps the user's language in context after a compaction replaced every Korean turn", async () => {
 		// given
-		const session = compactedSession("빌드 로그 확인하고 실패한 테스트 고쳐줘");
+		const session = await compactedSession("빌드 로그 확인하고 실패한 테스트 고쳐줘");
 
 		// when
 		const context = convertToLlm((await session.buildSessionContext()).messages);
@@ -76,7 +87,7 @@ describe("omo#11527 reply language after compaction and long tool output", () =>
 
 	it("carries an explicitly requested reply language through the compaction", async () => {
 		// given a Korean writer who asked for English replies
-		const session = compactedSession("앞으로 답변은 영어로 해줘. 빌드 로그 확인해줘");
+		const session = await compactedSession("앞으로 답변은 영어로 해줘. 빌드 로그 확인해줘");
 
 		// when
 		const context = convertToLlm((await session.buildSessionContext()).messages);

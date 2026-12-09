@@ -160,7 +160,7 @@ import {
 	createCompactionSummaryMessage,
 	createCustomMessage,
 } from "./messages.ts";
-import { annotateCompactionUserLanguage, compactionReplyLanguageFields } from "./compaction-reply-language.ts";
+import { annotateCompactionUserLanguage, type CompactionReplyLanguageFields } from "./compaction-reply-language.ts";
 
 /**
  * Whether `value` is plain JSON: null, booleans, finite numbers, strings, arrays of those, and objects
@@ -2677,7 +2677,11 @@ export class SessionManager {
 		return entry;
 	}
 
-	/** Append a compaction summary as child of current leaf, then advance leaf. Returns entry id. */
+	/**
+	 * Append a compaction summary as child of current leaf, then advance leaf. Returns entry id. `replyLanguage` is the
+	 * reply language the caller read from the context the compaction replaces (`compactionReplyLanguageFields` over an
+	 * awaited read, omo#11527); the append itself reads no history, so it does no file I/O on the caller's thread.
+	 */
 	appendCompaction<T = unknown>(
 		summary: string,
 		firstKeptEntryId: string | null,
@@ -2685,6 +2689,7 @@ export class SessionManager {
 		details?: T,
 		fromHook?: boolean,
 		usage?: Usage,
+		replyLanguage?: CompactionReplyLanguageFields,
 	): string {
 		const timestamp = new Date().toISOString();
 		const from = this._structuralProjection();
@@ -2706,7 +2711,7 @@ export class SessionManager {
 			usage,
 			fromHook,
 			...(systemMessage ? { systemMessage: { ...systemMessage, timestamp: new Date(timestamp).getTime() } } : {}),
-			...compactionReplyLanguageFields(this._replyLanguageContext()),
+			...replyLanguage,
 			...(firstUserMessage ? { firstUserMessage } : {}),
 		};
 		this._appendEntry(entry, undefined, undefined, () =>
@@ -3104,18 +3109,6 @@ export class SessionManager {
 	 */
 	private _structuralProjection(): SessionProjection {
 		return projectSession(this._tokenEntries(), this.leafId, undefined, this._structuralBranch()).projection;
-	}
-
-	/**
-	 * The leaf path's context with the user's own words in it, for reading the reply language a compaction records
-	 * (omo#11527): a loaded entry is a skeleton whose user content is a page token, and a live entry's long text is a
-	 * resident-store token, so the structural projection alone reads no language from either.
-	 */
-	private _replyLanguageContext(): AgentMessage[] {
-		const branch = this._hydrate(this._structuralBranch());
-		return projectSession(branch, this.leafId, undefined, branch).projection.messages.map((message) =>
-			message.role === "user" ? this.residentStore.materialize(message) : message,
-		);
 	}
 
 	/** The leaf path's projection with its bodies, for a journaled branch move's installed messages (senpi#7775). */

@@ -480,6 +480,7 @@ import { sessionGrantSet } from "./session-grants.ts";
 import { foldAtLoad, type HistoryReducer, primedHistory } from "./session-history-reduce.ts";
 import type { ChildLifecycleReport, LifecycleApi, SessionLifecycleEvent } from "./session-lifecycle-types.ts";
 import { createSessionLogger, type SessionLogger } from "./session-log.ts";
+import { compactionReplyLanguageFields } from "./compaction-reply-language.ts";
 import type { BranchSummaryEntry, CompactionEntry, SessionEntry, SessionProjection } from "./session-manager.ts";
 import {
 	buildSessionContext,
@@ -3262,10 +3263,8 @@ export class AgentSession {
 					entryId = manager.appendContextEdit(draft.targetId, draft.replacement);
 					break;
 				case "compaction": {
-					const tokensBefore = estimateProjectedContextTokens(
-						await manager.buildSessionProjection(),
-						await manager.getBranch(),
-					).tokens;
+					const replaced = await manager.buildSessionProjection();
+					const tokensBefore = estimateProjectedContextTokens(replaced, await manager.getBranch()).tokens;
 					entryId = manager.appendCompaction(
 						draft.summary,
 						draft.firstKeptEntryId,
@@ -3273,6 +3272,7 @@ export class AgentSession {
 						draft.details,
 						true,
 						draft.usage,
+						compactionReplyLanguageFields(replaced.messages),
 					);
 					break;
 				}
@@ -10622,10 +10622,16 @@ export class AgentSession {
 
 	/** Reduce an over-window restored context deterministically while the recorded transcript stays intact. */
 	async applyResumeSlice(plan: ResumeSlicePlan): Promise<void> {
-		this.sessionManager.appendCompaction(plan.summary, plan.firstKeptEntryId, plan.tokensBefore, {
-			schema: RESUME_SLICE_SCHEMA,
-			origin: RESUME_SLICE_ORIGIN,
-		});
+		// The restored context this slice replaces is the agent's, so its user turns name the reply language.
+		this.sessionManager.appendCompaction(
+			plan.summary,
+			plan.firstKeptEntryId,
+			plan.tokensBefore,
+			{ schema: RESUME_SLICE_SCHEMA, origin: RESUME_SLICE_ORIGIN },
+			undefined,
+			undefined,
+			compactionReplyLanguageFields(this.agent.state.messages),
+		);
 		this.agent.state.messages = (await this.sessionManager.buildSessionContext()).messages;
 		this._resumeSlice = plan;
 		this._sessionLogger.info("resume_context_reduced", {
@@ -12152,9 +12158,14 @@ export class AgentSession {
 				return await this._rejectCompaction(request, requestId, operationId, "would-overflow", false);
 			}
 
-			const latestConfigurationEffort = (await this.sessionManager
-				.getBranch())
-				.findLast((entry) => entry.type === "configuration_update")?.reasoning.effort;
+			const replacedBranch = await this.sessionManager.getBranch();
+			const latestConfigurationEffort = replacedBranch.findLast(
+				(entry) => entry.type === "configuration_update",
+			)?.reasoning.effort;
+			// The reply language is read here, off the awaited branch, so the append reads no history (omo#11527).
+			const replyLanguage = compactionReplyLanguageFields(
+				buildSessionProjection(replacedBranch, this.sessionManager.getLeafId()).messages,
+			);
 			const compactionEntryId = this.sessionManager.appendCompaction(
 				compactionResult.summary,
 				compactionResult.firstKeptEntryId,
@@ -12162,6 +12173,7 @@ export class AgentSession {
 				compactionResult.details,
 				fromExtension,
 				compactionResult.usage,
+				replyLanguage,
 			);
 			const savedEntry = await this.sessionManager.getEntry(compactionEntryId);
 			if (savedEntry?.type !== "compaction") {
