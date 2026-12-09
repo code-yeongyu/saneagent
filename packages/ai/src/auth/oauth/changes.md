@@ -1,3 +1,42 @@
+## 2026-12-08 - ChatGPT refresh without a refresh token (senpi#8390)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: `refreshAccessToken` refuses a session with no refresh token with `OAuthReauthorizationRequiredError("invalid_grant")` and sends no token request.
+
+### Why
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: senpi#5107 (from #5033): after a refused refresh token is cleared, a later refresh must ask for a new sign-in instead of posting an empty `refresh_token`.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts` is the bundled SIWC flow.
+
+### Expected merge conflict zones
+
+- LOW: the head of `refreshAccessToken` in `packages/ai/src/auth/oauth/openai-chatgpt.ts`.
+
+## 2026-12-08 - SIWC callback port, consent and catalog follow-ups (senpi#8386)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/openai-chatgpt-callback.ts` (new): the SIWC loopback listener, callback/paste parsing and callback errors, moved out of `openai-chatgpt.ts`. The first port comes from `PI_OPENAI_CHATGPT_OAUTH_CALLBACK_PORT` (default 1455, `0` = OS-assigned); an occupied port still falls back to an OS-assigned one. A loopback callback carrying this attempt's state settles the login on any validation error.
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: the test-only `preferredCallbackPort` login option is removed. `planUsageConsent` is a reauthorization of `reauthorize`: one issued client ID, `id_token_hint`, client and subject checks, plus `prompt=consent`. Typed refresh errors carry the token endpoint error as `cause`. A comment records why a refresh's `id_token` is not stored.
+- `packages/ai/src/auth/oauth/openai-chatgpt-model-catalog.ts`: a fetch that throws becomes `OpenAIChatGptModelCatalogError` with `cause`; an older refresh that finishes after a newer one returns the newer catalog.
+
+### Why
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`, `packages/ai/src/auth/oauth/openai-chatgpt-callback.ts`, `packages/ai/src/auth/oauth/openai-chatgpt-model-catalog.ts`: senpi#5107 (from #5008, #5044, #5046, #5012, #5033, #5078): a login option existed only for tests; consent used a separate client path without the reauthorization checks, and combining it with `reauthorize` could authorize and exchange with different client IDs; a callback with a mismatched consent client left the login pending; diagnostics were lost. Compatibility note (#5079): the flat downgrade projection of a pool whose default slot is SIWC carries `route: "siwc"`; older binaries ignore it and send that token to the Codex backend, which refuses it, so it fails closed.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`, `packages/ai/src/auth/oauth/openai-chatgpt-callback.ts` and `packages/ai/src/auth/oauth/openai-chatgpt-model-catalog.ts` are bundled OAuth internals.
+
+### Expected merge conflict zones
+
+- MEDIUM: `loginOpenAIChatGPT` and the removed callback helpers in `packages/ai/src/auth/oauth/openai-chatgpt.ts`; `packages/ai/src/auth/oauth/openai-chatgpt-callback.ts` is new.
+- LOW: `refresh` in `packages/ai/src/auth/oauth/openai-chatgpt-model-catalog.ts`.
+
 ## 2026-12-04 - OAuth error redirects reject typed after the state check (senpi#8059)
 
 ### What changed

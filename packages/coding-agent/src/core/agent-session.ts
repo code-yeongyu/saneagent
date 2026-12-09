@@ -3708,7 +3708,7 @@ export class AgentSession {
 		model: Model<Api>,
 	): ReturnType<typeof projectModelUsabilityBudget> | undefined {
 		if (model.contextWindow <= 0) return undefined;
-		const compaction = this._getCompactionSettings();
+		const compaction = this._getCompactionSettings(model);
 		const charge = this._getSwitchFitCharge(model);
 		const projection = projectModelUsabilityBudget({
 			model,
@@ -10288,7 +10288,7 @@ export class AgentSession {
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
 			liveContextTokens,
-			compaction: this._getCompactionSettings(),
+			compaction: this._getCompactionSettings(model),
 			includeSpeculationLead: options?.includeSpeculationLead,
 			admission: options?.admission,
 			keptFirstMessageTokens: options?.keptFirstMessageTokens,
@@ -10313,7 +10313,7 @@ export class AgentSession {
 		charge: SwitchFitCharge,
 	): ModelUsabilityBudgetProjection | undefined {
 		if (model.contextWindow <= 0) return undefined;
-		const compaction = this._getCompactionSettings();
+		const compaction = this._getCompactionSettings(model);
 		if (!compaction.enabled) return undefined;
 		if (this._modelSwitchAdmission() !== "switch") return undefined;
 		const projection = projectModelUsabilityBudget({
@@ -10371,7 +10371,7 @@ export class AgentSession {
 	 * transcript stays intact in the session file.
 	 */
 	private async _reduceForSwitchTarget(model: Model<Api>, charge: SwitchFitCharge): Promise<SwitchFitCharge> {
-		if (!this._getCompactionSettings().enabled) return charge;
+		if (!this._getCompactionSettings(model).enabled) return charge;
 		// senpi#3447: on a downswitch the repair decision, the slice and the guard
 		// charge one measure, so the figure handed to the guard is the one the decision
 		// used. A rung that is not a downswitch carries no fit charge; it is still
@@ -10471,7 +10471,7 @@ export class AgentSession {
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
 			liveContextTokens: chargeContextTokens(this._switchContextMessages(), tokenScale),
-			compaction: this._getCompactionSettings(),
+			compaction: this._getCompactionSettings(model),
 			includeSpeculationLead: false,
 			admission: "switch",
 			keptFirstMessageTokens: this._keptFirstMessageTokens(tokenScale),
@@ -10635,18 +10635,17 @@ export class AgentSession {
 		const noCharge: SwitchFitCharge = { downswitch: false, liveContextTokens: 0 };
 		const currentModel = this.model;
 		if (!currentModel) return noCharge;
-		const compaction = this._getCompactionSettings();
 		const currentBudget = projectModelUsabilityBudget({
 			model: currentModel,
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
-			compaction,
+			compaction: this._getCompactionSettings(currentModel),
 		});
 		const targetBudget = projectModelUsabilityBudget({
 			model,
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
-			compaction,
+			compaction: this._getCompactionSettings(model),
 		});
 		const currentUsableContext = currentBudget.contextWindow - currentBudget.requiredTokens;
 		const targetUsableContext = targetBudget.contextWindow - targetBudget.requiredTokens;
@@ -11685,7 +11684,9 @@ export class AgentSession {
 			throw error;
 		});
 		const settings = cursorOverflowCompactionSettings(this._getCompactionSettings(model), model.provider, "manual");
-		if (!prepareCompaction(pathEntries, settings)) {
+		// With no compaction owner registered, an empty preparation is refused before the active turn is aborted. An owner
+		// is asked inside the compaction lifecycle instead (`session_compact_requested`, senpi#3354).
+		if (!prepareCompaction(pathEntries, settings) && !this._extensionRunner.hasHandlers("session_compact_requested")) {
 			this._releaseCompactionClaim(admission, outcome);
 			const requestId = randomUUID();
 			const lastEntry = pathEntries[pathEntries.length - 1];
@@ -11768,6 +11769,31 @@ export class AgentSession {
 			this._releaseCompactionClaim(admission, outcome);
 			if (outcome === "completed") this._resumeQueuedMessagesAfterCompaction();
 		}
+	}
+
+	/**
+	 * A manual or extension compaction with an empty native preparation asks a registered compaction owner to serve it
+	 * (`session_compact_requested`, senpi#3354) before the native refusal stands. It runs inside the compaction lifecycle,
+	 * after the active turn is aborted and `compaction_start`, so the owner's result passes the same staleness checks.
+	 */
+	private async _requestOwnerCompaction(
+		request: CompactionExecutionRequest,
+		requestId: string,
+		branchEntries: SessionEntry[],
+		nativeOutcome: "already-compacted" | "too-small",
+		signal: AbortSignal,
+	): Promise<CompactionResult | undefined> {
+		if (!this._extensionRunner.hasHandlers("session_compact_requested")) return undefined;
+		const result = await this._extensionRunner.emit({
+			type: "session_compact_requested",
+			reason: request.reason === "extension" ? "extension" : "manual",
+			requestId,
+			nativeOutcome,
+			branchEntries,
+			...(request.customInstructions !== undefined ? { customInstructions: request.customInstructions } : {}),
+			signal,
+		});
+		return result?.compaction;
 	}
 
 	/** Ends a manual compaction's claim on the compaction route and its admission. */
@@ -11979,13 +12005,24 @@ export class AgentSession {
 				);
 
 				if (!preparation) {
-					const lastEntry = pathEntries[pathEntries.length - 1];
-					if (lastEntry?.type === "compaction") {
-						throw new Error("Already compacted");
+					// Custom entries (the session-lifecycle record this compaction just appended) are extension state, not context.
+					const lastContextEntry = pathEntries.findLast((entry) => entry.type !== "custom");
+					const nativeOutcome = lastContextEntry?.type === "compaction" ? "already-compacted" : "too-small";
+					const served =
+						request.reason === "manual" || request.reason === "extension"
+							? await this._requestOwnerCompaction(request, requestId, pathEntries, nativeOutcome, signal)
+							: undefined;
+					if (!this._compactionLifecycle.isCurrent(operationId, controller)) {
+						throw new CompactionCancelledError();
 					}
-					throw new Error("Nothing to compact (session too small)");
-				}
-
+					if (!served) {
+						throw new Error(
+							nativeOutcome === "already-compacted" ? "Already compacted" : "Nothing to compact (session too small)",
+						);
+					}
+					compactionResult = served;
+					fromExtension = true;
+				} else {
 				const compactionModel = this._resolveCompactionModel(model);
 				if (this._extensionRunner.hasHandlers("session_before_compact")) {
 					const messagesBeforeExtension = new Set(this.agent.state.messages);
@@ -12059,6 +12096,7 @@ export class AgentSession {
 						request.reason,
 						thinkingLevel,
 					);
+				}
 				}
 			}
 

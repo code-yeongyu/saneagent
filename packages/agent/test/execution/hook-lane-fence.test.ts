@@ -18,8 +18,10 @@ function handEnd() {
 		inFlight: () => 0,
 		close: () => {},
 	};
-	const call = (callId: string, epoch: number | undefined) =>
-		deliver?.({
+	// The hand serves a call without holding the lane (a cancel follows it there), so a delivery settles before the call
+	// does: one macrotask turn lets every call that is not held by its hooks send what it sends.
+	const call = async (callId: string, epoch: number | undefined): Promise<void> => {
+		await deliver?.({
 			lane: "hooks",
 			payload: encodeLoopHookMessage({
 				kind: "hook.call",
@@ -29,6 +31,8 @@ function handEnd() {
 				...(epoch === undefined ? {} : { epoch }),
 			}),
 		});
+		await new Promise<void>((resolve) => setImmediate(resolve));
+	};
 	return { transport, sent, call };
 }
 

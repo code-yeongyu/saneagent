@@ -175,7 +175,12 @@ export async function openEpochRig(
 		const placement = options.placement ?? "cross-machine";
 		hosts.set(
 			name,
-			createRemoteToolHost({ transport: sessionSide, placement, epoch, mintId: () => `${name}-${minted++}` }),
+			createRemoteToolHost({
+				transport: sessionSide,
+				placement,
+				epoch: () => epoch,
+				mintId: () => `${name}-${minted++}`,
+			}),
 		);
 	}
 

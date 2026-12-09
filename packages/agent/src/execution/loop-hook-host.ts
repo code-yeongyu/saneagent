@@ -23,8 +23,10 @@ import {
  * `loop-hook-host-protocol.ts`).
  */
 export interface LoopHookHost {
-	/** Runs the user's hooks for `event` on the user's machine. Rejects with the hook's failure, a restart or an abort. */
 	/**
+	 * Runs the user's hooks for `event` on the user's machine. Rejects with the hook's failure, a restart or an abort; an
+	 * abort also tells the user's machine to stop the hooks still running for the call (their signal aborts).
+	 *
 	 * `callKey`: a durable key for this hook call (`loopHookCallKey`), so a resumed or moved loop that issues the same call
 	 * again reaches the user's machine's answer to it instead of running the hooks twice (senpi#5867). Absent: a new id.
 	 */
@@ -165,6 +167,7 @@ export function createLoopHookHost(options: LoopHookHostOptions): LoopHookHost {
 				}
 				return;
 			case "hook.call":
+			case "hook.cancel":
 				return;
 		}
 	});
@@ -186,7 +189,15 @@ export function createLoopHookHost(options: LoopHookHostOptions): LoopHookHost {
 				pending.set(call.callId, { call, resolve, reject });
 			});
 			answers.set(call.callId, result);
-			const onAbort = (): void => settle(call.callId, (waiter) => waiter.reject(new Error("Operation aborted")));
+			const onAbort = (): void =>
+				settle(call.callId, (waiter) => {
+					waiter.reject(new Error("Operation aborted"));
+					void transport
+						.send(lane, encodeLoopHookMessage({ kind: "hook.cancel", callId: call.callId }))
+						.catch(() => {
+							// The link closed: the hand's call ends with it, so there is nothing left to cancel.
+						});
+				});
 			signal?.addEventListener("abort", onAbort, { once: true });
 			void result.then(
 				() => signal?.removeEventListener("abort", onAbort),

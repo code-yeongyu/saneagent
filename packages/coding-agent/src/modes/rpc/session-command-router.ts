@@ -1,3 +1,4 @@
+import type { DeferredDetach } from "./connection-detach.ts";
 import type { HandoverParkedEntry } from "./host-handover-parked.ts";
 import type { InheritedHandover } from "./host-handover-reopen.ts";
 import type { RpcCommand, RpcHostKernelMemory, RpcResponse } from "./rpc-types.ts";
@@ -114,7 +115,7 @@ export class SessionCommandRouter {
 	 * `incarnation`: the transport owner that left, read before its registration went (senpi#4788). Without one, the
 	 * leave reaches every incarnation but the transport now registered under the id.
 	 */
-	releaseConnection(connectionId: string, incarnation?: string): Promise<string[]> {
+	releaseConnection(connectionId: string, incarnation?: string): Promise<DeferredDetach[]> {
 		return releaseConnection(this.context, connectionId, incarnation);
 	}
 	setHostMemoryView(view: {
