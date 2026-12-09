@@ -7262,7 +7262,7 @@
 				"legacyContracts/test/power-throttling.test.ts/installKernelPowerThrottlingOptOut opts the kernel process and every child of both launchers out with ControlMask=EXECUTION_SPEED, StateMask=0",
 				"legacyContracts/test/power-throttling.test.ts/installKernelPowerThrottlingOptOut never turns a launch into an exception when kernel32 throws"
 			],
-			"reason": "senpi#6131 (Fixes #6125): the JavaScript kernel entries (worker-entry.js, inline-worker-entry.js, process-entry.js) import power-throttling-startup.js first, which opts the kernel realm's children out of Windows EcoQoS throttling. Reviewed additions only: the two new modules in the firstKernel import graph (off Windows they import nothing and patch nothing) and the three contract titles of test/power-throttling.test.ts.",
+			"reason": "senpi#6131 (Fixes #6125): worker-entry.js, inline-worker-entry.js, process-entry.js and permission-worker-entry.js import power-throttling-startup.js first, which opts the kernel realm's children out of Windows EcoQoS throttling. Reviewed additions only: the two new modules in the firstKernel import graph (off Windows they import nothing and patch nothing) and the three original contract titles of test/power-throttling.test.ts.",
 			"changes": []
 		},
 		"senpi#6181": {
@@ -8393,6 +8393,13 @@
 			"reason": "senpi#7472 (senpi#3600 diagnostics): the new live test drives the test-only stall watch (test/py-kernel/stall-diagnostics.ts) with a held interpreter past a 300 ms threshold and asserts exactly one bundle with the event history, the stdio record, the thread state and the py-spy attempt. It runs in the Windows kernel job, where the bundle is uploaded as the py-kernel-stall-diagnostics artifact. No product module and no prompt cell change.",
 			"changes": []
 		},
+		"senpi#7093": {
+			"additions": [
+				"legacyContracts/test/eval-schema-required-fields.test.ts/eval action schemas sends the OpenAI Responses path an object root without root combinators"
+			],
+			"reason": "senpi#7093 (fixes #7092): a new eval-schema-required-fields case pins that the OpenAI Responses path receives the eval tool schema as a plain object root with no root oneOf/anyOf/allOf/enum/const/not (OpenAI refuses such roots as invalid_function_parameters), keeps the per-action REQUIRED description, and that Google still receives the union unchanged. It adds one measured contract; no existing row is renamed or removed, and no prompt, schema or import changes in senpi-codemode.",
+			"changes": []
+		},
 		"senpi#8374": {
 			"additions": [
 				"legacyContracts/test/ci-worker-policy.test.ts/codemode CI worker policy uses the worker bound for CI with budget undefined",
@@ -8462,6 +8469,30 @@
 				"legacyContracts/test/py-kernel-permission-check-run.test.ts/Python permission core: what runs is what was checked (senpi#6592) class 4: a working directory changed by another thread while the host decides does not move a relative path"
 			],
 			"reason": "senpi#8317 (Fixes #6592): the Python permission core's check-then-run classes are closed; adds the synthetic contract file test/py-kernel-permission-check-run.test.ts (a rebinding sweep over the helpers an authorized spawn reaches, a lying-argument row per wrapped entry and argument position, mode subclasses, and two cell-thread races). No prompt, schema or import changes.",
+			"changes": []
+		},
+		"senpi#7238": {
+			"additions": [
+				"legacyContracts/test/py-kernel.test.ts/PythonKernel live reports a run preparation error without resetting earlier globals"
+			],
+			"reason": "senpi#7238 (senpi#6583): the run's env-root activation moved inside run_cell's error boundary, so a failing preparation answers that run with an error instead of escaping _handle_message; the new live test proves earlier globals survive. No prompt cell change.",
+			"changes": []
+		},
+		"senpi#7274": {
+			"additions": [
+				"legacyContracts/test/js-kernel-worker-power-preference.test.ts/a Bun worker kernel keeps the host's SENPI_KEEP_POWER_THROTTLING=1 in a cell Worker started with a custom env",
+				"legacyContracts/test/js-kernel-worker-power-preference.test.ts/a Bun inline kernel keeps the host's SENPI_KEEP_POWER_THROTTLING=1 in a cell Worker started with a custom env"
+			],
+			"reason": "senpi#7274 (fixes #6134): a Worker a cell starts with a custom env on a Bun worker or inline kernel keeps the host's SENPI_KEEP_POWER_THROTTLING=1, so Windows EcoQoS stays as the user asked. The two contracts spawn a real Bun kernel (test/fixtures/worker-power-preference-driver.ts) with configured, inactive permission rules, the only Bun case that still routes cell Workers through the permission host after senpi#6574. No prompt, schema or import changes.",
+			"changes": []
+		},
+		"senpi#7323": {
+			"additions": [
+				"legacyContracts/test/js-kernel-builtin-namespace.test.ts/hands a Bun cell the owned export through import(), the same as through the CJS object (default isolation)",
+				"legacyContracts/test/js-kernel-builtin-namespace.test.ts/hands a Bun cell the owned export through import(), the same as through the CJS object (worker isolation)",
+				"legacyContracts/test/js-kernel-builtin-namespace.test.ts/hands a Bun cell the owned export through import(), the same as through the CJS object (process isolation)"
+			],
+			"reason": "senpi#7323 (senpi#4527): the kernel's own modules read worker_threads from the CJS object (process.getBuiltinModule) instead of an ESM import, so Bun's built-in namespace is not fixed before cell ownership patches Worker; the new contract spawns a Bun driver and checks import() and require() hand a cell the same owned export, once per isolation: the default this host resolves (process on a POSIX bun host, asserted), worker, and process. No prompt cell change.",
 			"changes": []
 		}
 	}

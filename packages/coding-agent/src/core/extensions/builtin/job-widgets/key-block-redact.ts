@@ -13,7 +13,8 @@
  * runs collapsed, so successive timestamps compare equal). A bare run starts on a token of 16+
  * base64 characters with both cases, so hex hashes and plain words never start one; a prefixed run
  * needs a full-width body line ({@link PREFIXED_BODY_MIN} characters), so an ordinary line ending in
- * a token (`deploy with ghp_…`) is not held back from the view.
+ * a token (`deploy with ghp_…`) is not held back from the view; a token assigned to a field
+ * (`data=<base64>`) is a value in a log line, never a body line, so it starts no run.
  */
 export const PRIVATE_KEY_MARKER = "[REDACTED private key]";
 
@@ -30,6 +31,11 @@ const LOWER = /[a-z]/;
 const BODY_CONTINUED = /^(?:[A-Za-z0-9+/]+={0,2}|=[A-Za-z0-9+/]{4})$/;
 /** Armor headers inside a key block (`Proc-Type`, `DEK-Info`, `Version`, `Comment`). */
 const ARMOR_HEADER = /^[A-Za-z][A-Za-z0-9-]*: \S/;
+/**
+ * The armor header names a key block uses (RFC 1421 PEM, RFC 4880 OpenPGP): only these sit between a
+ * skipped BEGIN line and its body, so an ordinary `Status: ok` line after a gap ends the gap mark.
+ */
+const KEY_ARMOR_HEADER = /^(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): \S/i;
 const BASE64_RUN = /[A-Za-z0-9+/]{40,}/;
 /** Held lines are bounded; no key body is this long, so a longer run is a dump and its oldest line goes out. */
 const MAX_HELD_LINES = 512;
@@ -53,6 +59,8 @@ interface BodyParts {
 	/** The shape of the text before the token; `""` for a bare line. */
 	readonly shape: string;
 	readonly token: string;
+	/** The token directly follows `=`: a field's value in a log line (`data=<base64>`). */
+	readonly assigned: boolean;
 }
 
 /**
@@ -72,13 +80,17 @@ function bodyParts(line: string): BodyParts | undefined {
 	while (start > 0 && isBase64Char(trimmed.charCodeAt(start - 1))) start--;
 	if (start === runEnd) return undefined;
 	if (pad === 0 && runEnd - start === 4 && trimmed[start - 1] === "=") start--;
-	return { shape: prefixShape(trimmed.slice(0, start)), token: trimmed.slice(start) };
+	return {
+		shape: prefixShape(trimmed.slice(0, start)),
+		token: trimmed.slice(start),
+		assigned: trimmed[start - 1] === "=",
+	};
 }
 
 /** A line that can open a held run: base64 with both cases (no hex hash, no plain word), full width when prefixed. */
 function startsBody(parts: BodyParts): boolean {
-	const { shape, token } = parts;
-	if (shape.length > 0 && token.length < PREFIXED_BODY_MIN) return false;
+	const { shape, token, assigned } = parts;
+	if (shape.length > 0 && (assigned || token.length < PREFIXED_BODY_MIN)) return false;
 	return BODY.test(token) && UPPER.test(token) && LOWER.test(token);
 }
 
@@ -143,7 +155,7 @@ export class PrivateKeyLineFilter {
 		else out.push(...this.#releaseHeld());
 		// Blank and armor-header lines sit between a BEGIN marker line and its body, so they keep the gap mark.
 		const trimmed = line.trim();
-		if (trimmed !== "" && !ARMOR_HEADER.test(trimmed)) this.#gapBeforeHeld = false;
+		if (trimmed !== "" && !KEY_ARMOR_HEADER.test(trimmed)) this.#gapBeforeHeld = false;
 		const kept = this.#scan(line);
 		if (kept !== undefined) out.push(kept);
 		return out;

@@ -41,6 +41,25 @@ const PERMISSION_PRESET_RULES: Record<PermissionPresetName, Ruleset> = {
 	ask: [{ permission: "*", pattern: "*", action: "ask" }],
 };
 
+/**
+ * The presets each preset contains: every call the listed preset runs without a prompt, the key preset runs without one
+ * too (senpi#8324). This is a partial order, not a ranking: `auto` approves allowlisted read-only shell commands that
+ * `accept-edits` asks for, and asks for credential-path reads that `read-only` allows.
+ */
+const PRESETS_WITHIN: Record<PermissionPresetName, readonly PermissionPresetName[]> = {
+	"full-access": ["full-access", "workspace", "accept-edits", "auto", "read-only", "ask"],
+	workspace: ["workspace", "accept-edits", "auto", "read-only", "ask"],
+	"accept-edits": ["accept-edits", "read-only", "ask"],
+	auto: ["auto", "ask"],
+	"read-only": ["read-only", "ask"],
+	ask: ["ask"],
+};
+
+/** True when `preset` runs nothing without a prompt that `bound` would prompt for. */
+export function presetWithin(preset: PermissionPresetName, bound: PermissionPresetName): boolean {
+	return PRESETS_WITHIN[bound].includes(preset);
+}
+
 export function expand(path: string): string {
 	if (path.startsWith("~/")) {
 		return os.homedir() + path.slice(1);
