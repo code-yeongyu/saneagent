@@ -1,7 +1,8 @@
+import { startupPowerThrottlingRecorded } from "../windows-power-throttling-startup.ts";
 import { format } from "node:util";
 
 /** The longest a print-then-exit command waits for its reader before exiting anyway. */
-export const OUTPUT_DELIVERY_LIMIT_MS = 30_000;
+const OUTPUT_DELIVERY_LIMIT_MS = 30_000;
 
 const nativeLog = console.log;
 const nativeStdoutWrite = process.stdout.write;
@@ -65,7 +66,11 @@ function delivered(stream: NodeJS.WriteStream, text: string): Promise<void> {
 }
 
 export async function exitAfterOutput(output = "", code?: ExitCode): Promise<never> {
-	await Promise.all([delivered(process.stdout, output), delivered(process.stderr, "")]);
+	await Promise.all([
+		delivered(process.stdout, output),
+		delivered(process.stderr, ""),
+		startupPowerThrottlingRecorded,
+	]);
 	process.exit(code);
 }
 

@@ -7,7 +7,8 @@
 import { readFileSync } from "node:fs";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it } from "vitest";
-import { afterReleased, nextEvent } from "./rpc-release-host-support.ts";
+import { nextEvent } from "./rpc-release-host-support.ts";
+import { afterReleased } from "./rpc-release-transcript-support.ts";
 import { relocationHost } from "./rpc-relocate-session-host-support.ts";
 
 describe("relocate_session success on a real host", () => {
@@ -33,7 +34,7 @@ describe("relocate_session success on a real host", () => {
 		// Then: the due notice named the move; the release sealed it with nothing after; the export carries the id.
 		expect(notice).toMatchObject({ sessionId, moveId: "mv-a1", target: "Studio" });
 		expect(released).toMatchObject({ success: true, data: { released: true } });
-		expect(afterReleased(sessionPath)).toEqual([]);
+		expect(await afterReleased(sessionPath)).toEqual([]);
 		const file = readFileSync(sessionPath, "utf8");
 		expect(file).toContain("run the heavy build");
 		expect(file).toContain("handing over to Studio");
@@ -64,7 +65,7 @@ describe("relocate_session success on a real host", () => {
 
 		// Then: refused `attached`, naming the one other client; nothing sealed; the second client still works here.
 		expect(refused).toMatchObject({ success: false, error: "attached", errorData: { attachments: 1 } });
-		expect(afterReleased(sessionPath)).toBeNull();
+		expect(await afterReleased(sessionPath)).toBeNull();
 		host.faux.setResponses([fauxAssistantMessage("still on this computer")]);
 		const settled = nextEvent(session, "agent_settled");
 		expect(

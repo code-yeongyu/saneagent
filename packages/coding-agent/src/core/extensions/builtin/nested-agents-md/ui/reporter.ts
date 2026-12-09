@@ -1,8 +1,8 @@
 import { isAbsolute, relative } from "node:path";
 import type { InjectionCache } from "../core/injection-cache.ts";
 
-export const STATUS_KEY = "ext:nested-agents:status";
-export const WIDGET_KEY = "ext:nested-agents:widget";
+const STATUS_KEY = "ext:nested-agents:status";
+const WIDGET_KEY = "ext:nested-agents:widget";
 
 export interface ThemeFn {
 	fg(color: string, text: string): string;

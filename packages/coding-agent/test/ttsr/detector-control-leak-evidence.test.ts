@@ -101,7 +101,7 @@ describe("pending control evidence", () => {
 		}
 	});
 
-	it("M-6 quotation-like evidence still corroborates", () => {
+	it("M-6 quotation-like evidence is an example and does not corroborate (senpi#3883)", () => {
 		const token = ctrl("close");
 		const fixture = `${FENCE}\n${token}\n${"!".repeat(300)}\n${FENCE}`;
 		const floodStart = FENCE.length + 1 + token.length + 1;
@@ -110,7 +110,7 @@ describe("pending control evidence", () => {
 		for (const result of results) {
 			const evidence = requireEvidence(result);
 			expect(evidence.quotationLike, result.label).toBe(true);
-			expect(corroboratesControlLeak(evidence, floodStart, result.state.currentOffset), result.label).toBe(true);
+			expect(corroboratesControlLeak(evidence, floodStart, result.state.currentOffset), result.label).toBe(false);
 		}
 	});
 

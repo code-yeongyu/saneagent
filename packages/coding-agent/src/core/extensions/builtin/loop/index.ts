@@ -285,8 +285,12 @@ function anchorPayloadOf(entry: SessionEntry): AnchorPayload | undefined {
  * to full. When no specific anchor id was recorded (the autonomous preamble carries none),
  * any surviving tick delivery for that loop counts as the anchor.
  */
-function anchorPresent(ctx: ExtensionContext, loopId: LoopId, deliveryId: DeliveryId | undefined): boolean {
-	return ctx.sessionManager.buildContextEntries().some((entry) => {
+async function anchorPresent(
+	ctx: ExtensionContext,
+	loopId: LoopId,
+	deliveryId: DeliveryId | undefined,
+): Promise<boolean> {
+	return (await ctx.sessionManager.buildContextEntries()).some((entry) => {
 		const payload = anchorPayloadOf(entry);
 		if (payload === undefined) return false;
 		if (payload.loopId !== undefined && payload.loopId !== loopId) return false;
@@ -778,7 +782,7 @@ export function createLoopExtension(deps: LoopExtensionDeps = {}): ExtensionFact
 
 			for (const entry of Object.values(scheduler.getState().entries)) {
 				const anchorDeliveryId = entry.sentinelDelivery.lastLoopFileDelivered?.anchorDeliveryId;
-				const anchored = anchorPresent(nextCtx, entry.id, anchorDeliveryId);
+				const anchored = await anchorPresent(nextCtx, entry.id, anchorDeliveryId);
 				const needsFull = !anchored && hasAnchoredDelivery(entry.sentinelDelivery);
 				deliveryStates.set(entry.id, {
 					...entry.sentinelDelivery,
@@ -808,7 +812,7 @@ export function createLoopExtension(deps: LoopExtensionDeps = {}): ExtensionFact
 			// A user turn is never an attributed loop iteration, so keepalive must not see it.
 			// A tick dispatched by this extension arrives with source "extension" and MUST keep
 			// its attribution, or no dynamic iteration would ever be judged.
-			if (event.source === "extension") return;
+			if (event.source === "extension" || event.source === "session_control") return;
 			attributedLoopId = undefined;
 			attributedDeliveryId = undefined;
 			attributionResolved = false;

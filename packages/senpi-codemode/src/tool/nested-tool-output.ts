@@ -1,8 +1,11 @@
 import type { AgentToolResult } from "@code-yeongyu/senpi";
 import { DEFAULT_MAX_BYTES, truncateTailBytes } from "../output/streaming-output.ts";
+import type { ExecuteTool } from "./types.ts";
 
 /** Where a running cell receives the partial results of the tools it calls, so they stream live (#6167). */
 export interface CellToolUpdateSink {
+	/** The session executor for this cell, selected by the same per-run secret as its update sink. */
+	readonly executeTool?: ExecuteTool;
 	nestedToolUpdate(callId: string, partial: AgentToolResult<unknown>): void;
 	nestedToolSettled(callId: string): void;
 }

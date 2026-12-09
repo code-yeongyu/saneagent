@@ -9,12 +9,13 @@ import {
 import { validateGitRevision } from "./changes-md-git.mjs";
 
 import { changelogSections, collectPrFacts, isChangelogChange } from "./check-pr-changelog-facts.mjs";
+import { exactRevertOf } from "./exact-revert.mjs";
 
-export { restrictTrackerEntriesToAddedLines, validateGitRevision };
+export { restrictTrackerEntriesToAddedLines,  };
 
 const NO_CHANGELOG_LABEL = "no-changelog";
 
-export { isRuntimeSourceChange };
+;
 
 function releasedChangelogViolations({ path, before, after, taggedSections = {} }) {
 	const [previous, current] = [before, after].map(changelogSections);
@@ -200,7 +201,7 @@ export function parseArgs(argv, env = process.env) {
 	return args;
 }
 
-export function main(argv) {
+function main(argv) {
 	if (argv.includes("--help") || argv.includes("-h")) {
 		printUsage();
 		return 0;
@@ -212,6 +213,19 @@ export function main(argv) {
 		console.error(`changelog-gate: ERROR - ${error.message}`);
 		printUsage();
 		return 1;
+	}
+
+	// senpi#7969: an exact revert of a main commit (auto-revert.yml) restores what that commit's own gate run judged.
+	let reverted = null;
+	try {
+		reverted = exactRevertOf(args.base, "HEAD");
+	} catch (error) {
+		console.error(`changelog-gate: ERROR - ${error.message}`);
+		return 1;
+	}
+	if (reverted) {
+		console.log(`changelog-gate: PASS - exact revert of ${reverted}`);
+		return 0;
 	}
 
 	let changedFiles;

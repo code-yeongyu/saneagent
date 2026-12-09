@@ -5,6 +5,7 @@
  * clients switch on, and `errorData { reason, action }` says in plain words what went wrong and what the
  * caller should send instead.
  */
+import type { SessionMovedAwayError } from "../../core/session-move/ownership.ts";
 import { hostGeneration, hostInstanceId } from "./protocol-identity.ts";
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 import {
@@ -37,6 +38,22 @@ export function refusal(
 		error: `${code}: ${detail.reason}`,
 		errorCode: code,
 		errorData: { reason: detail.reason, action: detail.action },
+	};
+}
+
+/**
+ * The `session_moved_away` input refusal (senpi#5889, senpi#6074): the same fields the RPC host's failed input
+ * answer carries, so a client branches on one code and `errorData.state` whichever surface it talks to.
+ */
+export function movedAwayRefusal(id: string | undefined, command: string, error: SessionMovedAwayError): RpcResponse {
+	return {
+		id,
+		type: "response",
+		command,
+		success: false,
+		error: error.message,
+		errorCode: error.code,
+		errorData: { state: error.ownership.state },
 	};
 }
 

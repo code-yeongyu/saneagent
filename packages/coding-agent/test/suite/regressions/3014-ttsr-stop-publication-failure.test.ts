@@ -58,9 +58,9 @@ it("announces the TTSR stop when its engine-paused publication throws", async ()
 
 	expect(attempts).toBe(1);
 	expect(
-		harness.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom" && entry.customType === "ttsr-loop-stopped"),
+		(await harness.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom" && entry.customType === "ttsr-loop-stopped",
+		),
 	).toHaveLength(1);
 	expect(stopped).toEqual([{ rules: [expect.any(String)] }]);
 	expect(notices).toEqual([{ message: expect.any(String), type: "warning" }]);

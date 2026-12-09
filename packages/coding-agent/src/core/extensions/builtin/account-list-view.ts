@@ -71,11 +71,13 @@ function limitRows(limits: AccountLimits | undefined, now: number): Row[] {
 	const rows: Row[] = limits.windows.map((window) => {
 		const resetsAt = window.resetsAt === undefined ? undefined : Date.parse(window.resetsAt);
 		if (resetsAt !== undefined && resetsAt <= now) return [window.label, "reset since this reading"];
-		const used = `${`${Math.round(window.usedPercent)}%`.padStart(4)} used`;
+		// Floored, so a window that is not used up never reads "100% used".
+		const used = `${`${Math.floor(window.usedPercent)}%`.padStart(4)} used`;
 		return [window.label, resetsAt === undefined ? used : `${used}, resets ${formatWhen(resetsAt, now)}`];
 	});
 	const failed = limits.error === undefined ? "" : `; last check failed: ${limits.error}`;
-	rows.push(["updated", `${readingAge(now - Date.parse(limits.reportedAt))}${failed}`]);
+	const reported = Date.parse(limits.reportedAt);
+	rows.push(["updated", `${Number.isFinite(reported) ? readingAge(now - reported) : "unknown"}${failed}`]);
 	return rows;
 }
 

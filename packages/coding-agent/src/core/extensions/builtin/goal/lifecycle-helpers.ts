@@ -10,6 +10,7 @@ import { getLatestPhasesFromBranchEntries } from "../todotools/state.ts";
 import {
 	buildGoalContinuationSignature,
 	evaluateGoalContinuation,
+	GOAL_IDLE_REPLY_STREAK,
 	type GoalContinuationInput,
 	type GoalContinuationVerdict,
 	hashAssistantText,
@@ -28,6 +29,8 @@ import { openTodoTaskContents } from "./todo-gate.ts";
 import type { Goal } from "./types.ts";
 
 type ContinuingGoalContinuationVerdict = Extract<GoalContinuationVerdict, { kind: "continue" }>;
+
+const GOAL_IDLE_STOP_NOTICE = `Goal paused: ${GOAL_IDLE_REPLY_STREAK} replies in a row made no progress. Send a message or run /goal resume when ready.`;
 
 export const GOAL_STALE_STOP_NOTICE =
 	"Goal auto-continuation stopped because progress is stale. Send a message or run /goal resume to continue.";
@@ -96,12 +99,12 @@ export async function admitAndQueueGoalContinuation(
 	return recordedGoal;
 }
 
-export function buildCurrentGoalContinuationSignature(
+export async function buildCurrentGoalContinuationSignature(
 	ctx: ExtensionContext,
 	goal: Goal,
 	lastAssistantText: string,
-): string {
-	const entries = ctx.sessionManager.getBranch();
+): Promise<string> {
+	const entries = await ctx.sessionManager.getBranch();
 	const openTodos = openTodoTaskContents(entries).length;
 	const totalTodos = getLatestPhasesFromBranchEntries(entries).reduce((count, phase) => count + phase.tasks.length, 0);
 	return buildGoalContinuationSignature(goal, openTodos, totalTodos, hashAssistantText(lastAssistantText));
@@ -155,8 +158,10 @@ async function handleDeniedContinuation(
 	if (!stopped.recorded) return stopped.goal;
 	// Preserve the guard's existing side effects even if publishing the additive entries fails.
 	if (reason === "stale" && ctx.hasUI) ctx.ui.notify(GOAL_STALE_STOP_NOTICE, "info");
-	if (blockedReason !== undefined) {
-		if (ctx.hasUI) ctx.ui.notify(continuationCapRecoveryHint(blockedReason), "warning");
+	if (reason === "idle" && ctx.hasUI) ctx.ui.notify(GOAL_IDLE_STOP_NOTICE, "info");
+	if (blockedReason !== undefined || reason === "idle") {
+		if (blockedReason !== undefined && ctx.hasUI)
+			ctx.ui.notify(continuationCapRecoveryHint(blockedReason), "warning");
 		pi.events?.emit("goal_continuation_guard_tripped", {
 			goalId: goal.id,
 			reason,
@@ -182,8 +187,8 @@ async function handleDeniedContinuation(
 	}
 	try {
 		if (
-			(reason === "stale" || reason === "repetition") &&
-			!enginePauseSinceLastTurn(ctx.sessionManager.getBranch())
+			(reason === "stale" || reason === "repetition" || reason === "idle") &&
+			!enginePauseSinceLastTurn(await ctx.sessionManager.getBranch())
 		) {
 			pi.appendEntry("engine-paused", {
 				reason: reason === "stale" ? "goal-stale" : "goal-repeat",
@@ -216,7 +221,7 @@ export async function recoverMissingGoalContinuationStop(
 	const at = goal.continuationStoppedAt;
 	const detail = goal.continuationStoppedDetail;
 	if (at === undefined || detail === undefined) return;
-	const branch = ctx.sessionManager.getBranch();
+	const branch = await ctx.sessionManager.getBranch();
 	const logger = createSessionLogger(ctx.agentDir);
 	if (!hasStopEntrySince(branch, goal.id, at)) {
 		try {
@@ -292,6 +297,7 @@ function blockedReasonForContinuationGuard(
 		case "not-eligible":
 		case "single-flight":
 		case "stale":
+		case "idle":
 			return undefined;
 	}
 }

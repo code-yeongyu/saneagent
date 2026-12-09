@@ -202,6 +202,24 @@ describeEachMatcher("job widget derivation", () => {
 		expect(spark.last).toBe("1000");
 	});
 
+	it("compares progress with recent samples instead of the job's first file (#5031)", () => {
+		const ref = { field: "done", agg: "last", better: "higher", unit: "files" };
+		const spec = validSpec({
+			title: "processing",
+			rules: [{ from: "out", match: String.raw`^processed (?P<done>\d+)` }],
+			headline: ref,
+			blocks: [{ kind: "stat", items: [{ ...ref, label: "processed" }] }],
+		});
+		const out = new ScriptedSource("out");
+		const h = harness(spec, out);
+		for (let count = 1; count <= 176; count++) out.append(`processed ${count}\n`);
+		h.ingest();
+		const result = h.derive();
+		const trend = { text: "▲ 1.1%", tone: "success" }; // 174 → 176
+		expect(result.view.headline).toEqual({ text: "176 files", trend });
+		expect(block(result, "stat").items).toEqual([{ label: "processed", text: "176 files", trend }]);
+	});
+
 	const STEP_LINES = ["step 23/60 loss=1.540 acc=0.580", "step 24/60 loss=1.509 acc=0.590"];
 	const STEPS_TOTAL = { field: "steps", agg: "last" };
 	it.each([
@@ -209,6 +227,9 @@ describeEachMatcher("job widget derivation", () => {
 		["a literal total and a unit restating it", { total: 60, unit: "/60" }, "24/60"],
 		["a literal total and a spaced restating unit", { total: 60, unit: "/ 60" }, "24/60"],
 		["a literal total and a unit restating it before a real unit", { total: 60, unit: "of 60 steps" }, "24/60 steps"],
+		// #4697: a restated total anywhere in the unit is dropped, the rest of the unit kept.
+		["a literal total and a unit restating it after a real unit", { total: 60, unit: "steps/60" }, "24/60 steps"],
+		["a literal total and a unit restating it glued to a real unit", { total: 60, unit: "/60steps" }, "24/60 steps"],
 		["a total key", { total: STEPS_TOTAL }, "24/60"],
 		["a total key and a unit restating it", { total: STEPS_TOTAL, unit: "/60" }, "24/60"],
 		["a total key and a real unit", { total: STEPS_TOTAL, unit: "steps" }, "24/60 steps"],
@@ -236,6 +257,27 @@ describeEachMatcher("job widget derivation", () => {
 		);
 		expect(line).toContain(`] ${text}`);
 		expect(line?.split("60").length).toBe("label" in meter ? 3 : 2);
+	});
+
+	// #4697: a number inside a hyphenated unit token is part of the unit, not a restated total.
+	it.each([
+		["a unit ending in the total after a hyphen", "utf-60", "24/60 utf-60"],
+		["a unit starting with the total before a hyphen", "60-bit keys", "24/60 60-bit keys"],
+	])("keeps %s", (_name, unit, text) => {
+		const spec = validSpec(
+			{
+				title: "training",
+				rules: [{ from: "out", match: String.raw`^step (?P<step>\d+)/(?P<steps>\d+)` }],
+				blocks: [{ kind: "meter", field: "step", agg: "last", label: "steps", total: 60, unit }],
+			},
+			[{ id: "out", lines: STEP_LINES }],
+			"python train.py --steps 60",
+		);
+		const out = new ScriptedSource("out");
+		const h = harness(spec, out);
+		out.append(`${STEP_LINES.join("\n")}\n`);
+		h.ingest();
+		expect(block(h.derive(), "meter")).toMatchObject({ value: 24 / 60, text });
 	});
 
 	it("draws a meter whose total is unknown as its value alone", () => {

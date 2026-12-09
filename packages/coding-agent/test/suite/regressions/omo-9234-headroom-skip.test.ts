@@ -134,11 +134,12 @@ describe.each(["generic", "claude"] as const)("%s subscription headroom", (lane)
 	});
 });
 
-it("keeps a generic session on its replacement after the original account resets", async () => {
+// senpi#5100: the stored order wins once its first account has headroom again; the memory only breaks headroom ties.
+it("returns a generic session to the stored order once the original account resets", async () => {
 	report("chatgpt-subscription", [{ id: "quota", label: "5h", usedPercent: 95 }]);
 	expect(await generic()).toBe("beta");
 	report("chatgpt-subscription", [{ id: "quota", label: "5h", usedPercent: 0 }]);
-	expect(await generic()).toBe("beta");
+	expect(await generic()).toBe("alpha");
 });
 
 it("keeps Claude on its resident replacement when the original account resets", () => {

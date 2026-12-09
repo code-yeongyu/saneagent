@@ -6,6 +6,7 @@
 import { AgentSessionRuntime, holdRuntimeSession } from "../../core/agent-session-runtime.ts";
 import { ClientAdmissions } from "./client-admissions.ts";
 import { EffectLedger } from "./effect-ledger.ts";
+import { adoptRuntimePersona } from "./session-entry-persona.ts";
 import type { PreparableRuntimeFactory } from "./host-warm.ts";
 import { type RpcSessionEntry, RpcSessionRegistryError, type SessionRuntime } from "./session-registry-types.ts";
 
@@ -13,6 +14,7 @@ export function createEntrySwitchSession(
 	entry: RpcSessionEntry,
 	createRuntime: PreparableRuntimeFactory,
 	syncRuntimeMetadata: () => void,
+	followRunningSession: () => void,
 ): SessionRuntime["switchSession"] {
 	return (sessionPath, options) => {
 		const operation = entry.lifecycleMutex.then(async () => {
@@ -23,6 +25,7 @@ export function createEntrySwitchSession(
 			const cwdOverride = options?.cwdOverride;
 			const cwdChanged = cwdOverride !== undefined && runtime.session.sessionManager.getCwd() !== cwdOverride;
 			const result = await runtime.switchSession(sessionPath, options);
+			if (!result.cancelled) adoptRuntimePersona(entry, runtime.launchProfile?.persona);
 			if (result.cancelled || !cwdChanged) return result;
 
 			// A multi-session binding outlives an individual replacement. Keep the
@@ -44,6 +47,7 @@ export function createEntrySwitchSession(
 					hold,
 				);
 				replacement.setRebindSession(entry.rebindSession);
+				replacement.setAfterSessionSwap(followRunningSession);
 				ClientAdmissions.sealQueuedOnReplace(replacement);
 				EffectLedger.sealOnReplace(replacement);
 			} catch (error) {
