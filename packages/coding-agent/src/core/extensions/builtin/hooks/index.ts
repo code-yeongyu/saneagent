@@ -146,7 +146,7 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 
 	pi.on("session_start", async (event, ctx) => {
 		const state = refreshStateUncached(ctx);
-		notifyUntrustedProjectHooks(state.parsed.executableHandlers, ctx);
+		notifyUntrustedProjectHooks(state.heldBack, ctx);
 		const input = buildSessionStartHookInput(event, ctx);
 		const result = await dispatchLifecycleHookEvent({
 			cwd: ctx.cwd,

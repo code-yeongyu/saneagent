@@ -6,7 +6,7 @@ import { loadHookConfigSources } from "./config-loader.ts";
 import { emptyHookTrustState } from "./trust.ts";
 import { readHookTrustStateJson } from "./trust-state-json.ts";
 import { FileHookStateStorage } from "./trust-storage.ts";
-import type { HookTrustEntry, HookTrustState, ParsedHookConfig } from "./types.ts";
+import type { ExecutableHookHandler, HookTrustEntry, HookTrustState, ParsedHookConfig } from "./types.ts";
 
 export interface HooksSyncFs {
 	readonly existsSync: (path: string) => boolean;
@@ -16,6 +16,8 @@ export interface HooksSyncFs {
 
 export interface HookRuntimeSnapshot {
 	readonly parsed: ParsedHookConfig;
+	/** The project's own handlers an untrusted folder held back from `parsed`: what the person is told did not run. */
+	readonly heldBack: readonly ExecutableHookHandler[];
 	readonly trust: HookTrustState;
 	readonly storage: FileHookStateStorage;
 }
@@ -139,7 +141,8 @@ export function createHookStateCache(options: { readonly fs?: HooksSyncFs } = {}
 				: storage.read("project");
 		const rawTrust = mergeTrustStates(globalTrust, projectTrust);
 		const trust = filterMissingTrustSources(rawTrust, ctx);
-		const snapshot: HookRuntimeSnapshot = { parsed, trust, storage };
+		const heldBack = loaded.executableHandlers.filter((handler) => !parsed.executableHandlers.includes(handler));
+		const snapshot: HookRuntimeSnapshot = { parsed, heldBack, trust, storage };
 		cachedKey = key;
 		cachedSnapshot = snapshot;
 		return snapshot;
