@@ -9543,6 +9543,10 @@
      "sessionId": "<uuid:1>",
      "cwd": "<sandbox>/work",
      "projectTrusted": false,
+     "effectiveProjectTrust": {
+       "trusted": false,
+       "basis": "vacuous"
+     },
      "steering": [],
      "followUp": [],
      "ordered": [],

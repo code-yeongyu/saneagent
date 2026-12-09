@@ -8485,6 +8485,19 @@
 			],
 			"reason": "senpi#7274 (fixes #6134): a Worker a cell starts with a custom env on a Bun worker or inline kernel keeps the host's SENPI_KEEP_POWER_THROTTLING=1, so Windows EcoQoS stays as the user asked. The two contracts spawn a real Bun kernel (test/fixtures/worker-power-preference-driver.ts) with configured, inactive permission rules, the only Bun case that still routes cell Workers through the permission host after senpi#6574. No prompt, schema or import changes.",
 			"changes": []
+		},
+		"project-trust-settings-scope": {
+			"additions": [
+				"legacyContracts/test/settings-reach-user.test.ts/Given a settings file with a problem When the host cannot tell whether the project is trusted, then the session still starts and the project file is reported as ignored",
+				"legacyContracts/test/settings-reach-user.test.ts/Given a project settings file that names languages.pyInterpreter When the project is not trusted, then its codemode file's content is never read: only the ignored notice, no parse warning"
+			],
+			"reason": "Project trust covers every settings file the engine loads: a host that cannot tell whether the project is trusted now treats it as untrusted, so the project settings file is reported as ignored instead of being read, and an untrusted project's codemode file is never read either. The old row name is no longer measured; its successor asserts the session still starts. No prompt, schema or import changes.",
+			"changes": [
+				{
+					"key": "legacyContracts/test/settings-reach-user.test.ts/Given a settings file with a problem When the host cannot tell whether the project is trusted, then the session still starts without a warning",
+					"reason": "Project trust covers every settings file the engine loads: a host that cannot tell whether the project is trusted now treats it as untrusted, so the project settings file is reported as ignored instead of being read, and an untrusted project's codemode file is never read either. The old row name is no longer measured; its successor asserts the session still starts. No prompt, schema or import changes."
+				}
+			]
 		}
 	}
 }

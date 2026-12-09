@@ -7371,7 +7371,6 @@
       "test/settings-reach-user.test.ts/Given a settings file with a problem When a print-mode session starts, then the warning goes to stderr": "passed",
       "test/settings-reach-user.test.ts/Given a settings file with a problem When languages.pyInterpreter names a missing executable, then the warning names the setting": "passed",
       "test/settings-reach-user.test.ts/Given a settings file with a problem When the settings file is valid and complete, then the user gets no warning": "passed",
-      "test/settings-reach-user.test.ts/Given a settings file with a problem When the host cannot tell whether the project is trusted, then the session still starts without a warning": "passed",
       "test/settings-reach-user.test.ts/Given a project settings file that names languages.pyInterpreter When the project is not trusted, then the interpreter it names is never run and the user is told why": "passed",
       "test/settings-reach-user.test.ts/Given a project settings file that names languages.pyInterpreter When the host cannot tell whether the project is trusted, then the interpreter is treated as untrusted and never run": "passed",
       "test/settings-reach-user.test.ts/Given a project settings file that names languages.pyInterpreter When the project is trusted, then the interpreter it names is used": "passed",
