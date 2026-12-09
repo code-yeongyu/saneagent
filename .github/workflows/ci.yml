@@ -1494,6 +1494,21 @@ jobs:
       - name: Slow and hung bootstrap regressions
         working-directory: packages/senpi-codemode
         run: bun ../../scripts/run-tests.mjs vitest run test/py-kernel-startup.test.ts test/py-kernel.test.ts test/py-kernel-child-error.test.ts
+      # senpi#8463: a session's Python kernel runs under the permission core with the kill guard on; until senpi#8460 every
+      # authorized spawn or bytecode write there was refused, and no Windows job ran a cell in that configuration.
+      - name: Python cells under the permission core with the kill guard on
+        working-directory: packages/senpi-codemode
+        shell: bash
+        run: |
+          bun ../../scripts/run-tests.mjs vitest run test/py-kernel-permission-kill-guard.test.ts --reporter=default --reporter=json --outputFile.json=vitest-permission-kill-guard.json
+          # A skipped test is not a pass: every case must have run on this Windows interpreter.
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("vitest-permission-kill-guard.json", "utf8"));
+            const results = r.testResults.flatMap((file) => file.assertionResults);
+            const passed = results.filter((a) => a.status === "passed").length;
+            console.log("permission core + kill guard: passed=" + passed + " total=" + results.length);
+            if (results.length < 4 || passed !== results.length) process.exit(1);
+          '
       - name: Upload Python kernel stall diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
