@@ -229,8 +229,9 @@ async function refreshCursorCredential(credential: OAuthCredential, signal: Abor
 /**
  * Renews a login session the way the Cursor IDE does: a `refresh_token`
  * grant to `oauth/token` with the IDE's public OAuth client id. The
- * renewed session token is both the access and the refresh credential
- * unless the response rotates the refresh token. Cursor answers a session
+ * response's `access_token` becomes the access credential; the stored
+ * refresh token is kept unless the response rotates it (upstream
+ * oh-my-pi f5b78e8: `refresh_token || refreshToken`). Cursor answers a session
  * it will not renew with 200 and `shouldLogout: true`; that is a
  * permanent re-login failure (`invalid_grant`), never a transient one.
  */
