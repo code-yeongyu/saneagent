@@ -66,6 +66,8 @@ describe("discoverProviderModels", () => {
 		server.listing.body = {
 			data: [
 				{ id: "advertised", max_context_tokens: 640000 },
+				// Only `context_length`: no explicit window and no catalog entry, so the advertised value must be what resolves.
+				{ id: "context-length-only-3824", context_length: 512000 },
 				{ id: "explicit", context_length: 640000 },
 				{ id: "invalid", context_length: -1 },
 			],
@@ -73,6 +75,7 @@ describe("discoverProviderModels", () => {
 		writeProvider({ models: [{ id: "explicit", contextWindow: 274000 }] });
 		await discover();
 		expect((await runtimeModel("advertised")).contextWindow).toBe(640000);
+		expect((await runtimeModel("context-length-only-3824")).contextWindow).toBe(512000);
 		expect((await runtimeModel("explicit")).contextWindow).toBe(274000);
 		expect((await runtimeModel("invalid")).contextWindow).toBe(128000);
 	});
