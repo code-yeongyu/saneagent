@@ -32,6 +32,8 @@ export function buildOpeningEntry(input: {
 	readonly now: number;
 	readonly createRuntime: PreparableRuntimeFactory;
 	readonly sync: () => void;
+	readonly follow: (entry: RpcSessionEntry) => void;
+	readonly reserveSwitchTarget: (entry: RpcSessionEntry, sessionPath: string) => () => void;
 }): OpeningEntry {
 	const { profile, sessionPath, requestedDurableId, options } = input;
 	// Resume vs create parity (D1 + omo SenpiSessionRuntime.ts:198-200):
@@ -45,11 +47,12 @@ export function buildOpeningEntry(input: {
 	// on a resume - the ask-user dangling-question hook - stays unreachable from
 	// the RPC restart path. A session created by this open stays "startup".
 	const sessionStartEvent: SessionStartEvent | undefined =
-		isResume || profile.attended === false
+		isResume || profile.attended === false || profile.continued === true
 			? {
 					type: "session_start",
 					reason: isResume ? "resume" : "startup",
 					...(profile.attended === false ? { attended: false } : {}),
+					...(profile.continued === true ? { continued: true } : {}),
 				}
 			: undefined;
 	const storedProfile = frozenProfile({ ...profile, ...(sessionPath ? { sessionPath } : {}) });
@@ -64,19 +67,26 @@ export function buildOpeningEntry(input: {
 	openCompletion.catch(() => {});
 	const entry: RpcSessionEntry = {
 		state: "opening",
+		...(options?.speculative ? { speculative: true } : {}),
 		scope: new ProviderScope(),
 		profile: storedProfile,
 		...sessionIdentity(storedProfile),
 		sessionPath,
 		reservationKey: sessionPath,
 		cwd: storedProfile.cwd,
-		attachments: 1,
+		attachments: options?.speculative || options?.unattached ? 0 : 1,
 		retainOnDisconnect: options?.retainOnDisconnect === true,
 		lastCommandAt: input.now,
 		lifecycleMutex: Promise.resolve(),
 		openCompletion,
 	};
-	entry.switchSession = createEntrySwitchSession(entry, input.createRuntime, input.sync);
+	entry.switchSession = createEntrySwitchSession(
+		entry,
+		input.createRuntime,
+		input.sync,
+		() => input.follow(entry),
+		(target) => input.reserveSwitchTarget(entry, target),
+	);
 	// Recorded before the first await so the synchronous collision guard sees an open that is still
 	// being built. `manager.getSessionId()` overwrites it later with the authoritative value, which on
 	// a resume is the header's id, not the requested one.

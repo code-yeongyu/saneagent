@@ -7,7 +7,9 @@ import { AuthStorage } from "./auth-storage.ts";
 import type { HostMcpRegistry } from "./extensions/builtin/mcp/host-registry.ts";
 import type { ServiceTier } from "./extensions/builtin/service-tier.ts";
 import type { SessionStartEvent, ToolDefinition } from "./extensions/index.ts";
+import { reportExtensionFailureLine } from "./extensions/error-notice.ts";
 import { drainPendingProviderRegistrations } from "./extensions/loader.ts";
+import { extensionFailureFields } from "./extensions/user-facing-error.ts";
 import { ModelRegistry } from "./model-registry.ts";
 import { ModelRuntime } from "./model-runtime.ts";
 import {
@@ -62,6 +64,10 @@ export interface CreateAgentSessionServicesOptions {
  */
 export interface CreateAgentSessionFromServicesOptions {
 	services: AgentSessionServices;
+	/** The session's execution-pipeline receipt sink (see `CreateAgentSessionOptions.executionPipelineWitness`). */
+	executionPipelineWitness?: CreateAgentSessionOptions["executionPipelineWitness"];
+	/** The hosted step commit (see `CreateAgentSessionOptions.commitStep`); unset outside hosted custody. */
+	commitStep?: CreateAgentSessionOptions["commitStep"];
 	sessionManager: SessionManager;
 	sessionStartEvent?: SessionStartEvent;
 	model?: Model<any>;
@@ -89,6 +95,7 @@ export interface CreateAgentSessionFromServicesOptions {
 	promptSurface?: CreateAgentSessionOptions["promptSurface"];
 	browserEngine?: CreateAgentSessionOptions["browserEngine"];
 	sessionEnv?: CreateAgentSessionOptions["sessionEnv"];
+	grants?: CreateAgentSessionOptions["grants"];
 	toolRuntime?: CreateAgentSessionOptions["toolRuntime"];
 }
 
@@ -107,6 +114,11 @@ export interface AgentSessionServices {
 	settingsManager: SettingsManager;
 	resourceLoader: ResourceLoader;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
+	/**
+	 * Settles once the background network catalog refresh of a runtime built for this session has
+	 * published. Absent for a shared runtime, which its host refreshes.
+	 */
+	catalogRefresh?: Promise<void>;
 }
 
 function applyExtensionFlagValues(
@@ -218,10 +230,13 @@ export async function createAgentSessionServices(
 				registeredProviders.add(registration.provider.id);
 			}
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
 			diagnostics.push({
 				type: "error",
-				message: `Extension "${registration.extensionPath}" error: ${message}`,
+				message: reportExtensionFailureLine({
+					extensionPath: registration.extensionPath,
+					event: "register_provider",
+					...extensionFailureFields(error),
+				}),
 			});
 		}
 	}
@@ -229,9 +244,15 @@ export async function createAgentSessionServices(
 	// it just composed. A runtime shared across a host's sessions already holds
 	// every provider earlier opens refreshed, so this open recomposes only what
 	// it added - an unscoped refresh there rebuilt every provider on every open,
-	// serialized on the one instance (senpi#1844).
+	// serialized on the one instance (senpi#1844). A models.json edited while the
+	// host had no open session (so no config-reload watcher saw it) is read here,
+	// and only then is every provider rebuilt (senpi#7645).
+	let catalogRefresh: Promise<void> | undefined;
 	if (options.modelRuntime === undefined) {
 		await modelRuntime.refresh({ allowNetwork: false });
+		catalogRefresh = modelRuntime.startBackgroundCatalogRefresh();
+	} else if (await modelRuntime.refreshIfConfigChanged({ allowNetwork: false })) {
+		// The full rebuild composed this open's registrations too.
 	} else if (registeredProviders.size > 0) {
 		await modelRuntime.refresh({ allowNetwork: false, providers: [...registeredProviders] });
 	}
@@ -239,10 +260,13 @@ export async function createAgentSessionServices(
 		try {
 			modelRuntime.registerVirtualModel(definition);
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
 			diagnostics.push({
 				type: "error",
-				message: `Extension "${extensionPath}" error: ${message}`,
+				message: reportExtensionFailureLine({
+					extensionPath,
+					event: "register_virtual_model",
+					...extensionFailureFields(error),
+				}),
 			});
 		}
 	}
@@ -258,6 +282,7 @@ export async function createAgentSessionServices(
 		settingsManager,
 		resourceLoader,
 		diagnostics,
+		...(catalogRefresh ? { catalogRefresh } : {}),
 	};
 }
 
@@ -272,6 +297,7 @@ export async function createAgentSessionFromServices(
 	options: CreateAgentSessionFromServicesOptions,
 ): Promise<CreateAgentSessionResult> {
 	return createAgentSession({
+		...(options.commitStep ? { commitStep: options.commitStep } : {}),
 		cwd: options.services.cwd,
 		agentDir: options.services.agentDir,
 		modelRuntime: options.services.modelRuntime,
@@ -296,6 +322,8 @@ export async function createAgentSessionFromServices(
 		promptSurface: options.promptSurface,
 		browserEngine: options.browserEngine,
 		sessionEnv: options.sessionEnv,
+		grants: options.grants,
+		executionPipelineWitness: options.executionPipelineWitness,
 		...(options.toolRuntime !== undefined ? { toolRuntime: options.toolRuntime } : {}),
 	});
 }

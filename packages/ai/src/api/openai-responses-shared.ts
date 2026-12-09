@@ -47,6 +47,7 @@ import { shortHash } from "../utils/hash.ts";
 import { parseStreamingJson } from "../utils/json-parse.ts";
 import { reportedCount } from "../utils/reported-count.ts";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.ts";
+import { normalizeToolParametersForObjectRoot } from "../utils/tool-schema-compat.ts";
 import { getSystemMessageText, renderSystemMessageUpdate } from "../utils/text.ts";
 import { getCurrentTools, getDeclaredTools, resolveTranscript, resolveTranscriptTools } from "../utils/transcript.ts";
 import {
@@ -213,6 +214,19 @@ type ResponseInputItem =
 
 export const CUSTOM_TOOL_CALL_ITEM_ID_SENTINEL = "custom";
 
+/**
+ * Models Ultrafast is documented for (OpenAI prices GPT-6 Astra, GPT-6.1 Sol and both GPT-6.2 tiers' Ultrafast at
+ * 6x Standard on the API and 8x of a ChatGPT plan's included usage). One list, read by both
+ * pricing adapters and the selection warning, so the next Ultrafast model needs a single edit
+ * (senpi#2978).
+ */
+export const ULTRAFAST_DOCUMENTED_MODEL_IDS: ReadonlySet<string> = new Set([
+	"gpt-6-astra",
+	"gpt-6.1-sol",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
+]);
+
 type ResponseFunctionTool = Extract<OpenAITool, { type: "function" }>;
 
 function isResponseCustomToolCallItem(item: { type?: string }): item is ResponseCustomToolCallItem {
@@ -262,9 +276,10 @@ export type ResponsesDeferredToolsMode = "additional-tools" | "tool-search";
 
 /** `additional_tools` items win over client tool search when a model supports both. */
 export function resolveResponsesDeferredToolsMode(
-	compat: { supportsAdditionalTools?: boolean; supportsToolSearch?: boolean } | undefined,
+	compat: { supportsAdditionalTools?: boolean; supportsToolSearch?: boolean; siwc?: boolean } | undefined,
 ): ResponsesDeferredToolsMode | undefined {
 	if (compat?.supportsAdditionalTools) return "additional-tools";
+	if (compat?.siwc) return undefined;
 	return compat?.supportsToolSearch ? "tool-search" : undefined;
 }
 
@@ -382,14 +397,19 @@ export function convertResponsesMessages<TApi extends Api>(
 	};
 	const includeInitialSystemMessage = options?.includeSystemPrompt ?? true;
 	const compat = model.compat as { supportsDeveloperRole?: boolean } | undefined;
-	const instructionRole = model.reasoning && compat?.supportsDeveloperRole !== false ? "developer" : "system";
+	const instructionRole =
+		(model.compat as { siwc?: boolean } | undefined)?.siwc ||
+		(model.reasoning && compat?.supportsDeveloperRole !== false)
+			? "developer"
+			: "system";
 
 	let msgIndex = 0;
 	let sourceIndex = 0;
 	for (const msg of transformedMessages) {
 		const isLeadingSystemMessage = sourceIndex++ === 0 && msg.role === "system";
 		if (msg.role === "configurationUpdate") {
-			if (!supportsConfigurationUpdate(model)) continue;
+			// Sign in with ChatGPT rejects the item; openai-responses sends the level as reasoning.effort (senpi#6607).
+			if (!supportsConfigurationUpdate(model) || (model.compat as { siwc?: boolean } | undefined)?.siwc) continue;
 			const previous = messages[messages.length - 1];
 			if (previous?.type === "configuration_update") {
 				messages[messages.length - 1] = {
@@ -718,7 +738,12 @@ export function convertResponsesTools(tools: readonly Tool[], options?: ConvertR
 			type: "function",
 			name: tool.name,
 			description: tool.description,
-			parameters: getJsonSchemaToolParameters(tool, strict === true) as ResponseFunctionTool["parameters"],
+			// OpenAI rejects a function whose root schema is not a plain object (#7092); strict mode is still
+			// decided on the original schema above.
+			parameters: getJsonSchemaToolParameters(
+				{ ...tool, parameters: normalizeToolParametersForObjectRoot({ ...tool.parameters }) },
+				strict === true,
+			) as ResponseFunctionTool["parameters"],
 			...(options?.toolSearchResult ? { defer_loading: true } : {}),
 		};
 		if (supportsStrictMode) {
@@ -1260,7 +1285,12 @@ export async function processResponsesStream<TApi extends Api>(
 		} else if (event.type === "response.completed" || event.type === "response.incomplete") {
 			finalizeResponse(event.response);
 			if (options?.siwc && event.type === "response.incomplete") {
-				throw new Error(`Response incomplete: ${event.response.incomplete_details?.reason ?? "unknown reason"}`);
+				const reason = event.response.incomplete_details?.reason ?? "unknown reason";
+				const recovery =
+					reason === "max_output_tokens"
+						? ". The answer was cut off at the output token limit; ask the model to continue, or raise the output token limit."
+						: "";
+				throw new Error(`Response incomplete: ${reason}${recovery}`);
 			}
 		} else if (event.type === "error") {
 			const errorEvent = event as typeof event & {

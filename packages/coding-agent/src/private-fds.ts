@@ -1,17 +1,14 @@
 import { closeSync, fstatSync } from "node:fs";
 import type { Duplex } from "node:stream";
 import { isMainThread } from "node:worker_threads";
+import { releaseInheritedStartupFillers } from "./private-fd-startup-fillers.ts";
+import { decodePrivateFdTable, PRIVATE_FDS_TABLE_ENV } from "./private-fd-table.ts";
 import { inheritedDuplex, isFifoMode } from "./utils/inherited-duplex.ts";
 import { clearPrivateFdInherit } from "./utils/private-fd-inherit.ts";
 
-const TABLE_ENV = "SENPI_PRIVATE_FDS";
 /** Set only on the supervisor-to-engine hop: the engine claims its channels and never forwards them. */
 export const PRIVATE_FDS_FINAL_ENV = "SENPI_PRIVATE_FDS_FINAL";
-/** Forwarded in place of a table that was present but yielded no names, so every hop reads the same state. */
-export const UNPARSEABLE_TABLE = "unparseable";
 const STATE = Symbol.for("senpi.private-fds.v3");
-const NAME = /^[a-z][a-z0-9-]{0,63}$/;
-const QUOTED_NAME = /"([a-z][a-z0-9-]{0,63})"\s*:/g;
 
 /** A name maps to a descriptor, or to null when the launcher declared it without a usable one. */
 export type PrivateFdEntry = number | readonly [number, number] | null;
@@ -40,6 +37,10 @@ export type PrivateFdForward =
 interface PrivateFdState {
 	readonly present: boolean;
 	readonly declared: ReadonlySet<string>;
+	/** Names the table gave a descriptor (not `null`); absent in a state an older engine copy stored. */
+	readonly offered?: Set<string>;
+	/** A table was present and did not parse (cut short, over the read limit, or not a table at all). */
+	readonly unreadable?: boolean;
 	readonly unparseable: boolean;
 	readonly channels: Map<string, Exclude<PrivateFdEntry, null>>;
 	readonly forward: Map<string, PrivateFdEntry>;
@@ -64,7 +65,7 @@ function isState(value: unknown): value is PrivateFdState {
  * at least 21 close-on-exec at startup, while Node on Linux leaks 24 and above into every child it
  * spawns. POSIX adopts only 5..15; Windows pairs instead clear inheritance explicitly at receipt.
  */
-const ADOPTABLE_MAX = 15;
+export const ADOPTABLE_MAX = 15;
 
 /**
  * The runtime's own IPC channel is an AF_UNIX socketpair too. Node names its descriptor; Bun exposes the
@@ -147,22 +148,15 @@ export function parseTable(
 	readonly entries: Map<string, PrivateFdEntry>;
 	readonly parsed: boolean;
 	readonly discard: ReadonlySet<number>;
+	readonly offered: ReadonlySet<string>;
 } {
-	let value: unknown;
-	try {
-		value = encoded.length > 4096 ? undefined : JSON.parse(encoded);
-	} catch {
-		value = undefined;
-	}
+	const table = decodePrivateFdTable(encoded);
 	const entries = new Map<string, PrivateFdEntry>();
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		for (const match of encoded.slice(0, 4096).matchAll(QUOTED_NAME)) {
-			const name = match[1];
-			if (name !== undefined) entries.set(name, null);
-		}
-		return { entries, parsed: false, discard: new Set() };
+	if (!table.parsed) {
+		for (const name of table.names) entries.set(name, null);
+		return { entries, parsed: false, discard: new Set(), offered: new Set(table.names) };
 	}
-	const raw = Object.entries(value).filter(([name]) => NAME.test(name));
+	const raw = table.entries;
 	const runtime: PrivateFdInspection = {
 		platform: process.platform,
 		bun: process.versions.bun,
@@ -176,7 +170,7 @@ export function parseTable(
 	const cleared = new Map<number, boolean>();
 	if (runtime.platform === "win32") {
 		// Protect refused handles too, before any shape, alias, IPC, proof or type decision.
-		for (const fd of Object.values(value)) {
+		for (const fd of table.values) {
 			for (const number of Array.isArray(fd) ? fd : [fd]) {
 				if (inRange(number) && !cleared.has(number)) cleared.set(number, runtime.clearInherit(number));
 			}
@@ -190,7 +184,9 @@ export function parseTable(
 		}
 	}
 	const discard = new Set<number>();
+	const offered = new Set<string>();
 	for (const [name, fd] of raw) {
+		if (fd !== null) offered.add(name);
 		// A descriptor named twice belongs to neither name.
 		const numbers: unknown[] = Array.isArray(fd) ? fd : [fd];
 		const shared = numbers.some((number) => typeof number === "number" && (counts.get(number) ?? 0) > 1);
@@ -200,7 +196,7 @@ export function parseTable(
 	}
 	// A handle that stays inheritable would reach every child this process spawns, so close it like POSIX does.
 	for (const [fd, ok] of cleared) if (!ok && fd !== runtime.ipc) discard.add(fd);
-	return { entries, parsed: true, discard };
+	return { entries, parsed: true, discard, offered };
 }
 
 /** A discarded Windows name may not be open at all (its clear failed for that reason): nothing to close then. */
@@ -216,24 +212,42 @@ export function closeDiscarded(fd: number, close: (fd: number) => void = closeSy
 function capturedState(): PrivateFdState {
 	const previous: unknown = Reflect.get(globalThis, STATE);
 	if (isState(previous)) return previous;
-	const encoded = isMainThread ? process.env[TABLE_ENV] : undefined;
+	// The filler release must see the table it exempts, so it runs here, before the table leaves the environment, not
+	// only from an entry's earlier import: a bundled entry evaluates its own body after every imported chunk, which put
+	// the release after this capture and closed the private slots as fillers (senpi#6769). It is idempotent.
+	if (isMainThread) releaseInheritedStartupFillers(process.env);
+	const encoded = isMainThread ? process.env[PRIVATE_FDS_TABLE_ENV] : undefined;
 	const final = isMainThread && process.env[PRIVATE_FDS_FINAL_ENV] === "1";
 	if (isMainThread) {
-		delete process.env[TABLE_ENV];
+		delete process.env[PRIVATE_FDS_TABLE_ENV];
 		delete process.env[PRIVATE_FDS_FINAL_ENV];
 	}
-	const { entries, parsed, discard } = encoded
+	const {
+		entries,
+		parsed,
+		discard,
+		offered: offeredNames,
+	} = encoded
 		? parseTable(encoded)
-		: { entries: new Map<string, PrivateFdEntry>(), parsed: true, discard: new Set<number>() };
+		: {
+				entries: new Map<string, PrivateFdEntry>(),
+				parsed: true,
+				discard: new Set<number>(),
+				offered: new Set<string>(),
+			};
 	for (const fd of discard) closeDiscarded(fd);
 	const unparseable = !parsed && entries.size === 0;
 	const state: PrivateFdState = {
 		present: Boolean(encoded),
 		declared: new Set(entries.keys()),
+		offered: new Set(offeredNames),
+		unreadable: Boolean(encoded) && !parsed,
 		unparseable,
 		channels: new Map(),
 		forward: new Map(),
-		forwardUnparseable: unparseable && !final,
+		// Every table that did not parse forwards the marker, not only a nameless one: a hop must never turn it into a
+		// table that parses (B10).
+		forwardUnparseable: !parsed && !final,
 	};
 	for (const [name, fd] of entries) {
 		if (fd !== null) state.channels.set(name, fd);
@@ -250,6 +264,28 @@ export function privateChannelDeclared(name: string): boolean {
 	return state.declared.has(name);
 }
 
+/**
+ * True when the launcher gave this name a descriptor, usable or not, and nothing in this process has taken it yet. A
+ * name declared `null` was taken by an earlier hop; a name offered a descriptor this process could not adopt is a
+ * channel that failed.
+ */
+export function privateChannelOffered(name: string): boolean {
+	return state.offered?.has(name) ?? false;
+}
+
+/**
+ * True when this launch carried a private table that did not parse, whatever names it still quotes: it cannot prove
+ * which channels it declared.
+ */
+export function privateFdTableUnreadable(): boolean {
+	return state.unreadable ?? false;
+}
+
+/** True while this process holds an adoptable channel for the name, not yet taken. */
+export function privateChannelAdoptable(name: string): boolean {
+	return state.channels.has(name);
+}
+
 /** True when this launch carried a table at all, even one that does not parse. */
 export function privateTablePresent(): boolean {
 	return state.present;
@@ -262,6 +298,7 @@ export function privateFdTableUnparseable(): boolean {
 
 /** Claim once. The caller owns disposal of the socket or both halves of the pipe pair. */
 export function takeInheritedPrivateChannel(name: string): Duplex | undefined {
+	state.offered?.delete(name);
 	const fd = state.channels.get(name);
 	if (fd === undefined) return undefined;
 	state.channels.delete(name);

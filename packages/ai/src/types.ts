@@ -25,8 +25,9 @@ export type { SessionAffinityFormat } from "./openai-responses-compat.ts";
 export type OpenAIResponsesCompat = BaseOpenAIResponsesCompat & {
 	/**
 	 * The selected credential uses Sign in with ChatGPT plan usage on the public Responses API.
-	 * Set per credential route, not by token prefix or provider id. Never set for API keys
-	 * or the ChatGPT backend/Codex route.
+	 * Set per credential route, not by token prefix or provider id. Forces HTTP/SSE and SIWC
+	 * request restrictions; deferred tools use additional_tools when supported, otherwise eager tools.
+	 * Default: false. Never set for API keys or the ChatGPT backend/Codex route.
 	 */
 	siwc?: boolean;
 	/**
@@ -213,6 +214,12 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
 	 */
 	affinitySessionId?: string;
 	/**
+	 * The originating session's policy (`open_session.persona.grants`); absent is unrestricted. A subprocess-backed
+	 * provider that loads instruction files, skills or prompt text of its own loads none the grants omit
+	 * (`context.files`, `skills`, `extensions.prompt`). Other providers ignore it.
+	 */
+	sessionGrants?: readonly string[];
+	/**
 	 * Identifies whether the stream belongs to the main agent loop or an auxiliary request.
 	 * An absent value must be treated as auxiliary as a fail-safe.
 	 */
@@ -310,6 +317,12 @@ export interface StreamOptions extends ProviderRequestOptions<Model<Api>> {
 	 * session-aware features. Ignored by providers that don't support it.
 	 */
 	sessionId?: string;
+	/**
+	 * Opaque, non-identifying routing key for the session. When set, Anthropic Messages sends it in
+	 * the session-affinity header instead of `sessionId`, so a gateway keeps the session on one
+	 * upstream account without learning the session id. Other providers ignore it.
+	 */
+	sessionAffinityKey?: string;
 	/**
 	 * Optional custom fields to merge into the outgoing provider request body.
 	 * Applied before `onPayload` so `onPayload` can observe/override them.
@@ -602,6 +615,13 @@ export interface Usage {
 	 * providers that expose a reasoning breakdown; left undefined by providers that don't.
 	 */
 	reasoning?: number;
+	/**
+	 * The billed `output` includes reasoning the provider delivered only as a summary (senpi#3399):
+	 * the summary streamed, but the reasoning itself ran before the first summary chunk. Stamped only
+	 * by adapters that know the request's reasoning-display mode; consumers must not infer it from
+	 * stream content.
+	 */
+	reasoningSummarized?: true;
 	totalTokens: number;
 	cost: {
 		input: number;
@@ -789,14 +809,20 @@ export interface AssistantMessage {
 	deferred?: DeferredHandle;
 	errorMessage?: string;
 	/**
-	 * Redaction-safe cause: a provider limit projected as user-facing advice, or a model id its route does not
-	 * serve (`model_config`, never retried or fallen back).
+	 * Redaction-safe cause: a provider limit, a model id its route does not serve (`model_config`,
+	 * never retried or fallen back), or local account labels requiring sign-in.
 	 */
-	errorCause?: { type: "usage_limit"; scope: "account" | "model" } | { type: "model_config"; model: string };
+	errorCause?:
+		| { type: "usage_limit"; scope: "account" | "model" }
+		| { type: "model_config"; model: string }
+		| { type: "sign_in_required"; accountNames: readonly string[] };
 	/** Structured provider failure family, minted only by a provider adapter from structured error metadata. */
 	providerDiagnostic?: ProviderDiagnostic;
-	/** Explicit owner for an abort initiated by the provider retry watchdog. */
-	abortSource?: "provider";
+	/**
+	 * Explicit owner of an abort: the provider retry watchdog, or the session's compaction, which stopped the turn to
+	 * rebuild its context and continues the work afterwards (senpi#4172).
+	 */
+	abortSource?: "provider" | "compaction";
 	/**
 	 * Set when the run failed in local code (session bookkeeping, a local file) rather than in a provider request.
 	 * No model produced the failure, so retry and model fallback must not act on it.
@@ -837,6 +863,11 @@ export interface NestedToolCallRecord {
 	/** `unfinished`: the call was still running when the calling tool finished. */
 	status: "ok" | "error" | "unfinished";
 	durationMs?: number;
+	/** Stage times on instrumented sessions. A call blocked before execution spends all its time in preflight. */
+	preflightMs?: number;
+	executeMs?: number;
+	afterMs?: number;
+	slowestHandlers?: { hookName: "PreToolUse" | "PostToolUse"; extensionPath: string; durationMs: number }[];
 	/** Error text, truncated. */
 	error?: string;
 }

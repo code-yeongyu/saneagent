@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { vitestMaxWorkers } from "../../scripts/heavy-run-workers.mjs";
 
 const src = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
 
@@ -11,6 +12,7 @@ export default defineConfig({
 	test: {
 		globals: true,
 		environment: "node",
+		maxWorkers: vitestMaxWorkers(),
 		reporters: process.env.GITHUB_ACTIONS ? ["dot", "github-actions"] : ["dot"],
 	},
 	resolve: {
@@ -21,6 +23,7 @@ export default defineConfig({
 			{ find: /^@earendil-works\/pi-ai$/, replacement: src("../ai/src/index.ts") },
 			{ find: /^@earendil-works\/pi-ai\/(.+)$/, replacement: `${src("../ai/src/")}$1.ts` },
 			{ find: /^@earendil-works\/pi-telemetry$/, replacement: src("../telemetry/src/index.ts") },
+			{ find: /^@earendil-works\/pi-realm-registry$/, replacement: src("../realm-registry/src/index.ts") },
 			{ find: /^@earendil-works\/pi-protocol$/, replacement: src("../protocol/src/index.ts") },
 		],
 	},

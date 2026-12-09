@@ -1,3 +1,4 @@
+import type { TelemetryCallersVerdict } from "../../core/telemetry-consent.ts";
 import type { BrowserEngine } from "../../core/browser-engine.ts";
 import type { PromptSurface } from "../../core/dynamic-prompt/types.ts";
 import { compactUpdatesEnabled } from "../../core/engine-socket-flag.ts";
@@ -8,10 +9,11 @@ import type { CliRuntimeConfiguration } from "../../main.ts";
 import type { RpcConnectionOptions } from "./connection-handler.ts";
 import { workerCapabilities } from "./worker-client-capabilities.ts";
 import { captureAdmissionReply, withAdmissionReply } from "./compact-admission-reply.ts";
+import { commandAuthority } from "./command-authority.ts";
 import { roleConnection } from "./connection-roles.ts";
+import { originField } from "./remote-origin.ts";
 import { answeredUiRequestId, isGrantSelectRequest, refusedExtensionUiResponse } from "./extension-ui-response.ts";
 import { enqueueLegacyRecord } from "./legacy-record-depth.ts";
-import type { SecretInputRoute } from "./secret-input-requests.ts";
 import type { RpcSessionBinding } from "./session-binding.ts";
 import type { RpcExtensionUIResponse } from "./rpc-types.ts";
 import { SessionAcceptanceLane } from "./session-acceptance-lane.ts";
@@ -21,11 +23,12 @@ import type { SessionEventWriter } from "./session-event-writer.ts";
 import type { RpcSessionLaunchProfile } from "./session-registry.ts";
 import type { HostToSessionWorker, SessionWorkerToHost, WorkerSnapshot } from "./session-worker-protocol.ts";
 import { subscriptionLimits } from "../../core/subscription-limits/limit-store.ts";
+import { refreshSubscriptionUsage, type UsageRefreshOutcome } from "../../core/subscription-limits/usage-poller.ts";
 import { SessionWorkerRequests, type WorkerRequestInput } from "./session-worker-requests.ts";
 import { WorkerIntake } from "./session-worker-intake.ts";
 import { acknowledge, acknowledgeGrant } from "./session-worker-signals.ts";
 import { WorkerOwnerGates } from "./session-worker-owners.ts";
-import { WorkerSecretIds } from "./session-worker-secrets.ts";
+import { WorkerHostSecrets } from "./session-worker-host-secrets.ts";
 import { randomUUID } from "node:crypto";
 import type { McpFormBinding } from "../../core/mcp-form-types.ts";
 import { recoveryAgentDir } from "./compact-storage-health.ts";
@@ -34,8 +37,10 @@ import { startSessionWorker } from "./session-worker-start.ts";
 import { reconcileWorkerReplacement } from "./session-worker-replacement.ts";
 
 export class SessionWorkerClient {
-	private secretRoute?: SecretInputRoute;
-	private readonly secretIds = new WorkerSecretIds();
+	private readonly secrets = new WorkerHostSecrets({
+		post: (message) => this.post(message),
+		request: (message) => this.request(message),
+	});
 	private privateBinding?: McpFormBinding;
 	private stopPrivateBinding?: () => void;
 	private readonly privateOperations = new Map<
@@ -83,8 +88,7 @@ export class SessionWorkerClient {
 		this.exited = new Promise((resolve, reject) => {
 			this.worker.once("exit", () => {
 				this.intake?.permits.close();
-				for (const id of this.secretIds.ids()) this.secretRoute?.forget(id);
-				this.secretIds.clear();
+				this.secrets.exited();
 				this.stopPrivateBinding?.();
 				this.privateBinding?.dispose();
 				this.owners.retireAll();
@@ -114,7 +118,10 @@ export class SessionWorkerClient {
 		this.worker.on("error", (error: unknown) => this.fail(error instanceof Error ? error.message : String(error)));
 	}
 
-	async prepare(configuration: CliRuntimeConfiguration, profile: RpcSessionLaunchProfile): Promise<string> {
+	async prepare(
+		configuration: CliRuntimeConfiguration,
+		profile: RpcSessionLaunchProfile,
+	): Promise<string | undefined> {
 		// The host's poller feeds only the host's store and the isolate reads its own copy, so the isolate starts
 		// from the host's records and then receives each change (senpi#3695). Subscribing before the request is
 		// posted keeps a change that lands in between ordered after the snapshot.
@@ -142,6 +149,12 @@ export class SessionWorkerClient {
 	async setBrowserEngine(engine: BrowserEngine): Promise<void> {
 		const result = await this.request({ type: "browser_engine", engine });
 		if (result.type !== "result") throw new Error("Invalid worker browser_engine response");
+	}
+
+	/** The callers' half of the worker session's telemetry decision (senpi#7446), as the host recomputes it. */
+	async setTelemetryCallers(verdict: TelemetryCallersVerdict): Promise<void> {
+		const result = await this.request({ type: "telemetry_callers", verdict });
+		if (result.type !== "result") throw new Error("Invalid worker telemetry_callers response");
 	}
 
 	/** Moves the worker's live session to another permission preset (a later `open_session.permissionPreset`). */
@@ -199,7 +212,7 @@ export class SessionWorkerClient {
 	): Promise<RpcSessionBinding> {
 		this.sessionId = sessionId;
 		this.writer = writer;
-		this.secretRoute = writer.secretInputRoute(sessionId);
+		this.secrets.bind(sessionId, writer);
 		if (this.acceptance) writer.registerAcceptance(sessionId, this.acceptance);
 		// RULING-111 (LEAK-D): a diagnostic of the compact path; with the flag off the stderr stays as on main.
 		if (compactUpdatesEnabled())
@@ -208,12 +221,15 @@ export class SessionWorkerClient {
 			);
 		this.requestClose = requestClose;
 		this.options = options;
+		// omo-relay-daemon#307: the descriptor the attaching line captured at its start, never a lookup made now.
+		const bound = writer.connectionContext.delegation;
 		await this.request({
 			type: "bind",
 			sessionId,
 			capabilities: options.capabilities ?? [],
 			connection: writer.currentConnection(),
-			roles: options.connectionRoles?.rolesOf(roleConnection(writer.currentConnection())),
+			roles: options.connectionRoles?.rolesOf(roleConnection(writer.currentConnection()), bound?.incarnation),
+			...(bound === undefined ? {} : { delegation: bound }),
 			mcpFormsEnforced: writer.mcpPresenters !== undefined,
 		});
 		return {
@@ -227,24 +243,34 @@ export class SessionWorkerClient {
 					"type" in command && command.type === "extension_ui_response"
 						? answeredUiRequestId(command as RpcExtensionUIResponse)
 						: undefined;
-				if (answered !== undefined && writer.acceptWorkerGrantResponse(sessionId, answered, connection) === false)
+				if (answered !== undefined && writer.acceptWorkerGrantResponse(sessionId, answered, connection) === false) {
+					const response = command as RpcExtensionUIResponse;
+					writer.enqueue(sessionId, refusedExtensionUiResponse(response.id, "grant_answer_refused"));
 					return;
-				if (answered !== undefined && this.secretIds.has(answered) && !this.secretRoute?.accepts(answered)) {
+				}
+				if (answered !== undefined && this.secrets.refuses(answered)) {
 					const response = command as RpcExtensionUIResponse;
 					writer.enqueue(sessionId, refusedExtensionUiResponse(response.id, "secret_answer_refused"));
 					return;
 				}
+				const delegation = writer.connectionContext.delegation;
+				const exec = commandAuthority.getStore()?.exec;
 				await this.request({
 					type: "command",
 					admissionReply: captureAdmissionReply(),
 					command,
 					connection,
-					roles: options.connectionRoles?.rolesOf(roleConnection(connection)),
+					roles: options.connectionRoles?.rolesOf(roleConnection(connection), delegation?.incarnation),
+					...originField(options.connectionRoles?.originOf(connection)),
 					...(owner === undefined ? {} : { owner }),
+					...(delegation === undefined ? {} : { delegation }),
+					...(exec === undefined ? {} : { exec }),
 				});
 			},
 			cancelPendingExtensionUiRequests: () => this.post({ type: "cancel_ui" }),
-			connectionDetached: (connection) => this.postRetired(this.owners.detach(writer.connectionContext, connection)),
+			setAnswererPresence: (present) => this.post({ type: "answerer_presence", present }),
+			connectionDetached: (connection, incarnation) =>
+				this.postRetired(this.owners.detach(writer.connectionContext, connection, incarnation)),
 			dispose: async () => {
 				this.postRetired(this.owners.retireAll());
 				this.post({ type: "cancel_ui" });
@@ -273,6 +299,14 @@ export class SessionWorkerClient {
 		return this.exited;
 	}
 
+	/**
+	 * Ends this worker because the host cannot prove it runs the stricter telemetry policy its callers now require
+	 * (senpi#7446). A stopped worker collects and delivers nothing, which is the deny-safe outcome.
+	 */
+	failClosed(reason: string): void {
+		this.fail(reason);
+	}
+
 	quarantine(): void {
 		this.intake?.permits.close();
 		this.stopped = true;
@@ -294,56 +328,15 @@ export class SessionWorkerClient {
 	}
 
 	private receive(message: SessionWorkerToHost): void {
+		// A message from the worker is progress: the no-progress deadline restarts (senpi#6452).
+		this.requests.noteProgress();
 		if (this.stopped) {
 			if ("signal" in message && message.signal) acknowledge(message.signal, false);
 			return;
 		}
 		this.intake?.received(message);
+		if (this.secrets.receive(message)) return;
 		switch (message.type) {
-			case "secret_select": {
-				if (!this.secretIds.has(message.id) && !this.secretIds.admitsNew()) {
-					acknowledge(message.signal, false);
-					return;
-				}
-				const select = () => {
-					const reason =
-						this.secretRoute?.select(message.id, () => this.post({ type: "cancel_secret", id: message.id })) ??
-						(this.secretRoute ? undefined : "no_presenter");
-					if (reason === undefined) this.secretIds.add(message.id);
-					const result =
-						reason === undefined
-							? { accepted: true, connection: this.secretRoute?.presenter(message.id) }
-							: { accepted: false, reason };
-					const encoded = new TextEncoder().encode(JSON.stringify(result));
-					new Uint8Array(message.decision, 4).set(encoded);
-					Atomics.store(new Int32Array(message.decision, 0, 1), 0, encoded.length);
-					acknowledge(message.signal, true);
-				};
-				if (message.connection !== undefined && this.writer) this.writer.withConnection(message.connection, select);
-				else select();
-				return;
-			}
-			case "secret_frame":
-				if (!this.secretIds.admitFrame(message.id, message.record)) {
-					acknowledge(message.signal, false);
-					return;
-				}
-				this.secretRoute?.send(message.id, message.record);
-				acknowledge(message.signal, true);
-				return;
-			case "secret_settled":
-				this.secretRoute?.settled(message.id);
-				acknowledge(message.signal, true);
-				return;
-			case "secret_forget":
-				this.secretIds.forget(message.id);
-				this.secretRoute?.forget(message.id);
-				acknowledge(message.signal, true);
-				return;
-			case "secret_handshake":
-				this.writer?.setSoleSecretCapabilities(message.capabilities);
-				acknowledge(message.signal, true);
-				return;
 			case "mcp_form_bind": {
 				this.stopPrivateBinding?.();
 				this.privateBinding?.dispose();
@@ -424,6 +417,9 @@ export class SessionWorkerClient {
 				});
 				return;
 			}
+			case "secret_sealed_result":
+				this.requests.receive(message);
+				return;
 			case "prepared":
 			case "ready":
 			case "result": {
@@ -496,12 +492,14 @@ export class SessionWorkerClient {
 				}
 				let outputConnection = message.connection;
 				if (isGrantSelectRequest(record)) {
+					const title: unknown = Reflect.get(record, "title");
 					const target = writer.routeWorkerGrant(
 						sessionId,
 						record.id,
 						message.connection,
 						this.options.capabilities ?? [],
 						() => this.post({ type: "cancel_grant", id: record.id }),
+						typeof title === "string" ? title : undefined,
 					);
 					if (!target.accepted) {
 						acknowledge(message.signal, true);
@@ -515,7 +513,13 @@ export class SessionWorkerClient {
 						if (message.bootstrap) lane?.bootstrap(message.bootstrap);
 						else {
 							lane?.applyTranscript(message.transitions ?? []);
-							lane?.accept(record, message.recovery, frameUnit(message), message.canonicalRefused === true);
+							lane?.accept(
+								record,
+								message.recovery,
+								frameUnit(message),
+								message.canonicalRefused === true,
+								message.callKey,
+							);
 						}
 						if (!enqueueLegacyRecord(writer, sessionId, record)) {
 							acknowledge(message.signal, false);
@@ -580,6 +584,13 @@ export class SessionWorkerClient {
 			case "subscription_limits":
 				subscriptionLimits.adopt(message.limits);
 				return;
+			case "usage_refresh": {
+				// The host's poller re-reads; its reports reach the isolate through the mirror, posted before this answer.
+				const answer = (outcome: UsageRefreshOutcome) =>
+					this.post({ type: "usage_refreshed", id: message.id, outcome });
+				void refreshSubscriptionUsage(message.provider).then(answer, () => answer("unavailable"));
+				return;
+			}
 			case "failure":
 				this.fail(message.error);
 				return;
@@ -589,7 +600,11 @@ export class SessionWorkerClient {
 	private fail(error: string): void {
 		if (this.stopped) return;
 		this.acceptance?.retire("worker_failed");
-		this.callbacks.failure(error);
+		try {
+			this.callbacks.failure(error);
+		} catch {
+			// A failure report that itself fails (a closed stderr) must never keep this worker running (senpi#7446).
+		}
 		this.terminalFailure = error;
 		if (this.writer && this.sessionId) {
 			this.writer.enqueue(this.sessionId, { type: "session_error", error });

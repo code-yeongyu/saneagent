@@ -15,6 +15,12 @@ import { assertWorkspaceBuildPrerequisite } from "./support/workspace-build-prer
 assertWorkspaceBuildPrerequisite(import.meta.url);
 
 const repoRoot = new URL("../../..", import.meta.url).pathname;
+const dist = `${repoRoot}/packages/coding-agent/dist`;
+
+// Probed while the file is collected: the assertions read the recorded graphs, never the probes' duration (senpi#4880).
+const lifecycleGraph = await probeImportGraph(repoRoot, `${dist}/modes/rpc/host-lifecycle.js`);
+const bundledSupervisorGraph = await probeImportGraph(repoRoot, `${dist}/bundle/host-supervisor.js`);
+const supervisorEntryGraph = await probeImportGraph(repoRoot, `${dist}/modes/rpc/host-supervisor-entry.js`);
 
 const SUPERVISOR_FORBIDDEN = [
 	{ what: "the CLI argument parser", reached: (url: string) => /\/dist\/cli\/args\.js$/u.test(url) },
@@ -71,6 +77,12 @@ const INTERNAL_HOP_LEAVES = new Set(
 		// no new dependency. Measured: 63 modules with it (7 hop leaves before it), 5,369 source / 5,081 built bytes,
 		// 89 code lines; it imports only process-identity and process-start-identity, both already in the graph.
 		"host-supervisor-poll",
+		// senpi#7055: the one spare, already-authenticated hop a public client takes, so its challenge costs one engine turn
+		// instead of three (4,897 source / 3,563 built bytes, 108 code lines; only type imports). The readiness probe moved out
+		// of host-lifecycle-proxy.ts unchanged to keep that file within its size limit (4,304 / 4,585, 90; Node builtins,
+		// internal-channel, jsonl and socket-transport, all already in the graph; the proxy shrank from 12,996 to 10,152).
+		"host-spare-hop",
+		"host-lifecycle-readiness",
 	]
 		.map((name) => `packages/coding-agent/dist/modes/rpc/${name}.js`)
 		// One clock domain per platform for the recorded supervisor start (senpi#3816 delta review): /proc start ticks
@@ -105,6 +117,66 @@ const PRIVATE_FD_LEAVES = new Set([
 	"packages/coding-agent/dist/utils/private-fd-inherit.js",
 ]);
 
+// senpi#5319: the supervisor publishes its public endpoint through the socket host's bind (a private 0700 bind
+// directory, then link(2), so a symlink planted at the endpoint is never bound through). That adds exactly this leaf,
+// importing only Node builtins and socket-ownership/socket-transport/utils/process-identity (the alias owner's start
+// time), all already in the graph. Measured before the alias owner record: 71 modules
+// (8 hop, 3 public auth, 4 private fd leaves), 3,972 source / 4,108 built bytes, 71 code lines.
+// The published endpoint is bound elsewhere, so lsof finds its holder only by inode: socket-ownership's holder probe
+// falls back to socket-holders-by-identity (node:child_process and node:fs only). Measured: 2,250 source / 2,301 built
+// bytes, 36 code lines; nothing else entered the graph.
+const ENDPOINT_BIND_LEAVES = new Set(
+	["host-socket-bind", "socket-holders-by-identity"].map((name) => `packages/coding-agent/dist/modes/rpc/${name}.js`),
+);
+
+// senpi#4602: a coordinated start reports its phases on the dedicated startup pipe, which adds exactly these three
+// leaves. Measured at 73 modules (8 hop, 3 public auth, 4 private fd leaves): host-startup-beacon 3,839 source / 3,670
+// built bytes, 82 code lines (the stub every entry imports first; node builtins, host-identity-env and the wire);
+// host-startup-wire 6,931 / 5,909, 96 (the producer-side record format and filler pipes; node:fs only, its policy
+// import is type-only; the launcher-only relay parsing lives in host-startup-events, outside this graph);
+// host-lifecycle-startup 3,912 / 3,131, 73 (the supervisor's milestones, relay, in-phase retries and its host
+// child's stdio, over modules already in the graph). Their import-only phys_footprint cost on Bun was not measurable
+// (graph import, 15 alternating samples: base median 11.141 MiB, head 11.126). The base ceiling and every forbidden/core
+// import check remain unchanged.
+// The filler slots and their release then moved out of the wire into private-fd-startup-fillers (4,018 source
+// bytes, 47 code lines), over the table decoder private-fds now shares, private-fd-table (1,781 / 32): moved code,
+// node:fs and modules already in the graph only, and the wire shrank to 3,631 source bytes.
+// The successor path (senpi#4602, second PR) adds exactly two more: host-endpoint-owner 7,689 source / 6,417 built
+// bytes, 130 code lines (the endpoint owner token and the mutation fence every public-entry rename/remove runs under;
+// Node builtins, socket-ownership and ownership-safe-lock, both already in the graph) and host-ensure-lock 2,633 /
+// 2,605, 31 (the canonical endpoint key the fence shares with the ensure lock; its imports were already in the graph).
+// Measured: 75 modules.
+const STARTUP_EVENT_LEAVES = new Set(
+	["host-startup-beacon", "host-startup-wire", "host-lifecycle-startup", "host-endpoint-owner", "host-ensure-lock"]
+		.map((name) => `packages/coding-agent/dist/modes/rpc/${name}.js`)
+		.concat(
+			"packages/coding-agent/dist/private-fd-startup-fillers.js",
+			"packages/coding-agent/dist/private-fd-table.js",
+		),
+);
+
+// senpi#7525: a supervisor signals its host child, and ends a generation whose exit it never observed, only on proof
+// that the child's pid still names that child (its parent, not a zombie, its start). That adds exactly this leaf,
+// importing only Node builtins and process-identity, process-start-identity, host-stop-intent and host-supervisor-log,
+// all already in the graph. Measured: 80 modules, 7,805 source / 7,638 built bytes, 144 code lines.
+const CHILD_IDENTITY_LEAVES = new Set(["packages/coding-agent/dist/modes/rpc/host-child-identity.js"]);
+
+// oh-my-openagent#14659: a supervisor probes whether its child still answers new connections, so a child that stops
+// answering is reported and refused instead of holding every new client silent. That adds exactly this leaf, importing
+// only node:net and host-lifecycle-policy, host-supervisor-log, internal-channel, jsonl and socket-transport, all
+// already in the graph. Measured: 81 modules, 8,168 source / 7,093 built bytes, 158 code lines.
+const CHILD_HEALTH_LEAVES = new Set(["packages/coding-agent/dist/modes/rpc/host-child-health.js"]);
+
+// senpi#7806: a supervisor publishes why it ended its generation for the embedder in its process. That adds exactly
+// this leaf, whose imports are type-only (no runtime import at all). Measured: 82 modules, 3,640 source / 1,812 built
+// bytes, 36 built lines.
+const SHUTDOWN_REASON_LEAVES = new Set(["packages/coding-agent/dist/modes/rpc/host-shutdown-reason.js"]);
+
+// senpi#4324: which records a client may mark observing is read from the engine's exhaustive effect table instead of a
+// hand-kept list in host-observe-request. That adds exactly this leaf, whose imports are type-only (no runtime import
+// at all): the list it replaces moved into it. Measured: 85 modules, 5,223 source / 4,657 built bytes, 149 built lines.
+const METHOD_EFFECT_LEAVES = new Set(["packages/coding-agent/dist/modes/rpc/method-effects.js"]);
+
 function loadedModules(entries: readonly { phase: string; url: string }[]): string[] {
 	const repo = `file://${repoRoot}`;
 	return [
@@ -116,14 +188,18 @@ function loadedModules(entries: readonly { phase: string; url: string }[]): stri
 
 describe("RPC host supervisor import graph", () => {
 	it("stays inside its module budget: no core module beyond the allowlist, no interactive or retired app-server module", () => {
-		const modules = loadedModules(
-			probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/modes/rpc/host-lifecycle.js`).entries,
-		);
+		const modules = loadedModules(lifecycleGraph.entries);
 		const internalHopLeaves = modules.filter((url) => INTERNAL_HOP_LEAVES.has(url)).length;
 		const publicAuthLeaves = modules.filter((url) => PUBLIC_AUTH_LEAVES.has(url)).length;
 		const privateFdLeaves = modules.filter((url) => PRIVATE_FD_LEAVES.has(url)).length;
+		const endpointBindLeaves = modules.filter((url) => ENDPOINT_BIND_LEAVES.has(url)).length;
+		const startupEventLeaves = modules.filter((url) => STARTUP_EVENT_LEAVES.has(url)).length;
+		const childIdentityLeaves = modules.filter((url) => CHILD_IDENTITY_LEAVES.has(url)).length;
+		const childHealthLeaves = modules.filter((url) => CHILD_HEALTH_LEAVES.has(url)).length;
+		const shutdownReasonLeaves = modules.filter((url) => SHUTDOWN_REASON_LEAVES.has(url)).length;
+		const methodEffectLeaves = modules.filter((url) => METHOD_EFFECT_LEAVES.has(url)).length;
 		console.info(
-			`supervisor graph: ${modules.length} modules (base ceiling ${SUPERVISOR_MODULE_CEILING}, internal hop ${internalHopLeaves}, public auth ${publicAuthLeaves}, private fd ${privateFdLeaves})`,
+			`supervisor graph: ${modules.length} modules (base ceiling ${SUPERVISOR_MODULE_CEILING}, internal hop ${internalHopLeaves}, public auth ${publicAuthLeaves}, private fd ${privateFdLeaves}, startup events ${startupEventLeaves}, endpoint bind ${endpointBindLeaves}, child identity ${childIdentityLeaves}, child health ${childHealthLeaves}, shutdown reason ${shutdownReasonLeaves}, method effects ${methodEffectLeaves})`,
 		);
 
 		const core = modules.filter((url) => url.startsWith("packages/coding-agent/dist/core/"));
@@ -132,29 +208,30 @@ describe("RPC host supervisor import graph", () => {
 		).toEqual([]);
 		expect(modules.filter((url) => url.startsWith("packages/coding-agent/dist/modes/interactive/"))).toEqual([]);
 		expect(modules.filter((url) => url.startsWith("packages/coding-agent/dist/modes/app-server/"))).toEqual([]);
-		expect(modules.length - internalHopLeaves - publicAuthLeaves - privateFdLeaves).toBeLessThanOrEqual(
-			SUPERVISOR_MODULE_CEILING,
-		);
+		expect(
+			modules.length -
+				internalHopLeaves -
+				publicAuthLeaves -
+				privateFdLeaves -
+				startupEventLeaves -
+				endpointBindLeaves -
+				childIdentityLeaves -
+				childHealthLeaves -
+				shutdownReasonLeaves -
+				methodEffectLeaves,
+		).toBeLessThanOrEqual(SUPERVISOR_MODULE_CEILING);
 	});
 
 	// senpi#3743: a bundled install starts its supervisor through `dist/bundle/host-supervisor.js`. Before it
 	// existed the supervisor booted through `cli.js`, whose main() graph cost ~60 MB in every supervisor.
 	it("gives the bundled supervisor its own program that loads no other bundle file", () => {
-		const entry = `${repoRoot}/packages/coding-agent/dist/bundle/host-supervisor.js`;
-		const modules = loadedModules(probeImportGraph(repoRoot, entry).entries);
+		const modules = loadedModules(bundledSupervisorGraph.entries);
 		expect(modules).toEqual(["packages/coding-agent/dist/bundle/host-supervisor.js"]);
 	});
 
 	it("keeps the supervisor program's own graph to the supervisor plus its preamble", () => {
-		const modules = loadedModules(
-			probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/modes/rpc/host-supervisor-entry.js`)
-				.entries,
-		);
-		const lifecycle = new Set(
-			loadedModules(
-				probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/modes/rpc/host-lifecycle.js`).entries,
-			),
-		);
+		const modules = loadedModules(supervisorEntryGraph.entries);
+		const lifecycle = new Set(loadedModules(lifecycleGraph.entries));
 		// The runtime-snapshot modules are the claim `cli.js` used to make for the supervisor (senpi#3743 review):
 		// node builtins only, no provider, CLI or TUI module.
 		expect(modules.filter((url) => !lifecycle.has(url)).sort()).toEqual([
@@ -170,15 +247,15 @@ describe("RPC host supervisor import graph", () => {
 	});
 
 	it("keeps the CLI argument parser and the provider catalog out of the supervisor", () => {
-		const result = probeImportGraph(repoRoot, `${repoRoot}/packages/coding-agent/dist/modes/rpc/host-lifecycle.js`);
-
 		// Guards the probe itself: an empty walk would make every absence below vacuous.
-		expect(result.entries.some((entry) => /\/dist\/modes\/rpc\/socket-transport\.js$/u.test(entry.url))).toBe(true);
+		expect(lifecycleGraph.entries.some((entry) => /\/dist\/modes\/rpc\/socket-transport\.js$/u.test(entry.url))).toBe(
+			true,
+		);
 
 		for (const { what, reached } of SUPERVISOR_FORBIDDEN) {
 			expect
 				.soft(
-					result.entries.filter((entry) => reached(entry.url)).map((entry) => entry.url),
+					lifecycleGraph.entries.filter((entry) => reached(entry.url)).map((entry) => entry.url),
 					`the supervisor graph statically reaches ${what}`,
 				)
 				.toEqual([]);

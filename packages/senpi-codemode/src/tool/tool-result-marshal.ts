@@ -1,7 +1,11 @@
-import type { AgentToolResult } from "@code-yeongyu/senpi";
+import { type AgentToolResult, isEmptyOutputPlaceholder } from "@code-yeongyu/senpi";
 
 export function marshalToolResult(result: AgentToolResult<unknown>) {
-	const texts = result.content.filter((part) => part.type === "text").map((part) => part.text);
+	// The empty-output placeholder is not output (senpi#7209). Other model-only parts stay: a read's injected
+	// AGENTS.md and project rules are recorded as delivered, and the cell's text is how they reach the model.
+	const texts = result.content.flatMap((part) =>
+		part.type === "text" && !isEmptyOutputPlaceholder(part) ? [part.text] : [],
+	);
 	const images = result.content
 		.filter((part) => part.type === "image")
 		.map((part) => ({ mimeType: part.mimeType, dataBase64: part.data }));
@@ -17,7 +21,12 @@ export function marshalToolResult(result: AgentToolResult<unknown>) {
 	return images.length === 0 && details === undefined && !hasError ? { text } : { text, details, images, hasError };
 }
 
+/**
+ * Whether a nested tool call failed: the result's own `isError` (the documented way to fail without throwing,
+ * senpi#6904), or `details.isError` from tools that still report it there.
+ */
 export function toolResultIsError(result: AgentToolResult<unknown>): boolean {
+	if (result.isError === true) return true;
 	const details = result.details;
 	return typeof details === "object" && details !== null && "isError" in details && details.isError === true;
 }

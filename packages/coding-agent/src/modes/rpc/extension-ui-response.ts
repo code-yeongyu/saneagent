@@ -1,4 +1,5 @@
 import type { QuestionRequest, QuestionResponse } from "../../core/extensions/types.ts";
+import type { RpcRemoteOrigin } from "./remote-origin.ts";
 import type { RpcExtensionUIResponse } from "./rpc-types.ts";
 import type { UiAnswerLedger } from "./ui-answer-ledger.ts";
 
@@ -66,9 +67,12 @@ type QuestionAnswers = {
 	respond(
 		response: RpcExtensionUIResponse,
 		beforeAnswer?: () => void,
+		answeredBy?: RpcRemoteOrigin,
 	): boolean | "question_incomplete" | "question_already_resolved";
 };
-type DialogAnswers = { resolve(response: RpcExtensionUIResponse, beforeAnswer?: () => void): boolean };
+type DialogAnswers = {
+	resolve(response: RpcExtensionUIResponse, beforeAnswer?: () => void, answeredBy?: RpcRemoteOrigin): boolean;
+};
 
 /**
  * Settles one response on a host connection and returns its reply, keyed by the frame `id`.
@@ -84,6 +88,8 @@ export function settleExtensionUiResponse(
 		readonly routed: boolean;
 		readonly ledger?: UiAnswerLedger;
 		readonly beforeAnswer?: () => void;
+		/** The answering connection's declared origin; carried on the settle it causes (senpi#5638). */
+		readonly answeredBy?: RpcRemoteOrigin;
 	},
 ): ExtensionUiResponseReply | undefined {
 	if (
@@ -97,7 +103,7 @@ export function settleExtensionUiResponse(
 	if (receipt === "already_answered")
 		return { ...reply(response.id), success: false, error: "already_answered", disposition: receipt };
 	const answer = requestId === response.id ? response : { ...response, id: requestId };
-	const question = targets.questions.respond(answer, targets.beforeAnswer);
+	const question = targets.questions.respond(answer, targets.beforeAnswer, targets.answeredBy);
 	if (typeof question === "string")
 		return refusedExtensionUiResponse(
 			response.id,
@@ -105,12 +111,12 @@ export function settleExtensionUiResponse(
 				? "unknown_extension_ui_request"
 				: question,
 		);
-	if (question || targets.dialogs.resolve(answer, targets.beforeAnswer)) {
+	if (question || targets.dialogs.resolve(answer, targets.beforeAnswer, targets.answeredBy)) {
 		targets.ledger?.record(requestId, response.answerId);
 		return { ...reply(response.id), success: true, disposition: "applied" };
 	}
-	// A routed binding owns exactly one session's request map: an unmatched response is a protocol
-	// error for its sender, never a cross-session match.
+	// A routed binding only answers requests from its own session. An unmatched response is a
+	// protocol error for its sender, never a cross-session match.
 	return targets.routed || response.answerId !== undefined
 		? refusedExtensionUiResponse(response.id, "unknown_extension_ui_request")
 		: undefined;
@@ -118,6 +124,21 @@ export function settleExtensionUiResponse(
 
 function reply(id: string) {
 	return { id, type: "response", command: "extension_ui_response" } as const;
+}
+
+/** The one correlated reply to an `extension_ui_progress` record, keyed by its `id` (senpi#5761). */
+export type ExtensionUiProgressReply = {
+	readonly id: string;
+	readonly type: "response";
+	readonly command: "extension_ui_progress";
+} & ({ readonly success: true } | { readonly success: false; readonly error: string });
+
+export function extensionUiProgressReply(
+	id: string,
+	outcome: "applied" | "question_already_resolved" | "unknown_extension_ui_request",
+): ExtensionUiProgressReply {
+	const head = { id, type: "response", command: "extension_ui_progress" } as const;
+	return outcome === "applied" ? { ...head, success: true } : { ...head, success: false, error: outcome };
 }
 
 export function refusedExtensionUiResponse(id: string, error: string): ExtensionUiResponseReply {

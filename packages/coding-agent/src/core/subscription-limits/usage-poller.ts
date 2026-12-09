@@ -25,11 +25,13 @@ import {
 import { fetchUsageJson, readUsage, type UsageFetch, UsageHttpError, type UsageProvider } from "./usage-endpoints.ts";
 
 /** Claude's numbers move in five-hour blocks and its endpoint is the stricter one, so it is read half as often. */
-export const POLL_INTERVAL_MS: Readonly<Record<UsageProvider, number>> = {
+const POLL_INTERVAL_MS: Readonly<Record<UsageProvider, number>> = {
 	"anthropic-subscription": 300_000,
 	"chatgpt-subscription": 150_000,
 };
 const TICK_MS = 30_000;
+/** A person's turn on a held provider re-reads its accounts' usage at most this often (senpi#6536). */
+const REFRESH_MIN_AGE_MS = 60_000;
 const MAX_BACKOFF_MS = 60 * 60_000;
 /** Intervals to wait before asking again about a login only `/login` can fix. */
 const SIGNED_OUT_INTERVALS = 5;
@@ -52,8 +54,14 @@ export class UsagePoller {
 		this.#deps = deps;
 	}
 
-	/** One pass: adopt what siblings already read, fetch what is due and claimed by this process, publish. */
-	async pollOnce(signal: AbortSignal = new AbortController().signal): Promise<void> {
+	/**
+	 * One pass: adopt what siblings already read, fetch what is due and claimed by this process, publish. `refresh`
+	 * also makes that provider's accounts due when their reading is at least REFRESH_MIN_AGE_MS old (senpi#6536).
+	 */
+	async pollOnce(
+		signal: AbortSignal = new AbortController().signal,
+		refresh?: { readonly provider: UsageProvider },
+	): Promise<void> {
 		if (this.#running) return;
 		this.#running = true;
 		try {
@@ -62,7 +70,12 @@ export class UsagePoller {
 			const before = readUsageCache(path);
 			this.#adopt(before, accounts);
 			const now = this.#deps.now();
-			const due = [...accounts.keys()].filter((key) => isDue(before, key, now));
+			const due = [...accounts].flatMap(([key, account]) =>
+				isDue(before, key, now) ||
+				(account.provider === refresh?.provider && isDue(before, key, now, REFRESH_MIN_AGE_MS))
+					? [key]
+					: [],
+			);
 			if (due.length === 0) return;
 			const token = randomUUID();
 			writeUsageCache(path, withClaims(before, due, now, token));
@@ -86,7 +99,8 @@ export class UsagePoller {
 	#adopt(cache: UsageCacheFile, accounts: ReadonlyMap<string, PollAccount>): void {
 		for (const [key, account] of accounts) {
 			const reading = cache.accounts[key];
-			if (reading === undefined || this.#adopted.get(key) === reading.updatedAt) continue;
+			if (reading === undefined || reading.pending === true || this.#adopted.get(key) === reading.updatedAt)
+				continue;
 			this.#adopted.set(key, reading.updatedAt);
 			const reportedAt = new Date(reading.updatedAt);
 			this.#deps.store.report(
@@ -109,7 +123,7 @@ export class UsagePoller {
 		const credential = await account.access(signal);
 		if (credential === undefined) {
 			// Nothing to ask with yet: keep what is known and look again next interval.
-			return { ...(previous ?? { windows: [], updatedAt: now }), nextAt: now + interval };
+			return { ...(previous ?? { windows: [], updatedAt: now, pending: true }), nextAt: now + interval };
 		}
 		if ("error" in credential) {
 			return { windows: [], error: credential.error, updatedAt: now, nextAt: now + SIGNED_OUT_INTERVALS * interval };
@@ -145,7 +159,44 @@ function describeFailure(error: unknown, interval: number): { error: string; wai
 	return { error: /abort|timeout|timed out/i.test(message) ? "timed out" : "unreachable", waitMs: 2 * interval };
 }
 
-let running: { stop(): void } | undefined;
+/**
+ * What a forced re-read did: `refreshed` once a pass ran (a failed fetch keeps the last reading, and the store says
+ * so), `unavailable` where nothing can read usage (print mode, `--offline`, a provider without a usage endpoint),
+ * `timed_out` when a session isolate's host gave no answer within the usage read budget (senpi#8341).
+ */
+export type UsageRefreshOutcome = "refreshed" | "unavailable" | "timed_out";
+
+export type UsageRefresher = (provider: UsageProvider) => Promise<UsageRefreshOutcome>;
+
+let running: { stop(): void; refresh(provider: UsageProvider): Promise<void> } | undefined;
+/** Serves a refresh where this process runs no poller: a session isolate forwards it to its host (senpi#3803). */
+let served: UsageRefresher | undefined;
+
+/**
+ * Serves `refreshSubscriptionUsage` while this process runs no poller of its own. A session isolate installs a
+ * forwarder to its host, whose poller feeds the host store that the isolate mirrors (senpi#3695), so the isolate's
+ * re-read lands in its own store before the forwarded call resolves. Returns the uninstaller.
+ */
+export function serveSubscriptionUsageRefresh(refresher: UsageRefresher): () => void {
+	served = refresher;
+	return () => {
+		if (served === refresher) served = undefined;
+	};
+}
+
+/**
+ * Re-reads `provider`'s account usage now instead of at the next interval, so a limit the provider lifted early
+ * shows on the next turn a person starts (senpi#6536). This process's poller does the read; without one, the
+ * installed refresher does (a session isolate's host). A failure keeps the last reading and never fails the turn.
+ */
+export async function refreshSubscriptionUsage(provider: string): Promise<UsageRefreshOutcome> {
+	if (provider !== "anthropic-subscription" && provider !== "chatgpt-subscription") return "unavailable";
+	if (running !== undefined) {
+		await running.refresh(provider);
+		return "refreshed";
+	}
+	return served === undefined ? "unavailable" : served(provider);
+}
 
 /**
  * Starts the process's poller once (interactive and RPC modes; never print mode or `--offline`). The timer
@@ -165,6 +216,7 @@ export function startSubscriptionUsagePolling(options: {
 				store: storage,
 				env: (name) => process.env[name],
 				now: Date.now,
+				agentDir: options.agentDir,
 			}),
 		fetch: fetchUsageJson,
 		now: Date.now,
@@ -183,6 +235,10 @@ export function startSubscriptionUsagePolling(options: {
 			clearInterval(timer);
 			running = undefined;
 		},
+		refresh: (provider) =>
+			poller.pollOnce(controller.signal, { provider }).catch((error: unknown) => {
+				options.report(`senpi subscription limits: usage refresh failed: ${String(error)}`);
+			}),
 	};
 	return running;
 }

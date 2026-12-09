@@ -1,7 +1,8 @@
 /**
  * WHAT the supervisor knows about the host's activity: attached public clients, and the turns its
- * always-on observer connection sees start and settle on the internal socket. Feeds the idle-exit
- * decision. Split out of `host-lifecycle.ts`, which keeps the supervisor's orchestration (senpi#2566).
+ * always-on observer connection sees start and settle on the internal socket, which also carries the
+ * host's count of attached connections that hold something there (`host_occupancy`, oh-my-openagent#14272).
+ * Feeds the idle-exit decision. Split out of `host-lifecycle.ts`, which keeps the supervisor's orchestration (senpi#2566).
  */
 import { type FSWatcher, watch } from "node:fs";
 import { createConnection, Socket } from "node:net";
@@ -9,7 +10,15 @@ import type { Duplex } from "node:stream";
 import { ClientOccupancy } from "./host-client-occupancy.ts";
 import { type HostLifetimeOwner, hostOwnerGone, readHostOwner, sameHostOwner } from "./host-daemon-state.ts";
 import { type HostActivity, IdleExitDecider, type IdleExitDecision } from "./host-lifecycle-policy.ts";
+import {
+	type HostReply,
+	hostOccupancyHolders,
+	ObserverCensus,
+	type SessionListingRequest,
+	WATCH_HOST_OCCUPANCY,
+} from "./host-observe-request.ts";
 import { holdIdleExitForSettling, SessionRunActivity } from "./host-run-activity.ts";
+import { startupHandOff } from "./host-startup-beacon.ts";
 import { supervisorLog } from "./host-supervisor-log.ts";
 import { connectInternalConnection } from "./internal-channel.ts";
 import { attachJsonlLineReader, MAX_RPC_LINE_CHARACTERS } from "./jsonl.ts";
@@ -41,6 +50,9 @@ export class SupervisorActivity {
 	private readonly runs: SessionRunActivity;
 	private readonly observerLink: ObserverLink;
 	private observerSocket: Duplex | undefined;
+	/** The host's last `host_occupancy` on the current observer connection; undefined until it answers. */
+	private sessionHolders: number | undefined;
+	private readonly census = new ObserverCensus();
 	private readonly options: SupervisorActivityOptions;
 
 	constructor(options: SupervisorActivityOptions) {
@@ -48,7 +60,9 @@ export class SupervisorActivity {
 		// Everything `current()` reads exists before any client can be accepted: a connection admitted
 		// during startup asks for the activity snapshot, and a successor's first `open_session` once
 		// failed on a binding read before its initializer ran.
-		this.decider = new IdleExitDecider(options.idleExitMs);
+		// A coordinated start's launcher probes once the endpoint is published: the window waits for that first
+		// client for as long as the launcher may still decide the start (senpi#6001).
+		this.decider = new IdleExitDecider(options.idleExitMs, Date.now, startupHandOff()?.budgetMs);
 		// A settled session's agent_settled handlers hold idle exit for at most one idle window (omo#11419).
 		this.runs = new SessionRunActivity({
 			settleHoldMs: options.idleExitMs,
@@ -57,7 +71,7 @@ export class SupervisorActivity {
 					`session ${sessionId} settled ${heldMs} ms ago and its agent_settled extension handlers have not finished; idle exit no longer waits for them`,
 				),
 		});
-		this.clients = new ClientOccupancy(() => this.refresh(), options.instanceId);
+		this.clients = new ClientOccupancy(() => this.attached(), options.instanceId);
 		this.observerLink = createObserverLink({
 			open: () => this.connectObserver(),
 			settled: options.settled,
@@ -73,7 +87,8 @@ export class SupervisorActivity {
 
 	current(): HostActivity {
 		return {
-			connections: this.clients.attachedCount,
+			// Without a healthy observer the host's count is unknown, and every attached client counts.
+			connections: this.clients.occupancy(this.observerLink.healthy() ? this.sessionHolders : undefined),
 			activeTurns: activeTurnsForIdleDecision({
 				healthy: this.observerLink.healthy(),
 				unhealthySince: this.observerLink.unhealthySince(),
@@ -89,6 +104,16 @@ export class SupervisorActivity {
 		if (current.connections > 0 || current.activeTurns > 0 || this.clients.unclassifiedCount > 0)
 			this.options.onActivity?.();
 		return holdIdleExitForSettling(this.decider.update(current), this.runs);
+	}
+
+	/**
+	 * An attachment restarts the idle window even when the host has not counted the client as a holder yet: its first
+	 * command (an open) is still on its way there.
+	 */
+	private attached(): void {
+		this.decider.restart();
+		this.options.onActivity?.();
+		this.refresh();
 	}
 
 	/** Owner death never turns an unknown observer snapshot into permission to stop a turn. */
@@ -109,6 +134,11 @@ export class SupervisorActivity {
 	stopObserver(): void {
 		this.observerLink.stop();
 		this.observerSocket?.destroy();
+	}
+
+	/** The host's `list_sessions` answer over the observer link, which a drain does not cut (senpi#7132). */
+	listSessions(request: SessionListingRequest): Promise<HostReply | undefined> {
+		return this.census.listSessions(request);
 	}
 
 	private async connectObserver() {
@@ -132,10 +162,15 @@ export class SupervisorActivity {
 			throw cause;
 		}
 		this.observerSocket = stream;
+		this.sessionHolders = undefined;
+		this.census.attach(stream);
 		attachJsonlLineReader(stream, (line) => this.observeHostEvent(line), { maxLineLength: MAX_RPC_LINE_CHARACTERS });
+		stream.write(`${JSON.stringify({ type: WATCH_HOST_OCCUPANCY, observe: true })}\n`);
 		return {
 			onLost: (handler: () => void) => {
 				const lost = () => {
+					this.sessionHolders = undefined;
+					this.census.detach();
 					handler();
 					this.options.onActivity?.();
 				};
@@ -146,6 +181,13 @@ export class SupervisorActivity {
 	}
 
 	private observeHostEvent(line: string): void {
+		if (this.census.observe(line)) return;
+		const holders = hostOccupancyHolders(line);
+		if (holders !== undefined) {
+			this.sessionHolders = holders;
+			this.refresh();
+			return;
+		}
 		if (this.runs.observe(line)) this.refresh();
 	}
 }
@@ -263,7 +305,17 @@ export class SupervisorOwner {
 		// fs.watch may lag a new owner's atomic write. Its ensure holds a connection until this
 		// publication, so re-read the record AND occupancy before authorizing synchronous shutdown.
 		const current = await readHostOwner(this.generationDir);
-		return !this.stopped && revision === this.revision && sameHostOwner(owner, current) && activity.quiescent();
+		if (this.stopped || revision !== this.revision) return false;
+		// `fs.watch` can also DROP that write entirely (senpi#4629 measured the same loss in a test
+		// wait on this machine class). Refusing on the mismatch alone left this supervisor bound to a
+		// dead predecessor forever: it never adopted the replacement, so the replacement's own death
+		// could not end the generation and the host outlived its owner until the idle window. Adopt
+		// the record here - the watcher stays the fast path - and decide for the real owner next tick.
+		if (!sameHostOwner(owner, current)) {
+			await this.reload();
+			return false;
+		}
+		return activity.quiescent();
 	}
 
 	stop(): void {

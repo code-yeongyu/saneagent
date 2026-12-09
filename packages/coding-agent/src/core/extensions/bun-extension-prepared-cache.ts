@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { SourceIdentity } from "./extension-source-identity.ts";
 
 export type PreparedEdge = { readonly specifier: string; readonly id: string; readonly commonJs: boolean };
 
@@ -17,7 +18,8 @@ export type PreparedSource = {
 	readonly edges: readonly PreparedEdge[];
 };
 
-type Entry = PreparedSource & { readonly key: string; readonly fingerprint: string };
+/** `identity` is the source's settled stat identity, read before the content `fingerprint` hashes (senpi#3726). */
+type Entry = PreparedSource & { readonly key: string; readonly fingerprint: string; readonly identity?: string };
 
 // Entries are keyed by path, so stale ones only pile up when extensions move (a runtime update
 // installs a new path). A real extension graph has thousands of modules, so the bound is age, not
@@ -32,6 +34,7 @@ function isPreparedSource(value: unknown): value is Entry {
 	return (
 		field("key") === "string" &&
 		field("fingerprint") === "string" &&
+		(field("identity") === "undefined" || field("identity") === "string") &&
 		field("token") === "string" &&
 		field("contents") === "string" &&
 		field("commonJs") === "boolean" &&
@@ -59,24 +62,37 @@ function prune(directory: string): void {
 export function createPreparedSourceCache(directory: string, keyParts: readonly string[]) {
 	const key = sha256(keyParts.join("\0"));
 	const entryPath = (filename: string) => join(directory, `${sha256(filename).slice(0, 40)}.json`);
+	const entry = (filename: string): Entry | undefined => {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(readFileSync(entryPath(filename), "utf8"));
+		} catch {
+			return undefined;
+		}
+		return isPreparedSource(parsed) && parsed.key === key ? parsed : undefined;
+	};
 	let pruned = false;
 	return {
-		read(filename: string, fingerprint: string): PreparedSource | undefined {
-			let parsed: unknown;
-			try {
-				parsed = JSON.parse(readFileSync(entryPath(filename), "utf8"));
-			} catch {
-				return undefined;
-			}
-			if (!isPreparedSource(parsed) || parsed.key !== key || parsed.fingerprint !== fingerprint) return undefined;
-			return parsed;
+		read(filename: string, fingerprint: string): Entry | undefined {
+			const found = entry(filename);
+			return found?.fingerprint === fingerprint ? found : undefined;
 		},
-		write(filename: string, fingerprint: string, prepared: PreparedSource): void {
+		unchanged(filename: string, identity: SourceIdentity | undefined): Entry | undefined {
+			if (!identity?.stable) return undefined;
+			const found = entry(filename);
+			return found?.identity === identity.key ? found : undefined;
+		},
+		write(filename: string, fingerprint: string, prepared: PreparedSource, identity?: SourceIdentity): void {
 			const target = entryPath(filename);
 			const temporary = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+			// Only the prepared fields: an entry read back from disk carries the identity it was recorded under, which a
+			// rewrite under a racy identity must clear, not copy (senpi#3726 review).
+			const { token, contents, commonJs, esmByType, edges } = prepared;
+			const settled = identity?.stable ? { identity: identity.key } : {};
+			const entry: Entry = { token, contents, commonJs, esmByType, edges, key, fingerprint, ...settled };
 			try {
 				mkdirSync(directory, { recursive: true });
-				writeFileSync(temporary, JSON.stringify({ ...prepared, key, fingerprint } satisfies Entry));
+				writeFileSync(temporary, JSON.stringify(entry));
 				renameSync(temporary, target);
 				if (!pruned) {
 					pruned = true;

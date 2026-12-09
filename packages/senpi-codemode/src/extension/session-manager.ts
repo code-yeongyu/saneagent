@@ -1,25 +1,28 @@
 import { join } from "node:path";
 import type { ExtensionContext } from "@code-yeongyu/senpi";
 import {
+	attestSessionSpawn,
 	decideKillGuardRequest,
 	KILL_GUARD_MODULE_URL,
 	killGuardProtectedPids,
 	readProcessFootprint,
 } from "@code-yeongyu/senpi";
-import { type BridgeServerHandle, startBridgeServer } from "../bridge/http-server.ts";
 import type { KernelToHostMessage } from "../bridge/protocol.ts";
 import type { CompletionRequest, CompletionResult } from "../completion/handler.ts";
-import { resolveJsIsolation, resolveKernelToolsEnabled } from "../config/feature-settings.ts";
+import { resolveJsCells, resolveJsIsolation, resolveKernelToolsEnabled } from "../config/feature-settings.ts";
 import { resolveKernelMemoryThresholds } from "../config/memory-settings.ts";
 import { collectOrphanedChildren } from "../host-sdk.ts";
+import type { InterpreterDetected } from "../interpreters/detect.ts";
 import { JavaScriptKernel } from "../kernels/js/context-manager.ts";
 import type { KernelToolsCapability, KernelToolsDescribeResult } from "../kernels/js/kernel-tools-types.ts";
 import type { SessionEnvironment } from "../kernels/session-env.ts";
 import type { KernelLifecycle } from "../kernels/shared/kernel-death.ts";
+import type { CellToolUpdateSink } from "../tool/nested-tool-output.ts";
 import type { EvalKernel, EvalLanguage } from "../tool/types.ts";
 import { type BridgeDispatchContext, dispatchBridgeCompletion } from "./bridge-dispatch.ts";
 import { type BridgeToolCallRequest, routeBridgeToolCall } from "./bridge-tool-call.ts";
 import { CellKernelTools } from "./cell-kernel-tools.ts";
+import { CellToolUpdates } from "./cell-tool-updates.ts";
 import { parkWhenIdle } from "./idle-parking-kernel.ts";
 import { KernelGlobalsLedger } from "./kernel-globals-ledger.ts";
 import {
@@ -30,6 +33,7 @@ import {
 } from "./kernel-registration.ts";
 import type { RegisteredKernelSource } from "./kernel-registry.ts";
 import { ReplaceableKernel } from "./kernel-replacement.ts";
+import { LazyBridge } from "./lazy-bridge.ts";
 import { assertSessionCwdAvailable, assertSessionCwdAvailableSync } from "./session-cwd.ts";
 import type {
 	BridgeEndpoint,
@@ -47,9 +51,7 @@ export type {
 export async function createCodemodeSessionManager(
 	options: CreateCodemodeSessionManagerOptions,
 ): Promise<CodemodeSessionManager> {
-	const manager = new DefaultCodemodeSessionManager(options);
-	await manager.start();
-	return manager;
+	return new DefaultCodemodeSessionManager(options);
 }
 
 export class CodemodeSessionDisposedError extends Error {
@@ -70,14 +72,16 @@ class CodemodeContextUnavailableError extends Error {
 
 class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	readonly #options: CreateCodemodeSessionManagerOptions;
-	#bridge: BridgeServerHandle | undefined;
+	readonly #bridge: LazyBridge;
 	#kernels = new Map<EvalLanguage, EvalKernel>();
+	readonly #resolvedInterpreters = new Map<Exclude<EvalLanguage, "js">, InterpreterDetected>();
 	readonly #registrations: SessionKernelRegistrations;
 	#kernelCreations = new Map<EvalLanguage, Promise<EvalKernel>>();
 	#onMessageRefs = new Map<EvalLanguage, (message: KernelToHostMessage) => void>();
 	/** One per language for the manager's life, so an idle-park restart never re-announces an earlier generation. */
 	readonly #ledgers = new Map<EvalLanguage, Promise<KernelGlobalsLedger>>();
 	readonly #cellKernelTools = new CellKernelTools();
+	readonly #cellToolUpdates = new CellToolUpdates();
 	#context: ExtensionContext | undefined;
 	#generation = 0;
 	#disposePromise: Promise<void> | undefined;
@@ -85,9 +89,6 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	constructor(options: CreateCodemodeSessionManagerOptions) {
 		this.#options = options;
 		this.#registrations = new SessionKernelRegistrations(options.ownerSessionId ?? options.sessionId);
-	}
-
-	async start(): Promise<void> {
 		const manager = this;
 		const dispatch: BridgeDispatchContext = {
 			get context() {
@@ -96,27 +97,39 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 			contextFor: (signal) => this.#contextFor(signal),
 			requireContext: () => this.#requireContext(),
 		};
-		this.#bridge = await startBridgeServer({
-			onCall: async (request) => await this.#call(request),
-			onEmit: async () => undefined,
-			onCompletion: async (request) => await dispatchBridgeCompletion(this.#options, request, dispatch),
-			...(this.#options.killGuard === true
-				? {
-						onKillGuardCheck: (request: unknown) =>
-							decideKillGuardRequest(request, { agentPid: process.pid, agentPpid: process.ppid }),
-					}
-				: {}),
-		});
+		this.#bridge = new LazyBridge(
+			() => ({
+				onCall: async (request) => await this.#call(request),
+				onEmit: async () => undefined,
+				onCompletion: async (request) => await dispatchBridgeCompletion(this.#options, request, dispatch),
+				...(this.#options.killGuard === true
+					? {
+							onKillGuardCheck: (request: unknown) =>
+								decideKillGuardRequest(request, { agentPid: process.pid, agentPpid: process.ppid }),
+						}
+					: {}),
+			}),
+			options.startBridge,
+		);
 	}
 
 	async #call(request: BridgeToolCallRequest): Promise<unknown> {
 		return await this.#cellKernelTools.run(request.cellToken, () =>
-			routeBridgeToolCall(this.#options, request, this.#context?.evalHandleHost),
+			routeBridgeToolCall(
+				this.#options,
+				request,
+				this.#context?.evalHandleHost,
+				this.#cellToolUpdates.sinkFor(request.cellToken),
+			),
 		);
 	}
 
 	bindCellKernelTools(token: string, capability: KernelToolsCapability): () => void {
 		return this.#cellKernelTools.bind(token, capability);
+	}
+
+	bindCellToolUpdates(token: string, sink: CellToolUpdateSink): () => void {
+		return this.#cellToolUpdates.bind(token, sink);
 	}
 
 	async getKernel(language: EvalLanguage, onMessage: (message: KernelToHostMessage) => void): Promise<EvalKernel> {
@@ -161,10 +174,13 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 		return await this.#options.complete(request, ctx);
 	}
 
-	bridgeEndpoint(): BridgeEndpoint {
-		const bridge = this.#bridge;
-		if (!bridge) throw new Error("codemode bridge server is not running");
-		return { port: bridge.port, token: bridge.token };
+	bridgeEndpoint(): BridgeEndpoint | undefined {
+		return this.#bridge.current();
+	}
+
+	async ensureBridgeEndpoint(): Promise<BridgeEndpoint> {
+		const handle = await this.#bridge.ensure();
+		return { port: handle.port, token: handle.token };
 	}
 
 	setContext(ctx: ExtensionContext): void {
@@ -181,20 +197,16 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	async #disposeGeneration(): Promise<void> {
 		await Promise.allSettled(this.#kernelCreations.values());
 		const kernels = [...this.#kernels.values()];
-		const bridge = this.#bridge;
 		this.#kernels.clear();
 		this.#registrations.clear();
 		this.#onMessageRefs.clear();
-		this.#bridge = undefined;
 		this.#context = undefined;
 		const failures: unknown[] = [];
 		for (const outcome of await Promise.allSettled(kernels.map((kernel) => kernel.close()))) {
 			if (outcome.status === "rejected") failures.push(outcome.reason);
 		}
-		if (bridge) {
-			const [outcome] = await Promise.allSettled([bridge.close()]);
-			if (outcome?.status === "rejected") failures.push(outcome.reason);
-		}
+		const [bridgeOutcome] = await Promise.allSettled([this.#bridge.close()]);
+		if (bridgeOutcome?.status === "rejected") failures.push(bridgeOutcome.reason);
 		if (failures.length > 0) {
 			throw new AggregateError(failures, "Failed to dispose codemode session manager");
 		}
@@ -207,10 +219,9 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	): Promise<EvalKernel> {
 		await assertSessionCwdAvailable(this.#options.cwd);
 		const started = await this.#startLanguageKernel(language, onMessage);
-		const idleParkMinutes = this.#options.settings.memory?.idleParkMinutes ?? 0;
 		const resolvedKernel = parkWhenIdle(
 			language,
-			idleParkMinutes,
+			this.#options.settings.memory?.idleParkMinutes,
 			started.kernel,
 			async () => {
 				const restarted = await this.#startLanguageKernel(language, onMessage);
@@ -268,8 +279,6 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 		onMessage: (message: KernelToHostMessage) => void,
 		lifecycle: KernelLifecycle = {},
 	): Promise<StartedKernel> {
-		const bridge = this.#bridge;
-		if (!bridge) throw new Error("codemode bridge server is not running");
 		const configuredPoolWidth = this.#options.settings.parallelPoolWidth;
 		const parallelPoolWidth = Number.isFinite(configuredPoolWidth) ? Math.max(1, Math.trunc(configuredPoolWidth)) : 1;
 		// localRoots must be computed BEFORE the js branch: the JS kernel resolves local://
@@ -278,9 +287,16 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 		const localRoots =
 			this.#options.localRoots ??
 			(this.#options.artifactsDir ? { local: join(this.#options.artifactsDir, "local") } : undefined);
+		// senpi#6972: the kernels attest their processes to the session id the host gave them, never one a cell sets.
+		const attestedSessionId = this.#options.sessionEnv?.PI_SESSION_ID;
+		const attestation =
+			attestedSessionId === undefined
+				? {}
+				: { attestSpawn: (pid: number) => attestSessionSpawn(attestedSessionId, pid) };
 		if (language === "js") {
 			const memoryThresholds = resolveKernelMemoryThresholds(this.#options.settings.memory);
 			const processIsolation = resolveJsIsolation(this.#options.settings) === "process";
+			const jsCells = resolveJsCells(this.#options.settings);
 			const kernel = new JavaScriptKernel({
 				sessionId: this.#options.sessionId,
 				cwd: this.#options.cwd,
@@ -290,12 +306,16 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 				foreignLanguageNames: () => this.#foreignKernelToolNames(),
 				memory: memoryThresholds,
 				collectOrphanedChildren,
+				...attestation,
 				...(processIsolation ? { isolation: "process" as const } : {}),
 				...(processIsolation && memoryThresholds !== undefined
 					? { processMemory: { thresholds: memoryThresholds, readFootprint: readProcessFootprint } }
 					: {}),
 				...(resolveKernelToolsEnabled(this.#options.settings) ? {} : { kernelToolsEnabled: false }),
+				...(jsCells.typescript ? { typescriptCells: true } : {}),
+				...(jsCells.scope ? { scopeHelper: true } : {}),
 				...(this.#options.sessionEnv ? { sessionEnv: this.#options.sessionEnv } : {}),
+				...(this.#options.inheritedEnv ? { inheritedEnv: this.#options.inheritedEnv } : {}),
 				...(this.#options.killGuard === true
 					? { killGuard: { moduleUrl: KILL_GUARD_MODULE_URL, agentPid: process.pid } }
 					: {}),
@@ -304,8 +324,9 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 			});
 			return { kernel, memory: javaScriptKernelMemory(kernel) };
 		}
-		const detected = this.#options.availability[language].detected;
-		if (!detected.ok) throw new Error(`No ${language} interpreter is available`);
+		const detected = await this.#resolveSubprocessInterpreter(language);
+		if (!detected.ok) throw new Error(detected.reason ?? `No ${language} interpreter is available`);
+		const bridge = await this.#bridge.ensure();
 		const connection = {
 			port: bridge.port,
 			token: bridge.token,
@@ -321,6 +342,8 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 			sessionId: this.#options.sessionId,
 			cwd: this.#options.cwd,
 			...(sessionEnv ? { sessionEnv } : {}),
+			...attestation,
+			...(this.#options.inheritedEnv ? { inheritedEnv: this.#options.inheritedEnv } : {}),
 			...(this.#options.killGuard === true ? { killGuard: { protectedPids: killGuardProtectedPids() } } : {}),
 			connection,
 			onMessage,
@@ -334,6 +357,23 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 			shared,
 			peerKernelToolsDescribe: (names) => this.#javaScriptKernelToolsDescribe(names),
 		});
+	}
+
+	async #resolveSubprocessInterpreter(language: Exclude<EvalLanguage, "js">) {
+		const cached = this.#resolvedInterpreters.get(language);
+		if (cached !== undefined) return cached;
+		const available = this.#options.availability[language].detected;
+		if (!available.ok) return available;
+		const detector = this.#options.detector;
+		if (detector === undefined || available.version !== "") return available;
+		const configured = language === "py" ? this.#options.settings.languages.pyInterpreter : undefined;
+		const resolved =
+			configured !== undefined ? await detector.detectExplicit(configured) : await detector.detect(language);
+		if (resolved.ok) {
+			this.#resolvedInterpreters.set(language, resolved);
+			this.#options.onInterpreterResolved?.(language, resolved);
+		}
+		return resolved;
 	}
 
 	/** Only an already running JavaScript kernel can define a colliding name; none is started for this. */

@@ -20,6 +20,13 @@
 import { StringDecoder } from "node:string_decoder";
 import { EventEmitter } from "events";
 import { isStaleEscape } from "./escape-window.ts";
+import {
+	continuesStringSequence,
+	introducerRemainderLength,
+	normalizeC1StringControls,
+	STRING_TAIL_WINDOW_MS,
+	scanStringTail,
+} from "./terminal-string-tail.ts";
 
 const ESC = "\x1b";
 const DEFAULT_SEQUENCE_TIMEOUT_MS = 50;
@@ -28,6 +35,36 @@ const DEFAULT_BURST_WINDOW_MS = 20;
 const BRACKETED_PASTE_START = "\x1b[200~";
 const BRACKETED_PASTE_END = "\x1b[201~";
 const LINE_BREAK = /\r\n|\r|\n/g;
+
+/** The end of `held` that the next read can still complete into a bracketed paste opener. */
+function heldPasteOpenerPrefix(held: string): string {
+	for (let length = Math.min(held.length, BRACKETED_PASTE_START.length - 1); length > 0; length--) {
+		const prefix = BRACKETED_PASTE_START.slice(0, length);
+		if (held.endsWith(prefix)) return prefix;
+	}
+	return "";
+}
+
+/**
+ * 8-bit string controls become their 7-bit form only outside bracketed paste bodies, which stay verbatim.
+ * `held` is input already buffered from earlier reads: an opener split across reads starts there, so the
+ * scan runs over its partial opener joined to `text` and returns only the part that came from `text`.
+ */
+function normalizeOutsidePastes(text: string, inPaste: boolean, held: string): string {
+	const context = inPaste ? "" : heldPasteOpenerPrefix(held);
+	let normalized = "";
+	let rest = context + text;
+	let pasting = inPaste;
+	for (;;) {
+		const marker = pasting ? BRACKETED_PASTE_END : BRACKETED_PASTE_START;
+		const index = rest.indexOf(marker);
+		const segment = index === -1 ? rest : rest.slice(0, index + marker.length);
+		normalized += pasting ? segment : normalizeC1StringControls(segment);
+		if (index === -1) return normalized.slice(context.length);
+		rest = rest.slice(index + marker.length);
+		pasting = !pasting;
+	}
+}
 const TRAILING_LINE_BREAK_RUN = /(\r\n|\r|\n)+$/;
 const LINE_BREAK_BEFORE_TEXT = /[\r\n][^\r\n]/;
 
@@ -35,6 +72,12 @@ function countLineBreaks(text: string): number {
 	const matches = text.match(LINE_BREAK);
 	return matches === null ? 0 : matches.length;
 }
+
+/**
+ * How a held trailing line break is released. `paste` closes the burst paste it landed in; `enter` is a
+ * submit, so only the LF half of a split CRLF pair may still join it; `keystroke` is a plain line break.
+ */
+type HeldLineBreakKind = "keystroke" | "paste" | "enter";
 
 type StatefulStringDecoder = StringDecoder & {
 	readonly lastNeed?: number;
@@ -311,6 +354,10 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 	private readonly escapeTimeoutMs: number;
 	private mouseFragmentStartedAt?: number;
 	private discardingMouseFragment = false;
+	/** What the flush timer last released, until the next read decides whether it continues it. */
+	private timerReleased: { sequence: string; at: number } | undefined;
+	/** Set while dropping the tail of a string sequence whose head the flush timer released. */
+	private stringTail: { afterEsc: boolean; at: number } | undefined;
 	private pasteMode: boolean = false;
 	private pasteBuffer: string = "";
 	private pendingKittyPrintableCodepoint: number | undefined;
@@ -319,8 +366,10 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 	private readonly clock: () => number;
 	private lastInputAt: number | undefined;
 	private heldNewline: string = "";
-	private heldNewlineEndsPaste = false;
+	private heldNewlineKind: HeldLineBreakKind = "keystroke";
 	private lastBurstPasteAt: number | undefined;
+	/** True when the last burst paste's own line breaks were bare CR (an unbracketed paste from xterm/VTE/iTerm2). */
+	private lastBurstPasteUsesCrLineBreaks = false;
 	private burstTimer: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(options: StdinBufferOptions = {}) {
@@ -351,6 +400,7 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 		} else {
 			str = data;
 		}
+		str = normalizeOutsidePastes(str, this.pasteMode, this.buffer);
 
 		if (str.length === 0 && this.buffer.length === 0) {
 			if (!decodedFromBuffer) {
@@ -370,6 +420,34 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 			}
 			this.discardingMouseFragment = false;
 		}
+		if (str.length > 0) {
+			const released = this.timerReleased;
+			this.timerReleased = undefined;
+			// A report's pieces arrive within read latency; a later read is typing, never the released head's tail.
+			if (
+				released !== undefined &&
+				this.clock() - released.at < STRING_TAIL_WINDOW_MS &&
+				continuesStringSequence(released.sequence, str)
+			) {
+				const head = released.sequence;
+				this.stringTail = { afterEsc: head.length > 2 && head.endsWith(ESC), at: this.clock() };
+				str = str.slice(introducerRemainderLength(head));
+			}
+		}
+		// A tail whose terminator never came (a truncated report) expires instead of swallowing later typing.
+		if (this.stringTail && str.length > 0 && this.clock() - this.stringTail.at >= STRING_TAIL_WINDOW_MS) {
+			this.stringTail = undefined;
+		}
+		if (this.stringTail) {
+			const scan = scanStringTail(str, this.stringTail.afterEsc);
+			if (scan.kind === "pending") {
+				this.stringTail = { afterEsc: scan.afterEsc, at: str.length > 0 ? this.clock() : this.stringTail.at };
+				return;
+			}
+			this.stringTail = undefined;
+			str = str.slice(scan.index);
+			if (str.length === 0) return;
+		}
 		// Only a read that adds input takes over a held line break. A read that leaves above (an empty
 		// decode of half a multibyte character, a dropped mouse fragment) must keep its release timer running.
 		if (this.burstTimer) {
@@ -381,7 +459,10 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 		if (chunkAt !== undefined) {
 			this.lastInputAt = chunkAt;
 		}
-		if (isStaleEscape(this.buffer, burstGap, this.escapeTimeoutMs)) {
+		if (
+			isStaleEscape(this.buffer, burstGap, this.escapeTimeoutMs) &&
+			!((burstGap ?? 0) < STRING_TAIL_WINDOW_MS && continuesStringSequence(ESC, str))
+		) {
 			this.buffer = "";
 			this.emitDataSequence(ESC);
 		}
@@ -391,10 +472,14 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 			// break was an Enter, even when its release timer has not fired yet (a stalled loop).
 			if (burstGap !== undefined && burstGap >= this.burstWindowMs) {
 				this.releaseHeldNewline();
+			} else if (this.heldNewlineKind === "enter" && !this.buffer.startsWith("\n")) {
+				// A held Enter only continues into the LF half of a CRLF pair; any other read means the submit
+				// stands, so the Enter lands before that read is framed.
+				this.releaseHeldNewline();
 			} else {
 				this.buffer = this.heldNewline + this.buffer;
 				this.heldNewline = "";
-				this.heldNewlineEndsPaste = false;
+				this.heldNewlineKind = "keystroke";
 			}
 		}
 
@@ -482,6 +567,8 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 				for (const sequence of flushed) {
 					this.emitDataSequence(sequence);
 				}
+				const sequence = flushed.at(-1);
+				this.timerReleased = sequence === undefined ? undefined : { sequence, at: this.clock() };
 			}, timeoutMs);
 		}
 	}
@@ -495,15 +582,28 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 		if (breaks === 0) {
 			return false;
 		}
+		const trailing = text.match(TRAILING_LINE_BREAK_RUN)?.[0];
+		const trailingEndsWithCr = trailing !== undefined && trailing.endsWith("\r");
+		// An unbracketed paste from a terminal that turns pasted newlines into bare CR (xterm, VTE, iTerm2) carries
+		// no LF at all, so its own trailing CR closes that paste. Only a burst whose breaks include LF or CRLF can
+		// end in the Enter key that submits it; anything else would submit a human's CR-only paste.
+		const crOnlyPasteBurst = trailingEndsWithCr && !text.includes("\n") && /[^\r\n]/.test(text);
 		// Typing delivers one key per read, so a single read that holds two line breaks, or text after a
 		// line break, is pasted. Both carry text: a run of bare Enters stays keystrokes.
 		if ((breaks >= 2 || LINE_BREAK_BEFORE_TEXT.test(text)) && /[^\r\n]/.test(text)) {
+			const endsWithEnter = trailingEndsWithCr && !crOnlyPasteBurst;
+			const body = endsWithEnter ? text.slice(0, -1) : text;
 			this.buffer = "";
 			this.lastBurstPasteAt = this.lastInputAt;
-			this.emit("paste", text);
+			this.lastBurstPasteUsesCrLineBreaks = !body.includes("\n");
+			this.emit("paste", body);
+			if (endsWithEnter) {
+				// The paste is committed first, so the Enter that trails it submits the block after it. It waits out
+				// the window only because a CRLF split across reads still belongs to its paste.
+				this.holdTrailingNewline("\r", "enter");
+			}
 			return true;
 		}
-		const trailing = text.match(TRAILING_LINE_BREAK_RUN)?.[0];
 		if (trailing === undefined || burstGap === undefined || burstGap >= this.burstWindowMs) {
 			return false;
 		}
@@ -514,21 +614,24 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 			this.lastBurstPasteAt !== undefined &&
 			this.lastInputAt !== undefined &&
 			this.lastInputAt - this.lastBurstPasteAt < this.burstWindowMs;
-		// A read of bare line breaks is a keystroke unless it closes a paste, so it is forwarded at once.
-		if (head.length === 0 && !endsPaste) {
+		// A CR closing a burst whose own breaks were bare CR continues that paste, exactly as the same text in one
+		// read keeps it; after an LF/CRLF paste it is the Enter key the sender pressed.
+		const crContinuesPaste = endsPaste && this.lastBurstPasteUsesCrLineBreaks;
+		// A read of bare line breaks is a keystroke unless it closes a paste, and a submit is never held back.
+		if ((trailingEndsWithCr && !crContinuesPaste) || (head.length === 0 && !endsPaste)) {
 			return false;
 		}
 		for (const chunk of head) {
 			this.emitDataSequence(chunk);
 		}
 		this.buffer = "";
-		this.holdTrailingNewline(trailing, endsPaste);
+		this.holdTrailingNewline(trailing, endsPaste ? "paste" : "keystroke");
 		return true;
 	}
 
-	private holdTrailingNewline(run: string, endsPaste: boolean): void {
+	private holdTrailingNewline(run: string, kind: HeldLineBreakKind): void {
 		this.heldNewline = run;
-		this.heldNewlineEndsPaste = endsPaste;
+		this.heldNewlineKind = kind;
 		if (this.burstTimer) {
 			clearTimeout(this.burstTimer);
 		}
@@ -543,10 +646,10 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 			return;
 		}
 		const held = this.heldNewline;
-		const endsPaste = this.heldNewlineEndsPaste;
+		const kind = this.heldNewlineKind;
 		this.heldNewline = "";
-		this.heldNewlineEndsPaste = false;
-		if (endsPaste) {
+		this.heldNewlineKind = "keystroke";
+		if (kind === "paste") {
 			this.emit("paste", held);
 			return;
 		}
@@ -609,13 +712,16 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 			this.burstTimer = null;
 		}
 		this.heldNewline = "";
-		this.heldNewlineEndsPaste = false;
+		this.heldNewlineKind = "keystroke";
 		this.lastBurstPasteAt = undefined;
+		this.lastBurstPasteUsesCrLineBreaks = false;
 		this.buffer = "";
 		this.pasteMode = false;
 		this.pasteBuffer = "";
 		this.mouseFragmentStartedAt = undefined;
 		this.discardingMouseFragment = false;
+		this.timerReleased = undefined;
+		this.stringTail = undefined;
 		this.pendingKittyPrintableCodepoint = undefined;
 		this.decoder = new StringDecoder("utf8");
 	}

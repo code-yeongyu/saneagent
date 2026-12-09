@@ -3,6 +3,7 @@
  * that offers `session_relocation` and stays attached, and a scripted turn in which the agent asks to move to Studio.
  */
 import { type FauxResponseStep, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/compat";
+import type { ExtensionFactory } from "../../src/core/extensions/types.ts";
 import relocateSessionExtension from "../../src/core/extensions/builtin/relocate-session/index.ts";
 import { startReleaseHost } from "./rpc-release-host-support.ts";
 
@@ -20,6 +21,8 @@ export interface RelocationHostOptions {
 	readonly closing?: FauxResponseStep;
 	/** Runs after the session is opened and before the desktop attaches. */
 	readonly beforeDesktop?: (host: Awaited<ReturnType<typeof startReleaseHost>>, sessionPath: string) => Promise<void>;
+	/** Replaces the builtin relocation extension, e.g. with one whose tools take longer to return. */
+	readonly extension?: ExtensionFactory;
 }
 
 export async function relocationHost(options: RelocationHostOptions = {}) {
@@ -29,7 +32,7 @@ export async function relocationHost(options: RelocationHostOptions = {}) {
 		due = resolve;
 	});
 	let onRequest: (record: WireRecord) => void = () => {};
-	const host = await startReleaseHost(relocateSessionExtension, {
+	const host = await startReleaseHost(options.extension ?? relocateSessionExtension, {
 		onRecord: (record, connection) => {
 			received.push({ connection, record });
 			if (record.type === "host_request") onRequest(record);
@@ -60,6 +63,8 @@ export async function relocationHost(options: RelocationHostOptions = {}) {
 	const opened = await host.open("relocating");
 	await options.beforeDesktop?.(host, opened.sessionPath);
 	await host.attach(opened.sessionPath, DESKTOP, OFFERS);
+	// The desktop (and any other window) hold the session; the seeding driver must not count as one (senpi#6245).
+	await host.letGo(opened.sessionId);
 	if (options.otherClient)
 		await host.attach(opened.sessionPath, options.otherClient.name, options.otherClient.capabilities);
 	const work = () =>

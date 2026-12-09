@@ -4,10 +4,8 @@ import { ATTACH_GATE_EXEMPT } from "../../src/modes/rpc/session-attachment-gate.
 import { attachmentRig } from "./rpc-attachment-support.ts";
 import { opened } from "./rpc-inprocess-host-metrics.ts";
 
-const requireAttach = process.env.SENPI_RPC_REQUIRE_ATTACH;
 afterEach(() => {
-	if (requireAttach === undefined) delete process.env.SENPI_RPC_REQUIRE_ATTACH;
-	else process.env.SENPI_RPC_REQUIRE_ATTACH = requireAttach;
+	vi.unstubAllEnvs();
 	vi.restoreAllMocks();
 });
 
@@ -26,6 +24,8 @@ it("exempts exactly the reviewed commands from the attach gate", () => {
 			"get_available_models",
 			"get_available_thinking_levels",
 			"get_commands",
+			// senpi#4171: an observing read (method class `observe`), like get_available_thinking_levels.
+			"get_model_thinking_level",
 			"get_effect_status",
 			"get_entries",
 			"get_fast_mode",
@@ -36,6 +36,14 @@ it("exempts exactly the reviewed commands from the attach gate", () => {
 			"get_media",
 			"get_messages",
 			"get_pending_inputs",
+			// senpi#6485: reads the folder's MCP servers file without effect, like read_project_file. Its entries are
+			// returned as stored, so a literal `env` secret in the file reaches this connection too; the verb is
+			// device_admin (method-classes.ts), the class read_project_file already has. set_project_mcp_servers stays gated.
+			"get_project_mcp_servers",
+			// senpi#6176/#6185: the workspace's saved trust and project settings file, read without effect like
+			// get_loaded_surfaces and resolve_path; set_project_trust and set_project_setting stay gated.
+			"get_project_settings",
+			"get_project_trust",
 			"get_protocol_info",
 			"get_provider_accounts",
 			"get_session_stats",
@@ -45,9 +53,26 @@ it("exempts exactly the reviewed commands from the attach gate", () => {
 			"get_steering_messages",
 			"get_subscription_limits",
 			"get_tree",
+			// senpi#7862: the live background set, an observing read like eval_cells.list.
+			"list_background",
+			// senpi#5938: lists the engine's hands and a session's recorded hand; an observing read like list_sessions.
+			// select_hand, which changes where the session's tools run, stays gated.
+			"list_hands",
 			"list_sessions",
 			"memory_report",
 			"open_session",
+			"park_session",
+			"claim_session",
+			// senpi#7107: an observing read of an observable extension handler, with no request context.
+			"read_extension_state",
+			// senpi#6307: reads one allowlisted instruction file, without effect like get_project_settings;
+			// write_project_file stays gated.
+			"read_project_file",
+			// senpi#6485: reads one listed project skill's file without effect, like read_project_file;
+			// write_project_skill_file stays gated.
+			"read_project_skill_file",
+			// omo-desktop-app#7981: reads one listed user skill's file without effect; write_user_skill_file stays gated.
+			"read_user_skill_file",
 			"reclaim_session",
 			"resolve_path",
 			"subscribe_sessions",
@@ -57,10 +82,25 @@ it("exempts exactly the reviewed commands from the attach gate", () => {
 	);
 });
 
+// senpi#4171: get_model_thinking_level is an observing read (method class `observe`), like its sibling
+// get_available_thinking_levels; an observer that does not hold the session is served it.
+it("serves an unattached observer both thinking-level reads", async () => {
+	await using rig = await attachmentRig();
+	const ref = await rig.session();
+	for (const read of [
+		{ type: "get_available_thinking_levels" },
+		{ type: "get_model_thinking_level", provider: "faux", modelId: "faux-1" },
+	]) {
+		const command = { ...read, id: read.type, sessionId: ref.sessionId };
+		expect(await rig.send("stranger", command as Parameters<typeof rig.send>[1]), read.type).not.toMatchObject(
+			NOT_ATTACHED,
+		);
+	}
+});
+
 // Lead ruling 2026-10-22 (senpi#3814): record_user_activity is gated. Its only known caller, the desktop prewarm
 // path (omo-desktop-app OmoAdapter.ts:7121), sends it on the session's own opener connection.
 it("serves desktop prewarm draft activity on its attached opener connection", async () => {
-	process.env.SENPI_RPC_REQUIRE_ATTACH = "1";
 	await using rig = await attachmentRig();
 	const ref = await rig.session();
 	const activity = await rig.send("caller", {
@@ -72,8 +112,7 @@ it("serves desktop prewarm draft activity on its attached opener connection", as
 	expect(activity).not.toMatchObject(NOT_ATTACHED);
 });
 
-it("refuses an unattached record_user_activity under enforcement, like every other session mutation", async () => {
-	process.env.SENPI_RPC_REQUIRE_ATTACH = "1";
+it("refuses an unattached record_user_activity by default, like every other session mutation", async () => {
 	await using rig = await attachmentRig();
 	const ref = await rig.session();
 	const mutations = [
@@ -95,6 +134,9 @@ it("refuses an unattached record_user_activity under enforcement, like every oth
 		{ type: "wake" },
 		{ type: "extension_ui_response", confirmed: true },
 		{ type: "export_jsonl" },
+		{ type: "select_hand", device: null },
+		{ type: "set_project_trust", choice: "trust" },
+		{ type: "set_project_setting", key: "theme", value: "dark" },
 	];
 	for (const [index, mutation] of mutations.entries()) {
 		const command = { ...mutation, id: `m-${index}`, sessionId: ref.sessionId };
@@ -105,8 +147,8 @@ it("refuses an unattached record_user_activity under enforcement, like every oth
 });
 
 // senpi#3814 review LOW 2: a client-chosen sessionId cannot add lines to the host's log.
-it("writes one grace line however the unattached sessionId is shaped", async () => {
-	delete process.env.SENPI_RPC_REQUIRE_ATTACH;
+it("writes one opt-out line however the unattached sessionId is shaped", async () => {
+	vi.stubEnv("SENPI_RPC_ALLOW_UNATTACHED", "1");
 	await using rig = await attachmentRig();
 	await rig.session();
 	const written: string[] = [];
@@ -115,7 +157,7 @@ it("writes one grace line however the unattached sessionId is shaped", async () 
 		return true;
 	});
 	const forged =
-		"rpc-1 from a connection not attached to it (refused from the next release)\nsenpi rpc host: abort on rpc-1";
+		"rpc-1 from a connection not attached to it (served: SENPI_RPC_ALLOW_UNATTACHED=1)\nsenpi rpc host: abort on rpc-1";
 	await rig.send("stranger", { id: "forge", type: "append_user_message", sessionId: forged, content: "x" });
 	const lines = written
 		.join("")

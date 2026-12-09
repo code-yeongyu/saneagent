@@ -1,3 +1,684 @@
+## 2026-12-08 - A heavy-run worker budget lowers the Vitest worker bound, never raises it (senpi#8011)
+
+### What changed
+
+- `packages/coding-agent/vitest.config.ts`: `maxWorkers` comes from `vitestMaxWorkers()` (`scripts/heavy-run-workers.mjs`): the config's own bound (2 under CI) lowered to `HEAVY_RUN_WORKERS` when that is set, else unchanged.
+
+### Why
+
+- `scripts/run-tests.mjs` used to pass the budget as `--maxWorkers`, which replaces a config's own bound; an 8-worker budget turned the CI bound of 2 into 8 forks and starved the subprocess-heavy suites (coding-agent shard 2/13 RPC deadline timeouts on E2B whole runs). The budget now applies in the config, where the minimum of both is known.
+
+### Why an extension could not handle it
+
+- Test-runner configuration; no extension surface reaches it.
+
+### Expected merge conflict zones
+
+- LOW: the `maxWorkers` line of the test config; upstream sets no worker bound there.
+
+## 2026-12-05 - The presenter-authority package entry exports registration only (senpi#5901)
+
+### What changed
+
+- `packages/coding-agent/package.json`: the `./presenter-authority` export's `types` (and so its bundle entry) points at the new `dist/presenter-authority.d.ts` (`src/presenter-authority.ts`), which re-exports only `registerPresenterAccountAuthority` and its refusal type. `takePresenterAccountAuthority` stays in the internal `presenter-authority-slot.ts`, which `main()` imports directly.
+
+### Why
+
+- The entry also exported `takePresenterAccountAuthority`, so any code in the host process (an extension included) could read the sealed authority back. Only registration is a public operation.
+
+### Why an extension could not handle it
+
+- The package's export map decides what every consumer, extensions included, can import; no extension hook changes it.
+
+### Expected merge conflict zones
+
+- LOW: the `./presenter-authority` entry in the `exports` map of `packages/coding-agent/package.json`.
+
+## 2026-12-01 - cross-spawn 7.0.6 -> 7.1.2 for GHSA-ghv9-86vm-4v8m (senpi#7948)
+
+### What changed
+
+- `packages/coding-agent/package.json`: the exact `cross-spawn` pin moves 7.0.6 -> 7.1.2. `packages/coding-agent/install-lock/package-lock.json` is regenerated to match.
+
+### Why
+
+- `@modelcontextprotocol/sdk` (`cross-spawn ^7.0.5`, a production dependency) dedupes onto this pinned copy, so `npm audit --omit=dev` flagged GHSA-ghv9-86vm-4v8m (critical, Windows batch-file command injection, fixed in 7.1.0) and `scripts/npm-audit-gate.mjs` failed on main. 7.1.x keeps the 7.x API that `src/utils/child-process.ts` uses (`crossSpawn`, `crossSpawn.sync`). The one behaviour change: on Windows, batch-file arguments are double-quoted, `%` is neutralized, and line breaks are rejected with a `TypeError`.
+
+### Why an extension could not handle it
+
+- Package dependencies and the install lock are not extension surfaces.
+
+### Expected merge conflict zones
+
+- LOW: the `cross-spawn` line in `packages/coding-agent/package.json` devDependencies.
+
+## 2026-12-05 - Bundled Claude Agent SDK 0.3.337 and the next-line copy-code URL (senpi#3789, PR #8141)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `@anthropic-ai/claude-agent-sdk` 0.3.321 -> 0.3.337. `bun.lock`, `package-lock.json` and `install-lock/` move the SDK and its 8 platform packages in place.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-auth.ts`: `MANUAL_URL_LINE` accepts a line break between `visit:` and the copy-code URL.
+
+### Why
+
+- The CLI bundled by SDK 0.3.337 prints the copy-code URL on the line after `If the browser didn't open, visit:`. The same-line pattern never matched, so the copy-code sign-in URL was never shown (senpi#7173), which held the pin at 0.3.321 and kept the SDK currency check red (senpi#3789).
+
+### Why an extension could not handle it
+
+- The SDK pin is a package dependency, and the parser lives in the builtin anthropic-subscription extension that owns the `claude auth login` flow.
+
+### Expected merge conflict zones
+
+- LOW: the `@anthropic-ai/claude-agent-sdk` line in `packages/coding-agent/package.json` if upstream bumps the same package.
+
+## 2026-11-22 - The bash empty-output placeholder is a named model-only part (senpi#7209)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash.ts` and `packages/coding-agent/src/core/tools/shell-output.ts`: a run with no output returns `emptyOutputPlaceholder()`, a model-only `(no output)` part, instead of visible text.
+- `packages/coding-agent/src/core/tools/model-only-text.ts`: `emptyOutputPlaceholder` and the predicate `isEmptyOutputPlaceholder`.
+
+### Why
+
+- The placeholder exists because providers need a non-empty block; it is not output, and programmatic callers (eval's `tool.bash`) must see empty text without dropping other model-only parts.
+
+### Why an extension could not handle it
+
+- Both bash tools build their own result content; the placeholder is identified where it is created.
+
+### Expected merge conflict zones
+
+- LOW: the success return of the PTY bash foreground run and `formatOutput` in shell-output.
+
+## 2026-12-03 - The published package ships the native grep prebuilds (senpi#3513)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `files` adds `native/prebuilds/*/senpi_grep.*.node`, so the tarball (and the runtime snapshot, which copies by `files`) carries the grep addons the publish-only job stages under `native/prebuilds/<target>/`.
+
+### Why
+
+- `packages/coding-agent/package.json`: the grep loader probes `<package>/native/prebuilds/<host>/senpi_grep.<host>.node`, but `files` never listed it, so no installed runtime had the addon and every grep ran the rg fallback.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/package.json`: the published file list is package metadata, not runtime extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the `files` array of `packages/coding-agent/package.json`.
+
+## 2026-11-16 - Document and prove conditional drain admission (senpi#6819)
+
+### What changed
+
+- RPC documentation specifies conditional drain JSON, exit codes, atomic admission, instance ownership, Windows authentication, positive exit evidence, and the fail-closed worker limitation.
+- The inbound sample generator and its generated method fixture include the new connection-local command; the delegation corpus checks its host-admin refusal.
+- Regression tests exercise real authenticated sockets, real session activity and bash, pending questions, in-flight requests and opens, attach and automatic-turn ordering, and the source CLI with its supervisor. CLI, generation, and shared test-quarantine sandboxes create their key directories with owner-only permissions on systems with a permissive umask.
+
+### Why
+
+- A successful conditional drain is irreversible. Refused work must remain admitted, and tests must distinguish feature failures from an unsafe fixture directory.
+
+### Why an extension could not handle it
+
+- These are host lifecycle and CLI process contracts, tested at their production boundaries.
+
+### Expected merge conflict zones
+
+- LOW: additive regression files, the CLI sandbox directory mode, and the named-drain documentation section.
+
+## 2026-11-30 - the path identity worker is an exported entry (senpi#7817)
+
+### What changed
+
+- `packages/coding-agent/package.json`: exports `./path-identity-worker` (`dist/bundle/path-identity-worker.js`), a main bundle entry built from the permission system's resolver worker.
+
+### Why
+
+- A binary that embeds this engine compiles the worker in as an explicit entry and names it in `SENPI_PATH_IDENTITY_WORKER_ENTRY`; without an exported subpath it could not resolve the worker, the worker failed to start, and path rules matched by spelling only.
+
+### Why an extension could not handle it
+
+- The package's export map is the engine's own manifest.
+
+### Expected merge conflict zones
+
+- LOW: the `exports` map of `packages/coding-agent/package.json`.
+
+## 2026-11-30 - Public host shutdown reason entry (senpi#7806)
+
+### What changed
+
+- `packages/coding-agent/package.json`: one more `exports` entry, a bundle entry with declarations and served to extensions from the running engine: `./host-shutdown-reason` (`hostShutdownReason`, `type HostShutdownReason`, `type HostShutdownKind`).
+
+### Why
+
+- oh-my-openagent's host exit record must name why the supervisor in its process ended a generation (idle, owner_gone, handoff, stop_request); every planned end otherwise reads as exit code 0 (senpi#7806).
+
+### Why an extension could not handle it
+
+- The package's export map is its public contract.
+
+### Expected merge conflict zones
+
+- LOW: the `exports` map in `package.json`, beside `./host-launch`.
+
+## 2026-11-29 - Public CLI routing and host launch identity entries (senpi#7691 follow-up)
+
+### What changed
+
+- `packages/coding-agent/package.json`: two more `exports` entries, each a bundle entry with declarations and served to extensions from the running engine: `./cli-routing` (`CONFIG_COMMAND_ARGV`, `HOST_COMMAND_ARGV`, `SCHEDULE_COMMAND_ARGV`, `isPackageCommandArgv`, `PACKAGE_COMMANDS`, `PACKAGE_COMMAND_ALIAS`, `isModelsDiscoverCommand`, `isAuthCommandHelp`, `ENTRY_DISPATCH_ARGV` and each pre-boot command's prefix, `type PackageCommand`) and `./host-launch` (`loadHostLaunchSpec`, `DEFAULT_HOST_LAUNCH_SPEC`, `hostLaunchProfile`, `socketHostLaunchProfile`, `computeRuntimeBuildId`, `resolveHostChildLaunch`).
+- `src/cli/entry-dispatch-argv.ts`: the prefixes `cli.ts` dispatches before boot (`__kill-guard`, `config agent-dir`, `session-of-pid`), now the one definition each command module matches against. `PACKAGE_COMMANDS` is the `PackageCommand` union as data.
+
+### Why
+
+- oh-my-openagent's launcher must hand every one-shot engine verb to the engine verb-first, and its compiled host must compute the engine's launch identity; it read both from per-file modules that no longer ship (senpi#7659).
+
+### Why an extension could not handle it
+
+- The package's export map is its public contract.
+
+## 2026-11-29 - Extensions are served the embedder contract entries from the running engine (senpi#7692 follow-up)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/senpi-subpath-modules.ts`: the seven entries #7692 added (`./credential-accounts`, `./extension-host`, `./hook-state`, `./mcp`, `./model-config`, `./redaction`, `./rpc-protocol`) join `SENPI_SUBPATH_MODULES`, so an extension importing one inside a bundled or compiled senpi gets the host's own module instance.
+
+### Why
+
+- Without the entry, `scripts/node-bundle-smoke.test.ts` ("serves it the bundle's own library subpaths") failed on main after #7692: an extension importing every library subpath could not load. Rebuilt bundle: `node-bundle-smoke` and `node-bundle-provider-isolation` 17 pass, 0 fail.
+
+### Why an extension could not handle it
+
+- The loader's virtual-module table is engine code.
+
+## 2026-11-29 - Public entries for the engine contracts embedders depend on (senpi#7692)
+
+### What changed
+
+- `packages/coding-agent/package.json`: seven new `exports` entries, each a bundle entry with its declarations: `./mcp` (`validateMcpServerDeclaration`, `loadMcpConfig`, `getMcpService`), `./extension-host` (`loadExtensionFromFactory`, `EXTENSION_EVENTS_PLANE`, `serveExtensionEvents`, `createLooplessHandScopes`, `BUILTIN_SLASH_COMMANDS`, `BUILTIN_EXTENSION_COMMAND_NAMES`, `ToolSearchService`, `ToolInfo`, `createAskUserTool`), `./redaction` (`redactSensitiveOutput`, `redactSensitiveTokenValues`), `./rpc-protocol` (`RPC_METHOD_CLASS`, `describeRpcMethodClasses`, `connectAuthenticatedRpcSocket`, `ClientOccupancy`, `toJsonEvent`, and the host stop budget: `STOP_WAIT_BUDGET_MS`, `DEFAULT_STOP_TIMEOUT_MS`, `SIGKILL_GRACE_MS`, `CHILD_STOP_TIMEOUT_MS`, `CHILD_KILL_EXIT_TIMEOUT_MS`, `childStalledStopMaxMs`), `./hook-state` (`FileHookStateStorage`) `./model-config` (`ModelConfig`, `composeModelProvider`) and `./credential-accounts` (`getCredentialAccounts`, `CredentialSlotRepository`). Each re-exports the existing implementation from `src/contracts/`; no behaviour changes.
+- `packages/ai/package.json`: `./oauth/load` (`loadChatGptSubscriptionOAuth`) and `./oauth/chatgpt-subscription` (`chatgptSubscriptionOAuth`), the compiled modules as they are; the subscription module stays lazily loaded by the engine.
+- `src/core/extensions/builtin/command-names.ts`: `BUILTIN_EXTENSION_COMMAND_NAMES`, every slash command the builtin extensions register (MCP prompt commands excluded).
+- `test/embedder-contracts.test.ts` fails when an entry stops being published or stops exporting a documented contract; `test/builtin-extension-command-names.test.ts` runs every builtin factory and fails when the command list drifts.
+- `docs/sdk.md` documents the entries.
+
+### Why
+
+- Since senpi#7659 the package ships only the bundle, so an embedder reaches only what an entry exports. omo depended on these behaviours through per-file modules that no longer ship (code-yeongyu/oh-my-openagent#15498), which blocked its senpi pin.
+
+### Why an extension could not handle it
+
+- The package's export map is its public contract; only the package can widen it.
+
+### Expected merge conflict zones
+
+- LOW: `exports` in `packages/coding-agent/package.json` (senpi#7445 also edits the entry).
+
+## 2026-11-28 - Every export loads the bundle; the per-file JavaScript and the inlined-only dependencies leave the package (senpi#7659)
+
+### What changed
+
+- `packages/coding-agent/package.json`: every `exports` module entry's `import` condition names the bundle's own entry for it (`./dist/bundle/<subpath>.js`, `.` as `index.js`), and `main` is `./dist/bundle/index.js`. Each entry keeps its `types` on the compiled declaration (`./rpc-entry`, `./cli`, `./valid-cwd`, `./private-fd-startup-release` and `./session-worker` gain one). `files` lists what ships positively: `dist/bundle`, `dist/**/*.d.ts`, and the assets the bundle reads from `dist/` at runtime (theme JSON, the interactive PNG, the HTML export's template and vendored scripts, the imagegen skill). The per-file JavaScript and `dist/senpi` are no longer shipped. The 17 dependencies the bundle inlines and nothing loads or declares at runtime move to `devDependencies`: `chalk`, `cross-spawn`, `diff`, `es-module-lexer`, `grok-mermaid`, `highlight.js`, `hosted-git-info`, `minimatch`, `re2js`, `semver`, `yaml`, `@mozilla/readability`, `linkedom`, `marked`, `picomatch`, `signal-exit`, `turndown`.
+- `packages/coding-agent/test/package-distribution.test.ts`: each export's `import` must be its bundle entry, and its `types` a declaration compiled from a source file.
+
+### Why
+
+- Stage S2c of one payload copy per install. The bundle already served every subpath (senpi#7657). Shipping the per-file tree beside it duplicated the engine, and each inlined dependency was installed a second time for nothing.
+- A dependency stays when the bundle keeps it external (`@earendil-works/chord`, `@silvia-odwyer/photon-node`, `@earendil-works/pi-pty`), when something loads it from disk (`jiti` through a variable-specifier import, `@anthropic-ai/claude-agent-sdk` by path, `@code-yeongyu/senpi-codemode` as a package), or when a shipped declaration imports it, so consumers' types still resolve (`pi-ai`, `pi-agent-core`, `pi-tui`, `typebox`, `zod`, `ajv`, `ignore`, `proper-lockfile`, `undici` (imported by `@anthropic-ai/sdk`'s shipped `internal/types.d.ts`), `@anthropic-ai/sdk`, `@modelcontextprotocol/sdk`, the vendored client, protocol and machine-ops). `@earendil-works/pi-realm-registry` stays a runtime dependency by repository rule.
+
+### Why an extension could not handle it
+
+- The package's export map, file list and dependency list are its distribution contract.
+
+### Expected merge conflict zones
+
+- MEDIUM: `exports`, `files` and `dependencies` in `package.json`.
+
+## 2026-11-28 - The npm tarball ships the engine-socket goldens again (senpi#7660)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `files` no longer excludes `docs/engine-socket/fixtures`; `docs/images` stays excluded.
+
+### Why
+
+- Those goldens are the shared engine and desktop conformance fixtures (senpi#4272): the desktop decoder and parity tests outside the engine read them from the installed package, and two package-contract tests that assert they ship had failed on `main` since senpi#7652.
+
+### Why an extension could not handle it
+
+- The published file list is package metadata; no runtime surface controls it.
+
+### Expected merge conflict zones
+
+- LOW: the `files` array in `packages/coding-agent/package.json`.
+
+## 2026-11-28 - Export every engine path an embedding launcher reaches, plus the bundle's runtime manifest (senpi#7657)
+
+### What changed
+
+- `packages/coding-agent/package.json`: adds the exports `./cli`, `./valid-cwd`, `./private-fd-startup-release`, `./session-worker` (programs and launcher entries, `import` only) and `./kill-guard-command`, `./kill-guard`, `./host-probe`, `./supervisor-route`, `./config`, `./model-coverage` (with their `.d.ts`), each at the compiled file an embedder used to import by path. `./runtime-manifest.json` names `dist/bundle/runtime-manifest.json` under the `default` condition.
+- `packages/coding-agent/src/model-coverage.ts` (new): re-exports what a launcher needs to check model coverage without booting the engine: `builtinProviders`, `ModelRuntime`, `AuthStorage`, `ReadOnlyAuthStorage`, `InMemoryCodingAgentModelsStore`, `SettingsManager`, `registerAnthropicSubscriptionExtension`, `loadAnthropicSubscriptionProviderSettings`.
+- `packages/coding-agent/test/package-distribution.test.ts`: a data export must name a JSON file inside `dist/bundle/`; every other export keeps the compiled-source-with-types rule.
+
+### Why
+
+- oh-my-openagent imports `dist/cli.js`, `dist/modes/rpc/host-probe.js`, `dist/cli/kill-guard-command.js`, `dist/modes/rpc/supervisor-route.js`, `dist/config.js`, `dist/valid-cwd.js`, `dist/private-fd-startup-release.js`, `dist/private-fds.js`, `dist/core/{model-runtime,auth-storage,models-store,settings-manager}.js`, `dist/core/extensions/virtual-modules.js` and the anthropic-subscription modules by relative path, compiles `dist/modes/rpc/session-worker.js` and `dist/core/kill-guard/index.js` into its binary, and checks `dist/core/brand.js` to detect a partial install. Every one of those is per-file output that the next stage stops shipping; exported subpaths keep the same targets now and can move to the bundle later without another launcher change. `runtime-manifest.json` sits in `dist/bundle/` in both layouts, so its presence and the `cli.js` beside it stay a stable launcher check.
+
+### Why an extension could not handle it
+
+- The package's export map is its distribution contract.
+
+### Expected merge conflict zones
+
+- LOW: the end of the `exports` map in `package.json`.
+
+## 2026-11-28 - The npm tarball no longer ships README images or test goldens (senpi#7652)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `files` excludes `docs/images` and `docs/engine-socket/fixtures`. Every other docs page still ships.
+
+### Why
+
+- No installed runtime reads either path: the images are README art, and the fixtures are goldens for tests and regeneration scripts. The package is the largest we publish (72.3 MB), and npm's slow processing step hits large packages (code-yeongyu/oh-my-openagent#15400).
+
+### Why an extension could not handle it
+
+- The published file list is package metadata; no runtime surface controls it.
+
+### Expected merge conflict zones
+
+- LOW: the `files` array in `packages/coding-agent/package.json`.
+
+## 2026-11-27 - Publish the OSC 7577 hand-off entry for embedders (senpi#7537)
+
+### What changed
+
+- `packages/coding-agent/package.json`: adds the export `./program-resume-startup` (`./dist/program-resume-startup.js` and its `.d.ts`), the side-effect module that runs the OSC 7577 token hand-off (senpi#7494).
+
+### Why
+
+- The hand-off re-execs the process with its current argv. An embedding program that rewrites argv or the environment before it imports `dist/cli.js` would run that work twice. Importing this entry first, before anything else, keeps the re-exec at the launch the program was given.
+
+### Why an extension could not handle it
+
+- The hand-off has to run before any extension or the CLI loads, at the very start of the process; only a package export lets an embedding program import it first.
+
+### Expected merge conflict zones
+
+- LOW: the `exports` map in `packages/coding-agent/package.json` (one entry after `./private-fds`).
+
+## 2026-11-25 - Typed engine functions export (senpi#7450)
+
+### What changed
+
+- `packages/coding-agent/package.json`: a `./engine` entry in `exports` (`dist/engine/index.js` and its types), the entry the typed engine functions and `ENGINE_COMMANDS` ship from.
+
+### Why
+
+- The omo SDK needs an importable call for every engine command its launcher forwards as argv (oh-my-openagent#14943, slice E1a), so it never starts the CLI as a child for them.
+
+### Why an extension could not handle it
+
+- A package `exports` entry is package metadata; an extension cannot add one.
+
+### Expected merge conflict zones
+
+- LOW: the `exports` map, one added key.
+
+## 2026-11-20 - `todo.firstTurnPlan` documents its per-preset default (#7110, senpi#7101)
+
+### What changed
+
+- `packages/coding-agent/docs/settings.md`: the `todo.firstTurnPlan` row gives the default as `"force"`, and `"off"` under a GPT prompt preset.
+
+### Why
+
+- The default changed for GPT presets (senpi#7101).
+
+### Why an extension could not handle it
+
+- Documentation of a core setting.
+
+### Expected merge conflict zones
+
+- LOW: one table row.
+
+## 2026-11-15 - New worker-safe tools-core entry (senpi#6740)
+
+### What changed
+
+- `packages/coding-agent/package.json`: new `./tools-core` export (`src/tools-core.ts`): the core bash/read/write/edit factories, `createCoreCodingTools`, `createToolMachine`, `ToolMachine` and the MachineOps types.
+
+### Why
+
+- A host that runs the built-in tools in a Worker / non-Node host through an injected ToolMachine (senpi#6739) must offer the model the same bash, read, write and edit tools as a local session; their modules reached Node builtins (tools-manager, photon, the TUI renderers, cross-spawn, the temp-file spill), so they could not be bundled for such a host.
+
+### Why an extension could not handle it
+
+- Package exports are not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: one added entry in the `exports` map.
+
+## 2026-11-13 - The install lock's @hono/node-server override matches the root pin (senpi#6624)
+
+### What changed
+
+- `packages/coding-agent/package.json` `overrides`: `@hono/node-server` 2.1.1 -> 2.1.8, the same version as the root override; `packages/coding-agent/install-lock/package.json` follows. `packages/coding-agent/install-lock/package-lock.json` is regenerated to match.
+
+### Why
+
+- The engine tarball installs one copy of `@hono/node-server`; a pin older than the root's re-introduced the vulnerable 2.1.x range the audit flags (GHSA-qv5m-9pm6-hqp3, GHSA-jpvv-r467-5p4w). hono itself only enters through `@modelcontextprotocol/sdk`; no first-party source imports hono APIs, so nothing can depend on an API the bump removes.
+
+### Why an extension could not handle it
+
+- The install lock and its manifest are not extension surfaces.
+
+### Expected merge conflict zones
+
+- LOW: the `@hono/node-server` line in the `overrides` block of `packages/coding-agent/package.json`.
+
+## 2026-11-11 - coding-agent depends on the realm-registry helper (omo#12965)
+
+### What changed
+
+- `packages/coding-agent/package.json`: adds the `@earendil-works/pi-realm-registry` workspace dependency.
+- `packages/coding-agent/tsconfig.build.json`: maps that package to its built declarations.
+
+### Why
+
+- The tables one engine copy writes and another reads (`core/permission-decision.ts`, `core/turn-origin.ts`, `core/kill-guard/runtime.ts`, `core/session-write-reservation.ts`, `core/extensions/kernel-tools-context.ts`, `core/config-reference-redaction.ts`) are built through the shared helper.
+
+### Why an extension could not handle it
+
+- Package manifests and build configuration are not extension surfaces.
+
+### Expected merge conflict zones
+
+- LOW: the dependency list in `package.json` and the `paths` map in `tsconfig.build.json`.
+
+## 2026-11-11 - zod 4.6.7 (senpi#6402)
+
+### What changed
+
+- `packages/coding-agent/package.json`: zod 4.6.5 -> 4.6.7.
+
+### Why
+
+- zod <4.6.6 can exhaust memory while validating oversized constrained collections (GHSA-mrhx-c7xc-m3w5); 4.6.7 is the newest patch past the fix.
+
+### Why an extension could not handle it
+
+- zod is a direct dependency of the engine.
+
+### Expected merge conflict zones
+
+- LOW: the zod line in `packages/coding-agent/package.json`.
+
+## 2026-11-11 - minimatch 11.0.5 (senpi#6397)
+
+### What changed
+
+- `packages/coding-agent/package.json`: minimatch 10.2.6 -> 11.0.5. `package-lock.json`, `bun.lock` and `packages/coding-agent/install-lock` are regenerated to match.
+
+### Why
+
+- minimatch >=7.0.0 <11.0.1 is open to a denial of service through globparts amplification (GHSA-g3hv-75wg-m249), which fails the `npm audit` workflow. No 10.x release has the fix. 11.0.5 is the newest 11.x older than the repo's `min-release-age=2`.
+
+### Why an extension could not handle it
+
+- minimatch is a direct dependency of the engine (`core/model-resolver.ts`, `core/package-manager.ts`).
+
+### Expected merge conflict zones
+
+- LOW: the minimatch line in `packages/coding-agent/package.json`; the lockfiles regenerate on any conflict.
+
+## 2026-11-11 - undici 8.12.4 and re2js 2.8.8 (senpi#6395)
+
+### What changed
+
+- `packages/coding-agent/package.json`: undici 8.10.2 -> 8.12.4 and re2js 2.8.6 -> 2.8.8.
+
+### Why
+
+- undici 8.0.0-8.12.1 carries eight advisories (fixed in 8.12.2) and re2js <2.8.7 carries GHSA-gg6h-894w-4m9c; both failed the `npm audit` workflow. Both stay inside their current minor or patch line.
+
+### Why an extension could not handle it
+
+- These are the engine's own direct dependencies.
+
+### Expected merge conflict zones
+
+- LOW: the two dependency lines in `packages/coding-agent/package.json`.
+
+## 2026-11-10 - Bundled Claude Agent SDK 0.3.321 (senpi#3893)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `@anthropic-ai/claude-agent-sdk` 0.3.306 -> 0.3.321. `bun.lock`, `package-lock.json`, `install-lock/` and the SDK platform lock are regenerated with the repository scripts.
+
+### Why
+
+- Claude Code 2.1.321, bundled by SDK 0.3.321, is the first build whose model table knows `claude-fable-5-2` / `claude-mythos-5-2`. The omo#8700 regression requires the bundled Claude Code to embed every Claude model senpi promotes.
+
+### Why an extension could not handle it
+
+- The SDK is a pinned dependency of the coding-agent package.
+
+### Expected merge conflict zones
+
+- The single dependency line in `packages/coding-agent/package.json`, `bun.lock`, `package-lock.json` and `install-lock/package-lock.json`.
+
+## 2026-11-09 - A terminal-held session admits a relayed peer-agent message (senpi#6294)
+
+### What changed
+
+- `src/modes/interactive/session-control-peer-commands.ts` (new): `set_client_info` on a terminal's control endpoint now records the remote device a connection speaks for (`remoteOrigin`, validated and fixed once declared, exactly as on the RPC host) beside its roles; `admit_external_message` runs the RPC host's `admitExternalMessage` on the terminal's session, taking the device from the connection and never from the record.
+- `src/modes/interactive/session-control-rpc-commands.ts`: lists `admit_external_message` (so `get_protocol_info.commands` includes it), checks the record with the RPC host's `admitExternalMessageFieldError`, and routes it and `set_client_info` to the new file. Before this a terminal answered `unsupported`, so an agent on another device could reach a session only when it ran under the RPC host.
+- `test/suite/regressions/6294-tui-admit-external-message.test.ts`: on the terminal endpoint, a remote delivery carries the device in `details.remote_origin` only; a repeated id is `already_admitted`; a remote `command_line` sender, a record naming its own origin, and a chain over the limit are refused with the RPC host's codes (the chain guard first); a local delivery has no remote origin.
+
+## 2026-11-08 - Inbound sample for `admit_external_message` (senpi#6233)
+
+### What changed
+
+- `packages/coding-agent/scripts/rpc-inbound-samples.ts`: one sample record for the new method; the shared fixture is regenerated.
+
+### Why
+
+The sample table is exhaustive over the inbound record types (#6233).
+
+### Why an extension could not handle it
+
+The sample table is the engine's own method list.
+
+### Expected merge conflict zones
+
+- LOW: one table entry.
+
+## 2026-11-07 - Presenter tests count EPIPE as the host closing the channel (senpi#6161)
+
+### What changed
+
+- `packages/coding-agent/test/suite/host-cli-presenter-support.ts`: `hostCloses` accepts `EPIPE` as well as `ECONNRESET` before the close event; `host-cli-presenter-waits.test.ts` covers both, and still rejects any other errno.
+
+### Why
+
+- A forced release run failed `immediate handoff preserves enforcement and requires fresh enrollment (explicit true)` with `the stale management channel failed before the host closed it: write EPIPE`. Under load the client's write raced the host's close, so the same close surfaced as `EPIPE`.
+
+### Why an extension could not handle it
+
+- It is a test helper in this repository.
+
+### Expected merge conflict zones
+
+- LOW: none.
+
+## 2026-11-07 - The Windows stale-table test retries removing its just-run executable (senpi#6142)
+
+### What changed
+
+- `packages/coding-agent/test/suite/host-private-fds-proof-gate.test.ts`: the test's `finally` cleanup removes its temporary directory with `maxRetries: 10, retryDelay: 100`, as the sibling pair test already does.
+
+### Why
+
+- On Windows, a compiled executable that has just exited can stay locked for a moment. A single `unlink` then threw `EBUSY` and failed a test whose assertions had all passed (main red at 3c237e1a48). The child is awaited before the cleanup, so the retry is a bounded backstop.
+
+### Why an extension could not handle it
+
+- It is a test cleanup in this repository.
+
+### Expected merge conflict zones
+
+- LOW: none.
+
+## 2026-11-06 - The runtime inventory snapshot hook is bounded by copy progress (senpi#6091, fixes #5816)
+
+### What changed
+
+- `packages/coding-agent/test/runtime-snapshot/inventory.test.ts`: the `beforeAll` that materializes the snapshot has no wall-clock deadline. It copies through a counting copier, and a watchdog fails the hook when no copy finishes for 30 s. The `afterAll` removal has no deadline either. Assertions and the per-runtime budget are unchanged. Tests only.
+
+### Why
+
+- The snapshot is the whole dependency closure (14,676 files in 286 packages), and its wall time follows host load: 3-4 s idle, 26 s under a 4% CPU quota. The fixed 60 s hook budget failed whole-suite receipts on loaded hosts with no failing assertion. Its planning and removal are synchronous, so a vitest deadline on them could never catch a hang.
+
+### Why an extension could not handle it
+
+- This is the package's own test.
+
+### Expected merge conflict zones
+
+- LOW: the constants and hooks at the top of `inventory.test.ts`.
+
+## 2026-11-05 - build:binary keeps linkedom's optional canvas external (senpi#6045)
+
+### What changed
+
+- `packages/coding-agent/package.json`: the `build:binary` `bun build --compile` passes `--external canvas`.
+
+### Why
+
+- Matches the release compile in `scripts/build-binaries.sh` (senpi#6045): the compile must not need canvas's native binding, and linkedom falls back to its JS canvas shim.
+
+### Why an extension could not handle it
+
+- Package build script, outside any extension.
+
+### Expected merge conflict zones
+
+- LOW: one flag in the `build:binary` script string.
+
+## 2026-11-05 - The `./presenter-authority` package entry (D11 M-1, senpi#4249)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `exports["./presenter-authority"]` -> `dist/presenter-authority-slot.js`, a side-effect-free entry, so a distribution registers its authority without evaluating the engine before cli.js's pre-main phase.
+
+### Why
+
+- Importing the package index would evaluate the engine graph before the CLI's own startup ordering (cli.ts keeps cli-main a dynamic import for this reason).
+
+### Why an extension could not handle it
+
+- Package exports are not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: one new key in `exports`.
+
+## 2026-10-30 - Experimental subscription egress SDK entry (senpi#5039)
+
+### What changed
+
+- `packages/coding-agent/package.json`: exports `./subscription-egress`, with strict versioned model-call schemas and an off-by-default hand executor.
+
+### Why
+
+- `packages/coding-agent/package.json`: gives attachment owners a public entry for executing subscription model calls locally without forwarding credentials or enabling hosted selection.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/package.json`: package exports must exist before an attachment owner imports the SDK.
+
+### Expected merge conflict zones
+
+- LOW: the exports map in `packages/coding-agent/package.json`.
+
+## 2026-11-03 - coding-agent depends on @code-yeongyu/senpi-machine-ops (senpi#5592)
+
+### What changed
+
+- `packages/coding-agent/package.json`: new dependency `@code-yeongyu/senpi-machine-ops`; `build:binary` builds it before coding-agent.
+- `packages/coding-agent/tsconfig.build.json`: paths for `@code-yeongyu/senpi-machine-ops` and its `in-process-holder` subpath to the package's `dist`.
+
+### Why
+
+- A remote machine executor and the agent's own tools must share one implementation of file and process operations, their limits and their permission checks. The shared layer is the new engine-free workspace package `packages/machine-ops` (`@code-yeongyu/senpi-machine-ops`), which imports nothing from `packages/agent` or `packages/coding-agent`.
+
+### Why an extension could not handle it
+
+- A package dependency and build paths are manifest changes, not extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the dependency list and `build:binary` in `package.json`; the `paths` block in `tsconfig.build.json`.
+
+## 2026-10-26 - The senpi package ships the Windows socket-secret bridge (senpi#4312)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `files` includes `native/socket-secret`, where the publish job stages `prebuilds/win32-x64/` and `prebuilds/win32-arm64/senpi_socket_secret.<host>.node`.
+
+### Why
+
+- sisyphuslabs/omo-desktop-app#4199: the Windows public socket secret is published and repaired through a native bridge with no fallback, so the installed package must carry it for both Windows architectures.
+
+### Why an extension could not handle it
+
+- Package contents are decided by the manifest, before any extension runs.
+
+### Expected merge conflict zones
+
+- LOW: the `files` array in `packages/coding-agent/package.json`.
+
+## 2026-11-03 - Loopless worker entry in the compiled binary (senpi#5438)
+
+### What changed
+
+- `packages/coding-agent/package.json` (`build:binary`): `./src/modes/rpc/loopless-worker.ts` joins the `bun build --compile` entry list, next to `./src/modes/rpc/session-worker.ts`, so the compiled binary can start a loopless worker isolate.
+
+### Why
+
+- A loopless worker runs in its own isolate (senpi#5413, brain/hand split); a compiled binary starts isolates only from entries compiled into it.
+
+### Why an extension could not handle it
+
+- The compiled entry list is the build script itself.
+
+### Expected merge conflict zones
+
+- LOW: the `build:binary` entry list, which other worker entries also extend.
+
+## 2026-11-01 - Kill guard judge embedded in the compiled binary (senpi#5349, PR #5354)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `build:binary` adds `./src/core/kill-guard/index.ts` as an explicit `bun build --compile` entry.
+
+### Why
+
+- Codemode workers import the kill guard's judge by URL; in the compiled binary that module has to be an embedded entry under its source path.
+
+### Why an extension could not handle it
+
+- The compile entry list is the package's own build script.
+
+### Expected merge conflict zones
+
+- LOW: the `bun build --compile` entry list in `build:binary`.
+
 ## 2026-11-01 - Credential-shaped test fixtures are built from parts at runtime (senpi#5310)
 
 ### What changed

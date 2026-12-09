@@ -1,15 +1,23 @@
 #!/usr/bin/env node
 import "./valid-cwd.ts";
-// Second: capture the private descriptor table before anything can spawn (senpi#4749).
+// Then, before anything else: under Bun the OSC 7577 token leaves the startup environment by an in-place exec, which
+// runs the cwd guard above again (senpi#7493).
+import "./program-resume-startup.ts";
+// Release a coordinated start's filler pipes while the private table is still in the environment (senpi#4602).
+import "./private-fd-startup-release.ts";
+// Then: capture the private descriptor table before anything can spawn (senpi#4749).
 import "./private-fds.ts";
+import "./windows-power-throttling-startup.ts";
 import "./internal-role.ts";
 import { spawn, spawnSync, type StdioOptions } from "node:child_process";
 import { existsSync, fstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { processBunRuntimeOptions, resolveBunReexec } from "./bun-runtime.ts";
+import { isFifoMode } from "./utils/inherited-duplex.ts";
 import { captureStdout, exitAfterOutput, printThenExit } from "./cli/print-then-exit.ts";
 import { dispatchAgentDirectoryCommand } from "./cli/agent-dir-command.ts";
+import { dispatchSessionOfPidCommand } from "./cli/session-of-pid-command.ts";
 import { dispatchKillGuardCommand } from "./cli/kill-guard-command.ts";
 import { enableStartupCompileCache } from "./compile-cache.ts";
 import {
@@ -21,24 +29,47 @@ import {
 	isBundledNode,
 } from "./config.ts";
 import { hasInheritedInspectorOption, releaseInheritedInspectorForChild } from "./inspector-policy.ts";
+import { ensureAgentDir } from "./utils/ensure-agent-dir.ts";
+import { runtimeExecArgv } from "./utils/runtime-exec-argv.ts";
 import { prepareRuntimeSnapshot } from "./runtime-snapshot/enter.ts";
 import { handleBootstrapSelfUpdate } from "./self-update-bootstrap.ts";
 import { preparePrivateFdSpawn, spawnWithPrivateFds } from "./private-fd-spawn.ts";
+import { classifyInvocation } from "./cli/invocation-class.ts";
+import { refuseUnusableLaunchKey } from "./cli/launch-key.ts";
+import { HOST_STARTUP_EVENTS_ENV } from "./modes/rpc/host-identity-env.ts";
+import { STARTUP_EVENT_FD } from "./modes/rpc/host-startup-wire.ts";
 
-/** Only a presenter-enabled launch may carry its reserved private channel through CLI re-execution. */
+/**
+ * The descriptors a supervised launch hands the engine survive CLI re-execution, so the process that ends up serving
+ * holds them itself rather than leaving them with this launcher: the lifetime slot (the supervisor reads its EOF as
+ * the host's end, senpi#7525), the presenter channel of a presenter-enabled launch, and the startup pipe of a
+ * coordinated start (senpi#4602), whose hand-off variable is still unread here.
+ */
 function reexecStdio(): StdioOptions {
 	const argv = process.argv.slice(2);
-	const presenter = argv.indexOf("--mcp-presenter-fd");
-	if (presenter < 0 || argv[presenter + 1] !== "4") return "inherit";
-	try {
-		const stat = fstatSync(4);
-		if (!stat.isSocket() && !stat.isFIFO()) return "inherit";
-	} catch {
-		return "inherit";
+	const presenterAt = argv.indexOf("--mcp-presenter-fd");
+	const ownerAt = argv.indexOf("--owner-fd");
+	const carried = [
+		((ownerAt >= 0 && argv[ownerAt + 1] === "3") || process.env.SENPI_RPC_HOST_WATCH_FD === "3") && 3,
+		presenterAt >= 0 && argv[presenterAt + 1] === "4" && 4,
+		Boolean(process.env[HOST_STARTUP_EVENTS_ENV]) && STARTUP_EVENT_FD,
+	].filter((fd): fd is number => fd !== false && isChannelDescriptor(fd));
+	if (carried.length === 0) return "inherit";
+	const slots: StdioOptions = ["inherit", "inherit", "inherit"];
+	for (const fd of carried) {
+		while (slots.length < fd) slots.push("ignore");
+		slots[fd] = fd;
 	}
-	const owner = argv.indexOf("--owner-fd");
-	const lifetime = (owner >= 0 && argv[owner + 1] === "3") || process.env.SENPI_RPC_HOST_WATCH_FD === "3";
-	return ["inherit", "inherit", "inherit", lifetime ? 3 : "ignore", 4];
+	return slots;
+}
+
+function isChannelDescriptor(fd: number): boolean {
+	try {
+		const stat = fstatSync(fd);
+		return stat.isSocket() || isFifoMode(stat.mode);
+	} catch {
+		return false;
+	}
 }
 
 // Upstream's `cli/setup.ts` helper is deliberately not used here: this launcher only decides the
@@ -95,12 +126,15 @@ function reexecUnderBunIfNeeded(): boolean {
 // loads only the judge, so it answers before any runtime re-exec or engine import.
 await dispatchKillGuardCommand(process.argv.slice(2));
 
+if (classifyInvocation(process.argv.slice(2)) === "reads_table") refuseUnusableLaunchKey();
+
 if (reexecUnderBunIfNeeded()) {
 	process.exit();
 }
 
 const args = process.argv.slice(2);
 await dispatchAgentDirectoryCommand(args);
+await dispatchSessionOfPidCommand(args);
 
 // Must run before cli-main is loaded, by either path: it caches the engine graph this process
 // imports on the fast path below, and it publishes NODE_COMPILE_CACHE so a spawned cli-main child
@@ -151,7 +185,9 @@ function requiresIsolatedProcess(): boolean {
 	// The bundled entry re-executes itself rather than a sibling, so the child would otherwise see the
 	// same exec arguments and spawn again forever. The marker is read before anything else runs.
 	if (process.env[ISOLATED_CHILD_ENV] === "1") return false;
-	return process.execArgv.length > 0 || hasInheritedInspectorOption();
+	// Decide on the sanitized argv (senpi#2952): the caller's entry mode (-e/-p/-i and friends) is
+	// not a runtime option, so an eval caller alone must not force an isolated re-launch.
+	return runtimeExecArgv().length > 0 || hasInheritedInspectorOption();
 }
 
 async function spawnFullCli(): Promise<number> {
@@ -164,9 +200,12 @@ async function spawnFullCli(): Promise<number> {
 		? fileURLToPath(import.meta.url)
 		: fileURLToPath(new URL(`./cli-main${extension}`, import.meta.url));
 	releaseInheritedInspectorForChild();
-	const childEnvironment = isBundledNode ? { ...process.env, [ISOLATED_CHILD_ENV]: "1" } : process.env;
+	// The child carries the caller's runtime options but never its entry mode (senpi#2952): forwarding
+	// raw execArgv replayed a `node -e` caller in the child. Both entries get the isolation marker so
+	// a re-entered cli.ts loads the agent in process instead of spawning again.
+	const childEnvironment = { ...process.env, [ISOLATED_CHILD_ENV]: "1" };
 	return await new Promise<number>((resolve, reject) => {
-		const child = spawnWithPrivateFds(spawn, process.execPath, [...process.execArgv, fullCliPath, ...args], {
+		const child = spawnWithPrivateFds(spawn, process.execPath, [...runtimeExecArgv(), fullCliPath, ...args], {
 			env: childEnvironment,
 			stdio: reexecStdio(),
 		});
@@ -187,6 +226,10 @@ async function spawnFullCli(): Promise<number> {
 if (isRootCommand(args) && (args.includes("--version") || args.includes("-v"))) {
 	await printThenExit(() => console.log(DISPLAY_VERSION));
 }
+
+// Before the help fast path's trust lookup and the runtime snapshot, either of which may be the first to write under
+// the agent dir: it must never get the umask's group bits, or the RPC host refuses it as a key root (senpi#6560).
+ensureAgentDir(getAgentDir());
 
 // Help is static text plus the flags extensions registered, so a launch that already knows those
 // flags must not import the engine graph to print them. The import stays dynamic for the same

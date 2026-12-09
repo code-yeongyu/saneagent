@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { retainHost } from "./rpc-retain-on-disconnect-support.ts";
 import { startWorkerHost } from "./rpc-worker-host-support.ts";
-import { reservationPhase } from "./rpc-worker-reservation-support.ts";
+import { reservationStep } from "./rpc-worker-reservation-support.ts";
 
 vi.mock("node:worker_threads", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:worker_threads")>();
@@ -20,6 +20,17 @@ vi.mock("node:worker_threads", async (importOriginal) => {
 afterEach(() => {
 	vi.useRealTimers();
 	vi.restoreAllMocks();
+});
+
+it("reports only the requesting connection's own ID in protocol info (#5393)", async () => {
+	await using host = await retainHost();
+	for (const id of ["caller-a", "caller-b"]) {
+		const reply = await host.writer.withConnection(id, () => host.router.handle({ type: "get_protocol_info" }));
+		expect(reply).toMatchObject({ success: true, data: { connectionId: id } });
+	}
+	const direct = await host.router.handle({ type: "get_protocol_info" });
+	if (direct?.command !== "get_protocol_info" || !direct.success) throw new Error("no protocol reply");
+	expect(direct.data).not.toHaveProperty("connectionId");
 });
 
 it("keeps a retained session listed and re-attachable after its only connection drops", async () => {
@@ -170,7 +181,7 @@ it.each([
 			host.router.handle({ id: "poll", type: "get_state", sessionId: row.sessionId }),
 		);
 		host.clock.now = 1_000;
-		host.router.sweepIdleSessions();
+		void host.router.sweepIdleSessions();
 		await host.writer.withConnection("owner", () =>
 			host.router.handle({ id: "after", type: "get_state", sessionId: row.sessionId }),
 		);
@@ -216,13 +227,14 @@ it.each(["get_state", "memory_report"])(
 		// When: a detached observation is routed just before the deadline.
 		host.registry.getForCommand(row.sessionId, command);
 		host.clock.now = 1_000;
-		host.router.sweepIdleSessions();
+		// The idle verdict is taken synchronously at the sweep's tick; only the orphan check behind it is async.
+		void host.router.sweepIdleSessions();
 
 		// Then: the observation has not extended the isolate's lifetime, and the close event names it.
 		expect(entry.state).toBe("closing");
 		await entry.closeCompletion;
 		expect(await host.list()).toEqual([]);
-		await reservationPhase("detached-worker-lifecycle-published", published.promise);
+		await reservationStep("detached-worker-lifecycle-published", published.promise);
 		const lifecycle = host.records.filter(
 			(record) =>
 				record.sessionId === row.sessionId &&

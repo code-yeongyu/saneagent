@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentSessionFromServices, createAgentSessionServices } from "../src/core/agent-session-services.ts";
@@ -10,6 +9,7 @@ import { type CreateAgentSessionOptions, createAgentSession, type InlineExtensio
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import { createTestResourceLoader } from "./utilities.ts";
+import { catalogModel } from "../../ai/test/catalog-model.ts";
 
 type ToolOptions = Pick<CreateAgentSessionOptions, "tools" | "excludeTools" | "noTools" | "customTools">;
 
@@ -47,7 +47,7 @@ describe("defaultTools setting", () => {
 			await createAgentSession({
 				cwd: tempDir,
 				agentDir,
-				model: getModel("anthropic", "claude-sonnet-4-5")!,
+				model: catalogModel("anthropic", "anthropic-messages"),
 				settingsManager,
 				sessionManager: SessionManager.inMemory(tempDir),
 				resourceLoader,
@@ -61,7 +61,7 @@ describe("defaultTools setting", () => {
 		const { session } = await createAgentSession({
 			cwd: tempDir,
 			agentDir,
-			model: getModel("anthropic", "claude-sonnet-4-5")!,
+			model: catalogModel("anthropic", "anthropic-messages"),
 			settingsManager: SettingsManager.inMemory(),
 			sessionManager: SessionManager.inMemory(tempDir),
 			resourceLoader: createTestResourceLoader(),
@@ -83,8 +83,11 @@ describe("defaultTools setting", () => {
 				.sort(),
 		).toEqual(["bash", "edit", "find", "glob", "grep", "ls", "powershell", "read", "write"]);
 		expect(session.getActiveToolNames()).toEqual(["grep", "find"]);
-		expect(session.systemPrompt).toContain("- grep:");
-		expect(session.systemPrompt).not.toContain("- read:");
+		// The selection reaches the model as tool schemas; described tools get no snippet line (senpi#5335).
+		const schemaNames = session.agent.state.tools.map((tool) => tool.name);
+		expect(schemaNames).toEqual(expect.arrayContaining(["grep", "find"]));
+		expect(schemaNames).not.toContain("read");
+		expect(session.systemPrompt).not.toMatch(/^- (grep|read):/m);
 		session.dispose();
 	});
 
@@ -92,8 +95,9 @@ describe("defaultTools setting", () => {
 		const session = await createSession(["read", "powershell", "edit", "write"]);
 
 		expect(session.getActiveToolNames()).toEqual(["read", "powershell", "edit", "write"]);
-		expect(session.systemPrompt).toContain("- powershell: Execute PowerShell commands");
-		expect(session.systemPrompt).not.toContain("- bash:");
+		const schemaNames = session.agent.state.tools.map((tool) => tool.name);
+		expect(schemaNames).toContain("powershell");
+		expect(schemaNames).not.toContain("bash");
 		session.dispose();
 	});
 
@@ -204,7 +208,7 @@ describe("defaultTools setting", () => {
 				await createAgentSession({
 					cwd: tempDir,
 					agentDir,
-					model: getModel("anthropic", "claude-sonnet-4-5")!,
+					model: catalogModel("anthropic", "anthropic-messages"),
 					settingsManager,
 					sessionManager: SessionManager.inMemory(tempDir),
 					resourceLoader,
@@ -281,7 +285,7 @@ describe("defaultTools setting", () => {
 		const { session } = await createAgentSessionFromServices({
 			services,
 			sessionManager: SessionManager.inMemory(tempDir),
-			model: getModel("anthropic", "claude-sonnet-4-5")!,
+			model: catalogModel("anthropic", "anthropic-messages"),
 		});
 
 		expect(

@@ -1,3 +1,4 @@
+import { openingCallersVerdict, type TelemetryCallersVerdict, type TelemetryConsent } from "./telemetry-consent.ts";
 import { constants, copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { basename, join, parse, resolve } from "node:path";
 import { resolvePath } from "../utils/paths.ts";
@@ -15,11 +16,20 @@ import type {
 	SessionStartEvent,
 } from "./extensions/index.ts";
 import { type ExtensionRunner, emitSessionShutdownEvent } from "./extensions/runner.ts";
+import { recordOpenerRefusal, refusesApprovals, replacementLaunchProfile } from "./opener-approvals.ts";
+import {
+	applyClientPermissionMode,
+	clientNamedPreset,
+	markHostDefaultPresetFlag,
+	withClientPreset,
+} from "./permission-mode.ts";
 import type { CreateAgentSessionResult } from "./sdk.ts";
 import { assertSessionCwdExists } from "./session-cwd.ts";
 import type { SessionHolderEndpoint } from "./session-hold-errors.ts";
 import { holdSessionFile, type SessionHold } from "./session-holders.ts";
 import { SessionManager } from "./session-manager.ts";
+import type { SessionPersona } from "./session-persona.ts";
+import { assertSessionPersistable, type SessionPersistence } from "./session-persistence.ts";
 import { reserveSessionWrite, unregisterSessionWriter } from "./session-write-reservation.ts";
 import type { SettingsManager } from "./settings-manager.ts";
 import { resetTimings, time } from "./timings.ts";
@@ -34,6 +44,18 @@ import { getSavedProjectTrust, ProjectTrustStore } from "./trust-manager.ts";
 export interface CreateAgentSessionRuntimeResult extends CreateAgentSessionResult {
 	services: AgentSessionServices;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
+	/** The persona the session runs under when its file records one or its opener named one (senpi#7979). */
+	persona?: SessionPersona;
+}
+
+/** The profile with the persona the factory found the session running under; the file's record wins (senpi#7979). */
+function withRuntimePersona(
+	profile: Readonly<AgentSessionLaunchProfile> | undefined,
+	persona: SessionPersona | undefined,
+	cwd: string,
+): Readonly<AgentSessionLaunchProfile> | undefined {
+	if (persona === undefined || persona === profile?.persona) return profile;
+	return Object.freeze({ ...(profile ?? { cwd }), persona });
 }
 
 /** Immutable flags selected when a runtime is first launched. */
@@ -43,6 +65,8 @@ export interface AgentSessionLaunchProfile {
 	/** Host-owned public endpoint evidence; never sourced from client session context. */
 	holderEndpoint?: SessionHolderEndpoint;
 	permissionPreset?: string;
+	/** `host_default`: `permissionPreset` is the host's own default (an embedder's host option), not a client's choice. */
+	permissionPresetSource?: "host_default";
 	creationModel?: { provider: string; modelId: string };
 	initialThinkingLevel?: string;
 	/**
@@ -68,11 +92,30 @@ export interface AgentSessionLaunchProfile {
 	 * another session on the host or the user's settings. Absent means the host's settings decide.
 	 */
 	retryFallback?: SessionRetryFallbackProfile;
+	/** Per-session instructions and tool policy (`open_session.persona`); they narrow the host's own flags. */
+	persona?: SessionPersona;
+	/** `none` (`open_session.persistence`, senpi#7567): memory only; no switch, import or persist ever gives it a file. */
+	persistence?: SessionPersistence;
+	/** The opener asked that only the run's designated answerer resolve its prompts (senpi#7572); never the key. */
+	designatedAnswerer?: boolean;
 	/**
 	 * Per-session caller env (`open_session.env`, senpi#4381): the variables THIS session's tool
 	 * subprocesses see on top of the process environment. Never the host's own, never another session's.
 	 */
 	sessionEnv?: Readonly<Record<string, string>>;
+	/**
+	 * The telemetry answer of the caller that opened this session over the wire (`open_session.telemetry`,
+	 * senpi#7446); absent for a classic launch, whose own settings answer for it.
+	 */
+	telemetryConsent?: TelemetryConsent;
+}
+
+/**
+ * Hands a session its callers' verdict. Optional on the session surface: an embedder's or a suite's stand-in session
+ * implements only what it needs, and a session without the hook produces no caller-attributed telemetry to gate.
+ */
+function applyTelemetryCallers(session: AgentSession, verdict: TelemetryCallersVerdict): void {
+	if (typeof session.setTelemetryCallers === "function") session.setTelemetryCallers(verdict);
 }
 
 /** The fallback policy one session runs with, chosen by its opener (e.g. a task child's own chain). */
@@ -148,6 +191,7 @@ function extractUserMessageText(content: string | Array<{ type: string; text?: s
 export class AgentSessionRuntime {
 	private rebindSession?: (session: AgentSession) => Promise<void>;
 	private beforeSessionInvalidate?: () => void;
+	private afterSessionSwap?: () => void;
 	private readonly sessionReplaceListeners = new Set<() => void>();
 	private _session: AgentSession;
 	private _services: AgentSessionServices;
@@ -155,6 +199,7 @@ export class AgentSessionRuntime {
 	private _diagnostics: AgentSessionRuntimeDiagnostic[];
 	private _modelFallbackMessage?: string;
 	private _launchProfile?: Readonly<AgentSessionLaunchProfile>;
+	private _telemetryCallers: TelemetryCallersVerdict;
 	// Advertises the open session file to other processes so none moves it out from under this one.
 	private _sessionHold?: SessionHold;
 	private _removedOnReplacement?: {
@@ -170,6 +215,7 @@ export class AgentSessionRuntime {
 		_diagnostics: AgentSessionRuntimeDiagnostic[] = [],
 		_modelFallbackMessage?: string,
 		launchProfile?: Readonly<AgentSessionLaunchProfile>,
+		sessionHold?: SessionHold,
 	) {
 		this._session = _session;
 		this._services = _services;
@@ -177,17 +223,31 @@ export class AgentSessionRuntime {
 		this._diagnostics = _diagnostics;
 		this._modelFallbackMessage = _modelFallbackMessage;
 		this._launchProfile = launchProfile;
-		this._sessionHold = holdActiveSession(
-			_session.sessionManager,
-			wasFlushed(_session.sessionManager),
-			launchProfile?.holderEndpoint,
-		);
+		this._telemetryCallers = openingCallersVerdict(launchProfile?.telemetryConsent);
+		applyTelemetryCallers(_session, this._telemetryCallers);
+		markHostDefaultPresetFlag(_session, launchProfile);
+		applyClientPermissionMode(_session, clientNamedPreset(launchProfile), { announce: false });
+		// Taken by the async creator (the holder record needs the async boot instant); the constructor never touches it.
+		this._sessionHold = sessionHold;
 	}
 
 	/** Stops advertising the open session to other processes; a runtime that replaces this one holds its own. */
 	releaseSessionHold(): void {
 		this._sessionHold?.release();
 		this._sessionHold = undefined;
+	}
+
+	/** A speculative host session becomes durable only when a caller claims its already-built runtime. */
+	async persistSession(): Promise<void> {
+		assertSessionPersistable(this._launchProfile, "be persisted");
+		await this.session.sessionManager.enablePersistence();
+		// A labelled session built before it had a file holds its refusal in memory; the claim waits until it is on disk.
+		if (refusesApprovals(this._launchProfile?.sessionContext)) await recordOpenerRefusal(this.session.sessionManager);
+		this._sessionHold ??= await holdActiveSession(
+			this.session.sessionManager,
+			false,
+			this._launchProfile?.holderEndpoint,
+		);
 	}
 
 	get services(): AgentSessionServices {
@@ -234,12 +294,15 @@ export class AgentSessionRuntime {
 	 * fork) keep it.
 	 */
 	setPermissionPreset(preset: string): void {
-		this._launchProfile = Object.freeze({ ...(this._launchProfile ?? { cwd: this.cwd }), permissionPreset: preset });
+		this._launchProfile = withClientPreset(this._launchProfile ?? { cwd: this.cwd }, preset);
 		this._session.extensionRunner.setFlagValue("permission-preset", preset);
 		// While a replacement is in flight (or after one failed) the live session is the disposed one:
 		// nothing may rebuild it. The preset is recorded above, and apply() syncs the next replacement to
 		// it before that one goes live. There is no flag to clear: the check is the session itself.
-		if (this._session !== this._disposedSession) this.syncFullAccessTrust(this._session, preset);
+		if (this._session !== this._disposedSession) {
+			this.syncFullAccessTrust(this._session, preset);
+			applyClientPermissionMode(this._session, preset, { announce: true });
+		}
 	}
 
 	/** The session teardownCurrent disposed; it stays the live session only until apply() installs a replacement. */
@@ -299,6 +362,19 @@ export class AgentSessionRuntime {
 		return this._projectTrustChange;
 	}
 
+	/**
+	 * Runs `task` after every trust change already started here and before any started later (senpi#6176), so an
+	 * explicit trust decision and a Full access sync never read each other's saved value mid-change.
+	 */
+	runInProjectTrustChangeOrder<T>(task: () => Promise<T>): Promise<T> {
+		const run = this._projectTrustChange.then(task);
+		this._projectTrustChange = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
+	}
+
 	private _projectTrustChange: Promise<void> = Promise.resolve();
 	/** Failed trust rebuilds; kept across session replacement so the error stays visible. */
 	private _trustChangeDiagnostics: AgentSessionRuntimeDiagnostic[] = [];
@@ -321,8 +397,22 @@ export class AgentSessionRuntime {
 		applyRetryFallbackProfile(this._session.settingsManager, retryFallback);
 	}
 
+	/** The callers' half of the telemetry decision, as the host recomputes it (senpi#7446); replacements keep it. */
+	setTelemetryCallers(verdict: TelemetryCallersVerdict): void {
+		this._telemetryCallers = verdict;
+		applyTelemetryCallers(this._session, verdict);
+	}
+
 	setRebindSession(rebindSession?: (session: AgentSession) => Promise<void>): void {
 		this.rebindSession = rebindSession;
+	}
+
+	/**
+	 * Called in the same synchronous step that makes a replacement's session the current one, before anything can run
+	 * against it: a host that keeps its own record of the session behind a handle brings that record in line here.
+	 */
+	setAfterSessionSwap(afterSessionSwap?: () => void): void {
+		this.afterSessionSwap = afterSessionSwap;
 	}
 
 	/**
@@ -457,8 +547,14 @@ export class AgentSessionRuntime {
 	}
 
 	private async apply(result: CreateAgentSessionRuntimeResult, hold?: SessionHold): Promise<void> {
+		// Every apply installs a replacement: from here the runtime's profile no longer carries the opener's label.
+		this._launchProfile = withRuntimePersona(
+			replacementLaunchProfile(this._launchProfile),
+			result.persona,
+			result.session.sessionManager.getCwd(),
+		);
 		this._sessionHold =
-			hold ?? holdActiveSession(result.session.sessionManager, false, this._launchProfile?.holderEndpoint);
+			hold ?? (await holdActiveSession(result.session.sessionManager, false, this._launchProfile?.holderEndpoint));
 		// The replacement was built from the profile read before its runtime was created; an attach
 		// that moved a setting while it was being built reached only the retired session (senpi#2842).
 		// Its project trust follows the CURRENT preset before it goes live: a replacement built while the
@@ -475,10 +571,14 @@ export class AgentSessionRuntime {
 		}
 		const profile = this._launchProfile;
 		this._session = result.session;
+		this.afterSessionSwap?.();
 		if (profile?.permissionPreset !== undefined)
 			this._session.extensionRunner.setFlagValue("permission-preset", profile.permissionPreset);
+		markHostDefaultPresetFlag(this._session, profile);
+		applyClientPermissionMode(this._session, clientNamedPreset(profile), { announce: false });
 		if (profile?.promptSurface !== undefined) this._session.setPromptSurface(profile.promptSurface);
 		if (profile?.browserEngine !== undefined) this._session.setBrowserEngine(profile.browserEngine);
+		applyTelemetryCallers(this._session, this._telemetryCallers);
 		this._services = result.services;
 		this._diagnostics = result.diagnostics;
 		this._modelFallbackMessage = result.modelFallbackMessage;
@@ -502,6 +602,7 @@ export class AgentSessionRuntime {
 			projectTrustContextFactory?: (cwd: string) => ProjectTrustContext;
 		},
 	): Promise<{ cancelled: boolean }> {
+		assertSessionPersistable(this._launchProfile, "switch to a session file");
 		resetTimings("switch");
 		const beforeResult = await this.emitBeforeSwitch("resume", sessionPath);
 		if (beforeResult.cancelled) {
@@ -511,9 +612,14 @@ export class AgentSessionRuntime {
 
 		const previousSessionFile = this.session.sessionFile;
 		const sessionManager = SessionManager.open(sessionPath, undefined, options?.cwdOverride);
-		assertSessionCwdExists(sessionManager, this.cwd);
+		await sessionManager.adoptHomeSessionDir();
+		await assertSessionCwdExists(sessionManager, this.cwd);
 		// Held before the current session is torn down: a session being moved fails the switch here.
-		const hold = holdActiveSession(sessionManager, wasFlushed(sessionManager), this._launchProfile?.holderEndpoint);
+		const hold = await holdActiveSession(
+			sessionManager,
+			await wasFlushed(sessionManager),
+			this._launchProfile?.holderEndpoint,
+		);
 		time("open", "switch");
 		try {
 			await this.teardownCurrent("resume", sessionManager.getSessionFile(), sessionManager.getSessionId());
@@ -524,7 +630,7 @@ export class AgentSessionRuntime {
 					sessionManager,
 					sessionStartEvent: { type: "session_start", reason: "resume", previousSessionFile },
 					projectTrustContext: options?.projectTrustContextFactory?.(sessionManager.getCwd()),
-					launchProfile: this._launchProfile,
+					launchProfile: replacementLaunchProfile(this._launchProfile),
 				}),
 				hold,
 			);
@@ -549,7 +655,7 @@ export class AgentSessionRuntime {
 		}
 
 		const previousSessionFile = this.session.sessionFile;
-		const sessionDir = this.session.sessionManager.getSessionDir();
+		const sessionDir = this.session.sessionManager.getHomeSessionDir();
 		const sessionManager = this.session.sessionManager.isPersisted()
 			? SessionManager.create(this.cwd, sessionDir)
 			: SessionManager.inMemory(this.cwd);
@@ -564,12 +670,12 @@ export class AgentSessionRuntime {
 				agentDir: this.services.agentDir,
 				sessionManager,
 				sessionStartEvent: { type: "session_start", reason: "new", previousSessionFile },
-				launchProfile: this._launchProfile,
+				launchProfile: replacementLaunchProfile(this._launchProfile),
 			}),
 		);
 		if (options?.setup) {
 			await options.setup(this.session.sessionManager);
-			this.session.refreshContext();
+			await this.session.refreshContext();
 		}
 		await this.finishSessionReplacement(options?.withSession);
 		return { cancelled: false };
@@ -587,7 +693,7 @@ export class AgentSessionRuntime {
 		let targetLeafId: string | null;
 		let selectedText: string | undefined;
 
-		const selectedEntry = this.session.sessionManager.getEntry(entryId);
+		const selectedEntry = await this.session.sessionManager.getEntry(entryId);
 		if (!selectedEntry) {
 			throw new Error("Invalid entry ID for forking");
 		}
@@ -608,7 +714,7 @@ export class AgentSessionRuntime {
 			if (!currentSessionFile) {
 				throw new Error("Persisted session is missing a session file");
 			}
-			const sessionDir = this.session.sessionManager.getSessionDir();
+			const sessionDir = this.session.sessionManager.getHomeSessionDir();
 			if (!targetLeafId) {
 				const sessionManager = SessionManager.create(this.cwd, sessionDir);
 				sessionManager.newSession({ parentSession: currentSessionFile });
@@ -619,7 +725,7 @@ export class AgentSessionRuntime {
 						agentDir: this.services.agentDir,
 						sessionManager,
 						sessionStartEvent: { type: "session_start", reason: "fork", previousSessionFile },
-						launchProfile: this._launchProfile,
+						launchProfile: replacementLaunchProfile(this._launchProfile),
 					}),
 				);
 				await this.finishSessionReplacement(options?.withSession);
@@ -630,7 +736,7 @@ export class AgentSessionRuntime {
 				throw new Error("This session has not been saved yet. Send a message before cloning or forking it.");
 			}
 			const sessionManager = SessionManager.open(currentSessionFile, sessionDir);
-			const forkedSessionPath = sessionManager.createBranchedSession(targetLeafId);
+			const forkedSessionPath = await sessionManager.createBranchedSession(targetLeafId);
 			if (!forkedSessionPath) {
 				throw new Error("Failed to create forked session");
 			}
@@ -641,7 +747,7 @@ export class AgentSessionRuntime {
 					agentDir: this.services.agentDir,
 					sessionManager,
 					sessionStartEvent: { type: "session_start", reason: "fork", previousSessionFile },
-					launchProfile: this._launchProfile,
+					launchProfile: replacementLaunchProfile(this._launchProfile),
 				}),
 			);
 			await this.finishSessionReplacement(options?.withSession);
@@ -655,7 +761,7 @@ export class AgentSessionRuntime {
 		if (!targetLeafId) {
 			sessionManager.newSession({ parentSession: previousSessionFile });
 		} else {
-			sessionManager.createBranchedSession(targetLeafId);
+			await sessionManager.createBranchedSession(targetLeafId);
 		}
 		await this.apply(
 			await this.createRuntime({
@@ -663,7 +769,7 @@ export class AgentSessionRuntime {
 				agentDir: this.services.agentDir,
 				sessionManager,
 				sessionStartEvent: { type: "session_start", reason: "fork", previousSessionFile },
-				launchProfile: this._launchProfile,
+				launchProfile: replacementLaunchProfile(this._launchProfile),
 			}),
 		);
 		await this.finishSessionReplacement(options?.withSession);
@@ -678,12 +784,13 @@ export class AgentSessionRuntime {
 	 * @throws {MissingSessionCwdError} When the imported session cwd cannot be resolved and no override is provided.
 	 */
 	async importFromJsonl(inputPath: string, cwdOverride?: string): Promise<{ cancelled: boolean }> {
+		assertSessionPersistable(this._launchProfile, "import a session file");
 		const resolvedPath = resolvePath(inputPath);
 		if (!existsSync(resolvedPath)) {
 			throw new SessionImportFileNotFoundError(resolvedPath);
 		}
 
-		const sessionDir = this.session.sessionManager.getSessionDir();
+		const sessionDir = this.session.sessionManager.getHomeSessionDir();
 		if (!existsSync(sessionDir)) {
 			mkdirSync(sessionDir, { recursive: true });
 		}
@@ -709,7 +816,7 @@ export class AgentSessionRuntime {
 		}
 
 		const sessionManager = SessionManager.open(destinationPath, sessionDir, cwdOverride);
-		assertSessionCwdExists(sessionManager, this.cwd);
+		await assertSessionCwdExists(sessionManager, this.cwd);
 		await this.teardownCurrent("resume", sessionManager.getSessionFile(), sessionManager.getSessionId());
 		await this.apply(
 			await this.createRuntime({
@@ -717,7 +824,7 @@ export class AgentSessionRuntime {
 				agentDir: this.services.agentDir,
 				sessionManager,
 				sessionStartEvent: { type: "session_start", reason: "resume", previousSessionFile },
-				launchProfile: this._launchProfile,
+				launchProfile: replacementLaunchProfile(this._launchProfile),
 			}),
 		);
 		await this.finishSessionReplacement();
@@ -725,13 +832,42 @@ export class AgentSessionRuntime {
 	}
 
 	/**
+	 * Abort the active run, waiting at most the #3711 quit budget. Arming the budget first makes this wait count
+	 * against the same total the `session_shutdown` handlers share, so a turn held by an extension cannot delay quit
+	 * past it.
+	 */
+	private async endActiveRunWithinQuitBudget(processExit: boolean): Promise<void> {
+		if (processExit) this.session.extensionRunner.armProcessExitBudget();
+		const budgetMs = this.services.settingsManager.getSessionShutdownQuitBudgetMs();
+		if (budgetMs === 0) {
+			await this.session.abort();
+			return;
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			await Promise.race([
+				this.session.abort(),
+				new Promise<void>((resolve) => {
+					timer = setTimeout(resolve, budgetMs);
+				}),
+			]);
+		} finally {
+			if (timer !== undefined) clearTimeout(timer);
+		}
+	}
+
+	/**
 	 * `processExit`: the caller exits the process right after, so quit-time handlers share the total quit budget
 	 * (senpi#3711). An RPC host closing one session leaves it unset and keeps only the per-handler limits.
 	 */
-	async dispose(options: { readonly processExit?: boolean } = {}): Promise<void> {
+	async dispose(options: { readonly processExit?: boolean; readonly endActiveRun?: boolean } = {}): Promise<void> {
+		// A person quitting ends the active run first, as teardownCurrent() does (senpi#5753). Otherwise
+		// `session_shutdown` tears extension resources down under a running tool and the loop sends that failure
+		// to the model in one more request. Host closes keep their own bounded abort handling.
+		if (options.endActiveRun === true) await this.endActiveRunWithinQuitBudget(options.processExit === true);
 		await emitSessionShutdownEvent(
 			this.session.extensionRunner,
-			{ type: "session_shutdown", reason: "quit" },
+			{ type: "session_shutdown", reason: "quit", ...(this.session.closedOnRequest ? { closed: true } : {}) },
 			options,
 		);
 		this.beforeSessionInvalidate?.();
@@ -743,15 +879,20 @@ export class AgentSessionRuntime {
 
 // A persisted session is written to disk with its first assistant message, so one that has an
 // assistant message and no file was moved away after it was read.
-function wasFlushed(sessionManager: SessionManager): boolean {
-	return sessionManager.getEntries().some((entry) => entry.type === "message" && entry.message.role === "assistant");
+// Streamed, and stopped at the first assistant message: `getEntries()` held every body of the session at once on every
+// open (omo#15434).
+async function wasFlushed(sessionManager: SessionManager): Promise<boolean> {
+	for await (const entry of sessionManager.entries()) {
+		if (entry.type === "message" && entry.message.role === "assistant") return true;
+	}
+	return false;
 }
 
-function holdActiveSession(
+async function holdActiveSession(
 	sessionManager: SessionManager,
 	expectExisting: boolean,
 	holderEndpoint?: SessionHolderEndpoint,
-): SessionHold | undefined {
+): Promise<SessionHold | undefined> {
 	const sessionFile = sessionManager.getSessionFile();
 	if (!sessionManager.isPersisted() || sessionFile === undefined) return undefined;
 	return holdSessionFile(sessionFile, sessionManager.getSessionId(), {
@@ -777,16 +918,35 @@ export async function createAgentSessionRuntime(
 		launchProfile?: Readonly<AgentSessionLaunchProfile>;
 	},
 ): Promise<AgentSessionRuntime> {
-	assertSessionCwdExists(options.sessionManager, options.cwd);
+	await assertSessionCwdExists(options.sessionManager, options.cwd);
 	const result = await createRuntime(options);
-	return new AgentSessionRuntime(
-		result.session,
-		result.services,
-		createRuntime,
-		result.diagnostics,
-		result.modelFallbackMessage,
-		options.launchProfile,
-	);
+	const hold = await holdRuntimeSession(result.session.sessionManager, options.launchProfile?.holderEndpoint);
+	try {
+		return new AgentSessionRuntime(
+			result.session,
+			result.services,
+			createRuntime,
+			result.diagnostics,
+			result.modelFallbackMessage,
+			withRuntimePersona(options.launchProfile, result.persona, options.cwd),
+			hold,
+		);
+	} catch (error) {
+		// A runtime that never came to exist cannot release the hold taken for it.
+		hold?.release();
+		throw error;
+	}
+}
+
+/**
+ * Takes the hold a new runtime for `sessionManager`'s session carries. The caller passes it to the constructor and
+ * releases it itself if the runtime is never handed over.
+ */
+export async function holdRuntimeSession(
+	sessionManager: SessionManager,
+	holderEndpoint?: SessionHolderEndpoint,
+): Promise<SessionHold | undefined> {
+	return holdActiveSession(sessionManager, await wasFlushed(sessionManager), holderEndpoint);
 }
 
 export {

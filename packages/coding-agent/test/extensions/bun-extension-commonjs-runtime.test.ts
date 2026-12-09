@@ -124,68 +124,6 @@ assert.deepEqual(factory(), ["boom", "boom"]);
 		);
 	});
 
-	it("evaluates a CommonJS body in sloppy mode, as node and plain bun do (#1841)", () => {
-		// Given: a dependency that assigns an implicit global, which only sloppy mode allows.
-		const root = fixture('import lib from "cjs-lib"; export default () => lib.value;');
-		commonJsPackage(root, "cjs-lib", {
-			"index.js": 'senpiImplicitGlobalFixture = "sloppy";\nmodule.exports = { value: senpiImplicitGlobalFixture };',
-		});
-		// When / Then: the assignment succeeds instead of throwing ReferenceError under strict mode.
-		run(
-			root,
-			`
-const importer = await createBunExtensionImporter({});
-const factory = await importer.import(entry, { default: true });
-assert.equal(factory(), "sloppy");
-`,
-		);
-	});
-
-	it('still honors an explicit "use strict" directive in a CommonJS body (#1841)', () => {
-		// Given: the same implicit-global assignment, in a file that opts into strict mode.
-		const root = fixture('import lib from "cjs-lib"; export default () => lib;');
-		commonJsPackage(root, "cjs-lib", {
-			"index.js": [
-				'"use strict";',
-				"let thrown = null;",
-				'try { senpiStrictFixture = "assigned"; } catch (error) { thrown = error.constructor.name; }',
-				"module.exports = thrown;",
-			].join("\n"),
-		});
-		// When / Then: the directive still applies, so the assignment throws.
-		run(
-			root,
-			`
-const importer = await createBunExtensionImporter({});
-const factory = await importer.import(entry, { default: true });
-assert.equal(factory(), "ReferenceError");
-`,
-		);
-	});
-
-	it('honors a "use strict" directive that follows only comments (#1841)', () => {
-		// Given: a directive prologue preceded by a line and a block comment, which stays a directive.
-		const root = fixture('import lib from "cjs-lib"; export default () => lib;');
-		commonJsPackage(root, "cjs-lib", {
-			"index.js": [
-				"// leading comment",
-				"/* block comment */",
-				'"use strict";',
-				"let thrown = null;",
-				'try { senpiCommentDirectiveFixture = "assigned"; } catch (error) { thrown = error.constructor.name; }',
-				"module.exports = thrown;",
-			].join("\n"),
-		});
-		run(
-			root,
-			`
-const importer = await createBunExtensionImporter({});
-const factory = await importer.import(entry, { default: true });
-assert.equal(factory(), "ReferenceError");
-`,
-		);
-	});
-
 	it('does not treat a non-prologue "use strict" occurrence as an opt-in (#1841)', () => {
 		// Given: the literal appears only in a comment, a nested function and a string value,
 		// none of which is a directive prologue, so the body must stay sloppy.
@@ -209,32 +147,19 @@ assert.equal(factory(), "sloppy:use strict1");
 		);
 	});
 
-	it('honors a "use strict" directive after custom directives, ASI, and comment whitespace (#1841)', () => {
-		// Given: directive-prologue strings separated only by ASI and comments.
-		const root = fixture('import lib from "cjs-lib"; export default () => lib;');
-		commonJsPackage(root, "cjs-lib", {
-			"index.js": [
-				'"custom directive"',
-				"/* comment between directives */",
-				'"use strict"',
-				"/* comment before the first statement */",
-				"let thrown = null;",
-				'try { senpiAsiStrictFixture = "assigned"; } catch (error) { thrown = error.constructor.name; }',
-				"module.exports = thrown;",
-			].join("\n"),
-		});
-		// When / Then: the later strict directive still opts the CommonJS body into strict mode.
-		run(
-			root,
-			`
-const importer = await createBunExtensionImporter({});
-const factory = await importer.import(entry, { default: true });
-assert.equal(factory(), "ReferenceError");
-`,
-		);
-	});
-
 	it.each([
+		["a body with no directive", "", "sloppy"],
+		["an explicit directive", '"use strict";', "ReferenceError"],
+		[
+			"a directive that follows only comments",
+			'// leading comment\n/* block comment */\n"use strict";',
+			"ReferenceError",
+		],
+		[
+			"a directive after custom directives, ASI, and comment whitespace",
+			'"custom directive"\n/* comment between directives */\n"use strict"\n/* comment before the first statement */',
+			"ReferenceError",
+		],
 		["comparison expression", '"use strict"\n!= "";', "sloppy"],
 		["negation after ASI", '"use strict"\n!false;', "ReferenceError"],
 		["Unicode line separator", '// header\u2028"use strict";', "ReferenceError"],

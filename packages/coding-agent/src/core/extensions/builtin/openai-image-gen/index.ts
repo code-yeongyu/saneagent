@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "../../types.ts";
-import { resolveImageGenAuth } from "../imagegen/auth.ts";
+import { imageGenAvailability } from "../imagegen/auth.ts";
 import { imageGenRegistryOverride, setNativeBypass } from "../imagegen/state.ts";
 import { externalizeNativeImages } from "./externalize.ts";
 import {
@@ -10,9 +10,7 @@ import {
 } from "./gate.ts";
 import { applyImageGenerationTools, type ImageGenMode } from "./inject.ts";
 
-export { isOpenAiImageGenEnabled, supportsNativeOpenAiImageGeneration } from "./gate.ts";
-export { applyImageGenerationTools, NATIVE_IMAGE_GEN_TOOL_TYPE } from "./inject.ts";
-
+export { supportsNativeOpenAiImageGeneration } from "./gate.ts";
 /** Arbitration decision for one model. `source`/`reason` are diagnostics only. */
 export interface ImageGenArbitrationState {
 	kind: ImageGenMode;
@@ -39,11 +37,18 @@ async function resolveState(model: NativeImageGenTarget, ctx: ExtensionContext):
 		return { kind: "native", modelKey, source: model.baseUrl };
 	}
 
-	const auth = await resolveImageGenAuth({ modelRegistry: imageGenRegistryOverride() ?? ctx.modelRegistry });
-	if (auth.kind !== "none") {
-		return { kind: "client", modelKey, source: `${auth.provenance}:${auth.providerId ?? auth.kind}` };
+	const availability = await imageGenAvailability({
+		modelRegistry: imageGenRegistryOverride() ?? ctx.modelRegistry,
+		sessionId: ctx.sessionManager.getSessionId(),
+	});
+	if (availability.kind !== "none") {
+		return {
+			kind: "client",
+			modelKey,
+			source: `${availability.provenance}:${availability.providerId ?? availability.kind}`,
+		};
 	}
-	return { kind: "unavailable", modelKey, reason: auth.reason };
+	return { kind: "unavailable", modelKey, reason: availability.reason };
 }
 
 export default function openaiImageGenExtension(pi: ExtensionAPI): void {
@@ -54,7 +59,7 @@ export default function openaiImageGenExtension(pi: ExtensionAPI): void {
 		// Cross-builtin wiring: the client tool defers only while this builtin will
 		// actually inject the server tool for this exact model. Both flip directions
 		// run through here, so a switch back to a proxied endpoint re-arms the tool.
-		setNativeBypass(state.kind === "native");
+		setNativeBypass(ctx.sessionManager, state.kind === "native");
 	}
 
 	/**
@@ -100,7 +105,7 @@ export default function openaiImageGenExtension(pi: ExtensionAPI): void {
 			if (kind !== "native") return undefined;
 			return { systemPrompt: `${event.systemPrompt}\n${OPENAI_IMAGE_GEN_SECTION}` };
 		},
-		{ previewSafe: true },
+		{ previewSafe: true, policySafe: true },
 	);
 
 	// Runs for every assistant message regardless of arbitration state: whichever
@@ -111,7 +116,7 @@ export default function openaiImageGenExtension(pi: ExtensionAPI): void {
 		return message === undefined ? undefined : { message };
 	});
 
-	pi.on("session_shutdown", async () => {
-		setNativeBypass(false);
+	pi.on("session_shutdown", async (_event, ctx) => {
+		setNativeBypass(ctx.sessionManager, false);
 	});
 }

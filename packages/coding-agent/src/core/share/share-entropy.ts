@@ -20,7 +20,7 @@ const WRAPPED_TAIL = new RegExp(`(<redacted>)(${GAP})(${RUN_CHAR}{6,}${PAD})(?![
 const INTEGRITY_PREFIX = /sha(?:256|384|512)-$/;
 const INTEGRITY_RUN = /^sha(?:256|384|512)-/;
 
-export function shannonBitsPerChar(text: string): number {
+function shannonBitsPerChar(text: string): number {
 	const counts = new Map<string, number>();
 	for (const char of text) counts.set(char, (counts.get(char) ?? 0) + 1);
 	let bits = 0;
@@ -42,7 +42,7 @@ function pronounceable(piece: string): boolean {
  * pieces (random base62 almost never has runs of 3+ lowercase letters) and the
  * letters carry English vowel density (random letters run at about 19%).
  */
-export function readsAsWords(run: string, coverage = 0.6): boolean {
+function readsAsWords(run: string, coverage = 0.6): boolean {
 	const letters = run.replace(/[^A-Za-z]/g, "");
 	const vowels = letters.replace(/[^aeiouAEIOU]/g, "").length;
 	if (letters.length === 0 || vowels / letters.length < 0.3) return false;
@@ -65,7 +65,7 @@ function isPlainSegment(segment: string): boolean {
 }
 
 /** Mixed case, high per-character entropy for its length, and not words or a path. */
-export function looksGenerated(run: string): boolean {
+function looksGenerated(run: string): boolean {
 	const body = run.replace(/=+$/, "");
 	if (body.length < 16) return false;
 	const upper = body.replace(/[^A-Z]/g, "").length;
@@ -88,7 +88,7 @@ function integrityAt(run: string, offset: number, whole: string): boolean {
 }
 
 /** Whether `head + tail`, joined across a gap, is one generated value. Shared by text and structured redaction. */
-export function joinedLooksGenerated(head: string, tail: string): boolean {
+function joinedLooksGenerated(head: string, tail: string): boolean {
 	return !plainHalf(head) && !plainHalf(tail) && looksGenerated(head + tail);
 }
 

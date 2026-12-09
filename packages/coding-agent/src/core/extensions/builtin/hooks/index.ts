@@ -1,11 +1,9 @@
-import { existsSync, readFileSync } from "node:fs";
 import type {
 	BeforeAgentStartEvent,
 	BeforeAgentStartEventResult,
 	ExtensionAPI,
 	ExtensionContext,
 	ExtensionHandler,
-	LoadedHookSources,
 } from "../../types.ts";
 import { formatResultText } from "../ask-user/format.ts";
 import {
@@ -15,8 +13,14 @@ import {
 	type AskUserSettledEvent,
 } from "../ask-user/notify.ts";
 import { registerHooksCommand } from "./command.ts";
-import { loadHookConfigSources, loadHookConfigSourcesAsync } from "./config-loader.ts";
+import { loadHookConfigSourcesAsync } from "./config-loader.ts";
 import { dispatchHookEvent, runningHookHandlersStatusLabel } from "./dispatcher.ts";
+import {
+	createHookStateCache,
+	fallbackHookSources,
+	type HooksSyncFs,
+	mergeTrustStates,
+} from "./hook-state-cache.ts";
 import {
 	buildNotificationHookInput,
 	buildPostCompactHookInput,
@@ -51,7 +55,7 @@ import {
 } from "./tool-adapter.ts";
 import { emptyHookTrustState } from "./trust.ts";
 import { FileHookStateStorage } from "./trust-storage.ts";
-import type { HookTrustState } from "./types.ts";
+import { notifyUntrustedProjectHooks } from "./untrusted-project-notice.ts";
 
 export { parseHookConfig } from "./schema.ts";
 export type {
@@ -70,35 +74,19 @@ export type {
 	UnsupportedKnownHookEvent,
 } from "./types.ts";
 
-export default function hooksExtension(pi: ExtensionAPI): void {
+export interface HooksExtensionOptions {
+	readonly fs?: HooksSyncFs;
+}
+
+export default function hooksExtension(pi: ExtensionAPI, options: HooksExtensionOptions = {}): void {
 	const pendingPromptContexts: PendingPromptHookContext[] = [];
 	const pendingPreToolContexts = new Map<string, readonly string[]>();
+	const stateCache = createHookStateCache(options);
 
-	const refreshState = (ctx: ExtensionContext) => {
-		const sources = ctx.getLoadedHookSources?.() ?? fallbackHookSources(ctx.cwd);
-		const parsed = loadHookConfigSources({
-			agentDir: sources.agentDir,
-			cwd: sources.cwd,
-			fileSystem: {
-				readTextFile(path) {
-					return existsSync(path) ? readFileSync(path, "utf-8") : undefined;
-				},
-			},
-			globalHookSourcePaths: sources.globalHookSourcePaths,
-			globalHooksPath: sources.globalHooksPath,
-			globalSettingsHooks: sources.globalSettingsHooks,
-			preSessionHookSourcePaths: sources.preSessionHookSourcePaths,
-			projectHookSourcePaths: sources.projectHookSourcePaths,
-			projectHooksPath: sources.projectHooksPath,
-			projectSettingsHooks: sources.projectSettingsHooks,
-			runtimeHookSourcePaths: sources.runtimeHookSourcePaths,
-		});
-		const storage = new FileHookStateStorage({ agentDir: sources.agentDir, cwd: sources.cwd });
-		const trust = mergeTrustStates(
-			storage.read("global"),
-			ctx.isProjectTrusted() ? storage.read("project") : emptyHookTrustState(),
-		);
-		return { parsed, trust, storage };
+	const refreshState = (ctx: ExtensionContext) => stateCache.refreshIfChanged(ctx);
+	const refreshStateUncached = (ctx: ExtensionContext) => {
+		stateCache.invalidate();
+		return stateCache.refreshIfChanged(ctx);
 	};
 	const stopLifecycle = registerStopLifecycle(pi, { refreshState });
 
@@ -155,7 +143,8 @@ export default function hooksExtension(pi: ExtensionAPI): void {
 	}
 
 	pi.on("session_start", async (event, ctx) => {
-		const state = refreshState(ctx);
+		const state = refreshStateUncached(ctx);
+		notifyUntrustedProjectHooks(state.parsed.executableHandlers, ctx);
 		const input = buildSessionStartHookInput(event, ctx);
 		const result = await dispatchLifecycleHookEvent({
 			cwd: ctx.cwd,
@@ -169,7 +158,7 @@ export default function hooksExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.on("input", async (event, ctx) => {
-		if (event.source === "extension") return undefined;
+		if (event.source === "extension" || event.source === "session_control") return undefined;
 		stopLifecycle.resetTurn();
 		pendingPromptContexts.splice(0);
 		const state = refreshState(ctx);
@@ -246,9 +235,31 @@ export default function hooksExtension(pi: ExtensionAPI): void {
 	};
 	pi.on("before_agent_start", onBeforeAgentStart, { previewSafe: true });
 
+	pi.on("turn_start", async (_event, ctx) => {
+		stateCache.beginTurn(ctx);
+	});
+
+	pi.on("turn_end", async () => {
+		stateCache.endTurn();
+	});
+
+	pi.on("agent_end", async () => {
+		stateCache.endTurn();
+	});
+
 	pi.on("tool_call", async (event, ctx) => {
 		pendingPreToolContexts.delete(event.toolCallId);
-		const state = refreshState(ctx);
+		const state = stateCache.forToolEvent(ctx);
+		// A runtime without a session (a hand, S27a) cannot give tool hooks their session input; with any configured it
+		// refuses the call rather than run the tool past them (fail-closed). Forwarding them to the session is S29's.
+		if (ctx.sessionManager === undefined) {
+			const toolHooks = state.parsed.executableHandlers.filter(
+				(handler) => handler.event === "PreToolUse" || handler.event === "PostToolUse",
+			);
+			return toolHooks.length === 0
+				? undefined
+				: { block: true, reason: "Tool hooks are configured, and this runtime has no session to run them with." };
+		}
 		const result = await dispatchHookEvent({
 			cwd: ctx.cwd,
 			handlers: state.parsed.executableHandlers,
@@ -276,7 +287,8 @@ export default function hooksExtension(pi: ExtensionAPI): void {
 	pi.on("tool_result", async (event, ctx) => {
 		const preToolContexts = pendingPreToolContexts.get(event.toolCallId) ?? [];
 		pendingPreToolContexts.delete(event.toolCallId);
-		const state = refreshState(ctx);
+		if (ctx.sessionManager === undefined) return undefined;
+		const state = stateCache.forToolEvent(ctx);
 		const result = await dispatchHookEvent({
 			cwd: ctx.cwd,
 			handlers: state.parsed.executableHandlers,
@@ -322,28 +334,11 @@ export default function hooksExtension(pi: ExtensionAPI): void {
 		return undefined;
 	});
 
-	registerHooksCommand(pi, refreshState);
-}
-
-function mergeTrustStates(globalState: HookTrustState, projectState: HookTrustState): HookTrustState {
-	return { version: 1, hooks: { ...globalState.hooks, ...projectState.hooks } };
-}
-
-function fallbackHookSources(cwd: string): LoadedHookSources {
-	return {
-		agentDir: cwd,
-		cwd,
-		globalHookSourcePaths: [],
-		globalHooksPath: `${cwd}/hooks.json`,
-		preSessionHookSourcePaths: [],
-		projectHookSourcePaths: [],
-		projectHooksPath: `${cwd}/.senpi/hooks.json`,
-		runtimeHookSourcePaths: [],
-	};
+	registerHooksCommand(pi, refreshStateUncached, () => stateCache.invalidate());
 }
 
 export {
 	SUPPORTED_HOOK_EVENTS,
-	UNSUPPORTED_HANDLER_TYPES,
+	
 	UNSUPPORTED_KNOWN_HOOK_EVENTS,
 } from "./types.ts";

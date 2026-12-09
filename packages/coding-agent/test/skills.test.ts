@@ -1,7 +1,9 @@
-import { homedir } from "os";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "os";
 import { join, resolve } from "path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ResourceDiagnostic } from "../src/core/diagnostics.ts";
+import * as skillSourceCache from "../src/core/skill-source-cache.ts";
 import { formatSkillsForPrompt, loadSkills, loadSkillsFromDir, type Skill } from "../src/core/skills.ts";
 import { createSyntheticSourceInfo } from "../src/core/source-info.ts";
 
@@ -54,34 +56,21 @@ describe("skills", () => {
 			).toBe(false);
 		});
 
-		it("should warn when name contains invalid characters", () => {
+		it.each([
+			["invalid-name-chars", 1, "invalid characters"],
+			["long-name", 1, "exceeds 64 characters"],
+			["consecutive-hyphens", 1, "consecutive hyphens"],
+			["missing-description", 0, "description is required"],
+			["no-frontmatter", 0, "description is required"],
+			["invalid-yaml", 0, "at line"],
+		])("loads fixture %s as %i skill(s) with a %s diagnostic", (fixture, loaded, diagnostic) => {
 			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "invalid-name-chars"),
+				dir: join(fixturesDir, fixture),
 				source: "test",
 			});
 
-			expect(skills).toHaveLength(1);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("invalid characters"))).toBe(true);
-		});
-
-		it("should warn when name exceeds 64 characters", () => {
-			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "long-name"),
-				source: "test",
-			});
-
-			expect(skills).toHaveLength(1);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("exceeds 64 characters"))).toBe(true);
-		});
-
-		it("should warn and skip skill when description is missing", () => {
-			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "missing-description"),
-				source: "test",
-			});
-
-			expect(skills).toHaveLength(0);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("description is required"))).toBe(true);
+			expect(skills).toHaveLength(loaded);
+			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes(diagnostic))).toBe(true);
 		});
 
 		it("should ignore unknown frontmatter fields", () => {
@@ -117,25 +106,80 @@ describe("skills", () => {
 			expect(diagnostics).toHaveLength(0);
 		});
 
-		it("should skip files without frontmatter", () => {
-			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "no-frontmatter"),
-				source: "test",
-			});
+		// senpi#4943 review: the scalar hint belongs only to the YAML error code it fixes.
+		it("adds the YAML scalar hint only to compact-mapping scalar errors", () => {
+			const invalid = loadSkillsFromDir({ dir: join(fixturesDir, "invalid-yaml"), source: "test" });
+			expect(invalid.diagnostics[0]).toMatchObject({ kind: "parse-error" });
+			expect(invalid.diagnostics[0]?.hint).toBeUndefined();
 
-			// no-frontmatter has no description, so it should be skipped
-			expect(skills).toHaveLength(0);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("description is required"))).toBe(true);
+			const scalar = loadSkillsFromDir({ dir: join(fixturesDir, "invalid-scalar"), source: "test" });
+			expect(scalar.diagnostics).toHaveLength(1);
+			expect(scalar.diagnostics[0]).toMatchObject({ kind: "parse-error" });
+			expect(scalar.diagnostics[0]?.hint).toContain("description: >-");
+
+			const dir = mkdtempSync(join(tmpdir(), "senpi-skill-yaml-"));
+			try {
+				const cases = {
+					"duplicate-key": "---\nname: duplicate-key\nname: again\ndescription: d\n---\n",
+					"tab-indent": "---\nname: tab-indent\nmetadata:\n\tkey: v\ndescription: d\n---\n",
+					"bad-indent": "---\nmetadata:\n  a: 1\n b: 2\nname: bad-indent\ndescription: d\n---\n",
+				};
+				for (const [name, content] of Object.entries(cases)) {
+					mkdirSync(join(dir, name));
+					writeFileSync(join(dir, name, "SKILL.md"), content);
+				}
+				const other = loadSkillsFromDir({ dir, source: "test" });
+				expect(other.diagnostics).toHaveLength(3);
+				for (const diagnostic of other.diagnostics) {
+					expect(diagnostic).toMatchObject({ kind: "parse-error" });
+					expect(diagnostic.hint).toBeUndefined();
+				}
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
 		});
 
-		it("should warn and skip skill when YAML frontmatter is invalid", () => {
-			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "invalid-yaml"),
-				source: "test",
-			});
+		// senpi#4943 review: a directory that cannot be listed is reported, not skipped silently.
+		it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+			"reports an unreadable skill subdirectory as a read error",
+			() => {
+				const dir = mkdtempSync(join(tmpdir(), "senpi-skill-unreadable-"));
+				const locked = join(dir, "locked");
+				mkdirSync(locked);
+				chmodSync(locked, 0o000);
+				try {
+					const result = loadSkillsFromDir({ dir, source: "test" });
+					expect(result.skills).toHaveLength(0);
+					expect(result.diagnostics).toHaveLength(1);
+					expect(result.diagnostics[0]).toMatchObject({ type: "warning", kind: "read-error", path: locked });
+					expect(result.diagnostics[0]?.message).toContain("EACCES");
+				} finally {
+					chmodSync(locked, 0o700);
+					rmSync(dir, { recursive: true, force: true });
+				}
+			},
+		);
 
-			expect(skills).toHaveLength(0);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("at line"))).toBe(true);
+		// senpi#4940: classify failures where they occur, not by their display message.
+		it("classifies a file read failure independently of a parse failure", () => {
+			const filePath = join(fixturesDir, "valid-skill", "SKILL.md");
+			const read = vi.spyOn(skillSourceCache, "readUserSkillSource").mockImplementationOnce(() => {
+				throw new Error("ENOENT: synthetic removed file");
+			});
+			try {
+				const result = loadSkillsFromDir({ dir: join(fixturesDir, "valid-skill"), source: "user" });
+				expect(result.skills).toHaveLength(0);
+				expect(result.diagnostics).toEqual([
+					{
+						type: "warning",
+						kind: "read-error",
+						path: filePath,
+						message: "ENOENT: synthetic removed file",
+					},
+				]);
+			} finally {
+				read.mockRestore();
+			}
 		});
 
 		it("should preserve multiline descriptions from YAML", () => {
@@ -148,16 +192,6 @@ describe("skills", () => {
 			expect(skills[0].description).toContain("\n");
 			expect(skills[0].description).toContain("This is a multiline description.");
 			expect(diagnostics).toHaveLength(0);
-		});
-
-		it("should warn when name contains consecutive hyphens", () => {
-			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "consecutive-hyphens"),
-				source: "test",
-			});
-
-			expect(skills).toHaveLength(1);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("consecutive hyphens"))).toBe(true);
 		});
 
 		it("should load all skills from fixture directory", () => {
@@ -353,6 +387,7 @@ describe("skills", () => {
 			});
 			expect(skills).toHaveLength(0);
 			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("does not exist"))).toBe(true);
+			expect(diagnostics[0]).toMatchObject({ kind: "read-error" });
 		});
 
 		it("should expand ~ in skillPaths", () => {

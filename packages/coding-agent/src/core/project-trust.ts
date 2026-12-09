@@ -1,4 +1,5 @@
 import { APP_NAME, CONFIG_DIR_NAME } from "../config.ts";
+import { reportExtensionFailureLine } from "./extensions/error-notice.ts";
 import { emitProjectTrustEvent } from "./extensions/runner.ts";
 import type { LoadExtensionsResult, ProjectTrustContext } from "./extensions/types.ts";
 import type { DefaultProjectTrust } from "./settings-manager.ts";
@@ -50,9 +51,9 @@ async function selectProjectTrustOption(
 	return options.find((option) => option.label === selected);
 }
 
-function saveProjectTrustPromptResult(trustStore: ProjectTrustStore, result: ProjectTrustOption): void {
+async function saveProjectTrustPromptResult(trustStore: ProjectTrustStore, result: ProjectTrustOption): Promise<void> {
 	if (result.updates.length > 0) {
-		trustStore.setMany(result.updates);
+		await trustStore.setMany(result.updates);
 	}
 }
 
@@ -71,12 +72,12 @@ export async function resolveProjectTrusted(options: ResolveProjectTrustedOption
 			options.projectTrustContext,
 		);
 		for (const error of errors) {
-			options.onExtensionError?.(`Extension "${error.extensionPath}" project_trust error: ${error.error}`);
+			options.onExtensionError?.(reportExtensionFailureLine(error));
 		}
 		if (result) {
 			const trusted = result.trusted === "yes";
 			if (result.remember === true) {
-				options.trustStore.set(options.cwd, trusted);
+				await options.trustStore.set(options.cwd, trusted);
 			}
 			return trusted;
 		}
@@ -102,7 +103,7 @@ export async function resolveProjectTrusted(options: ResolveProjectTrustedOption
 
 	const selected = await selectProjectTrustOption(options.cwd, options.projectTrustContext);
 	if (selected !== undefined) {
-		saveProjectTrustPromptResult(options.trustStore, selected);
+		await saveProjectTrustPromptResult(options.trustStore, selected);
 		return selected.trusted;
 	}
 	return false;

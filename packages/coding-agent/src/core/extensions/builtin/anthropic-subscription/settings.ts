@@ -1,5 +1,8 @@
+import { projectTrustFilePath } from "../../../project-executable-settings.ts";
 import { getAgentDir } from "../../../../config.ts";
 import { getFileContentRevision } from "../../../../utils/paths.ts";
+import type { InstructionScope } from "../../../instruction-scope.ts";
+import { type AccountStrategy, parseAccountStrategy } from "../../../credential-pool/selection-order.ts";
 import { getSettingsPath, type Settings, SettingsManager } from "../../../settings-manager.ts";
 import type { SettingSource } from "./sdk-boundary.ts";
 import { requireAnthropicSubscriptionCwd } from "./session-cwd.ts";
@@ -9,6 +12,18 @@ export type AnthropicSubscriptionResumeMode = "auto" | "off";
 export type AnthropicSubscriptionTokenInjection = "oauth-slots" | "config-dir" | "ambient";
 /** Who compacts a resident lane: senpi's compaction stack (default) or the Claude Agent SDK's native auto-compact. */
 export type AnthropicSubscriptionCompactionOwner = "senpi" | "sdk";
+
+/**
+ * How a cold seed re-sends the history: `frames` seeds it as native turns of a resumed Claude Code transcript
+ * (senpi#1977); `flat` sends the legacy single `<conversation_history>` user message.
+ */
+export type AnthropicSubscriptionColdSeedReplay = "frames" | "flat";
+
+export function resolveColdSeedReplay(
+	settings: Pick<AnthropicSubscriptionProviderSettings, "coldSeedReplay">,
+): AnthropicSubscriptionColdSeedReplay {
+	return settings.coldSeedReplay ?? "frames";
+}
 
 /** The one place the default lives: senpi owns compaction unless `compactionOwner: "sdk"` opts out. */
 export function resolveCompactionOwner(
@@ -35,8 +50,17 @@ export interface AnthropicSubscriptionProviderSettings {
 	readonly pinnedAccount?: string;
 	/** Allow automatic switching to another managed account after failure. Defaults to true. */
 	readonly accountFallback?: boolean;
+	readonly accountStrategy?: AccountStrategy;
 	readonly tokenInjection?: AnthropicSubscriptionTokenInjection;
 	readonly compactionOwner?: AnthropicSubscriptionCompactionOwner;
+	readonly coldSeedReplay?: AnthropicSubscriptionColdSeedReplay;
+	readonly claudeAiConnectors?: boolean;
+}
+
+export function resolveClaudeAiConnectorsEnabled(
+	settings: Pick<AnthropicSubscriptionProviderSettings, "claudeAiConnectors">,
+): boolean {
+	return settings.claudeAiConnectors === true;
 }
 
 export type ResolvedSystemPromptMode = {
@@ -99,6 +123,10 @@ function parseCompactionOwner(value: unknown): AnthropicSubscriptionCompactionOw
 	return value === "senpi" || value === "sdk" ? value : undefined;
 }
 
+function parseColdSeedReplay(value: unknown): AnthropicSubscriptionColdSeedReplay | undefined {
+	return value === "frames" || value === "flat" ? value : undefined;
+}
+
 function parseEnvironmentBoolean(value: string | undefined): boolean | undefined {
 	if (value === undefined) return undefined;
 	switch (value.toLowerCase()) {
@@ -128,9 +156,13 @@ function parseProviderSettings(value: unknown): AnthropicSubscriptionProviderSet
 	const strictMcpConfig = typeof value.strictMcpConfig === "boolean" ? value.strictMcpConfig : undefined;
 	const pinnedAccount = parseNonEmptyString(value.pinnedAccount);
 	const accountFallback = typeof value.accountFallback === "boolean" ? value.accountFallback : undefined;
+	const accountStrategy = parseAccountStrategy(value.accountStrategy, "anthropicSubscriptionProvider.accountStrategy");
 	const tokenInjection = parseTokenInjection(value.tokenInjection);
 	const compactionOwner = parseCompactionOwner(value.compactionOwner);
+	const coldSeedReplay = parseColdSeedReplay(value.coldSeedReplay);
+	const claudeAiConnectors = typeof value.claudeAiConnectors === "boolean" ? value.claudeAiConnectors : undefined;
 	return {
+		...(coldSeedReplay !== undefined ? { coldSeedReplay } : {}),
 		...(enabled !== undefined ? { enabled } : {}),
 		...(appendSystemPrompt !== undefined ? { appendSystemPrompt } : {}),
 		...(systemPromptMode !== undefined ? { systemPromptMode } : {}),
@@ -140,8 +172,10 @@ function parseProviderSettings(value: unknown): AnthropicSubscriptionProviderSet
 		...(strictMcpConfig !== undefined ? { strictMcpConfig } : {}),
 		...(pinnedAccount !== undefined ? { pinnedAccount } : {}),
 		...(accountFallback !== undefined ? { accountFallback } : {}),
+		...(accountStrategy !== undefined ? { accountStrategy } : {}),
 		...(tokenInjection !== undefined ? { tokenInjection } : {}),
 		...(compactionOwner !== undefined ? { compactionOwner } : {}),
+		...(claudeAiConnectors !== undefined ? { claudeAiConnectors } : {}),
 	};
 }
 
@@ -155,7 +189,10 @@ function parseEnvironmentSettings(environment: Environment): AnthropicSubscripti
 	const pinnedAccount = parseNonEmptyString(environment.SENPI_CLAUDE_SDK_OAUTH_PINNED_ACCOUNT);
 	const accountFallback = parseEnvironmentBoolean(environment.SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK);
 	const compactionOwner = parseCompactionOwner(environment.SENPI_CLAUDE_SDK_OAUTH_COMPACTION_OWNER);
+	const coldSeedReplay = parseColdSeedReplay(environment.SENPI_CLAUDE_SDK_OAUTH_REPLAY);
+	const claudeAiConnectors = parseEnvironmentBoolean(environment.SENPI_CLAUDE_SDK_OAUTH_CLAUDEAI_CONNECTORS);
 	return {
+		...(coldSeedReplay !== undefined ? { coldSeedReplay } : {}),
 		...(enabled !== undefined ? { enabled } : {}),
 		...(systemPromptMode !== undefined ? { systemPromptMode } : {}),
 		...(systemPromptFile !== undefined ? { systemPromptFile } : {}),
@@ -165,6 +202,7 @@ function parseEnvironmentSettings(environment: Environment): AnthropicSubscripti
 		...(pinnedAccount !== undefined ? { pinnedAccount } : {}),
 		...(accountFallback !== undefined ? { accountFallback } : {}),
 		...(compactionOwner !== undefined ? { compactionOwner } : {}),
+		...(claudeAiConnectors !== undefined ? { claudeAiConnectors } : {}),
 	};
 }
 
@@ -222,17 +260,15 @@ function settingsFingerprint(path: string): string {
 
 let cachedAnthropicSubscriptionManager: { cwd: string; key: string; manager: SettingsManager } | undefined;
 
-/** Load settings from Senpi's configured global and project settings.json paths. */
-export function loadAnthropicSubscriptionProviderSettingsFromDisk(
-	sessionCwd: string,
-): AnthropicSubscriptionProviderSettings {
+/** The settings manager for a session's cwd, cached by (cwd, settings content revision). */
+function settingsManagerFor(sessionCwd: string): { readonly manager: SettingsManager; readonly agentDir: string } {
 	const cwd = requireAnthropicSubscriptionCwd(sessionCwd);
 	// fallbackEligible() calls this per candidate probe; cache the manager by
 	// (cwd, settings content revision) and re-apply env live to avoid locked disk reads.
 	const agentDir = getAgentDir();
 	const key = `${cwd}|${settingsFingerprint(getSettingsPath(cwd, agentDir, "global"))}|${settingsFingerprint(
 		getSettingsPath(cwd, agentDir, "project"),
-	)}`;
+	)}|${settingsFingerprint(projectTrustFilePath(agentDir))}`;
 	let settingsManager =
 		cachedAnthropicSubscriptionManager?.cwd === cwd && cachedAnthropicSubscriptionManager.key === key
 			? cachedAnthropicSubscriptionManager.manager
@@ -241,5 +277,18 @@ export function loadAnthropicSubscriptionProviderSettingsFromDisk(
 		settingsManager = SettingsManager.create(cwd, agentDir);
 		cachedAnthropicSubscriptionManager = { cwd, key, manager: settingsManager };
 	}
-	return loadAnthropicSubscriptionProviderSettings(settingsManager);
+	return { manager: settingsManager, agentDir };
+}
+
+/** Load settings from Senpi's configured global and project settings.json paths. */
+export function loadAnthropicSubscriptionProviderSettingsFromDisk(
+	sessionCwd: string,
+): AnthropicSubscriptionProviderSettings {
+	return loadAnthropicSubscriptionProviderSettings(settingsManagerFor(sessionCwd).manager);
+}
+
+/** Where the user's own instructions may come from for this session (omo#15455): the env, then the user's settings. */
+export function loadInstructionScopeFromDisk(sessionCwd: string): InstructionScope {
+	const { manager, agentDir } = settingsManagerFor(sessionCwd);
+	return manager.getInstructionScope(agentDir);
 }

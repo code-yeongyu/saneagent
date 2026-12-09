@@ -59,7 +59,7 @@ import { withGzipRequestBodies } from "../utils/gzip-request-body.ts";
 import { headersToRecord, providerHeadersToRecord } from "../utils/headers.ts";
 import { parseJsonWithRepair, parseStreamingJson } from "../utils/json-parse.ts";
 import { getPiUserAgent } from "../utils/pi-user-agent.ts";
-import { getAnthropicCompat, isAnthropicApiBaseUrl } from "../utils/prompt-cache-ttl.ts";
+import { allowsAnthropicLongCacheRetention, getAnthropicCompat } from "../utils/prompt-cache-ttl.ts";
 import { attachProviderDiagnostic } from "../utils/provider-diagnostic-carrier.ts";
 import {
 	anthropicProviderDiagnosticFromError,
@@ -96,7 +96,17 @@ import {
 	isAnthropicWebSearchReplayBlock,
 	isReplayableAnthropicProviderNativeBlock,
 } from "./anthropic-native-replay-blocks.ts";
-import { logAnthropicRequestShape } from "./anthropic-request-shape-log.ts";
+import { logAnthropicRecovery, logAnthropicRequestShape } from "./anthropic-request-shape-log.ts";
+import {
+	acceptsThinkingBinding,
+	bindReplayedThinking,
+	isThinkingBindingControlRefusedError,
+	isThinkingBindingMismatchError,
+	replaysSignedThinking,
+	THINKING_BINDING_RECOVERY_DIAGNOSTIC,
+	ThinkingBindingRecovery,
+	thinkingBindingUnrecoverableError,
+} from "./anthropic-thinking-binding.ts";
 import { sanitizeAnthropicToolPairs } from "./anthropic-tool-pairs.ts";
 import { demoteToolReferenceReplay, demoteUnavailableToolReferences } from "./anthropic-tool-references.ts";
 import {
@@ -152,12 +162,7 @@ function getCacheControl(
 	if (retention === "none") {
 		return { retention };
 	}
-	const ttl =
-		retention === "long" &&
-		isAnthropicApiBaseUrl(model.baseUrl) &&
-		getAnthropicCompat(model).supportsLongCacheRetention
-			? "1h"
-			: undefined;
+	const ttl = retention === "long" && allowsAnthropicLongCacheRetention(model) ? "1h" : undefined;
 	return {
 		retention,
 		cacheControl: { type: "ephemeral", ...(ttl && { ttl }) },
@@ -503,36 +508,6 @@ function assertRequestAuth(
 	headers: Record<string, string | null> | undefined,
 ): void {
 	if (!hasRequestAuth(apiKey, headers)) throw new Error(`No API key for provider: ${provider}`);
-}
-
-const CLAUDE_OAUTH_TOKEN_MARKER = "sk-ant-oat";
-
-/**
- * A Claude OAuth token (`sk-ant-oat...`) offered as an API key. senpi no longer sends such a token
- * to the Messages API while presenting itself as Claude Code (senpi#5131); the subscription path is
- * the `anthropic-subscription` provider, which runs the official Claude Code CLI.
- */
-export class ClaudeOAuthTokenRefusedError extends Error {
-	readonly code = "claude_oauth_token_refused";
-	readonly provider: string;
-	readonly modelId: string;
-
-	constructor(provider: string, modelId: string) {
-		super(
-			`${provider}/${modelId}: a Claude OAuth token (${CLAUDE_OAUTH_TOKEN_MARKER}...) is not accepted as an API key; senpi does not send Claude subscription tokens to the Anthropic API directly. For a Claude Pro/Max subscription sign in with /login anthropic-subscription (or set CLAUDE_CODE_OAUTH_TOKEN) and use anthropic-subscription/${modelId}; otherwise use an Anthropic API key.`,
-		);
-		this.name = "ClaudeOAuthTokenRefusedError";
-		this.provider = provider;
-		this.modelId = modelId;
-	}
-}
-
-export function isClaudeOAuthTokenRefusedError(error: unknown): error is ClaudeOAuthTokenRefusedError {
-	return error instanceof ClaudeOAuthTokenRefusedError;
-}
-
-function assertNotClaudeOAuthToken(model: Model<"anthropic-messages">, apiKey: string | undefined): void {
-	if (apiKey?.includes(CLAUDE_OAUTH_TOKEN_MARKER)) throw new ClaudeOAuthTokenRefusedError(model.provider, model.id);
 }
 
 /**
@@ -1341,7 +1316,6 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 				const optionsHeaders = providerHeadersToRecord(options?.headers);
 				const federation = getAnthropicFederation(model, apiKey, optionsHeaders, options?.env);
 				if (!federation) assertRequestAuth(model.provider, apiKey, optionsHeaders);
-				assertNotClaudeOAuthToken(model, apiKey);
 
 				let copilotDynamicHeaders: Record<string, string> | undefined;
 				if (model.provider === "github-copilot") {
@@ -1357,7 +1331,8 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 					options?.env,
 					"short",
 				);
-				const cacheSessionId = cacheRetention === "none" ? undefined : options?.sessionId;
+				const affinityKey =
+					cacheRetention === "none" ? undefined : (options?.sessionAffinityKey ?? options?.sessionId);
 
 				openClient = () => {
 					client = createClient(
@@ -1371,7 +1346,7 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 							? withGzipRequestBodies(options?.fetch)
 							: options?.fetch,
 						copilotDynamicHeaders,
-						cacheSessionId,
+						affinityKey,
 						options?.env,
 						federation,
 					);
@@ -1392,9 +1367,14 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 					if (key.startsWith(expiredSearchPrefix)) expiredSearchIds.add(key.slice(expiredSearchPrefix.length));
 				}
 			}
+			const thinkingRecovery = new ThinkingBindingRecovery(fallbackKey);
 			let lastSentParams: MessageCreateParamsStreaming | undefined;
 			const createRequest = async (): Promise<{ params: MessageCreateParamsStreaming; response: Response }> => {
-				let params = buildParams(model, normalizedContext, options, unsignedThinkingReplay);
+				const replay = thinkingRecovery.strip(normalizedContext);
+				let params = buildParams(model, replay.context, options, unsignedThinkingReplay, {
+					bindReplayedThinking: thinkingRecovery.bindingAllowed,
+					replayedThinkingRemoved: replay.removed,
+				});
 				const nextParams = await options?.onPayload?.(params, model);
 				if (nextParams !== undefined) {
 					params = nextParams as MessageCreateParamsStreaming;
@@ -1450,6 +1430,31 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 				}
 				return newlyExpired.length > 0;
 			};
+			const thinkingBindingFailure = (error: Error): Error =>
+				attachProviderDiagnostic(
+					thinkingBindingUnrecoverableError(error),
+					anthropicProviderDiagnosticFromError(error),
+				);
+			// senpi#5587: rebuild once on the same model without the signed thinking the API bound elsewhere.
+			const recoverThinkingBinding = async (error: Error) => {
+				const removed = thinkingRecovery.rejectReplayedThinking(normalizedContext.messages);
+				if (removed === 0) throw thinkingBindingFailure(error);
+				appendAssistantMessageDiagnostic(output, {
+					type: THINKING_BINDING_RECOVERY_DIAGNOSTIC,
+					timestamp: Date.now(),
+					details: {
+						removedThinkingBlocks: removed,
+						message: "Retried without earlier reasoning the provider bound to a different conversation.",
+					},
+				});
+				logAnthropicRecovery(model, "thinking_binding_mismatch", { removedThinkingBlocks: removed });
+				try {
+					return await createRequest();
+				} catch (retryError) {
+					if (isThinkingBindingMismatchError(retryError)) throw thinkingBindingFailure(retryError);
+					throw retryError;
+				}
+			};
 			const createRequestDemotingExpiredSearches = async (): Promise<{
 				params: MessageCreateParamsStreaming;
 				response: Response;
@@ -1478,6 +1483,15 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 								if (fallbackKey) toolReferenceReplayFallbacks.add(fallbackKey);
 								return createRequest();
 							}
+							if (
+								isThinkingBindingControlRefusedError(error) &&
+								thinkingRecovery.bindingAllowed &&
+								model.compat?.supportsMidConvoEffort !== true
+							) {
+								thinkingRecovery.refuseBinding();
+								return createRequest();
+							}
+							if (isThinkingBindingMismatchError(error)) return recoverThinkingBinding(error);
 							if (markNewlyExpiredSearches(error)) return createRequestDemotingExpiredSearches();
 							throw error;
 						}
@@ -1501,6 +1515,12 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 				throw error;
 			}
 			const { params: sentParams, response } = requestOutcome;
+			// senpi#3399: with `thinking.display: "summarized"` a streamed thinking block is the
+			// summary, not the billed reasoning itself, which ran before the first summary chunk.
+			// The sent params are the contract: only a request that asked for summaries earns the marker.
+			const thinkingConfig = sentParams.thinking;
+			const summarizedThinkingRequested =
+				thinkingConfig !== undefined && "display" in thinkingConfig && thinkingConfig.display === "summarized";
 			await options?.onResponse?.({ status: response.status, headers: headersToRecord(response.headers) }, model);
 			stream.push({ type: "start", partial: output });
 
@@ -1797,6 +1817,16 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 				});
 			}
 
+			// senpi#3399: mark usage so the timing window starts at the response start instead of the
+			// first summary chunk. A reasoning count (output_tokens_details.thinking_tokens) already
+			// implies the same window on its own, and redacted thinking never streams a summary.
+			if (
+				summarizedThinkingRequested &&
+				output.content.some((block) => block.type === "thinking" && !block.redacted)
+			) {
+				output.usage.reasoningSummarized = true;
+			}
+
 			combinedAbort.cleanup();
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
@@ -1887,8 +1917,12 @@ function cannotDisableThinking(
 	model: Model<"anthropic-messages">,
 	compat: { supportsDisabledThinking: boolean },
 ): boolean {
-	if (!compat.supportsDisabledThinking) return true;
+	if (!compat.supportsDisabledThinking || isKimiK31Pro(model)) return true;
 	return matchesModelMarker(model, DISABLED_THINKING_REJECTING_MODEL_MARKERS);
+}
+
+function isKimiK31Pro(model: Model<"anthropic-messages">): boolean {
+	return /(?:^|\/)(?:kimi-)?k3\.1-pro(?:-highspeed)?$/i.test(model.id);
 }
 
 /**
@@ -1983,7 +2017,6 @@ export const streamSimple: StreamFunction<"anthropic-messages", SimpleStreamOpti
 	if (!getAnthropicFederation(model, apiKey, optionsHeaders, options?.env)) {
 		assertRequestAuth(model.provider, apiKey, optionsHeaders);
 	}
-	assertNotClaudeOAuthToken(model, apiKey);
 
 	const base = {
 		...buildBaseOptions(model, context, options, options?.apiKey),
@@ -2035,7 +2068,7 @@ function createClient(
 	optionsHeaders?: Record<string, string>,
 	fetch?: typeof globalThis.fetch,
 	dynamicHeaders?: Record<string, string>,
-	sessionId?: string,
+	affinityKey?: string,
 	env?: ProviderEnv,
 	federation?: AnthropicFederationConfig,
 ): Anthropic {
@@ -2109,11 +2142,11 @@ function createClient(
 	// API key, header-owned auth, or workload identity federation.
 	const affinityCompat = getAnthropicCompat(model);
 	const sessionAffinityHeaders: Record<string, string | null> = {};
-	if (sessionId && affinityCompat.sendSessionAffinityHeaders) {
+	if (affinityKey && affinityCompat.sendSessionAffinityHeaders) {
 		// OpenRouter routes prompt-cache affinity through its own header name and
 		// rejects x-session-affinity (earendil-works/pi#9102).
 		const header = affinityCompat.sessionAffinityFormat === "openrouter" ? "x-session-id" : "x-session-affinity";
-		sessionAffinityHeaders[header] = sessionId;
+		sessionAffinityHeaders[header] = affinityKey;
 	}
 	const defaultHeaders = sanitizeAdaptiveThinkingHeaders(
 		model,
@@ -2255,15 +2288,13 @@ function buildParams(
 	context: TranscriptContext,
 	options?: AnthropicOptions,
 	unsignedThinkingReplay = getAnthropicCompat(model).unsignedThinkingReplay,
+	replay = { bindReplayedThinking: false, replayedThinkingRemoved: false },
 ): MessageCreateParamsStreamingWithFallbacks {
 	const compat = getAnthropicCompat(model);
 	const { cacheControl } = getCacheControl(model, options?.cacheRetention ?? model.cacheRetention, options?.env);
 	const initialSystemMessage = getInitialSystemMessage(context.messages);
 	const initialSystemText = initialSystemMessage ? getSystemMessageText(initialSystemMessage) : "";
-	const transformedMessages = transformMessages(context.messages, model, normalizeToolCallId, {
-		preserveThinking: options?.thinkingEnabled === true,
-		preserveUnsignedThinking: true,
-	});
+	const transformedMessages = transformAnthropicMessages(context.messages, model, options?.thinkingEnabled === true);
 	// The prompt travels in `params.system`; the leading system message is not a turn.
 	const conversationMessages = initialSystemMessage ? transformedMessages.slice(1) : transformedMessages;
 	// Context reduction marks the last message its frontier leaves unchanged: on a frontier step both the
@@ -2315,12 +2346,21 @@ function buildParams(
 	const deferredToolNames = new Set(deferredTools.map((tool) => tool.name));
 	const activeEffort = managedEffortForRequest(model, options) ?? "high";
 	const sendFallbacks = options?.refusalFallbacks !== undefined && !betasSuppressed;
+	// senpi#5587: any Claude request replaying signed thinking asks the API to drop a block bound elsewhere.
+	const bindsReplayedThinking =
+		!midConvoEffort &&
+		!betasSuppressed &&
+		replay.bindReplayedThinking &&
+		options?.thinkingEnabled === true &&
+		model.reasoning &&
+		acceptsThinkingBinding(model) &&
+		replaysSignedThinking(conversationMessages);
 	const betaFeatures = getBetaFeatures(
 		model,
 		context,
 		{
 			midConvoEffort,
-			thinkingBinding: midConvoEffort && options?.thinkingEnabled !== false,
+			thinkingBinding: (midConvoEffort && options?.thinkingEnabled !== false) || bindsReplayedThinking,
 			nativeToolChanges,
 			refusalFallbacks: sendFallbacks,
 		},
@@ -2434,7 +2474,10 @@ function buildParams(
 			// Default to "summarized" so Opus 4.7 and Mythos Preview behave like
 			// older Claude 4 models (whose API default is also "summarized").
 			const display: AnthropicThinkingDisplay = options.thinkingDisplay ?? "summarized";
-			if (supportsAdaptiveThinking(model)) {
+			if (options.effort === "low" && isKimiK31Pro(model)) {
+				// The Pro floor is effort-only, including when the agent raised a carried-over off level.
+				params.output_config = { effort: "low" };
+			} else if (supportsAdaptiveThinking(model)) {
 				// Adaptive thinking: Claude decides when and how much to think.
 				params.thinking = { type: "adaptive", display } as MessageCreateParamsStreaming["thinking"];
 				if (options.effort) {
@@ -2471,10 +2514,11 @@ function buildParams(
 	// continuation (the "cache misses every second prompt" report).
 	if (
 		params.thinking?.type === "enabled" &&
-		finalAssistantTurnIsForeign(context.messages) &&
+		(finalAssistantTurnIsForeign(context.messages) || replay.replayedThinkingRemoved) &&
 		finalAssistantTurnStartsWithToolUse(params.messages)
 	)
 		disableThinkingForRequest(params, model, compat);
+	if (bindsReplayedThinking) bindReplayedThinking(params);
 
 	if (options?.metadata) {
 		const userId = options.metadata.user_id;
@@ -2579,6 +2623,53 @@ function convertToolResult(
 interface ConvertedAnthropicMessages {
 	messages: MessageParam[];
 	assistantLevels: Map<number, AnthropicEffort>;
+	/** The transformed assistant message each assistant param was converted from, keyed by param index. */
+	assistantSources: Map<number, AssistantMessage>;
+}
+
+function transformAnthropicMessages(
+	messages: Message[],
+	model: Model<"anthropic-messages">,
+	preserveThinking: boolean,
+): Message[] {
+	return transformMessages(messages, model, normalizeToolCallId, {
+		preserveThinking,
+		preserveUnsignedThinking: true,
+	});
+}
+
+export interface AnthropicMessageParamsOptions {
+	/** Replay same-model signed thinking as `thinking` blocks; the request path sets this when thinking is enabled. */
+	preserveThinking?: boolean;
+	/** How same-model thinking without a signature is replayed; `text` unless the endpoint accepts empty signatures. */
+	unsignedThinkingReplay?: UnsignedThinkingReplay;
+}
+
+export interface AnthropicMessageParams {
+	messages: MessageParam[];
+	/** The assistant message each assistant param was converted from, keyed by param index. */
+	assistantSources: ReadonlyMap<number, AssistantMessage>;
+}
+
+/**
+ * Convert a senpi history to Anthropic message params with the same rules a Messages API request applies: tool-call
+ * id normalization and result pairing, thinking replay (signed same-model thinking kept, anything else as text), and
+ * tool results with their images. No cache breakpoints are set. The model only needs to be Anthropic-shaped: its
+ * provider, api and id decide which assistant messages count as same-model.
+ */
+export function toAnthropicMessageParams(
+	messages: Message[],
+	model: Model<Api>,
+	options: AnthropicMessageParamsOptions = {},
+): AnthropicMessageParams {
+	const anthropicModel = model as Model<"anthropic-messages">;
+	const converted = convertMessages(
+		transformAnthropicMessages(messages, anthropicModel, options.preserveThinking ?? true),
+		anthropicModel,
+		undefined,
+		options.unsignedThinkingReplay ?? "text",
+	);
+	return { messages: converted.messages, assistantSources: converted.assistantSources };
 }
 
 function convertMessages(
@@ -2593,6 +2684,7 @@ function convertMessages(
 ): ConvertedAnthropicMessages {
 	const params: MessageParam[] = [];
 	const assistantLevels = new Map<number, AnthropicEffort>();
+	const assistantSources = new Map<number, AssistantMessage>();
 	const loadedToolNames = new Set<string>();
 	let stablePrefixCheckpoints = 0;
 	// Later system messages are held back and emitted directly before the next assistant
@@ -2778,6 +2870,7 @@ function convertMessages(
 				role: "assistant",
 				content: blocks,
 			});
+			assistantSources.set(messageIndex, msg);
 			if (
 				cacheControl &&
 				msg.promptCacheBreakpoint === true &&
@@ -2827,7 +2920,7 @@ function convertMessages(
 	const lastParam = params[params.length - 1];
 	if (cacheControl && lastParam?.role === "system") {
 		markSystemMessageCacheCheckpoint(lastParam, cacheControl);
-		return { messages: params, assistantLevels };
+		return { messages: params, assistantLevels, assistantSources };
 	}
 	// Four breakpoints at most: system, tools or a second stable-prefix checkpoint, a stable-prefix
 	// checkpoint and the final user turn. A stable-prefix checkpoint takes the preceding tool-loop
@@ -2842,7 +2935,7 @@ function convertMessages(
 		}
 	}
 
-	return { messages: params, assistantLevels };
+	return { messages: params, assistantLevels, assistantSources };
 }
 
 function isAnthropicEffort(value: unknown): value is AnthropicEffort {

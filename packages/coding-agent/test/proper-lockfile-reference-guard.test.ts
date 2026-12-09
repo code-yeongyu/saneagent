@@ -28,7 +28,6 @@ const LOCK_SYNC_ONLY = new Set(
 		"core/settings-manager.ts",
 		"core/trust-manager.ts",
 		"core/extensions/builtin/hooks/trust-storage.ts",
-		"package-manager-cli.ts",
 	].map((path) => `${SRC}/${path}`),
 );
 
@@ -64,8 +63,17 @@ const LOCK_SITES: Record<string, LockSite> = {
 		],
 	},
 	[`${at("core/session-move/move-ledger-lock.ts")}#acquireMoveRecordLock`]: {
-		reason: "every record write goes through MoveLedger.write",
-		writes: [{ file: at("core/session-move/move-ledger.ts"), fn: "write", op: "renameFile(temp" }],
+		reason:
+			"every record write goes through MoveRecordFile.write; a commit's landing rename runs under the same lock",
+		writes: [
+			{ file: at("core/session-move/import.ts"), fn: "replacePredecessor", op: "await rm(" },
+			{ file: at("core/session-move/import-staging.ts"), fn: "placeExtensionState", op: "await rm(" },
+			{ file: at("core/session-move/import-staging.ts"), fn: "placeExtensionState", op: "await mkdir(" },
+			{ file: at("core/session-move/import-staging.ts"), fn: "placeExtensionState", op: "await copyFile(" },
+			{ file: at("core/session-move/move-record-file.ts"), fn: "write", op: "writeFile(temp" },
+			{ file: at("core/session-move/move-record-file.ts"), fn: "write", op: "renameFile(temp" },
+			{ file: at("core/session-move/move-ledger.ts"), fn: "commit", op: "await rename(stampStands)" },
+		],
 	},
 	[`${at("core/settings-manager.ts")}#acquireLockWithRetry`]: {
 		reason: "the async settings publish is one rename",
@@ -82,9 +90,14 @@ const LOCK_SITES: Record<string, LockSite> = {
 			{ file: at("experimental/server.ts"), fn: "startForegroundServer", op: "return server;" },
 		],
 	},
+	[`${at("package-manager-cli.ts")}#cleanupManagedInstall`]: {
+		reason: "the cleanup stops before each staging delete once the update lock is lost",
+		writes: [{ file: at("package-manager-cli.ts"), fn: "cleanupManagedStaging", op: "await rm(" }],
+	},
 	[`${at("package-manager-cli.ts")}#runManagedSelfUpdate`]: {
-		reason: "the update aborts before its release rename and before each activation",
+		reason: "the update aborts before each staging delete, its release rename and each activation",
 		writes: [
+			{ file: at("package-manager-cli.ts"), fn: "cleanupManagedStaging", op: "await rm(" },
 			{ file: at("package-manager-cli.ts"), fn: "runManagedSelfUpdate", op: "renameSync(stageDir" },
 			{ file: at("package-manager-cli.ts"), fn: "runManagedSelfUpdate", op: "activateManagedRelease(" },
 		],
@@ -124,6 +137,8 @@ describe("proper-lockfile reference guard", () => {
 			'import type { LockOptions } from "proper-lockfile";',
 			'const pl = require("proper-lockfile");',
 			'const { lock } = require("proper-lockfile");',
+			'const { lock: x } = require("proper-lockfile");',
+			'require("proper-lockfile")["lock"](p);',
 			'const pl = createRequire(import.meta.url)("proper-lockfile");',
 			'const pl = await import("proper-lockfile");',
 			'const url = "https://x"; const pl = require("proper-lockfile");',
@@ -133,6 +148,30 @@ describe("proper-lockfile reference guard", () => {
 		expect(referenceViolations("// see proper-lockfile\n/* proper-lockfile */ const a = 1;", false)).toEqual([]);
 	});
 
+	// senpi#8321: a specifier is read by its value, so escapes and concatenation of literals spell the same name.
+	it.each([
+		["a unicode escape", 'import l from "proper\\u002Dlockfile";'],
+		["a hex escape", 'const pl = require("\\x70roper-lockfile");'],
+		["a concatenation", 'const pl = require("proper-" + "lockfile");'],
+		// oxlint-disable-next-line eslint/no-template-curly-in-string -- scanner input: the source text of a template.
+		["a template with a literal substitution", 'const pl = await import(`proper-${"lock" + "file"}`);'],
+		["an escape inside a template", "const pl = await import(`proper\\x2dlockfile`);"],
+	])("RED: a proper-lockfile specifier written as %s is found", (_name, shape) => {
+		expect(referenceViolations(shape, false)).toEqual(["references proper-lockfile"]);
+	});
+
+	it("RED: a lockSync-only file's escaped second reference is found", () => {
+		const source =
+			'import lockfile from "proper-lockfile";\nlockfile.lockSync(p);\nconst pl = require("proper\\x2dlockfile");\n';
+		expect(referenceViolations(source, true)).toEqual(["second proper-lockfile reference"]);
+	});
+
+	it("strings whose value does not name proper-lockfile raise nothing", () => {
+		// oxlint-disable-next-line eslint/no-template-curly-in-string -- scanner input: the source text of a template.
+		const source = 'const a = "proper\\x2dlock";\nconst b = "proper-" + name;\nconst c = `lockfile ${a}`;\n';
+		expect(referenceViolations(source, false)).toEqual([]);
+	});
+
 	it("allows a lockSync-only file only the sync calls on its default import", () => {
 		const head = 'import lockfile from "proper-lockfile";\nimport { x } from "./lockfile-policy.ts";\n';
 		expect(referenceViolations(`${head}lockfile.lockSync(p);\nlockfile.unlockSync(p);`, true)).toEqual([]);
@@ -140,6 +179,9 @@ describe("proper-lockfile reference guard", () => {
 			"await lockfile.lock(p);",
 			'await lockfile["lock"](p);',
 			"const { lock } = lockfile;",
+			"const { lock: x } = lockfile;",
+			'await lockfile["lo" + "ck"](p);',
+			"await lockfile[`lock`](p);",
 			"const alias = lockfile;",
 			"run(lockfile);",
 			'const pl = require("proper-lockfile");',
@@ -196,19 +238,31 @@ describe("proper-lockfile reference guard", () => {
 		it("a call that passes onLost needs no allowlist entry; a stale entry fails", () => {
 			const withOnLost = listed.replace("{ realpath: false }", "{ realpath: false, onLost: stop }");
 			expect(lockSiteProblems(new Map([[file, withOnLost]]), {})).toEqual([]);
+			for (const options of ["{ onLost }", "{ ...defaults, onLost }", "{ onLost: (error: Error) => stop(error) }"])
+				expect(
+					lockSiteProblems(new Map([[file, listed.replace("{ realpath: false }", options)]]), {}),
+					options,
+				).toEqual([]);
 			expect(lockSiteProblems(new Map([[file, withOnLost]]), sites)).toEqual([
 				`${file}#save: allowlisted site has no lock call without onLost`,
 			]);
 		});
 	});
 
-	it("no file under packages/*/src references proper-lockfile except the helper, the lockSync-only files and the vendored self-contained files", () => {
-		const offenders = [...repoSources()]
-			.filter(([path]) => path !== HELPER && !VENDORED_SELF_CONTAINED.has(path))
-			.map(([path, source]) => ({ path, problems: referenceViolations(source, LOCK_SYNC_ONLY.has(path)) }))
-			.filter(({ problems }) => problems.length > 0);
-		expect(offenders).toEqual([]);
-	});
+	// Each repo-wide row parses every source under packages/*/src (about 4,200 files), which takes 20-30 s on a loaded host.
+	const REPO_SCAN = { timeout: 120_000 };
+
+	it(
+		"no file under packages/*/src references proper-lockfile except the helper, the lockSync-only files and the vendored self-contained files",
+		REPO_SCAN,
+		() => {
+			const offenders = [...repoSources()]
+				.filter(([path]) => path !== HELPER && !VENDORED_SELF_CONTAINED.has(path))
+				.map(([path, source]) => ({ path, problems: referenceViolations(source, LOCK_SYNC_ONLY.has(path), path) }))
+				.filter(({ problems }) => problems.length > 0);
+			expect(offenders).toEqual([]);
+		},
+	);
 
 	describe("vendored self-contained files", () => {
 		const valid = [
@@ -224,6 +278,21 @@ describe("proper-lockfile reference guard", () => {
 
 		it("accepts node built-ins plus one default import used only for .lock( calls with their own onCompromised", () => {
 			expect(vendoredSelfContainedViolations(valid)).toEqual([]);
+		});
+
+		it.each([
+			[
+				"a renamed destructured lock",
+				"const { lock: l } = lockfile;",
+				"uses lockfile other than as lockfile.lock(: lockfile",
+			],
+			[
+				"a string-keyed lock call",
+				'export const k = (path: string) => lockfile["lock"](path, { onCompromised: () => {} });',
+				"uses lockfile other than as lockfile.lock(: lockfile",
+			],
+		])("RED: %s fails", (_name, extra, expected) => {
+			expect(vendoredSelfContainedViolations(`${valid}${extra}\n`)).toEqual([expected]);
 		});
 
 		it("RED: a destructured lock that keeps the default onCompromised fails", () => {
@@ -289,6 +358,10 @@ describe("proper-lockfile reference guard", () => {
 		it.each([
 			["onCompromised: undefined", "onCompromised: undefined", "lockfile.lock( without its own onCompromised"],
 			["onCompromised: null", "onCompromised: null", "lockfile.lock( without its own onCompromised"],
+			// #8443: parentheses around an absent value do not make it a handler.
+			["onCompromised: (undefined)", "onCompromised: (undefined)", "lockfile.lock( without its own onCompromised"],
+			["onCompromised: ( void 0)", "onCompromised: ( void 0)", "lockfile.lock( without its own onCompromised"],
+			["onCompromised: ((null))", "onCompromised: ((null))", "lockfile.lock( without its own onCompromised"],
 			[
 				"a spread after onCompromised",
 				"onCompromised: () => {}, ...options",
@@ -305,19 +378,7 @@ describe("proper-lockfile reference guard", () => {
 			expect(vendoredSelfContainedViolations(`${valid}${call}`)).toEqual([]);
 		});
 
-		it("RED: a /* inside a regular expression does not hide the code after it", () => {
-			const hidden = 'const pattern = /a/*x/;\nimport("../../../file-lock.ts");\nconst end = 1; // */\n';
-			expect(vendoredSelfContainedViolations(`${hidden}${valid}`)).toEqual(["imports ../../../file-lock.ts"]);
-		});
-
-		// #4035 review: a division after a postfix ++/-- or a closing bracket is not a regex, so nothing after it is hidden.
-		it.each(["x++ / y", "x-- / y", "(x) / y", "x[0] / y", "x / y"])(
-			"RED: code after a division %s with a later // stays visible",
-			(division) => {
-				const hidden = `const q = ${division}; const s = "a/b//c"; import("../../../file-lock.ts");\n`;
-				expect(vendoredSelfContainedViolations(`${hidden}${valid}`)).toEqual(["imports ../../../file-lock.ts"]);
-			},
-		);
+		// Regex-versus-division and comment evasions of the tokenizer: test/lock-site-scan-tokenizer.test.ts.
 
 		it("accepts a spread before onCompromised and a handler whose text contains ...", () => {
 			const calls = [
@@ -338,9 +399,13 @@ describe("proper-lockfile reference guard", () => {
 		});
 	});
 
-	it("every lock call passes onLost or is an allowlisted call site whose writes each assert the lock", () => {
-		const sources = repoSources();
-		sources.delete(HELPER);
-		expect(lockSiteProblems(sources, LOCK_SITES)).toEqual([]);
-	});
+	it(
+		"every lock call passes onLost or is an allowlisted call site whose writes each assert the lock",
+		REPO_SCAN,
+		() => {
+			const sources = repoSources();
+			sources.delete(HELPER);
+			expect(lockSiteProblems(sources, LOCK_SITES)).toEqual([]);
+		},
+	);
 });

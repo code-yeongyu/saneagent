@@ -55,7 +55,7 @@ export type {
 export type { OpenAICompletionsOptions } from "./api/openai-completions.ts";
 export type { OpenAIResponsesOptions } from "./api/openai-responses.ts";
 export { isOpenAIResponsesPromptCacheModel } from "./api/openai-responses-prompt-cache.ts";
-export { convertResponsesMessages } from "./api/openai-responses-shared.ts";
+export { convertResponsesMessages, ULTRAFAST_DOCUMENTED_MODEL_IDS } from "./api/openai-responses-shared.ts";
 export type { PiMessagesEvent, PiMessagesOptions, PiMessagesRewriteImpact } from "./api/pi-messages.ts";
 export {
 	type WarmPromptCacheOptions,
@@ -68,6 +68,7 @@ export * from "./auth/context.ts";
 export * from "./auth/credential-store.ts";
 export * from "./auth/headers.ts";
 export * from "./auth/helpers.ts";
+export { type OAuthRefreshRequest, refreshOAuthCredential } from "./auth/oauth-refresh.ts";
 export * from "./auth/types.ts";
 export type {
 	OAuthAuthInfo,
@@ -119,6 +120,7 @@ export {
 	getProtocol,
 	getToolCallFormat,
 	hasKimiTextToolCallRecovery,
+	isToolCallRecoveryStreamFailure,
 	shouldRecoverTextToolCalls,
 	transformContext,
 	wrapStreamWithModelRecovery,
@@ -147,10 +149,12 @@ export {
 	isAnthropicApiBaseUrl,
 	PROMPT_CACHE_TTL_LONG_SECONDS,
 	PROMPT_CACHE_TTL_OPENAI_EXTENDED_SECONDS,
+	PROMPT_CACHE_TTL_OPENAI_LONG_SECONDS,
 	PROMPT_CACHE_TTL_SHORT_SECONDS,
 	type PromptCacheLifetime,
 	resolvePromptCacheLifetime,
 	resolvePromptCacheTtlSeconds,
+	supportsAnthropicCacheWarming,
 } from "./utils/prompt-cache-ttl.ts";
 export * from "./utils/provider-failure-description.ts";
 export * from "./utils/retry.ts";
@@ -158,6 +162,7 @@ export * from "./utils/server-fallback-receipt.ts";
 export * from "./utils/stop-details.ts";
 export { contentText, getSystemMessageText, renderSystemMessageUpdate } from "./utils/text.ts";
 export * from "./utils/tool-pair-repair.ts";
+export { sendsTransportKeepAlives } from "./utils/transport-keep-alive-routes.ts";
 export * from "./utils/transcript.ts";
 export * from "./utils/typebox-helpers.ts";
 export { uuidv7 } from "./utils/uuid.ts";

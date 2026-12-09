@@ -7,6 +7,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
+import { MODEL_SWITCH_MARKER_TYPE } from "../../src/core/model-switch-marker.ts";
 import { createHarness, type Harness } from "./harness.ts";
 
 const primary = "faux/faux-1";
@@ -99,7 +100,7 @@ describe("retry fallback engine", () => {
 			content: [{ type: "text", text: "long context ".repeat(8_000) }],
 			timestamp: Date.now() - 1,
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "unauthorized" })]);
 
 		await harness.session.prompt("recover");
@@ -310,8 +311,18 @@ describe("retry fallback engine", () => {
 		await harness.session.prompt("second turn");
 
 		if (!stateBeforeFailedAssistant) throw new Error("Missing pre-error fallback snapshot");
-		expect(stateAtFallbackRequest).toEqual(stateBeforeFailedAssistant.slice(0, -1));
-		expect(fallbackRequestMessages).toEqual(stateBeforeFailedAssistant.slice(0, -1));
+		// The fallback request is the pre-error context plus the switch note the model reads (omo#13243).
+		expect(stateAtFallbackRequest).toEqual([
+			...stateBeforeFailedAssistant.slice(0, -1),
+			expect.objectContaining({ role: "custom", customType: MODEL_SWITCH_MARKER_TYPE }),
+		]);
+		expect(fallbackRequestMessages).toEqual([
+			...stateBeforeFailedAssistant.slice(0, -1),
+			expect.objectContaining({
+				role: "user",
+				content: [{ type: "text", text: expect.stringContaining(`moved this session to ${fallback}`) }],
+			}),
+		]);
 		expect(modelSelectSources).toEqual(["faux-1->faux-2:fallback"]);
 		expect(fallbackRequestSystemPrompt).toBe("fallback preset system prompt");
 		expect(fallbackRequestToolNames).toEqual(["fallback_preset"]);
@@ -330,7 +341,7 @@ describe("retry fallback engine", () => {
 		harnesses.push(harness);
 		harness.setResponses([fauxAssistantMessage("seed")]);
 		await harness.session.prompt("seed fallback compaction state");
-		const firstEntry = harness.sessionManager.getEntries()[0];
+		const firstEntry = (await harness.sessionManager.getEntries())[0];
 		if (!firstEntry) throw new Error("Expected a persisted seed entry");
 		let markPrimaryStarted = () => {};
 		const primaryStarted = new Promise<void>((resolve) => {
@@ -370,7 +381,9 @@ describe("retry fallback engine", () => {
 		if (!oldApply) throw new Error("Expected fallback retry to attempt the stale apply");
 		await expect(oldApply).resolves.toEqual({ applied: false, reason: "stale" });
 		expect(signal.aborted).toBe(true);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(0);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			0,
+		);
 	});
 
 	it.each([
@@ -443,7 +456,7 @@ describe("retry fallback engine", () => {
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 				},
 			});
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			harness.setResponses([
 				async (_context, _options, _state, model) => {
 					if (model.id === "faux-1") {
@@ -554,7 +567,7 @@ describe("retry fallback engine", () => {
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			},
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 		const fallbackStarted = createDeferred();
 		const releaseFallback = createDeferred();
@@ -649,8 +662,13 @@ describe("retry fallback engine", () => {
 				role: "user",
 				content: [{ type: "text", text: "full fallback request" }],
 			}),
+			// The switch note the fallback model reads (omo#13243).
+			expect.objectContaining({
+				role: "user",
+				content: [{ type: "text", text: expect.stringContaining(`${primary} failed`) }],
+			}),
 		]);
-		expect(fallbackRequest.context.messages).toHaveLength(1);
+		expect(fallbackRequest.context.messages).toHaveLength(2);
 		expect(fallbackRequest.options).not.toHaveProperty("previous_response_id");
 	});
 

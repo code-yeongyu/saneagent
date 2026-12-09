@@ -29,8 +29,30 @@ const draining = z.strictObject({ reason: z.literal("host_draining") });
 // The attachment commands' own session_not_attached carries errorData { reason } only, never the gate's action.
 const notAttached = (reason: "no_connection" | "not_attached") => z.strictObject({ reason: z.literal(reason) });
 
+/** senpi#7572: whether this connection answers the run's prompts, and why nobody can after a handover. */
+const answererFields = {
+	answerer: z.boolean().optional(),
+	answererUnavailable: z.literal("host_handover").optional(),
+};
+
 export const attachmentWireResponse = z.union([
-	success("attach_session", z.strictObject({ sessionId: z.string(), attached: z.literal(true) })),
+	success("attach_session", z.strictObject({ sessionId: z.string(), attached: z.literal(true), ...answererFields })),
+	// A takeover on a headless engine (senpi#5732): the holder now, its generation, and how many clients were let go.
+	success(
+		"attach_session",
+		z.strictObject({
+			sessionId: z.string(),
+			attached: z.literal(true),
+			holder: z.string().min(1),
+			generation: z.number().int().positive(),
+			released: z.number().int().nonnegative(),
+			...answererFields,
+		}),
+	),
+	refusal("attach_session", ["takeover_unsupported", "takeover_failed"]).extend({
+		errorData: z.strictObject({ reason: z.string(), action: z.string().optional() }),
+	}),
+	refusal("attach_session", ["takeover_holder_required"]).extend({ errorData: z.strictObject({}) }),
 	refusal("attach_session", ["unknown_session", "session_identity_mismatch"]),
 	refusal("attach_session", ["session_not_attached"]).extend({ errorData: notAttached("no_connection") }),
 	refusal("attach_session", ["session_busy_lifecycle"]).extend({ errorData: draining }),
@@ -45,12 +67,14 @@ export const attachmentWireResponse = z.union([
 	refusal("reclaim_session", ["attached_elsewhere"]).extend({
 		errorData: z.object({ attachments: z.number().int().positive() }).passthrough(),
 	}),
-	// release_session predates v1; v1 adds caller-aware admission, not a new success envelope.
+	// release_session predates v1; v1 adds caller-aware admission, not a new success envelope. senpi#6484 adds the
+	// durable id of the session that was sealed (docs/rpc.md, release_session).
 	success(
 		"release_session",
 		z.strictObject({
 			released: z.literal(true),
 			session_path: z.string(),
+			session_id: z.string().min(1),
 			attachments: z.number().int().nonnegative(),
 			dropped: z.unknown(),
 		}),
@@ -64,6 +88,9 @@ export const attachmentWireResponse = z.union([
 		"invalid_release_reason",
 		"release_unsupported",
 		"session_not_attached",
+		// senpi#6484: a malformed expectSessionId, and a session behind the route that is not the one expected.
+		"invalid_session_id",
+		"session_mismatch",
 	]),
 	success(
 		"get_protocol_info",

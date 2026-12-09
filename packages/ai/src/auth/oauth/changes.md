@@ -1,3 +1,192 @@
+## 2026-12-08 - ChatGPT refresh without a refresh token (senpi#8390)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: `refreshAccessToken` refuses a session with no refresh token with `OAuthReauthorizationRequiredError("invalid_grant")` and sends no token request.
+
+### Why
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: senpi#5107 (from #5033): after a refused refresh token is cleared, a later refresh must ask for a new sign-in instead of posting an empty `refresh_token`.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts` is the bundled SIWC flow.
+
+### Expected merge conflict zones
+
+- LOW: the head of `refreshAccessToken` in `packages/ai/src/auth/oauth/openai-chatgpt.ts`.
+
+## 2026-12-08 - SIWC callback port, consent and catalog follow-ups (senpi#8386)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/openai-chatgpt-callback.ts` (new): the SIWC loopback listener, callback/paste parsing and callback errors, moved out of `openai-chatgpt.ts`. The first port comes from `PI_OPENAI_CHATGPT_OAUTH_CALLBACK_PORT` (default 1455, `0` = OS-assigned); an occupied port still falls back to an OS-assigned one. A loopback callback carrying this attempt's state settles the login on any validation error.
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: the test-only `preferredCallbackPort` login option is removed. `planUsageConsent` is a reauthorization of `reauthorize`: one issued client ID, `id_token_hint`, client and subject checks, plus `prompt=consent`. Typed refresh errors carry the token endpoint error as `cause`. A comment records why a refresh's `id_token` is not stored.
+- `packages/ai/src/auth/oauth/openai-chatgpt-model-catalog.ts`: a fetch that throws becomes `OpenAIChatGptModelCatalogError` with `cause`; an older refresh that finishes after a newer one returns the newer catalog.
+
+### Why
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`, `packages/ai/src/auth/oauth/openai-chatgpt-callback.ts`, `packages/ai/src/auth/oauth/openai-chatgpt-model-catalog.ts`: senpi#5107 (from #5008, #5044, #5046, #5012, #5033, #5078): a login option existed only for tests; consent used a separate client path without the reauthorization checks, and combining it with `reauthorize` could authorize and exchange with different client IDs; a callback with a mismatched consent client left the login pending; diagnostics were lost. Compatibility note (#5079): the flat downgrade projection of a pool whose default slot is SIWC carries `route: "siwc"`; older binaries ignore it and send that token to the Codex backend, which refuses it, so it fails closed.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`, `packages/ai/src/auth/oauth/openai-chatgpt-callback.ts` and `packages/ai/src/auth/oauth/openai-chatgpt-model-catalog.ts` are bundled OAuth internals.
+
+### Expected merge conflict zones
+
+- MEDIUM: `loginOpenAIChatGPT` and the removed callback helpers in `packages/ai/src/auth/oauth/openai-chatgpt.ts`; `packages/ai/src/auth/oauth/openai-chatgpt-callback.ts` is new.
+- LOW: `refresh` in `packages/ai/src/auth/oauth/openai-chatgpt-model-catalog.ts`.
+
+## 2026-12-04 - OAuth error redirects reject typed after the state check (senpi#8059)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/callback-server.ts`: a state-matching RFC 6749 section 4.1.2.1 error redirect rejects the wait with `OAuthAuthorizationError` (`error`, `errorDescription`, `errorUri`); the page shows the code and description, escaped.
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: an error other than `access_denied` rejects with `OAuthAuthorizationError` and keeps `error_description`.
+
+### Why
+
+- The provider's error code or description was dropped and the rejection was an untyped `Error`, so a refused sign-in (for example a blocked account or workspace) could not be told apart from a broken callback.
+
+### Why an extension could not handle it
+
+- The loopback callback handlers are internal to the bundled OAuth flows.
+
+### Expected merge conflict zones
+
+- LOW: the `error` branch of the request handler in `callback-server.ts`; the error line of `authorizationResultFromCallback` in `openai-chatgpt.ts`.
+
+## 2026-10-30 - Reauthorize the selected SIWC registration (senpi#5046)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts` reuses that account's issued client ID and retained hints, omits `agent_name_hint`, binds both callback paths to the pending client, and rejects a different verified subject before returning credentials.
+
+### Why
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts` must preserve the registration and verified identity required by OpenAI's SIWC sign-in sections 2-4.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts` owns callback validation and token exchange before credential persistence.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: callback arguments, authorize parameters, and post-exchange identity validation.
+
+## 2026-10-30 - Keep SIWC identity sign-in when plan usage is disabled (senpi#5044)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: validate callback state before handling consent denial; stop with a typed decline without exchanging tokens. Keep validated sign-in credentials without direct scope, recompute plan permission on refresh, and refuse request auth with a typed error offering plan consent or an API key. Explicit plan consent reuses the saved client ID, full scopes, and `prompt=consent`; ordinary sign-in does not force consent.
+
+### Why
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: OpenAI's SIWC sign-in and errors-and-recovery contracts distinguish a declined attempt from a valid identity-only sign-in and prohibit inference without direct plan permission.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: callback validation, token conversion, and request-auth derivation are internal to the bundled OAuth implementation.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: callback parsing/listener handling, token conversion, login authorization parameters, and `toAuth`. W3 owns returning-account identity and authorize hints; W4 owns callback-port selection.
+
+## 2026-10-30 - Classify SIWC token refresh recovery (senpi#5003, PR #5033)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts` maps the six documented unusable-refresh-token codes to a typed reauthorization error and `invalid_client` to a typed configuration error. Transient HTTP failures keep the existing classification.
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts` extracts machine codes from OAuth error strings, error objects with `code` or `type`, nested `error.error` objects, and top-level `code` fields through one parser. Diagnostic descriptions, non-JSON bodies, and empty bodies do not select recovery.
+
+### Why
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts` previously exposed only an HTTP error with response text, so callers could not distinguish reauthorization from invalid client configuration without parsing prose.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts` owns the token endpoint response before the common refresh error wrapper.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: token endpoint rejection handling and refresh-error imports.
+
+## 2026-10-30 - Validate SIWC ID tokens before returning credentials (senpi#5012)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts` verifies the code exchange's ID token before returning a credential, carrying the attempt nonce and issued client ID into validation. Fetch and the clock are injectable. Refresh preserves the sign-in's validated identity and retained ID token.
+- `packages/ai/src/auth/oauth/openai-id-token.ts` verifies RS256 signatures with WebCrypto, discovers and caches OpenAI's JWKS, reloads unfamiliar keys, and requires issuer, audience, expiry, nonce, and subject. Validation failures have a typed error.
+
+### Why
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: OpenAI's SIWC sign-in section 4 requires signature and claim validation before trusting an account identity. The vendored flow previously checked only that an ID token was present.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: code exchange and credential construction are internal to the bundled OAuth flow; an extension cannot validate its pending nonce before the flow returns credentials.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: code exchange, login arguments, and refresh credential construction.
+
+## 2026-10-30 - SIWC uses an available IPv4 loopback callback port (senpi#5003 W4)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: bind `127.0.0.1:1455` first, then an OS-assigned port on `EADDRINUSE`. Carry the bound redirect URI through authorization, token exchange and pasted-URL validation, preserving `closeAllConnections()` cleanup.
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: accept an optional preferred callback port on SIWC login, defaulting to 1455. Tests supply OS-assigned ports and hold their own busy listeners instead of depending on the production port.
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: deliberately drop the upstream `PI_OAUTH_CALLBACK_HOST` override for SIWC; the callback host is always `127.0.0.1`, as OpenAI's loopback rule requires. Do not restore the override in an upstream sync.
+
+### Why
+
+OpenAI permits the loopback port to vary but requires the authorization and code exchange redirect URIs to match exactly. A busy preferred port must not send a new login to another process's callback listener.
+
+### Why an extension could not handle it
+
+The bundled OAuth flow owns the listener, authorization URL, token exchange and manual callback parser before an extension can intervene.
+
+### Expected merge conflict zones
+
+- MEDIUM: callback binding, redirect URI validation and authorization-code exchange in `packages/ai/src/auth/oauth/openai-chatgpt.ts`.
+- MEDIUM: upstream's `getProviderEnvValue("PI_OAUTH_CALLBACK_HOST") || "127.0.0.1"` callback-host line; keep the fixed `127.0.0.1` here.
+
+## 2026-10-27 - The ChatGPT authorize hint names the host product, not "Pi" (senpi#4434, closes #4432)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: `agent_name_hint` on the first-time `dynamic_agent_client` authorize URL is the caller's `appName`, else the brand the host set with `setOAuthPageBrand` (`configuredOAuthBrandName()`), else the wire identity (`senpi` by default). Main's SIWC change already replaced the old `AGENT_NAME_HINT = "Pi"` with `appName ?? getWireIdentity()`; this PR adds the host-brand step between the two. The flow stays vendored and unregistered in the fork.
+
+### Why
+
+- OpenAI shows `agent_name_hint` on its consent screen; branded hosts must not show "Pi" (#4432). OpenAI documents it as editable display metadata, not identity, and it is not tied to the issued client ID, so a host name is safe.
+
+### Why an extension could not handle it
+
+- The value is built inside the bundled login flow; no hook reaches the authorize URL.
+
+### Expected merge conflict zones
+
+- MEDIUM: the `agent_name_hint` line in `loginOpenAIChatGPT`; the fork's chain is `options?.appName ?? configuredOAuthBrandName() ?? getWireIdentity()`, upstream passes `options?.agentName ?? AGENT_NAME_HINT`.
+
+## 2026-10-30 - SIWC host and app identity (senpi#5014, part of #5003)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: use the configured product name for initial registration, with the standalone wire identity as the default, and require UUIDv4 host IDs.
+
+### Why
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: OpenAI requires a stable UUIDv4 host identifier and the app's actual name rather than upstream's hard-coded name.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: the bundled OAuth flow owns the authorization parameters.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/auth/oauth/openai-chatgpt.ts`: authorization URL construction and host ID validation.
+
 ## 2026-10-30 - Implement SIWC renewable-session revocation (part of #5003)
 
 ### What changed

@@ -173,7 +173,7 @@ async function classic(turns: number) {
 		if (answer === undefined) throw new Error(`no answer to ${id}`);
 		return answer;
 	};
-	return { ids: harness.sessionManager.getEntries().map((entry) => entry.id), ask };
+	return { ids: (await harness.sessionManager.getEntries()).map((entry) => entry.id), ask };
 }
 
 describe("get_entries tail paging (senpi#4267)", () => {
@@ -284,7 +284,7 @@ describe("terminal control endpoint: observe and drive parity (senpi#4267)", () 
 		harness.setResponses([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
 		await harness.session.prompt("first");
 		await harness.session.prompt("second");
-		const ids = harness.session.sessionManager.getEntries().map((entry) => entry.id);
+		const ids = (await harness.session.sessionManager.getEntries()).map((entry) => entry.id);
 		const client = await Client.connect(socket);
 
 		const answer = await client.request({ type: "get_entries", tail: 2, observe: true });
@@ -319,6 +319,13 @@ describe("terminal control endpoint: observe and drive parity (senpi#4267)", () 
 
 		const mismatch = await client.request({ type: "attach_session", sessionId, durableSessionId: "other" });
 		const unknown = await client.request({ type: "attach_session", sessionId: "other", durableSessionId: sessionId });
+		const takeover = await client.request({
+			type: "attach_session",
+			sessionId,
+			durableSessionId: sessionId,
+			takeover: true,
+			holder: "device-b",
+		});
 		const attached = await client.request({ type: "attach_session", sessionId, durableSessionId: sessionId });
 		harness.setResponses([fauxAssistantMessage("for the attached client")]);
 		await harness.session.prompt("go");
@@ -328,6 +335,7 @@ describe("terminal control endpoint: observe and drive parity (senpi#4267)", () 
 
 		expect(mismatch).toMatchObject({ success: false, errorCode: "session_identity_mismatch" });
 		expect(unknown).toMatchObject({ success: false, errorCode: "unknown_session" });
+		expect(takeover).toMatchObject({ success: false, errorCode: "takeover_unsupported" });
 		expect(attached).toMatchObject({ success: true, data: { sessionId, attached: true } });
 		expect(released).toMatchObject({ success: true, data: { deferred: false } });
 		expect(again).toMatchObject({ success: false, errorCode: "session_not_attached" });

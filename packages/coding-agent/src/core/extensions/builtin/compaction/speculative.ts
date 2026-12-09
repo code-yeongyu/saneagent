@@ -15,7 +15,6 @@ import {
 	type CompactionResult,
 	DEFAULT_COMPACTION_SETTINGS,
 	estimateContextTokens,
-	estimateTokens,
 	prepareCompaction,
 } from "../../../compaction/index.ts";
 import {
@@ -34,7 +33,7 @@ import {
 import { CredentialFailoverError, TURN_RETRY_SUPPRESSION_PREFIX } from "../../../credential-pool/failover.ts";
 import { convertToLlm } from "../../../messages.ts";
 import type { ModelRegistry, ResolvedRequestAuth } from "../../../model-registry.ts";
-import type { ReadonlySessionManager } from "../../../session-manager.ts";
+import type { ReadonlySessionManager, SessionEntry } from "../../../session-manager.ts";
 import type { ApplyCompactionResult, ContextUsage, ProviderRequestPreparation } from "../../types.ts";
 import { pruneToolResults } from "./emergency-prune.ts";
 import {
@@ -43,10 +42,11 @@ import {
 	SUMMARIZATION_INPUT_BUDGET_RATIO,
 	SummarizationOverflowExhaustedError,
 	shrinkSummarizationInputForOverflowRetry,
-} from "./overflow-retry.ts";
+} from "../../../compaction/overflow-retry.ts";
 import { computeEffectiveKeepRecentTokens, computeEffectiveThreshold } from "./policy.ts";
 import { buildPrompt, type MergedCompactionPromptVariant } from "./prompts.ts";
 import {
+	estimateSummaryRequestTokens,
 	generateSummaryMessage,
 	getSummaryText,
 	hasSummarizationReasoningOverride,
@@ -57,12 +57,7 @@ import { allowSummarizationRetry, DEFAULT_SUMMARIZATION_RETRY_POLICY } from "./s
 
 import { extractTaskIntent, resolveInheritedTaskIntent } from "./task-intent.ts";
 
-export {
-	createEmergencyPruneLatch,
-	type EmergencyPruneLatch,
-	hardLimitEmergencyPrune,
-	truncateContextMessages,
-} from "./emergency-prune.ts";
+export { createEmergencyPruneLatch, type EmergencyPruneLatch, hardLimitEmergencyPrune } from "./emergency-prune.ts";
 
 import { computeStructuralYield } from "./yield.ts";
 
@@ -106,7 +101,7 @@ export interface SpeculativeCompactionSnapshot {
 	model: Model<any>;
 	contextWindow: number;
 	preparation: CompactionPreparation;
-	branchEntries?: ReturnType<ReadonlySessionManager["getBranch"]>;
+	branchEntries?: SessionEntry[];
 	promptVariant: MergedCompactionPromptVariant;
 	origin?: "speculative" | "blocking" | "core-route";
 	customInstructions?: string;
@@ -172,7 +167,7 @@ const UPSTREAM_STREAM_TRUNCATED_PATTERN = /(?:^|[^A-Za-z0-9_])upstream_stream_tr
  * mirrored from that classifier rather than imported, because
  * `deterministic-fallback.ts` imports this module.
  */
-function isRetryableSummaryAttempt(error: unknown): boolean {
+export function isRetryableSummaryAttempt(error: unknown): boolean {
 	if (error instanceof StreamDurationBudgetError || error instanceof StreamIdleTimeoutError) return false;
 	if (error instanceof SummarizationTotalBudgetError) return false;
 	if (error instanceof SummarizationOverflowExhaustedError) return false;
@@ -228,7 +223,7 @@ export function getPromptVariant(options: {
 	return "default";
 }
 
-export function createSpeculativeCompactionSnapshot(
+export async function createSpeculativeCompactionSnapshot(
 	context: SpeculativeCompactionContext,
 	options: {
 		customInstructions?: string;
@@ -236,12 +231,12 @@ export function createSpeculativeCompactionSnapshot(
 		origin?: "speculative" | "blocking" | "core-route";
 		tools?: Tool[];
 	},
-): SpeculativeCompactionSnapshot | undefined {
+): Promise<SpeculativeCompactionSnapshot | undefined> {
 	const model = context.model;
 	if (!model) return undefined;
 
 	const expectedRevision = context.getMessageRevision();
-	const branchEntries = context.sessionManager.getBranch();
+	const branchEntries = await context.sessionManager.getBranch();
 	const contextWindow = context.getContextUsage()?.contextWindow ?? model.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
 	const settings = context.getCompactionSettings?.() ?? DEFAULT_COMPACTION_SETTINGS;
 	const thresholdRatio = computeEffectiveThreshold(contextWindow);
@@ -280,19 +275,24 @@ export async function runExtensionCompaction(
 ): Promise<CompactionResult | undefined> {
 	if (signal?.aborted) return undefined;
 	// A provider is authenticated for summarization by a resolved key, a credential
-	// request header, or ambient request-time auth. The ambient marker comes from the
+	// request header, or auth its client applies at request time (a stored or ambient
+	// AWS profile, ADC, a bearer token env; senpi#3840). Both markers come from the
 	// same provider resolution normal turns use; an unconfigured keyed provider still
 	// has none of these and is rejected before a request.
 	const authenticated = (resolved: ResolvedRequestAuth | undefined): boolean =>
-		resolved?.ok === true && Boolean(resolved.apiKey || hasCredentialHeaders(resolved.headers) || resolved.ambient);
+		resolved?.ok === true &&
+		Boolean(
+			resolved.apiKey || hasCredentialHeaders(resolved.headers) || resolved.ambient || resolved.requestTimeAuth,
+		);
+	const session = { sessionId: context.sessionManager.getSessionId() };
 	let selectedModel = context.getCompactionModel?.() ?? snapshot.model;
-	let auth = await context.modelRegistry?.getApiKeyAndHeaders(selectedModel);
+	let auth = await context.modelRegistry?.getApiKeyAndHeaders(selectedModel, session);
 	if (signal?.aborted) return undefined;
 	// A configured summary model whose credentials could not be confirmed earlier (#830) must not
 	// disable compaction: without credentials at request time, summarize on the session model.
 	if (selectedModel !== snapshot.model && !authenticated(auth)) {
 		selectedModel = snapshot.model;
-		auth = await context.modelRegistry?.getApiKeyAndHeaders(selectedModel);
+		auth = await context.modelRegistry?.getApiKeyAndHeaders(selectedModel, session);
 		if (signal?.aborted) return undefined;
 	}
 	const selectedSnapshot =
@@ -314,12 +314,12 @@ export async function runExtensionCompaction(
 		customInstructions: requestSnapshot.customInstructions,
 	});
 	const promptTokens = approxTokens(prompt.user);
+	const sourceMessages = [
+		...requestSnapshot.preparation.messagesToSummarize,
+		...requestSnapshot.preparation.turnPrefixMessages,
+	];
 	let messages = boundSummarizationInput(
-		pruneToolResults(
-			[...requestSnapshot.preparation.messagesToSummarize, ...requestSnapshot.preparation.turnPrefixMessages],
-			requestSnapshot.contextWindow,
-			SUMMARIZATION_INPUT_BUDGET_RATIO,
-		),
+		pruneToolResults(sourceMessages, requestSnapshot.contextWindow, SUMMARIZATION_INPUT_BUDGET_RATIO),
 		requestSnapshot.contextWindow,
 		promptTokens,
 	);
@@ -352,7 +352,7 @@ export async function runExtensionCompaction(
 		// retry transient failures without the 120s-era retry budget disqualifying
 		// every slow attempt (#1068).
 		const attemptBudgetMs = summarizationMaxDurationMs(
-			messages.reduce((total, message) => total + estimateTokens(message), 0),
+			estimateSummaryRequestTokens(requestSnapshot, messages, prompt, sourceMessages),
 			snapshot.preparation.settings.summarizationMaxDurationMs,
 		);
 		try {
@@ -516,16 +516,16 @@ export async function applyGeneratedCompaction(
 	}
 	if (!snapshot || !compaction) return { applied: false, reason: "unavailable" };
 
-	if (snapshot.generation !== getCurrentGeneration()) {
-		return { applied: false, reason: "stale" };
-	}
-
 	const revisionUnchanged = snapshot.expectedRevision === context.getMessageRevision();
 	const warmAnchor = createWarmAnchorSnapshot(snapshot.preparation.firstKeptEntryId, snapshot.branchEntries ?? []);
 	if (
 		!revisionUnchanged &&
-		(!warmAnchor || !isWarmSummaryAnchorValid(warmAnchor, context.sessionManager.getBranch()))
+		(!warmAnchor || !isWarmSummaryAnchorValid(warmAnchor, await context.sessionManager.getBranch()))
 	) {
+		return { applied: false, reason: "stale" };
+	}
+	// Checked after the branch read, so a job invalidated while that read was pending is never applied.
+	if (snapshot.generation !== getCurrentGeneration()) {
 		return { applied: false, reason: "stale" };
 	}
 

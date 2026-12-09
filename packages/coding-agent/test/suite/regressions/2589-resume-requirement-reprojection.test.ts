@@ -48,8 +48,11 @@ const COMPACTION_SETTINGS = {
 	compaction: { enabled: true, speculativeEnabled: false, idleCompactionEnabled: false, keepRecentTokens: 1 },
 };
 
-function seedTranscript(harness: Harness, earlyTextRepeat: number): void {
+async function seedTranscript(harness: Harness, earlyTextRepeat: number): Promise<void> {
 	const model = harness.getModel();
+	// The early context is history to summarize, not the session's brief: compaction pins the first user message
+	// verbatim (oh-my-openagent#9570), so a small brief leads.
+	harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: 0 });
 	harness.sessionManager.appendMessage({
 		role: "user",
 		content: [{ type: "text", text: "restored context ".repeat(earlyTextRepeat) }],
@@ -72,7 +75,7 @@ function seedTranscript(harness: Harness, earlyTextRepeat: number): void {
 		provider: model.provider,
 		model: model.id,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 function admitRequirementAt(harness: Harness, liveContextTokens: number): void {
@@ -89,9 +92,10 @@ function admitRequirementAt(harness: Harness, liveContextTokens: number): void {
 	harness.session.admitResumeCompactionRequired(projection);
 }
 
-function liveContextTokens(harness: Harness): number {
-	return estimateContextTokens(filterContextExcludedMessages(harness.sessionManager.buildSessionContext().messages))
-		.tokens;
+async function liveContextTokens(harness: Harness): Promise<number> {
+	return estimateContextTokens(
+		filterContextExcludedMessages((await harness.sessionManager.buildSessionContext()).messages),
+	).tokens;
 }
 
 async function laneHarness(attempts: string[]): Promise<Harness> {
@@ -150,7 +154,7 @@ describe("#2589/#2488: a stale resume compaction requirement never blocks a prom
 		// given
 		const attempts: string[] = [];
 		const harness = await laneHarness(attempts);
-		seedTranscript(harness, 50);
+		await seedTranscript(harness, 50);
 		admitRequirementAt(harness, 80_000);
 		harness.setResponses([fauxAssistantMessage("answered")]);
 		await harness.session.bindExtensions({});
@@ -161,15 +165,17 @@ describe("#2589/#2488: a stale resume compaction requirement never blocks a prom
 		// then
 		expect(harness.faux.getCallLog()).toHaveLength(1);
 		expect(attempts).toEqual([]);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(0);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			0,
+		);
 	});
 
 	it("#given the resident lane still over the threshold #when the user prompts #then the refusal is honest, and once a manual /compact commits the next prompt is answered", async () => {
 		// given
 		const attempts: string[] = [];
 		const harness = await laneHarness(attempts);
-		seedTranscript(harness, OVER_BUDGET_REPEAT);
-		admitRequirementAt(harness, liveContextTokens(harness));
+		await seedTranscript(harness, OVER_BUDGET_REPEAT);
+		admitRequirementAt(harness, await liveContextTokens(harness));
 		harness.setResponses([fauxAssistantMessage("answered after compact")]);
 		await harness.session.bindExtensions({});
 
@@ -181,14 +187,18 @@ describe("#2589/#2488: a stale resume compaction requirement never blocks a prom
 		// then - nothing reached the provider and senpi did not compact locally
 		expect(harness.faux.getCallLog()).toHaveLength(0);
 		expect(attempts).toEqual(["pre_prompt"]);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(0);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			0,
+		);
 
 		// when - the user's manual /compact commits through the lane
 		await harness.session.compact();
 		await harness.session.prompt("continue");
 
 		// then
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			1,
+		);
 		expect(harness.faux.getCallLog()).toHaveLength(1);
 		expect(attempts).toEqual(["pre_prompt", "manual"]);
 	});
@@ -197,8 +207,8 @@ describe("#2589/#2488: a stale resume compaction requirement never blocks a prom
 		// given
 		const attempts: string[] = [];
 		const harness = await laneHarness(attempts);
-		seedTranscript(harness, OVER_BUDGET_REPEAT);
-		admitRequirementAt(harness, liveContextTokens(harness));
+		await seedTranscript(harness, OVER_BUDGET_REPEAT);
+		admitRequirementAt(harness, await liveContextTokens(harness));
 		await harness.session.bindExtensions({});
 
 		// when
@@ -207,7 +217,9 @@ describe("#2589/#2488: a stale resume compaction requirement never blocks a prom
 
 		// then
 		expect(attempts).toEqual(["pre_prompt"]);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(0);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			0,
+		);
 		expect(harness.faux.getCallLog()).toHaveLength(0);
 	});
 });

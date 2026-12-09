@@ -12,7 +12,13 @@ import {
 	stripTurnRetrySuppressionPrefix,
 } from "@earendil-works/pi-ai";
 import type { AgentSessionRuntime } from "../core/agent-session-runtime.ts";
+import {
+	describeExtensionError,
+	displayDebugLogPath,
+	extensionErrorNoticeLines,
+} from "../core/extensions/error-notice.ts";
 import { flushRawStdout, waitForRawStdoutBackpressure, writeRawStdout } from "../core/output-guard.ts";
+import { describeFallbackExhaustion } from "../core/retry-fallback/exhaustion.ts";
 import { usageLimitCause, usageLimitScope } from "../core/retry-fallback/usage-limit.ts";
 import { killTrackedDetachedChildren } from "../utils/shell.ts";
 import { toJsonEvent } from "./json-event.ts";
@@ -123,7 +129,9 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 				},
 			},
 			onError: (err) => {
-				console.error(`Extension error (${err.extensionPath}): ${err.error}`);
+				console.error(
+					extensionErrorNoticeLines(describeExtensionError(err, { logPath: displayDebugLogPath() })).join("\n"),
+				);
 			},
 		});
 
@@ -132,10 +140,15 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 		unsubscribe = session.subscribe((event) => {
 			if (event.type === "retry_fallback_applied") {
 				console.error(
-					`Model fallback: ${event.from} -> ${event.to} (${usageLimitCause(event.from, event.limit) ?? event.reason})`,
+					`Model fallback: ${event.from} -> ${event.to} (${usageLimitCause(event.from, event.limit) ?? event.reason}${event.scope === "turn" ? ", this turn only" : ""})`,
 				);
 			} else if (event.type === "retry_fallback_exhausted") {
-				console.error(`Model fallback exhausted: ${event.chainKey} (${event.lastError})`);
+				console.error(
+					`Model fallback exhausted: ${event.chainKey} (${describeFallbackExhaustion(event).replaceAll("\n", "; ")})`,
+				);
+				for (const refusal of event.refusals ?? []) {
+					console.error(`Model fallback refused ${refusal.model}: ${refusal.detail}`);
+				}
 			} else if (event.type === "retry_fallback_reverted") {
 				const cause = event.cause === "fallback-unusable" ? ` (${event.from} cannot serve right now)` : "";
 				console.error(`Model fallback reverted: ${event.from} -> ${event.to}${cause}`);

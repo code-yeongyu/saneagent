@@ -5,10 +5,12 @@ import { classifyOAuthRefreshFailure, OAuthRefreshUnavailableError } from "../ut
 import { readCredential, readSlotCredential } from "./credential-read.ts";
 import {
 	OAuthRefreshExchangeError,
+	OAuthRefreshIdentityError,
 	OAuthRefreshStoreError,
 	projectOAuthSlot,
 	refreshOAuthCredential,
 } from "./oauth-refresh.ts";
+import { managedSentinelMaterials } from "./pool/slots.ts";
 
 export { ModelsError, type ModelsErrorCode } from "../utils/models-error.ts";
 
@@ -179,6 +181,7 @@ const DEFAULT_OAUTH_MINIMUM_VALIDITY_MS = 5 * 60 * 1000;
 /** Maps a shared-refresh failure onto the `ModelsError` codes callers match on. */
 export function oauthRefreshModelsError(error: unknown, providerId: string): ModelsError {
 	if (error instanceof ModelsError) return error;
+	if (error instanceof OAuthRefreshIdentityError) return new ModelsError("auth", error.message, { cause: error });
 	if (error instanceof OAuthRefreshExchangeError) {
 		if (classifyOAuthRefreshFailure(error.cause) === "transient") {
 			return new OAuthRefreshUnavailableError(providerId, error.cause);
@@ -213,6 +216,17 @@ async function resolveStoredOAuth(
 	const isStale = (credential: OAuthCredential) =>
 		expiresSoon(credential) || (rejectedAccess !== undefined && credential.access === rejectedAccess);
 	let credential = stored;
+
+	// The sentinel marks a pool whose tokens live in its accounts; it is not a token, so a
+	// token endpoint can only reject it. Only a slot of the pool can authenticate.
+	const isManagedSentinel =
+		credential.refresh === credential.access && managedSentinelMaterials(providerId).includes(credential.access);
+	if (isManagedSentinel && isStale(credential)) {
+		throw new ModelsError(
+			"auth",
+			`The stored ${providerId} credential is a managed account-pool placeholder; resolve one of its accounts instead`,
+		);
+	}
 
 	if (isStale(credential)) {
 		let post: Credential | undefined;

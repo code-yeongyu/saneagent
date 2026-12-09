@@ -1,4 +1,7 @@
 name: Release
+# senpi#7469: the version is in the run title, so the draft cleanup and the publisher guard can see which run published it.
+# Only a "publish-only" run that is not a "dry-run" publishes; the stamp run and dry runs carry the version too.
+run-name: Release ${{ inputs.version || 'auto' }}${{ inputs.publish-only && ' publish-only' || '' }}${{ inputs.hotfix_prs && ' hotfix' || '' }}${{ inputs.dry_run && ' dry-run' || '' }}
 
 'on':
   workflow_dispatch:
@@ -24,10 +27,37 @@ name: Release
         type: boolean
         default: false
       force_tests:
-        description: 'Run the CI=1 test suite inside this release job instead of waiting for the release commit''s green "Check and test" CI run (use when CI runners are backlogged; needs a full local suite receipt at the release sha).'
+        description: 'Run the CI=1 test suite in this run''s forced-suite matrix jobs (coding-agent shards, rest) instead of waiting for the release commit''s green "Check and test" CI run (use when CI runners are backlogged).'
         required: false
         type: boolean
         default: false
+      build_run_id:
+        description: 'Set by Build Binaries: its run id. The publish-only run then finishes the GitHub Release once npm is done (senpi#6851). Empty for manual runs.'
+        required: false
+        type: string
+        default: ''
+      # senpi#7839: the emergency route. Release a published tag plus merged PRs without certifying main's tip; run it
+      # with `node scripts/hotfix-release.mjs` (.senpi/skills/release.md, "Hotfix"). Admin or maintain only.
+      hotfix_prs:
+        description: 'HOTFIX: merged PR numbers to ship on top of hotfix_base (e.g. 7836,7840). Non-empty = hotfix mode; needs hotfix_reason and hotfix_incident.'
+        required: false
+        type: string
+        default: ''
+      hotfix_base:
+        description: 'HOTFIX: the published release tag to start from (e.g. v2026.11.30). Empty = the npm latest version.'
+        required: false
+        type: string
+        default: ''
+      hotfix_reason:
+        description: 'HOTFIX: why this cannot wait for a normal release (one line).'
+        required: false
+        type: string
+        default: ''
+      hotfix_incident:
+        description: 'HOTFIX: the incident issue URL (https://github.com/<owner>/<repo>/issues/<n>).'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   actions: read
@@ -44,13 +74,21 @@ jobs:
     # checkout of refs/tags/v in native-prebuilds (which would also skip the release job and any later guard).
     if: ${{ inputs.publish-only == true }}
     runs-on: ubuntu-latest
+    # It only checks an input, so it gets read-only contents and nothing else (least privilege, senpi#6642).
+    permissions:
+      contents: read
     steps:
       - name: Require a version for publish-only
         env:
           EXPECTED_VERSION: ${{ inputs.version }}
+          HOTFIX_PRS: ${{ inputs.hotfix_prs }}
         run: |
           test -n "$EXPECTED_VERSION" || {
             echo "::error::publish-only requires an explicit version" >&2
+            exit 1
+          }
+          test -z "$HOTFIX_PRS" || {
+            echo "::error::hotfix_prs starts a hotfix release; publish-only publishes a tag that already exists. Drop publish-only (senpi#7839)." >&2
             exit 1
           }
 
@@ -63,18 +101,74 @@ jobs:
       ref: refs/tags/v${{ inputs.version }}
 
   release:
-    needs: native-prebuilds
-    if: ${{ always() && (inputs.publish-only != true || needs.native-prebuilds.result == 'success') }}
+    needs: [native-prebuilds, preflight, forced-rest, forced-shard]
+    # native-prebuilds reuses prebuilt targets and then skips its build jobs (senpi#6622), so its readiness
+    # is read from the output its ready job sets, not from the call's result. Outside publish-only the first-minute
+    # preflight must have succeeded, and with force_tests forced-rest and every forced-shard too (senpi#6642).
+    if: ${{ always() && (inputs.publish-only != true || needs.native-prebuilds.outputs.ready == 'true') && (inputs.publish-only == true || (needs.preflight.result == 'success' && (inputs.force_tests != true || (needs.forced-rest.result == 'success' && needs.forced-shard.result == 'success')))) }}
     runs-on: ubuntu-latest
     # The release never re-runs the test suite (senpi#2943): its test evidence is the release
-    # commit's green sharded CI run ("Check and test"). A regenerated catalog is pushed to main
-    # first and CI tests it there. The job waits up to 40 min for that CI result (CI walls
+    # commit's green sharded CI run ("Check and test"), which tested the model catalog that commit
+    # carries; the release never regenerates it (senpi#2287). The job waits up to 40 min for that CI result (CI walls
     # measured at 7-22 min), plus about 10 min of install, build and push, so 60 min clears it.
     # A release whose HEAD already has green CI finishes in a few minutes.
-    # force_tests runs the whole suite serially in this job instead (~55 min, estimated from the summed CI test jobs, bounded at 110 min by
-    # scripts/release-test-gate.mjs), so that mode gets 180 min.
-    timeout-minutes: ${{ inputs.force_tests && 180 || 60 }}
+    # force_tests runs the suite in the matrix jobs above (senpi#6642), so this job only checks, stamps and pushes (about
+    # 15 min in the 2026-11 forced cuts): 45 min, keeping preflight 5 + shards 40 + release 45 within 110 min.
+    timeout-minutes: ${{ inputs.force_tests && (inputs.publish-only && 180 || 45) || 60 }}
     steps:
+      # senpi#6645: a dispatch on any other ref runs that ref's YAML with the push token and id-token: write, even when
+      # its sha input names a main commit. Only a dry run may go further there; the steps that stamp, tag, push or
+      # publish below carry the same condition. A publish-only run checks out the TAG, whose publish.mjs may predate the in-code
+      # ref guard, so off main it is refused even as a dry run.
+      # senpi#7469: a tag push runs Build Binaries, which dispatches this tag's publish-only run itself (with build_run_id).
+      # A second, manual publish-only run of the same tag races it, and the loser's finalize used to delete the draft
+      # GitHub Release on registry lag. A manual run is refused while a Build Binaries run for the tag (a tag push, or a
+      # dispatched recovery run titled with the tag) is in flight, and while another publish-only run of the version is in
+      # flight or has published it. When Build Binaries succeeded but its publish-only run failed, the recovery is to re-run
+      # that run (it keeps build_run_id, so finalize runs again), which the refusal names. It runs before anything is
+      # checked out or published.
+      - name: Refuse a second publisher for the tag
+        if: inputs.publish-only == true && inputs.build_run_id == '' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: v${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          export RELEASE_VERSION="${RELEASE_TAG#v}"
+          # A Build Binaries run for the tag: a tag push (head_branch is the tag) or a dispatched recovery (titled with it).
+          build="$(gh run list --workflow build-binaries.yml --limit 50 --json databaseId,status,conclusion,headBranch,displayTitle \
+            --jq '[.[] | select(.headBranch == $ENV.RELEASE_TAG or (.displayTitle | split(" ") | any(. == $ENV.RELEASE_TAG)))]
+              | {running: ([.[] | select(.status != "completed") | .databaseId | tostring] | join(" ")),
+                 succeeded: ([.[] | select(.conclusion == "success") | .databaseId | tostring] | join(" "))} | "\(.running)|\(.succeeded)"')"
+          # Another publish-only run of the version that is not a dry run and not this run.
+          publish="$(gh run list --workflow publish-npm.yml --event workflow_dispatch --limit 50 --json databaseId,status,conclusion,displayTitle \
+            --jq '[.[] | select(.databaseId != ($ENV.GITHUB_RUN_ID | tonumber))
+                    | select(.displayTitle | split(" ") | (any(. == $ENV.RELEASE_VERSION) and any(. == "publish-only") and (any(. == "dry-run") | not)))]
+              | {live: ([.[] | select(.status != "completed" or .conclusion == "success") | .databaseId | tostring] | join(" ")),
+                 failed: (([.[] | select(.status == "completed" and .conclusion != "success") | .databaseId] | max // "") | tostring)} | "\(.live)|\(.failed)"')"
+          build_running="${build%%|*}"; build_succeeded="${build#*|}"; publish_live="${publish%%|*}"; publish_failed="${publish#*|}"
+          if [ -n "${build_running}" ]; then
+            echo "::error::Build Binaries run(s) ${build_running} for ${RELEASE_TAG} are still running; each dispatches this tag's publish-only run itself (senpi#7469)." >&2
+            exit 1
+          fi
+          if [ -n "${publish_live}" ]; then
+            echo "::error::publish-only run(s) ${publish_live} of ${RELEASE_VERSION} are running or already published it (senpi#7469)." >&2
+            exit 1
+          fi
+          if [ -n "${build_succeeded}" ] && [ -n "${publish_failed}" ]; then
+            echo "::error::Build Binaries run(s) ${build_succeeded} for ${RELEASE_TAG} succeeded and their publish-only run ${publish_failed} failed: recover with 'gh run rerun ${publish_failed} --failed' (it keeps build_run_id, so finalize runs again), not a second publish-only dispatch (senpi#7469)." >&2
+            exit 1
+          fi
+
+      - name: Refuse a live release from any ref but main
+        if: github.ref != 'refs/heads/main' && (inputs.dry_run != true || inputs.publish-only == true)
+        env:
+          DISPATCHED_REF: ${{ github.ref }}
+        run: |
+          echo "::error::a release that is not a dry run must be dispatched on refs/heads/main, not ${DISPATCHED_REF}" >&2
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,6 +190,20 @@ jobs:
             exit 1
           }
           echo "Publishing v${EXPECTED_VERSION} from its tagged commit ${tag_commit}"
+
+      # force_tests (senpi#6642): build, check and release exactly the commit the forced-suite matrix jobs tested.
+      - name: Check out the tested commit
+        if: inputs.force_tests == true && inputs.publish-only != true
+        env:
+          TESTED_SHA: ${{ needs.preflight.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          git checkout -B main "$TESTED_SHA"
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA" || {
+            echo "::error::HEAD is $(git rev-parse HEAD), not the tested commit ${TESTED_SHA}" >&2
+            exit 1
+          }
+          echo "On the tested commit ${TESTED_SHA}"
 
       - name: Configure git identity
         run: |
@@ -138,12 +246,20 @@ jobs:
 
       # The merged download root is untracked scratch. Copy every target's PTY prebuild
       # into the loader tree explicitly (native/prebuilds/<target>/senpi_pty.<target>.node)
-      # so the pack check below fails on a missing addon instead of packing the scratch
-      # root, which holds the grep addon and manifest files as well.
+      # instead of packing the scratch root, which holds the grep addon and manifest files as
+      # well. The script fails on a missing required target and prints each staged sha256;
+      # build-binaries.sh stages the standalone archives with the same script (senpi#7902).
       - name: Stage PTY prebuilds into the pty package
-        if: inputs.publish-only == true
+        if: inputs.publish-only == true && hashFiles('scripts/copy-native-pty-prebuilds.mjs') != ''
+        run: |
+          node scripts/copy-native-pty-prebuilds.mjs --artifacts packages/pty/.native-prebuild-artifacts --dest packages/pty
+
+      # A release commit cut before senpi#7902 has no staging script; it packages the way it shipped then.
+      - name: Stage PTY prebuilds into the pty package (release commit before senpi#7902)
+        if: inputs.publish-only == true && hashFiles('scripts/copy-native-pty-prebuilds.mjs') == ''
         run: |
           set -euo pipefail
+          echo "PTY prebuilds: scripts/copy-native-pty-prebuilds.mjs is absent at this release commit (cut before senpi#7902); staged with that commit's own copy step." | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
           artifacts="packages/pty/.native-prebuild-artifacts"
           for prebuild in "${artifacts}"/native/prebuilds/*/senpi_pty.*.node; do
             test -f "${prebuild}" || continue
@@ -152,12 +268,48 @@ jobs:
             cp "${prebuild}" "packages/pty/native/prebuilds/${target}/senpi_pty.${target}.node"
           done
 
+      # sisyphuslabs/omo-desktop-app#4199: the socket-secret bridge has no fallback, so BOTH Windows targets must
+      # be present; a missing one (the arm64 row is best-effort in native-prebuilds.yml) blocks the publish.
+      - name: Stage the socket-secret bridge into the coding-agent package
+        if: inputs.publish-only == true
+        run: |
+          set -euo pipefail
+          artifacts="packages/pty/.native-prebuild-artifacts"
+          for target in win32-x64 win32-arm64; do
+            prebuild="${artifacts}/native/socket-secret/prebuilds/${target}/senpi_socket_secret.${target}.node"
+            test -f "${prebuild}" || { echo "::error::missing socket-secret bridge for ${target}"; exit 1; }
+            mkdir -p "packages/coding-agent/native/socket-secret/prebuilds/${target}"
+            cp "${prebuild}" "packages/coding-agent/native/socket-secret/prebuilds/${target}/"
+          done
+
+      # senpi#3513: the grep tool's loader probes <senpi package>/native/prebuilds/<target>/senpi_grep.<target>.node;
+      # without it every installed runtime falls back to the rg engine. This copies every downloaded target; the
+      # publish step's pack check (--require-native-prebuilds) fails the release when a required one is missing.
+      # Kept inline, not in a script, so a publish-only retry of an older release commit still runs it.
+      - name: Stage grep prebuilds into the coding-agent package
+        if: inputs.publish-only == true
+        run: |
+          set -euo pipefail
+          artifacts="packages/pty/.native-prebuild-artifacts"
+          for prebuild in "${artifacts}"/native/prebuilds/*/senpi_grep.*.node; do
+            test -f "${prebuild}" || continue
+            target="$(basename "$(dirname "${prebuild}")")"
+            mkdir -p "packages/coding-agent/native/prebuilds/${target}"
+            cp "${prebuild}" "packages/coding-agent/native/prebuilds/${target}/senpi_grep.${target}.node"
+            echo "native grep ${target}: sha256 $(sha256sum "${prebuild}" | cut -d' ' -f1)"
+          done
+
       # coding-agent tool tests resolve rg/fd via system binaries first and only
       # download from GitHub releases as a fallback. Unauthenticated downloads
       # are rate-limited on shared runner egress IPs, which flakes the release
       # gate; provisioning the binaries here keeps the fallback unused.
       - name: Provision ripgrep and fd
-        run: sudo apt-get update && sudo apt-get install -y ripgrep fd-find
+        timeout-minutes: 5
+        # A publish-only retry can check out an older tag without the CI installer action.
+        run: |
+          options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=30)
+          sudo apt-get "${options[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${options[@]}" install -y ripgrep fd-find
 
       - name: Build all workspaces (so husky pre-commit type check resolves)
         run: npm run build
@@ -189,38 +341,81 @@ jobs:
           node_file=$(ls senpi_grep.*.node)
           echo "SENPI_GREP_NATIVE_PATH=$PWD/$node_file" >> "$GITHUB_ENV"
 
-      - name: Run release
-        if: inputs.publish-only != true
+      # senpi#7839: the hotfix's delta (base tag..stamped commit) is scanned for secrets before anything is pushed.
+      - name: Install gitleaks for the hotfix delta scan
+        if: needs.preflight.outputs.hotfix_picks != '' && inputs.publish-only != true
         env:
-          GH_TOKEN: ${{ secrets.UPSTREAM_AUTOMATION_TOKEN }}
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
+      - name: Download the forced-suite results
+        if: inputs.force_tests == true && inputs.publish-only != true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: forced-suite-result-*
+          path: ${{ runner.temp }}/forced-suite-results
+          merge-multiple: true
+
+      - name: Run release
+        if: inputs.publish-only != true && (inputs.dry_run == true || github.ref == 'refs/heads/main')
+        env:
+          # senpi#6645: only a run on main gets the push token. A dry run on any other ref reaches this step with an empty
+          # token and an uncredentialed origin (checkout used persist-credentials: false), so nothing here can push.
+          GH_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.UPSTREAM_AUTOMATION_TOKEN || '' }}
           SENPI_SKIP_PM_VERIFY: '1'
           RELEASE_SHA: ${{ inputs.sha }}
+          # senpi#7839: preflight admitted the hotfix and resolved its picks; the reason and incident go into its record.
+          HOTFIX_BASE: ${{ needs.preflight.outputs.hotfix_base }}
+          HOTFIX_PICKS: ${{ needs.preflight.outputs.hotfix_picks }}
+          HOTFIX_REASON: ${{ inputs.hotfix_reason }}
+          HOTFIX_INCIDENT: ${{ inputs.hotfix_incident }}
+          # preflight fixed the version (and, for force_tests, the base commit the suite ran on) in the first minute;
+          # with force_tests that commit and the matrix jobs' result files are what release.mjs --shard-results verifies.
+          RELEASE_VERSION: ${{ inputs.version || needs.preflight.outputs.version }}
+          TESTED_SHA: ${{ needs.preflight.outputs.base_sha }}
+          FORCED_SUITE_RESULTS: ${{ runner.temp }}/forced-suite-results
           # The release runs the same `npm run check` as CI, so it needs CI's TypeScript heap (ci.yml Check,
           # senpi#4022): on the default ~4 GB heap the check ran out of memory in the 2026.10.23-1 release.
           NODE_OPTIONS: --max-old-space-size=10240
         run: |
-          test -n "$GH_TOKEN" || {
-            echo "::error::UPSTREAM_AUTOMATION_TOKEN is required to push release commits and tags through branch protection."
-            exit 1
-          }
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            test -n "$GH_TOKEN" || {
+              echo "::error::UPSTREAM_AUTOMATION_TOKEN is required to push release commits and tags through branch protection."
+              exit 1
+            }
+            git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          else
+            echo "Dry run on ${GITHUB_REF}: no push token, origin left read-only"
+          fi
           ARGS=()
-          if [ -n "${{ inputs.version }}" ]; then
-            ARGS+=(--version "${{ inputs.version }}")
+          if [ -n "$RELEASE_VERSION" ]; then
+            ARGS+=(--version "$RELEASE_VERSION")
           fi
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             ARGS+=(--dry-run)
           fi
-          if [ -n "$RELEASE_SHA" ]; then
+          if [ "${{ inputs.force_tests }}" = "true" ]; then
+            # preflight resolved the base once (the dispatch's sha input, else its commit) and every job since used that
+            # output; the release takes it too and never resolves main or the sha input again (senpi#6642).
+            ARGS+=(--sha "$TESTED_SHA" --shard-results "$FORCED_SUITE_RESULTS")
+          elif [ -n "$RELEASE_SHA" ]; then
             ARGS+=(--sha "$RELEASE_SHA")
           fi
-          if [ "${{ inputs.force_tests }}" = "true" ]; then
-            ARGS+=(--force-tests)
+          if [ -n "$HOTFIX_PICKS" ]; then
+            ARGS+=(--hotfix-base "$HOTFIX_BASE" --hotfix-picks "$HOTFIX_PICKS")
           fi
           npm run release -- "${ARGS[@]}"
 
       - name: Publish prepared version
-        if: inputs.publish-only == true
+        if: inputs.publish-only == true && (inputs.dry_run == true || github.ref == 'refs/heads/main')
         env:
           EXPECTED_VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry_run }}
@@ -239,7 +434,8 @@ jobs:
             PUBLISH_ARGS+=(--dry-run)
           fi
           node scripts/publish.mjs "${PUBLISH_ARGS[@]}" \
-            --require-native-prebuilds=darwin-arm64,darwin-x64,linux-x64,linux-arm64,win32-x64
+            --require-native-prebuilds=darwin-arm64,darwin-x64,linux-x64,linux-arm64,win32-x64 \
+            --require-socket-secret-bridge=win32-x64,win32-arm64
 
       - name: Workflow summary
         if: always()
@@ -248,7 +444,7 @@ jobs:
           if [ "${{ inputs.publish-only }}" = true ]; then
             commit="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
           else
-            commit="${{ inputs.sha || github.sha }}"
+            commit="${{ inputs.force_tests && needs.preflight.outputs.base_sha || inputs.sha || github.sha }}"
           fi
           {
             echo "## Release"
@@ -256,9 +452,346 @@ jobs:
             echo "| Field | Value |"
             echo "| --- | --- |"
             echo "| Job status | ${{ job.status }} |"
-            echo "| Mode | ${{ inputs.publish-only && 'publish-only' || 'release' }} |"
+            echo "| Mode | ${{ inputs.publish-only && 'publish-only' || (inputs.hotfix_prs && 'hotfix' || 'release') }} |"
             echo "| Dry run | ${{ inputs.dry_run }} |"
             echo "| Force tests | ${{ inputs.force_tests }} |"
             echo "| Version | ${{ inputs.version || 'auto' }} |"
             echo "| Commit | $commit |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # senpi#6851: the npm half of the Build Binaries join. After the publish-only release job, it runs
+  # scripts/release-finalize.mjs on the Build Binaries run that dispatched this one: if staging and the binary smoke
+  # are done, it publishes the draft GitHub Release (or opens the smoke rollback issue, or runs the draft cleanup);
+  # otherwise Build Binaries' finalize-release job does that when they finish. It never gets id-token or the push token.
+  finalize-github-release:
+    needs: release
+    if: ${{ always() && inputs.publish-only == true && inputs.dry_run != true && inputs.build_run_id != '' }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-finalize-v${{ inputs.version }}
+      cancel-in-progress: false
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+      issues: write
+    steps:
+      - name: Checkout release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+          sparse-checkout-cone-mode: true
+
+      - name: Finish the release once npm and the binaries are both done
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: v${{ inputs.version }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          PUBLISH_RUN_ID: ${{ github.run_id }}
+        run: node scripts/release-finalize.mjs
+
+  # The first minute of every dispatch that is not publish-only: everything knowable before an install, a build or a test
+  # is checked here (scripts/release-preflight.mjs), so a release never fails late on something known at dispatch. It
+  # resolves the base commit once and fixes the version for every later job. force_tests (senpi#6642): the suite then
+  # runs as matrix jobs of this run, each on its own runner, instead of inside the release job (a forced cut spent 74.6
+  # of 89.6 min there in one job): forced-shard runs coding-agent shards 1..N (FORCED_SHARD_JOBS in
+  # scripts/release-forced-test-suite.mjs) and forced-rest every other workspace, all on preflight's base_sha, the commit
+  # the release tags. None of these jobs can write or publish; preflight reads checks and runs, and only learns whether
+  # the push token is set, never its value.
+  preflight:
+    name: Release preflight
+    if: ${{ inputs.publish-only != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    outputs:
+      base_sha: ${{ steps.preflight.outputs.base_sha }}
+      version: ${{ steps.preflight.outputs.version }}
+      hotfix_base: ${{ steps.preflight.outputs.hotfix_base }}
+      hotfix_picks: ${{ steps.preflight.outputs.hotfix_picks }}
+    steps:
+      # senpi#7839: a hotfix skips main's CI gate, so only admin or maintain may start one, and it must say
+      # why and link its incident. Each refusal prints its own ::error:: naming the input to fix. It reads no checkout.
+      - name: Admit the hotfix dispatch
+        if: inputs.hotfix_prs != '' || inputs.hotfix_base != '' || inputs.hotfix_reason != '' || inputs.hotfix_incident != ''
+        env:
+          HOTFIX_PRS: ${{ inputs.hotfix_prs }}
+          HOTFIX_REASON: ${{ inputs.hotfix_reason }}
+          HOTFIX_INCIDENT: ${{ inputs.hotfix_incident }}
+          RELEASE_SHA: ${{ inputs.sha }}
+          FORCE_TESTS: ${{ inputs.force_tests }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          export LC_ALL=C
+          refused=0
+          refuse() { echo "::error::$1" >&2; refused=1; }
+          [ -n "$HOTFIX_PRS" ] || refuse "hotfix_base, hotfix_reason or hotfix_incident is set but hotfix_prs is empty: name the merged PRs to ship, or clear the hotfix inputs"
+          [ -n "${HOTFIX_REASON// /}" ] || refuse "hotfix_reason is empty: say in one line why this cannot wait for a normal release"
+          [ "${#HOTFIX_REASON}" -le 300 ] || refuse "hotfix_reason is ${#HOTFIX_REASON} characters; at most 300 are allowed"
+          [[ "$HOTFIX_INCIDENT" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+$ ]] || refuse "hotfix_incident must be an issue URL like https://github.com/code-yeongyu/senpi/issues/123"
+          [ -z "$RELEASE_SHA" ] || refuse "hotfix_prs cannot be combined with sha: a hotfix's commit is its base tag plus the picks"
+          [ "$FORCE_TESTS" != true ] || refuse "hotfix_prs cannot be combined with force_tests: the full matrix runs on the hotfix branch after the push"
+          for login in "$ACTOR" "$TRIGGERING_ACTOR"; do
+            if ! [[ "$login" =~ ^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$ ]]; then
+              refuse "the actor '${login}' is missing or not a GitHub login"
+            elif ! role="$(gh api "repos/${GH_REPO}/collaborators/${login}/permission" --jq .role_name)"; then
+              refuse "could not read the repository role of ${login}"
+            elif [ "$role" != admin ] && [ "$role" != maintain ]; then
+              refuse "${login} has the '${role}' role; only admin or maintain may start a hotfix release"
+            fi
+          done
+          [ "$refused" = 0 ] || exit 1
+          echo "Hotfix admitted for ${TRIGGERING_ACTOR}: ${HOTFIX_REASON} (${HOTFIX_INCIDENT})" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org/'
+          package-manager-cache: false
+
+      - name: Run the first-minute checks
+        id: preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_TOKEN_SET: ${{ secrets.UPSTREAM_AUTOMATION_TOKEN != '' }}
+          RELEASE_SHA: ${{ inputs.sha }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          FORCE_TESTS: ${{ inputs.force_tests }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          HOTFIX_BASE: ${{ inputs.hotfix_base }}
+          HOTFIX_PRS: ${{ inputs.hotfix_prs }}
+        run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$DRY_RUN" != "true" ] && [ "$PUSH_TOKEN_SET" != "true" ]; then
+            echo "::error::UPSTREAM_AUTOMATION_TOKEN is required to push release commits and tags through branch protection."
+            exit 1
+          fi
+          ARGS=(--github-output "$GITHUB_OUTPUT")
+          if [ -n "$RELEASE_SHA" ]; then
+            ARGS+=(--sha "$RELEASE_SHA")
+          fi
+          if [ -n "$RELEASE_VERSION" ]; then
+            ARGS+=(--version "$RELEASE_VERSION")
+          fi
+          if [ "$FORCE_TESTS" = "true" ]; then
+            ARGS+=(--force-tests)
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          if [ -n "$HOTFIX_PRS" ]; then
+            ARGS+=(--hotfix-prs "$HOTFIX_PRS" --hotfix-base "$HOTFIX_BASE")
+          fi
+          node scripts/release-preflight.mjs "${ARGS[@]}"
+
+  # Every setup step below is a byte copy of the release job's step of the same name (scripts/publish-forced-suite-workflow.test.mjs
+  # fails on drift), so the matrix tests the tree the release job builds, with the same toolchain and the native grep addon.
+  forced-rest:
+    name: Forced suite (rest)
+    needs: preflight
+    if: ${{ inputs.force_tests == true && inputs.publish-only != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.preflight.outputs.base_sha }}
+
+      - name: Check out the tested commit
+        if: inputs.force_tests == true && inputs.publish-only != true
+        env:
+          TESTED_SHA: ${{ needs.preflight.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          git checkout -B main "$TESTED_SHA"
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA" || {
+            echo "::error::HEAD is $(git rev-parse HEAD), not the tested commit ${TESTED_SHA}" >&2
+            exit 1
+          }
+          echo "On the tested commit ${TESTED_SHA}"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org/'
+          package-manager-cache: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.4'
+
+      - name: Assert bun 1.4 toolchain
+        run: bash scripts/assert-bun-toolchain.sh
+
+      - name: Install dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+
+      - name: Provision ripgrep and fd
+        timeout-minutes: 5
+        run: |
+          options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=30)
+          sudo apt-get "${options[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${options[@]}" install -y ripgrep fd-find
+
+      - name: Build all workspaces (so husky pre-commit type check resolves)
+        run: npm run build
+
+      - name: Reset auto-generated and npm-install drift files (not part of release diff)
+        run: git checkout -- packages/ai/src/models.generated.ts package-lock.json
+
+      - name: Setup Rust
+        if: inputs.publish-only != true
+        run: |
+          toolchain=stable
+          if [ -f rust-toolchain.toml ]; then
+            toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          fi
+          rustup toolchain install "$toolchain" --profile minimal
+          rustup default "$toolchain"
+
+      - name: Cache Rust
+        if: inputs.publish-only != true
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - name: Build native grep addon
+        if: inputs.publish-only != true
+        working-directory: crates/senpi-grep
+        run: |
+          npm exec --yes --package @napi-rs/cli@3.7.2 -- napi build --platform --release -- --locked
+          node_file=$(ls senpi_grep.*.node)
+          echo "SENPI_GREP_NATIVE_PATH=$PWD/$node_file" >> "$GITHUB_ENV"
+
+      - name: Run the forced-suite part
+        env:
+          TESTED_SHA: ${{ needs.preflight.outputs.base_sha }}
+        run: node scripts/release-forced-test-part.mjs --part rest --tested-sha "$TESTED_SHA" --out-dir "$RUNNER_TEMP/forced-suite-results"
+
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: forced-suite-result-rest
+          path: ${{ runner.temp }}/forced-suite-results/
+          retention-days: 1
+          if-no-files-found: error
+
+  forced-shard:
+    name: Forced suite (coding-agent ${{ matrix.shard }}/6)
+    needs: preflight
+    if: ${{ inputs.force_tests == true && inputs.publish-only != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.preflight.outputs.base_sha }}
+
+      - name: Check out the tested commit
+        if: inputs.force_tests == true && inputs.publish-only != true
+        env:
+          TESTED_SHA: ${{ needs.preflight.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          git checkout -B main "$TESTED_SHA"
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA" || {
+            echo "::error::HEAD is $(git rev-parse HEAD), not the tested commit ${TESTED_SHA}" >&2
+            exit 1
+          }
+          echo "On the tested commit ${TESTED_SHA}"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org/'
+          package-manager-cache: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.4'
+
+      - name: Assert bun 1.4 toolchain
+        run: bash scripts/assert-bun-toolchain.sh
+
+      - name: Install dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+
+      - name: Provision ripgrep and fd
+        timeout-minutes: 5
+        run: |
+          options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=30)
+          sudo apt-get "${options[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${options[@]}" install -y ripgrep fd-find
+
+      - name: Build all workspaces (so husky pre-commit type check resolves)
+        run: npm run build
+
+      - name: Reset auto-generated and npm-install drift files (not part of release diff)
+        run: git checkout -- packages/ai/src/models.generated.ts package-lock.json
+
+      - name: Setup Rust
+        if: inputs.publish-only != true
+        run: |
+          toolchain=stable
+          if [ -f rust-toolchain.toml ]; then
+            toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          fi
+          rustup toolchain install "$toolchain" --profile minimal
+          rustup default "$toolchain"
+
+      - name: Cache Rust
+        if: inputs.publish-only != true
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - name: Build native grep addon
+        if: inputs.publish-only != true
+        working-directory: crates/senpi-grep
+        run: |
+          npm exec --yes --package @napi-rs/cli@3.7.2 -- napi build --platform --release -- --locked
+          node_file=$(ls senpi_grep.*.node)
+          echo "SENPI_GREP_NATIVE_PATH=$PWD/$node_file" >> "$GITHUB_ENV"
+
+      - name: Run the forced-suite part
+        env:
+          TESTED_SHA: ${{ needs.preflight.outputs.base_sha }}
+        run: node scripts/release-forced-test-part.mjs --part "${{ matrix.shard }}" --tested-sha "$TESTED_SHA" --out-dir "$RUNNER_TEMP/forced-suite-results"
+
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: forced-suite-result-coding-agent-${{ matrix.shard }}
+          path: ${{ runner.temp }}/forced-suite-results/
+          retention-days: 1
+          if-no-files-found: error

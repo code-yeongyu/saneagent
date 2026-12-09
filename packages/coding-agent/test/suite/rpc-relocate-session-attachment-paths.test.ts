@@ -5,7 +5,7 @@
  */
 import type { ToolResultMessage } from "@earendil-works/pi-ai/compat";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/compat";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import relocateSessionExtension from "../../src/core/extensions/builtin/relocate-session/index.ts";
 import { nextEvent, startReleaseHost } from "./rpc-release-host-support.ts";
 import { ACCEPT, DESKTOP, OFFERS, type WireRecord } from "./rpc-relocate-session-host-support.ts";
@@ -73,49 +73,62 @@ describe("relocation on the attachment commands", () => {
 		expect(relocationResult()).not.toMatchObject({ status: "unavailable" });
 	});
 
-	it("fails a request waiting on a client that leaves with release_attachment at once", async () => {
-		// Given: the desktop offers relocation and answers the request by releasing its attachment.
-		const { host, sessionId, sessionPath, session, relocationResult } = await relocatingSession(
-			(request) =>
-				void host.send({ type: "release_attachment", id: "leave", sessionId: String(request.sessionId) }, DESKTOP),
-		);
-		await using _host = host;
-		await host.attach(sessionPath, DESKTOP, OFFERS);
-
-		// When: the agent asks to move.
-		const settled = nextEvent(session, "agent_settled");
-		await host.send({ type: "prompt", id: "work", sessionId, message: "run the heavy build" }, DESKTOP);
-		await settled;
-
-		// Then: the tool answered that the app left, well before the 60 s answer timeout.
-		expect(relocationResult()).toMatchObject({ status: "refused", reason: "app_disconnected" });
-	});
-
-	it("fails a request waiting on a client that leaves with reclaim_session as the app leaving, not as a close", async () => {
-		// Given: the desktop offers relocation and answers the request by reclaiming the session.
-		let reclaimed: Promise<WireRecord> | undefined;
-		const { host, sessionId, sessionPath, session, relocationResult } = await relocatingSession((_request) => {
-			reclaimed = host.send(
-				{
-					type: "reclaim_session",
-					id: "reclaim",
-					sessionPath,
-					durableSessionId: session.sessionId,
-					expectedHostInstance: "release-test-host",
-				} as never,
-				DESKTOP,
+	it.each(["prepared"] as const)(
+		"fails a request waiting on a client that leaves with release_attachment at once (%s pipeline)",
+		async (pipeline) => {
+			// Given: the desktop offers relocation and answers the request by releasing its attachment.
+			vi.stubEnv("SENPI_EXECUTION_PIPELINE", pipeline);
+			const { host, sessionId, sessionPath, session, relocationResult } = await relocatingSession(
+				(request) =>
+					void host.send(
+						{ type: "release_attachment", id: "leave", sessionId: String(request.sessionId) },
+						DESKTOP,
+					),
 			);
-		});
-		await using _host = host;
-		await host.attach(sessionPath, DESKTOP, OFFERS);
+			await using _host = host;
+			await host.attach(sessionPath, DESKTOP, OFFERS);
 
-		// When: the agent asks to move, and the desktop reclaims the session while it is asked.
-		const settled = nextEvent(session, "agent_settled");
-		await host.send({ type: "prompt", id: "work", sessionId, message: "run the heavy build" }, DESKTOP);
-		await settled;
+			// When: the agent asks to move.
+			const settled = nextEvent(session, "agent_settled");
+			await host.send({ type: "prompt", id: "work", sessionId, message: "run the heavy build" }, DESKTOP);
+			await settled;
 
-		// Then: the reclaim succeeded, and the request ended because the app left, before the session closed.
-		expect(await reclaimed).toMatchObject({ success: true, data: { reclaimed: true } });
-		expect(relocationResult()).toMatchObject({ status: "refused", reason: "app_disconnected" });
-	});
+			// Then: the tool answered that the app left, well before the 60 s answer timeout.
+			expect(relocationResult()).toMatchObject({ status: "refused", reason: "app_disconnected" });
+		},
+	);
+
+	it.each(["prepared"] as const)(
+		"fails a request waiting on a client that leaves with reclaim_session as the app leaving, not as a close (%s pipeline)",
+		async (pipeline) => {
+			// Given: the desktop offers relocation and answers the request by reclaiming the session.
+			vi.stubEnv("SENPI_EXECUTION_PIPELINE", pipeline);
+			let reclaimed: Promise<WireRecord> | undefined;
+			const { host, sessionId, sessionPath, session, relocationResult } = await relocatingSession((_request) => {
+				reclaimed = host.send(
+					{
+						type: "reclaim_session",
+						id: "reclaim",
+						sessionPath,
+						durableSessionId: session.sessionId,
+						expectedHostInstance: "release-test-host",
+					} as never,
+					DESKTOP,
+				);
+			});
+			await using _host = host;
+			// senpi#6245: the rig's driver holds the session; let go so only the desktop holds it when it reclaims.
+			await host.send({ type: "release_attachment", id: "driver-off", sessionId });
+			await host.attach(sessionPath, DESKTOP, OFFERS);
+
+			// When: the agent asks to move, and the desktop reclaims the session while it is asked.
+			const settled = nextEvent(session, "agent_settled");
+			await host.send({ type: "prompt", id: "work", sessionId, message: "run the heavy build" }, DESKTOP);
+			await settled;
+
+			// Then: the reclaim succeeded, and the request ended because the app left, before the session closed.
+			expect(await reclaimed).toMatchObject({ success: true, data: { reclaimed: true } });
+			expect(relocationResult()).toMatchObject({ status: "refused", reason: "app_disconnected" });
+		},
+	);
 });

@@ -313,39 +313,6 @@
       "statusKey": "todo-waiting"
      },
      {
-      "type": "session_lifecycle",
-      "lifecycle": {
-       "state": "running",
-       "seq": 1,
-       "epoch": 1,
-       "epochOrigin": "human",
-       "humanInputRevision": 1,
-       "selfSettleEligible": true,
-       "restoring": false,
-       "persisted": true,
-       "runPaused": false,
-       "since": "<ts:lifecycle.since:2>",
-       "role": "root",
-       "rootSessionId": "<uuid:16>",
-       "activityRevision": {
-        "instanceId": "<uuid:18>",
-        "revision": 1
-       },
-       "waitingOn": {
-        "children": 0,
-        "background": [],
-        "human": []
-       },
-       "holds": [],
-       "runId": "<uuid:17>",
-       "activity": {
-        "kind": "model",
-        "since": "<ts:activity.since:1>"
-       },
-       "observedAt": "<ts:lifecycle.observedAt:2>"
-      }
-     },
-     {
       "type": "agent_start",
       "runId": "<uuid:17>"
      },
@@ -447,6 +414,39 @@
       }
      },
      {
+      "type": "session_lifecycle",
+      "lifecycle": {
+       "state": "running",
+       "seq": 1,
+       "epoch": 1,
+       "epochOrigin": "human",
+       "humanInputRevision": 1,
+       "selfSettleEligible": true,
+       "restoring": false,
+       "persisted": true,
+       "runPaused": false,
+       "since": "<ts:lifecycle.since:2>",
+       "role": "root",
+       "rootSessionId": "<uuid:16>",
+       "activityRevision": {
+        "instanceId": "<uuid:18>",
+        "revision": 1
+       },
+       "waitingOn": {
+        "children": 0,
+        "background": [],
+        "human": []
+       },
+       "holds": [],
+       "runId": "<uuid:17>",
+       "activity": {
+        "kind": "model",
+        "since": "<ts:activity.since:1>"
+       },
+       "observedAt": "<ts:lifecycle.observedAt:2>"
+      }
+     },
+     {
       "type": "message_start",
       "message": {
        "role": "assistant",
@@ -517,6 +517,82 @@
       }
      },
      {
+      "type": "message_update",
+      "usage": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 0,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "assistantMessageEvent": {
+       "type": "text_end",
+       "contentIndex": 0,
+       "content": "Reading the QA target file now."
+      }
+     },
+     {
+      "type": "message_update",
+      "usage": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 0,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "assistantMessageEvent": {
+       "type": "toolcall_start",
+       "contentIndex": 1,
+       "id": "<id:6>",
+       "toolName": "read"
+      },
+      "resolvedToolName": "read"
+     },
+     {
+      "type": "message_update",
+      "usage": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 0,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      },
+      "assistantMessageEvent": {
+       "type": "toolcall_end",
+       "contentIndex": 1,
+       "toolCall": {
+        "type": "toolCall",
+        "id": "<id:6>",
+        "name": "read",
+        "arguments": {
+         "path": "<sandbox>/work/cursor-target.txt"
+        }
+       }
+      },
+      "resolvedToolName": "read"
+     },
+     {
       "type": "session_lifecycle",
       "lifecycle": {
        "state": "running",
@@ -558,28 +634,6 @@
       "toolName": "read",
       "args": {
        "path": "<sandbox>/work/cursor-target.txt"
-      }
-     },
-     {
-      "type": "message_update",
-      "usage": {
-       "input": 0,
-       "output": 0,
-       "cacheRead": 0,
-       "cacheWrite": 0,
-       "totalTokens": 0,
-       "cost": {
-        "input": 0,
-        "output": 0,
-        "cacheRead": 0,
-        "cacheWrite": 0,
-        "total": 0
-       }
-      },
-      "assistantMessageEvent": {
-       "type": "text_end",
-       "contentIndex": 0,
-       "content": "Reading the QA target file now."
       }
      },
      {
@@ -636,10 +690,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:hooks>",
+      "extensionPath": "<builtin:kill-guard>",
       "startedAt": "<ts:events.startedAt:5>",
       "phase": "start",
-      "statusMessage": "running hooks"
+      "statusMessage": "running kill-guard"
      },
      {
       "type": "tool_hook_status",
@@ -647,10 +701,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:hooks>",
+      "extensionPath": "<builtin:kill-guard>",
       "startedAt": "<ts:events.startedAt:6>",
       "phase": "end",
-      "statusMessage": "running hooks",
+      "statusMessage": "running kill-guard",
       "completedAt": "<ts:events.completedAt:3>",
       "status": "completed"
      },
@@ -660,34 +714,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:permission-system>",
+      "extensionPath": "<builtin:hooks>",
       "startedAt": "<ts:events.startedAt:7>",
       "phase": "start",
-      "statusMessage": "matching project rules"
-     },
-     {
-      "type": "message_update",
-      "usage": {
-       "input": 0,
-       "output": 0,
-       "cacheRead": 0,
-       "cacheWrite": 0,
-       "totalTokens": 0,
-       "cost": {
-        "input": 0,
-        "output": 0,
-        "cacheRead": 0,
-        "cacheWrite": 0,
-        "total": 0
-       }
-      },
-      "assistantMessageEvent": {
-       "type": "toolcall_start",
-       "contentIndex": 1,
-       "id": "<id:6>",
-       "toolName": "read"
-      },
-      "resolvedToolName": "read"
+      "statusMessage": "running hooks"
      },
      {
       "type": "tool_hook_status",
@@ -695,10 +725,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:permission-system>",
+      "extensionPath": "<builtin:hooks>",
       "startedAt": "<ts:events.startedAt:8>",
       "phase": "end",
-      "statusMessage": "matching project rules",
+      "statusMessage": "running hooks",
       "completedAt": "<ts:events.completedAt:4>",
       "status": "completed"
      },
@@ -708,10 +738,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:bash-timeout>",
+      "extensionPath": "<builtin:permission-system>",
       "startedAt": "<ts:events.startedAt:9>",
       "phase": "start",
-      "statusMessage": "applying bash timeout"
+      "statusMessage": "matching project rules"
      },
      {
       "type": "tool_hook_status",
@@ -719,10 +749,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:bash-timeout>",
+      "extensionPath": "<builtin:permission-system>",
       "startedAt": "<ts:events.startedAt:10>",
       "phase": "end",
-      "statusMessage": "applying bash timeout",
+      "statusMessage": "matching project rules",
       "completedAt": "<ts:events.completedAt:5>",
       "status": "completed"
      },
@@ -799,83 +829,6 @@
       "status": "completed"
      },
      {
-      "type": "message_update",
-      "usage": {
-       "input": 0,
-       "output": 0,
-       "cacheRead": 0,
-       "cacheWrite": 0,
-       "totalTokens": 0,
-       "cost": {
-        "input": 0,
-        "output": 0,
-        "cacheRead": 0,
-        "cacheWrite": 0,
-        "total": 0
-       }
-      },
-      "assistantMessageEvent": {
-       "type": "toolcall_end",
-       "contentIndex": 1,
-       "toolCall": {
-        "type": "toolCall",
-        "id": "<id:6>",
-        "name": "read",
-        "arguments": {
-         "path": "<sandbox>/work/cursor-target.txt"
-        }
-       }
-      },
-      "resolvedToolName": "read"
-     },
-     {
-      "type": "session_lifecycle",
-      "lifecycle": {
-       "state": "running",
-       "seq": 1,
-       "epoch": 1,
-       "epochOrigin": "human",
-       "humanInputRevision": 1,
-       "selfSettleEligible": true,
-       "restoring": false,
-       "persisted": true,
-       "runPaused": false,
-       "since": "<ts:lifecycle.since:4>",
-       "role": "root",
-       "rootSessionId": "<uuid:16>",
-       "activityRevision": {
-        "instanceId": "<uuid:18>",
-        "revision": 3
-       },
-       "waitingOn": {
-        "children": 0,
-        "background": [],
-        "human": []
-       },
-       "holds": [],
-       "runId": "<uuid:17>",
-       "activity": {
-        "kind": "model",
-        "since": "<ts:activity.since:3>"
-       },
-       "observedAt": "<ts:lifecycle.observedAt:4>"
-      }
-     },
-     {
-      "type": "tool_execution_end",
-      "toolCallId": "<id:6>",
-      "toolName": "read",
-      "result": {
-       "content": [
-        {
-         "type": "text",
-         "text": "E19-CURSOR-READ\nsecond line\n"
-        }
-       ]
-      },
-      "isError": false
-     },
-     {
       "type": "tool_hook_status",
       "hookRunId": "call-cursor-read:PostToolUse:8",
       "hookName": "PostToolUse",
@@ -929,32 +882,8 @@
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:gpt-apply-patch>",
-      "startedAt": "<ts:events.startedAt:21>",
-      "phase": "start",
-      "statusMessage": "running gpt-apply-patch"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "call-cursor-read:PostToolUse:10",
-      "hookName": "PostToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:gpt-apply-patch>",
-      "startedAt": "<ts:events.startedAt:22>",
-      "phase": "end",
-      "statusMessage": "running gpt-apply-patch",
-      "completedAt": "<ts:events.completedAt:11>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "call-cursor-read:PostToolUse:11",
-      "hookName": "PostToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:6>",
       "extensionPath": "<builtin:nested-agents-md>",
-      "startedAt": "<ts:events.startedAt:23>",
+      "startedAt": "<ts:events.startedAt:21>",
       "phase": "start",
       "statusMessage": "running nested-agents-md"
      },
@@ -966,64 +895,87 @@
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "call-cursor-read:PostToolUse:11",
+      "hookRunId": "call-cursor-read:PostToolUse:10",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:nested-agents-md>",
-      "startedAt": "<ts:events.startedAt:24>",
+      "startedAt": "<ts:events.startedAt:22>",
       "phase": "end",
       "statusMessage": "running nested-agents-md",
-      "completedAt": "<ts:events.completedAt:12>",
+      "completedAt": "<ts:events.completedAt:11>",
       "status": "completed"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "call-cursor-read:PostToolUse:12",
+      "hookRunId": "call-cursor-read:PostToolUse:11",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:rules>",
-      "startedAt": "<ts:events.startedAt:25>",
+      "startedAt": "<ts:events.startedAt:23>",
       "phase": "start",
       "statusMessage": "running rules"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "call-cursor-read:PostToolUse:12",
+      "hookRunId": "call-cursor-read:PostToolUse:11",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:rules>",
-      "startedAt": "<ts:events.startedAt:26>",
+      "startedAt": "<ts:events.startedAt:24>",
       "phase": "end",
       "statusMessage": "running rules",
-      "completedAt": "<ts:events.completedAt:13>",
+      "completedAt": "<ts:events.completedAt:12>",
       "status": "completed"
      },
      {
-      "type": "tool_hook_status",
-      "hookRunId": "call-cursor-read:PostToolUse:13",
-      "hookName": "PostToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:goal>",
-      "startedAt": "<ts:events.startedAt:27>",
-      "phase": "start",
-      "statusMessage": "running goal"
+      "type": "session_lifecycle",
+      "lifecycle": {
+       "state": "running",
+       "seq": 1,
+       "epoch": 1,
+       "epochOrigin": "human",
+       "humanInputRevision": 1,
+       "selfSettleEligible": true,
+       "restoring": false,
+       "persisted": true,
+       "runPaused": false,
+       "since": "<ts:lifecycle.since:4>",
+       "role": "root",
+       "rootSessionId": "<uuid:16>",
+       "activityRevision": {
+        "instanceId": "<uuid:18>",
+        "revision": 3
+       },
+       "waitingOn": {
+        "children": 0,
+        "background": [],
+        "human": []
+       },
+       "holds": [],
+       "runId": "<uuid:17>",
+       "activity": {
+        "kind": "model",
+        "since": "<ts:activity.since:3>"
+       },
+       "observedAt": "<ts:lifecycle.observedAt:4>"
+      }
      },
      {
-      "type": "tool_hook_status",
-      "hookRunId": "call-cursor-read:PostToolUse:13",
-      "hookName": "PostToolUse",
-      "toolName": "read",
+      "type": "tool_execution_end",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:goal>",
-      "startedAt": "<ts:events.startedAt:28>",
-      "phase": "end",
-      "statusMessage": "running goal",
-      "completedAt": "<ts:events.completedAt:14>",
-      "status": "completed"
+      "toolName": "read",
+      "result": {
+       "content": [
+        {
+         "type": "text",
+         "text": "E19-CURSOR-READ\nsecond line\n"
+        }
+       ]
+      },
+      "isError": false
      },
      {
       "type": "message_update",
@@ -1733,6 +1685,7 @@
     {
      "type": "session",
      "version": 3,
+     "engineVersion": "<engine-version>",
      "id": "<uuid:1>",
      "timestamp": "<ts:entries.timestamp:1>",
      "cwd": "<sandbox>/work"
@@ -1857,7 +1810,8 @@
         "name": "read",
         "arguments": {
          "path": "<sandbox>/work/cursor-target.txt"
-        }
+        },
+        "runtimeItemKey": "blk:<uuid:3>:1"
        },
        {
         "type": "text",
@@ -1909,7 +1863,8 @@
       ],
       "isError": false,
       "timestamp": "<ts:message.timestamp:3>"
-     }
+     },
+     "runtimeItemKey": "blk:<uuid:3>:1"
     },
     {
      "type": "custom",

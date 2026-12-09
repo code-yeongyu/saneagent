@@ -9,9 +9,16 @@ import { createAgentSession } from "../../src/core/sdk.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { createHarness, type Harness } from "./harness.ts";
 
-function seedLiveContext(harness: Harness, tokens: number): void {
+async function seedLiveContext(harness: Harness, tokens: number): Promise<void> {
 	const timestamp = Date.now();
 	const model = harness.getModel();
+	// A small first turn: every compaction keeps the session's first user message (#8305) and the switch charges it
+	// (senpi#8411), so the oversized context must be later history a compaction can summarize, not the brief itself.
+	harness.sessionManager.appendMessage({
+		role: "user",
+		content: [{ type: "text", text: "session brief" }],
+		timestamp: timestamp - 4,
+	});
 	harness.sessionManager.appendMessage({
 		role: "user",
 		content: [{ type: "text", text: "large live context ".repeat(30_000) }],
@@ -56,7 +63,7 @@ function seedLiveContext(harness: Harness, tokens: number): void {
 		},
 		timestamp,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("model usability budget", () => {
@@ -95,6 +102,10 @@ describe("model usability budget", () => {
 		// #1678: the restored default grep, rebuilt on the engine contract, adds 240
 		// schema units. D-15: the adopted structured bash result declares its
 		// `outputSchema` on the tool, which the tool estimate counts (+134 units).
+		// senpi#5998: the corrected grep and read descriptions state their real limits (+141 units).
+		// senpi#7252/#8024/#8025: the grep resume parameter and incomplete-search wording (+90 units, measured
+		// against the grep tool before #8031).
+		// senpi#5345: the bash timeout description drops "no default timeout" (-5 units).
 		// Assert the machine projection rather than pinning the human-readable
 		// error sentence.
 		expect(error.projection).toMatchObject({
@@ -102,14 +113,14 @@ describe("model usability budget", () => {
 			contextWindow: 16_000,
 			liveContextTokens: 0,
 			systemPromptTokens: 1,
-			activeToolSchemaTokens: 1_132,
+			activeToolSchemaTokens: 1_364,
 			outputReserveTokens: 4_000,
 			compactionReserveTokens: 16_384,
 			speculationLeadTokens: 8_192,
 			safetyMarginTokens: 8_192,
 			safetyMarginProfile: "default",
-			requiredTokens: 37_901,
-			shortfallTokens: 21_901,
+			requiredTokens: 38_133,
+			shortfallTokens: 22_133,
 			usable: false,
 		});
 	});
@@ -205,14 +216,19 @@ describe("model usability budget", () => {
 		// the same holds for a switch, which only has to fit the next single request.
 		const liveContextTokens = target.contextWindow - withoutLead.requiredTokens - 1_000;
 		expect(liveContextTokens).toBeGreaterThan(target.contextWindow - withLead.requiredTokens);
-		seedLiveContext(harness, liveContextTokens + withoutLead.systemPromptTokens + withoutLead.activeToolSchemaTokens);
+		await seedLiveContext(
+			harness,
+			liveContextTokens + withoutLead.systemPromptTokens + withoutLead.activeToolSchemaTokens,
+		);
 
 		// when
 		await harness.session.setModel(target);
 
 		// then
 		expect(harness.session.model?.id).toBe("372k");
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "model_change")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "model_change")).toHaveLength(
+			1,
+		);
 	});
 
 	it("holds a downswitch before committing when live context exceeds the target budget", async () => {
@@ -226,7 +242,7 @@ describe("model usability budget", () => {
 		harnesses.push(harness);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing downswitch target fixture");
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 
 		// when
 		await harness.session.setModel(target);
@@ -266,7 +282,7 @@ describe("model usability budget", () => {
 		);
 		expect(harness.session.model?.id).toBe("million");
 		expect(harness.settingsManager.getDefaultModel()).not.toBe("372k");
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "model_change")).toEqual([]);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "model_change")).toEqual([]);
 	});
 
 	it("accepts a downswitch when live context fits the target budget", async () => {
@@ -278,7 +294,7 @@ describe("model usability budget", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedLiveContext(harness, 200_000);
+		await seedLiveContext(harness, 200_000);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing accepted downswitch target fixture");
 
@@ -310,7 +326,7 @@ describe("model usability budget", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing compact-retry target fixture");
 
@@ -320,7 +336,9 @@ describe("model usability budget", () => {
 
 		// then
 		expect(harness.session.model?.id).toBe("372k");
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "model_change")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "model_change")).toHaveLength(
+			1,
+		);
 	});
 
 	it("rejects an unusable initial model after SDK session assembly", async () => {

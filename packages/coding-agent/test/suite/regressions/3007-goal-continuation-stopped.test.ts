@@ -3,10 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerGoalCommand } from "../../../src/core/extensions/builtin/goal/command-registration.ts";
 import type { GoalContinuationInput } from "../../../src/core/extensions/builtin/goal/continuation.ts";
 import { goalLiveElapsedSeconds } from "../../../src/core/extensions/builtin/goal/elapsed-ticker.ts";
-import {
-	admitAndQueueGoalContinuation,
-	queueGoalContinuation,
-} from "../../../src/core/extensions/builtin/goal/lifecycle-helpers.ts";
+import { admitAndQueueGoalContinuation } from "../../../src/core/extensions/builtin/goal/lifecycle-helpers.ts";
+import { queueGoalContinuation } from "../../../src/core/extensions/builtin/goal/session-start-continuation.ts";
 import {
 	accountGoalUsage,
 	createGoal,
@@ -61,6 +59,7 @@ async function fixture() {
 		consecutiveLengthRecoveries: 0,
 		recentNormalizedOutputHashes: [],
 		toollessContinuationStreak: 0,
+		idleReplyStreak: 0,
 		continuationPending: false,
 		lastTurnStuckOnContextOverflow: false,
 	};
@@ -105,6 +104,7 @@ describe("senpi#3007 goal stop decisions", () => {
 		await queueGoalContinuation(f.pi, f.ctx, stopped, {
 			continuationPending: false,
 			markContinuationPending: () => {},
+			idleReplyStreak: 0,
 		});
 		expect(f.harness.sent).toEqual([]);
 		expect(goalLiveElapsedSeconds(stopped, 110_000, 900_000)).toBe(17);

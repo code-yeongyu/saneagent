@@ -12,6 +12,885 @@
 
 ### Removed
 
+## [2026.12.8] - 2026-12-08
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- Reverted the #5521 change to the JS kernel worker scope together with the PTY environment change it belonged to ([#8230](https://github.com/code-yeongyu/senpi/issues/8230)).
+
+### Fixed
+
+- A Python cell whose environment fails to activate reports the original error without timing out or resetting the kernel ([#7238](https://github.com/code-yeongyu/senpi/pull/7238)).
+- Cell-started Workers with a custom environment honor the host's `SENPI_KEEP_POWER_THROTTLING=1` preference ([#7274](https://github.com/code-yeongyu/senpi/pull/7274)).
+- The process-group signal notice charges an unquoted heredoc body once against its scan budget, so a long heredoc whose body mentions `kill -- -<pgid>` no longer raises a false notice ([#8154](https://github.com/code-yeongyu/senpi/pull/8154))
+- Python kernel permission checks: the value that was checked is the value that runs. Arguments are converted once, open modes are judged from their real value, `posix_spawn` file actions are checked, the working directory cannot change between check and run, helpers rebound inside an authorized spawn no longer run unchecked, cell code reached inside an authorized spawn cannot start an unchecked one, and a program found on a cell-controlled PATH is judged by its real path ([#8317](https://github.com/code-yeongyu/senpi/pull/8317))
+- Python kernel starts on Windows again: the permission layer no longer fails at startup on Python 3.12+ where `os.path.isfile` is a C builtin ([#8397](https://github.com/code-yeongyu/senpi/pull/8397))
+
+### Removed
+
+## [2026.12.6] - 2026-12-06
+
+### Breaking Changes
+
+### Added
+
+- The latency benchmark includes a real nested hook roundtrip; a separate probe measures tool calls in an installed eval session ([#8075](https://github.com/code-yeongyu/senpi/pull/8075)).
+- Truncated cell results carry kept and total byte counts and the available artifact path in `details.truncation` ([#8079](https://github.com/code-yeongyu/senpi/pull/8079)).
+- JavaScript kernels now track user-defined globals in the session ledger (`<artifacts>/kernels/js-globals.json`) and announce up to 50 lost globals plus the total count on the first cell after a forced restart, crash, idle park, session reload, host restart, or resume; `EvalToolDetails.kernel` now reports `{ restarted, lostGlobals }` ([#8106](https://github.com/code-yeongyu/senpi/pull/8106)).
+- Idle Python kernels with zero user globals and no live background work now retire automatically after 10 idle minutes (and trim memory with GC + `malloc_trim` when staying resident with globals); JavaScript keeps its 30-minute default idle retirement ([#8132](https://github.com/code-yeongyu/senpi/pull/8132)).
+- Kernel loss, restart, and reload/resume notices now remember and list up to the 12 most recent succeeded `%load` paths from the lost kernel generation (`Loaded: ...`), cleared on explicit `reset()` ([#8167](https://github.com/code-yeongyu/senpi/pull/8167)).
+
+### Changed
+
+- Deferred interpreter `--version` probing to the first non-JS kernel with host-process `(path, mtime)` caching, and deferred codemode bridge HTTP server startup so JS-only sessions spawn zero probe processes and open zero listening sockets ([#8110](https://github.com/code-yeongyu/senpi/pull/8110))
+
+### Fixed
+
+- An eval cell's `tool.bash` result with no output has empty `.text`, while a nested read's injected `AGENTS.md` and project rules stay in `.text` ([#7227](https://github.com/code-yeongyu/senpi/pull/7227))
+- A process started from a Python eval cell no longer inherits the kernel's control pipe. It now gets EOF on stdin instead of hanging at startup on Windows or waiting on the host's frames, and the cell's own `sys.stdin` reads EOF too ([#2980](https://github.com/code-yeongyu/senpi/issues/2980))
+- A cell detached while it waits for the workspace scan that runs before its kernel runs it now says so ("reading the workspace's files before the js kernel runs it") in the detach answer, `eval({ action: "list" })`, a peek and its live row, instead of claiming it waits for the kernel to be ready ([#7543](https://github.com/code-yeongyu/senpi/pull/7543))
+- Suppress implicit JS last-expression output for assignment forms, cap auto-displayed values at 8,192 bytes with a total-bytes marker, and emit actionable `await` guidance for un-awaited helper Promises in logs, `display()`, returned objects, and cell end ([#8077](https://github.com/code-yeongyu/senpi/pull/8077), fixes [#8064](https://github.com/code-yeongyu/senpi/issues/8064), [#6215](https://github.com/code-yeongyu/senpi/issues/6215))
+- Skipped workspace git scans for read-only eval cells, persisted over-budget cwd verdicts on disk, enforced one combined git+stat scan deadline with SIGKILL escalation, hooked `write()` files once even after the scan is disabled, unified `file://` path resolution via `resolveToCwd`, rejected invalid UTF-8 past 8 KiB before write hooks, and closed the `observeModelWrites` realpath hold race ([#8078](https://github.com/code-yeongyu/senpi/pull/8078))
+- Tool calls from JS and subprocess eval cells are attributed to the active parent invocation ([#8086](https://github.com/code-yeongyu/senpi/pull/8086)).
+- Normalize Python exception `code` values (such as `HTTPError` integers) to strings and settle schema-invalid Python `result` frames immediately with a named `BridgeProtocolError` while preserving kernel globals ([#8088](https://github.com/code-yeongyu/senpi/pull/8088), fixes [#8019](https://github.com/code-yeongyu/senpi/issues/8019))
+- Redact base64/binary image payloads from JS text outputs, reject truncated or corrupted `display()` images cleanly without poisoning session history, cap spilled artifacts at 16 MiB (3 MiB head + tail), and lower the inline eval cell cap to 36,864 B (20,480 B head + 16,384 B tail) ([#8092](https://github.com/code-yeongyu/senpi/pull/8092))
+- Automatically recreate a reload-disposed `eval` runtime on the next cell (including `reset: true`) while keeping terminal session shutdowns permanently disposed ([#8095](https://github.com/code-yeongyu/senpi/pull/8095), fixes [#7546](https://github.com/code-yeongyu/senpi/issues/7546))
+- Enforce per-call `timeout`/`timeoutMs` and default safety deadlines on nested `eval` host tool calls across JS and subprocess kernels, aborting stalled tools and returning typed `NestedToolTimeoutError` replies while preserving foreground-window detach ([#8099](https://github.com/code-yeongyu/senpi/pull/8099), fixes [#6189](https://github.com/code-yeongyu/senpi/issues/6189))
+- An eval session with active permission rules no longer starts a JavaScript kernel that cannot enforce them: process-isolated kernels and kernels on the Bun runtime are refused with a message saying what to change, instead of running cells unchecked ([#8177](https://github.com/code-yeongyu/senpi/pull/8177))
+
+### Removed
+
+## [2026.12.5] - 2026-12-05
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.12.3] - 2026-12-03
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- The eval prompt asks for the bun skill only before installing a package, starting a server or PTY, running tests, or starting a long run, and says inline that `Bun.$` throws on a non-zero exit (`.nothrow()` when failure is data); the rendered prompt is 61 characters shorter with the skill and unchanged without it ([#8032](https://github.com/code-yeongyu/senpi/pull/8032), [#8028](https://github.com/code-yeongyu/senpi/issues/8028))
+
+### Fixed
+
+- A failed `Bun.$` in a js eval cell names its command and carries a bounded stderr tail (stdout tail when stderr is empty) instead of only "Failed with exit code N"; `parallel()` lets every thunk settle and, when any failed, throws one `ParallelError` listing each item's outcome in input order with the settled results on `error.results` (js and py kernels) ([#8037](https://github.com/code-yeongyu/senpi/pull/8037), [#8026](https://github.com/code-yeongyu/senpi/issues/8026))
+
+### Removed
+
+## [2026.12.1-6] - 2026-12-02
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- Stopping, aborting or timing out an eval cell closes the `Bun.WebView`s it opened (including one still launching) and ends their Chrome once no other view uses it; `interrupt { background: "stop" }` names the detached cells of the interrupted turn ([#7986](https://github.com/code-yeongyu/senpi/pull/7986), [#7984](https://github.com/code-yeongyu/senpi/issues/7984))
+
+### Removed
+
+## [2026.12.1-5] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.12.1-4] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.12.1-3] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- Stopping a JS cell retires its whole process tree on a loaded host: the stop's own process-table reads are no longer killed as the cell's children, which let a forked grandchild escape ([#7975](https://github.com/code-yeongyu/senpi/pull/7975))
+
+### Removed
+
+## [2026.12.1-2] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+- `eval_cells.stop_all` extension RPC: stops every detached cell and delivers each notice at the next turn instead of starting one ([#7867](https://github.com/code-yeongyu/senpi/pull/7867))
+- The JavaScript kernel installs the `omowright/secret-resolver/v1` hook, backed by the reserved `__secret_fill__` bridge call, so omowright's `fillSecret` resolves references through the session's registered resolvers ([#7950](https://github.com/code-yeongyu/senpi/pull/7950))
+
+### Changed
+
+### Fixed
+
+- `/stop all` and `stop_session` stop every detached eval cell (and the `agent()` fan-outs and workflow runs inside it) without waking the stopped session ([#7084](https://github.com/code-yeongyu/senpi/pull/7084))
+
+### Removed
+
+## [2026.12.1] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- Eval kernels (js, py, rb, jl) and their children never inherit the names listed in `<BRAND>_ENGINE_ONLY_ENV`, and while such a list is set the JS kernel always runs in its own process, whatever `isolation.js` or `SENPI_CODEMODE_JS_ISOLATION` says ([#7901](https://github.com/code-yeongyu/senpi/pull/7901))
+
+### Fixed
+
+### Removed
+
+## [2026.11.30-5] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.30-4] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- An idle Python eval kernel no longer keeps exited children of dropped `Popen` handles as zombies ([#7347](https://github.com/code-yeongyu/senpi/pull/7347))
+
+### Removed
+
+## [2026.11.30-3] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.30-2] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.30] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- An idle JavaScript eval kernel gives its memory back after 30 minutes by default, but only when nothing a cell started (a server, a timer, a child process, a socket) is still alive in it. A kernel holding such work stays, state intact. `memory.idleParkMinutes: 0` turns this off ([#7773](https://github.com/code-yeongyu/senpi/pull/7773), part of [#7770](https://github.com/code-yeongyu/senpi/issues/7770))
+
+### Fixed
+
+### Removed
+
+## [2026.11.29-4] - 2026-11-29
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.29-3] - 2026-11-29
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.29-2] - 2026-11-29
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.29] - 2026-11-29
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- Every codemode bridge route requires the session bearer token; the Python kernel's permission and kill-guard checks send it ([#7681](https://github.com/code-yeongyu/senpi/pull/7681))
+
+### Removed
+
+## [2026.11.28-2] - 2026-11-28
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.28-1] - 2026-11-28
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.28] - 2026-11-28
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.27] - 2026-11-27
+
+### Breaking Changes
+
+### Added
+
+- Source files an eval cell writes without a `write` or `edit` call go through the write hooks when the cell settles, and the cell result lists them with what the hooks appended, such as diagnostics ([#7276](https://github.com/code-yeongyu/senpi/pull/7276))
+- `jsCells.typescript` (off by default): a JS eval cell written in TypeScript runs with its types erased in place, so bindings persist and errors keep the submitted line and column; constructs that generate runtime code are refused with their position ([#7489](https://github.com/code-yeongyu/senpi/pull/7489)).
+- `jsCells.scope` (off by default): `await using s = scope()` with `s.serve`, `s.spawn`, `s.tempDir` and `s.monitor` closes what a cell opened when the block exits, and a stopped or timed-out cell's scoped watches are stopped by the host ([#7489](https://github.com/code-yeongyu/senpi/pull/7489)).
+- `statusTicker` setting (default `true`): `false` stops the once-per-second refresh of a detached cell's elapsed label in the footer status, which still shows on detach, updates when the set of detached cells changes, and clears when the last one settles ([#7536](https://github.com/code-yeongyu/senpi/pull/7536))
+
+### Changed
+
+### Fixed
+
+- A JS eval cell with a block holding `using` / `await using` followed by a statement on the same line, or ending in a bare `using` declaration, now runs and disposes its resources instead of failing with `Unexpected identifier 'using'` ([#7489](https://github.com/code-yeongyu/senpi/pull/7489)).
+
+### Removed
+
+## [2026.11.26] - 2026-11-26
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.25] - 2026-11-25
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.24] - 2026-11-24
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.23] - 2026-11-23
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.22-2] - 2026-11-22
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- JS eval reports the original line and column for malformed cells when the parser can locate the error ([#7201](https://github.com/code-yeongyu/senpi/pull/7201)).
+
+### Removed
+
+## [2026.11.22] - 2026-11-22
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.21-2] - 2026-11-21
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.21] - 2026-11-21
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.20] - 2026-11-20
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.19-5] - 2026-11-19
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.19-4] - 2026-11-19
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.19-3] - 2026-11-19
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- The eval tool description names the eval-only tools in its first lines, so a host that cuts long tool descriptions still shows them ([#7032](https://github.com/code-yeongyu/senpi/pull/7032))
+- Eval kernels (Python, Ruby, Julia, JavaScript in both isolation modes), their children and `%pip` installs no longer inherit the RPC host's identity or launch-default client capabilities, and a `new Bun.$.Shell()` in a cell starts from the kernel's env view ([#7037](https://github.com/code-yeongyu/senpi/pull/7037))
+
+### Removed
+
+## [2026.11.19-2] - 2026-11-19
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.19] - 2026-11-19
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.18-3] - 2026-11-18
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.18-2] - 2026-11-18
+
+### Breaking Changes
+
+### Added
+
+- Eval kernels attest the processes they run for a session: a python, ruby or julia kernel, or a process-isolated JavaScript kernel, is recorded for its session, so every command it starts (a `Bun.$` command included) resolves to that session; a worker-thread JavaScript kernel attests the `Bun.spawn` children it reports. A `Bun.$` command of a worker-thread kernel is not attested ([#6978](https://github.com/code-yeongyu/senpi/pull/6978))
+
+### Changed
+
+### Fixed
+
+- Eval kernel modules no longer load the senpi host package: the extension hands each kernel the session-bound spawn attestation, so a kernel module loads on its own again (a process-isolated JavaScript kernel resolving its runtime under plain Node, the compiled python host on Windows) ([#6996](https://github.com/code-yeongyu/senpi/pull/6996))
+
+### Removed
+
+## [2026.11.18] - 2026-11-18
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.17-2] - 2026-11-17
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- A `tool.<name>()` call inside an eval cell is drawn with the tool's own call and result rows when the tool has them, instead of its raw arguments and result JSON ([#6903](https://github.com/code-yeongyu/senpi/pull/6903)).
+- A `tool.<name>()` call inside an eval cell whose result reports `isError: true` is shown and passed to the cell as a failure, not a success ([#6906](https://github.com/code-yeongyu/senpi/pull/6906)).
+
+### Removed
+
+## [2026.11.17] - 2026-11-17
+
+### Breaking Changes
+
+### Added
+
+- Eval kernels and their children get the same withheld view of declared credentials as the bash tool ([#6828](https://github.com/code-yeongyu/senpi/pull/6828))
+
+### Changed
+
+### Fixed
+
+- `Bun.spawn` with `null` options or `env: null` inside an eval kernel keeps the pinned worker environment ([#6830](https://github.com/code-yeongyu/senpi/pull/6830))
+- The eval description names every eval-only tool, and the `tool_schema()` prelude entry documents its `{ tools: [...] }` result ([#6887](https://github.com/code-yeongyu/senpi/pull/6887))
+
+### Removed
+
+## [2026.11.15-4] - 2026-11-15
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.15-3] - 2026-11-15
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.15-2] - 2026-11-15
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.15] - 2026-11-15
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.13] - 2026-11-13
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- The permission state a kernel reports for cross-session kernel tools, and the kernels a session revocation reaches, are shared by every loaded copy of the extension ([#6422](https://github.com/code-yeongyu/senpi/pull/6422)).
+
+### Removed
+
+## [2026.11.12] - 2026-11-12
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- A running eval cell no longer makes the TUI below it jump while parallel nested tool calls with different output heights stream ([#6406](https://github.com/code-yeongyu/senpi/pull/6406))
+
+### Removed
+
+## [2026.11.11] - 2026-11-11
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- The Python sqlite permission guard no longer depends on `urllib.parse`, which cell code could rebind to crash the guard (Python 3.11) or bypass a read-only check (#6376). A `%00` inside the URI can no longer make the guard skip the check while SQLite opens the real file.
+- `show_html_page` called from an eval cell is refused with an error that says to call it directly; before, the page never reached the reader while the tool reported it as shown ([#6393](https://github.com/code-yeongyu/senpi/pull/6393))
+
+### Removed
+
+## [2026.11.10-3] - 2026-11-10
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.10-2] - 2026-11-10
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.10-1] - 2026-11-10
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- `agent()`, `output()` and the eval prompt's spawn helpers keep working when the task tools are eval-only (`exposure: "eval"`, withheld from the model while eval exists), and an eval-only tool's kernel prelude stays loaded ([#6276](https://github.com/code-yeongyu/senpi/pull/6276))
+
+### Removed
+
+## [2026.11.10] - 2026-11-10
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- The bundled Bun skill no longer tells agents to re-spawn Bun as `process.execPath` unconditionally: inside a compiled host that path is the host binary, so the skill now limits it to standalone Bun and directs compiled hosts to resolve `bun` through PATH ([code-yeongyu/oh-my-openagent#12569](https://github.com/code-yeongyu/oh-my-openagent/issues/12569), [#6232](https://github.com/code-yeongyu/senpi/pull/6232))
+- Hide the console window for installer and kernel subprocess spawns on Windows ([#3965](https://github.com/code-yeongyu/senpi/issues/3965))
+
+### Removed
+
+## [2026.11.9-2] - 2026-11-09
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- A nested tool's streamed lines no longer vanish from a running eval cell's live update for one frame when the tool finishes; they stay until the cell's own output or its completion replaces them ([#6259](https://github.com/code-yeongyu/senpi/pull/6259)).
+
+### Removed
+
+## [2026.11.9] - 2026-11-09
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.6-3] - 2026-11-08
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.6-2] - 2026-11-07
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- A tool called from an eval cell now streams its partial results into the cell's live update (in JavaScript cells and over the bridge for Python, Ruby and Julia cells), so `tool.bash(...)` output shows while the command runs instead of all at once when it ends; the value returned to the cell and the cell's result are unchanged ([#6167](https://github.com/code-yeongyu/senpi/issues/6167))
+
+### Removed
+
+## [2026.11.6-1] - 2026-11-06
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- The JavaScript `eval` kernel runs in its own process by default when senpi's executable is `bun` on macOS or Linux, so a crash on the kernel (Bun 1.4.4 `Worker` threads can corrupt the JavaScriptCore heap and kill the host with `SIGBUS`/`SIGTRAP`) settles the cell with the signal and the session survives; a Node.js host, a compiled binary and a Windows bun host keep the worker thread, and `isolation.js` / `SENPI_CODEMODE_JS_ISOLATION` still win on every host ([#6094](https://github.com/code-yeongyu/senpi/issues/6094), [#6095](https://github.com/code-yeongyu/senpi/pull/6095))
+
+### Fixed
+
+- The bundled `bun` skill's capability map now gives `--retry=<N>` and `--compile --bytecode --bytecode-order=<profile>` in forms bun accepts, its shell-trap fix spawns with `env: process.env`, and the references it points to now cover IPC, `stripANSI`, `inspect.table`, hashing, UUID v7, semver, `deepEquals`, gzip/zstd and `which` ([#6008](https://github.com/code-yeongyu/senpi/issues/6008))
+- On Windows, the JavaScript eval kernels opt every process they start out of EcoQoS power throttling, as senpi does, so commands run from eval code are not held to a few percent of a core; `SENPI_KEEP_POWER_THROTTLING=1` keeps Windows' default ([#6131](https://github.com/code-yeongyu/senpi/pull/6131))
+
+### Removed
+
+## [2026.11.5-1] - 2026-11-05
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.4-2] - 2026-11-04
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.4-1] - 2026-11-04
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.3-3] - 2026-11-03
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.3-2] - 2026-11-03
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.3-1] - 2026-11-03
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- JS eval imports a module by `file://` URL (for example `import(pathToFileURL(p).href)`) instead of refusing it as an unsupported protocol; other schemes without a registered root are still refused ([#4111](https://github.com/code-yeongyu/senpi/issues/4111), reported by @yjacket).
+
+### Removed
+
+## [2026.11.2-3] - 2026-11-02
+
+### Breaking Changes
+
+### Added
+
+- Eval cells are judged by the kill guard before a signal leaves them: JS `Bun.$` (and `new Bun.$.Shell()` instances), `Bun.spawn`/`spawnSync`, `child_process` and `process.kill`, and Python `subprocess`, `os.system`, `os.popen`, `os.exec*`/`spawn*`, `os.kill` and `os.killpg`, whether or not permission enforcement is on ([#5354](https://github.com/code-yeongyu/senpi/pull/5354))
+- Eval kernels and the processes they start get the kill guard's runtime shims on `PATH`, its `BASH_ENV` wrapper and its interactive-bash `PROMPT_COMMAND` hook while the guard is on, so `kill`, `pkill` and `killall` run from a cell or its children are judged on their real arguments ([#5358](https://github.com/code-yeongyu/senpi/pull/5358))
+
+### Changed
+
+### Fixed
+
+### Removed
+
 ## [2026.11.2-2] - 2026-11-02
 
 ### Breaking Changes

@@ -2,6 +2,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
 	type Component,
 	Container,
+	copyLineSources,
 	Markdown,
 	type MarkdownTheme,
 	nextRenderRevision,
@@ -145,7 +146,7 @@ export class AssistantMessageComponent extends Container {
 	override render(width: number): string[] {
 		const signature = this.lastMessageSignature ?? "";
 		if (this.renderCache?.width === width && this.renderCache.signature === signature) {
-			return [...this.renderCache.lines];
+			return copyLineSources(this.renderCache.lines, [...this.renderCache.lines]);
 		}
 
 		const lines = super.render(width);
@@ -240,6 +241,8 @@ export class AssistantMessageComponent extends Container {
 			case "thinking-label":
 				return this.withThinkingToggle(new Text(descriptor.text, this.outputPad, 0), descriptor);
 			case "error-text":
+			case "status-text":
+			case "notice-text":
 				return new Text(descriptor.text, this.outputPad, 0);
 			case "provider-native-summary":
 				return new Text(descriptor.text, 1, 0);
@@ -300,7 +303,7 @@ export class AssistantMessageComponent extends Container {
 	}
 
 	private cacheRender(width: number, signature: string, lines: string[]): void {
-		this.renderCache = { lines: [...lines], signature, width };
+		this.renderCache = { lines: copyLineSources(lines, [...lines]), signature, width };
 	}
 
 	private refreshContent(): void {

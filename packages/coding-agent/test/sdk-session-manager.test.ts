@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { catalogModel } from "../../ai/test/catalog-model.ts";
 import { goalFilePath } from "../src/core/extensions/builtin/goal/persistence.ts";
 import { goalStoreRef } from "../src/core/extensions/builtin/goal/store-ref.ts";
 import { createAgentSession } from "../src/core/sdk.ts";
+import { bashToolSystemPromptContribution } from "../src/core/tools/bash.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 
 describe("createAgentSession session manager defaults", () => {
@@ -28,13 +29,12 @@ describe("createAgentSession session manager defaults", () => {
 	});
 
 	it("uses agentDir for the default persisted session path", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
-		expect(model).toBeTruthy();
+		const model = catalogModel("anthropic", "anthropic-messages");
 
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
-			model: model!,
+			model,
 		});
 
 		const safePath = `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
@@ -49,14 +49,13 @@ describe("createAgentSession session manager defaults", () => {
 	});
 
 	it("keeps an explicit sessionManager override", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
-		expect(model).toBeTruthy();
+		const model = catalogModel("anthropic", "anthropic-messages");
 
 		const sessionManager = SessionManager.inMemory(cwd);
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
-			model: model!,
+			model,
 			sessionManager,
 		});
 
@@ -68,14 +67,13 @@ describe("createAgentSession session manager defaults", () => {
 
 	it("defaults steering mode to all on created sessions", async () => {
 		// given
-		const model = getModel("anthropic", "claude-sonnet-4-5");
-		expect(model).toBeTruthy();
+		const model = catalogModel("anthropic", "anthropic-messages");
 
 		// when
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
-			model: model!,
+			model,
 		});
 
 		// then
@@ -85,15 +83,14 @@ describe("createAgentSession session manager defaults", () => {
 	});
 
 	it("derives cwd from an explicit sessionManager when cwd is omitted", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
-		expect(model).toBeTruthy();
+		const model = catalogModel("anthropic", "anthropic-messages");
 
 		const sessionCwd = join(tempDir, "session-project");
 		mkdirSync(sessionCwd, { recursive: true });
 		const sessionManager = SessionManager.inMemory(sessionCwd);
 		const { session } = await createAgentSession({
 			agentDir,
-			model: model!,
+			model,
 			sessionManager,
 		});
 
@@ -109,19 +106,19 @@ describe("createAgentSession session manager defaults", () => {
 	});
 
 	it("exposes current session state to the built-in bash tool", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
-		expect(model).toBeTruthy();
+		const model = catalogModel("anthropic", "anthropic-messages");
 
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
-			model: model!,
+			model,
 			thinkingLevel: "high",
 		});
 		expect(session.sessionFile).toBeTruthy();
-		expect(session.systemPrompt).toContain(
-			"You can inspect PI_* environment variables for current model and session details.",
-		);
+		// The eval-only bash tool's own guideline still reaches the prompt (read from the tool, not restated here).
+		for (const guideline of bashToolSystemPromptContribution.guidelines) {
+			expect(session.systemPrompt).toContain(guideline);
+		}
 
 		// Eval-only routing keeps `bash` out of the model-visible tool array, so the tool
 		// is fetched from the registry it is still reachable through.
@@ -140,8 +137,8 @@ describe("createAgentSession session manager defaults", () => {
 			session.sessionFile,
 			cwd,
 			goalFilePath(goalStoreRef(session.sessionManager, cwd)),
-			model!.provider,
-			model!.id,
+			model.provider,
+			model.id,
 			session.thinkingLevel,
 		]);
 

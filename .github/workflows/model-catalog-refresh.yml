@@ -18,15 +18,16 @@ on:
       - '.github/workflows/model-catalog-refresh.yml'
       - 'scripts/model-catalog-refresh.mjs'
       - 'scripts/publish-catalog-refresh.mjs'
-      - 'scripts/release-test-gate.mjs'
+      - 'scripts/model-catalog-drift.mjs'
       - 'packages/ai/scripts/generate-models.ts'
 
 permissions:
   contents: read
 
+# A pull request's dry run is replaced by its newer push (senpi#8348); the scheduled and dispatched refresh never cancels.
 concurrency:
   group: model-catalog-refresh-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   REFRESH_BRANCH: automation/model-catalog-refresh

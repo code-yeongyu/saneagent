@@ -1,3 +1,93 @@
+## 2026-12-08 - A heavy-run worker budget lowers the Vitest worker bound, never raises it (senpi#8011)
+
+### What changed
+
+- `packages/agent/vitest.config.ts`, `packages/agent/vitest.harness.config.ts`: `maxWorkers` comes from `vitestMaxWorkers()` (`scripts/heavy-run-workers.mjs`): the config's own bound lowered to `HEAVY_RUN_WORKERS` when that is set, else unchanged.
+
+### Why
+
+- `scripts/run-tests.mjs` used to pass the budget as `--maxWorkers`, which replaces a config's own bound; an 8-worker budget turned the CI bound of 2 into 8 forks and starved the subprocess-heavy suites (coding-agent shard 2/13 RPC deadline timeouts on E2B whole runs). The budget now applies in the config, where the minimum of both is known.
+
+### Why an extension could not handle it
+
+- Test-runner configuration; no extension surface reaches it.
+
+### Expected merge conflict zones
+
+- LOW: the `maxWorkers` line of the test config; upstream sets no worker bound there.
+
+## 2026-10-23 - Document bounded raw subscriber waits (senpi#4054)
+
+### What changed
+
+- `packages/agent/README.md`: document the budget and the subscriber's obligation to stop its own asynchronous work on the supplied signal.
+
+### Why
+
+Subscribers need to know their finite per-callback budget and how to stop their own work when the owner releases its wait.
+
+### Why an extension could not handle it
+
+This documents the core subscription API, below extension lifecycle budgets.
+
+### Expected merge conflict zones
+
+The event subscription example in `packages/agent/README.md`.
+
+## 2026-11-15 - A read-folders subpath without the agent loop (senpi#6740)
+
+### What changed
+
+- `packages/agent/package.json`: new `./read-folders` export (`src/read-folders.ts`): the read folder, `prepareReadFolder` and `createDefaultReadSummary`, without the agent loop or the AI package.
+
+### Why
+
+- The worker-safe read core folds like the local read tool; through the root entry it would pull the AI package (all providers, and a guarded `node:fs` require) into a Worker bundle.
+
+### Why an extension could not handle it
+
+- Package exports are not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: one added entry in the `exports` map.
+
+## 2026-11-11 - Test alias for the realm-registry helper (omo#12965)
+
+### What changed
+
+- `packages/agent/vitest.config.ts`: aliases `@earendil-works/pi-realm-registry` to its source, like telemetry. `vitest.benchmark.config.ts` and `vitest.harness.config.ts` get the same alias.
+
+### Why
+
+- pi-ai imports the helper, and this package's tests load pi-ai from source.
+
+### Why an extension could not handle it
+
+- Test configuration is not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the alias list.
+
+## 2026-10-30 - Conformance archive producer scripts (senpi#5059)
+
+### What changed
+
+- `packages/agent/package.json`: adds the `pack:conformance` and `check:conformance-archive` scripts and the `@types/bun` development dependency the producer scripts typecheck against.
+
+### Why
+
+- `packages/agent/package.json`: the producer runs on Bun and needs a named entry point plus a typecheck of its Bun-only scripts.
+
+### Why an extension could not handle it
+
+- `packages/agent/package.json`: package scripts and development dependencies live only in the package manifest.
+
+### Expected merge conflict zones
+
+- LOW: `packages/agent/package.json` scripts and devDependencies.
+
 ## 2026-10-29 - Bun SQLite host for the durable-core conformance suite (senpi#4744, fixes #4740)
 
 ### What changed

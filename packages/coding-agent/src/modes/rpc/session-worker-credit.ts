@@ -14,6 +14,11 @@ export interface WorkerCredit {
 	post(build: () => SessionWorkerToHost): void;
 	/** Moves every later payload message onto the host's permit transport; without one nothing changes (flag OFF). */
 	installTransport(transport: WorkerTransfer): void;
+	/**
+	 * Declares a connection's capabilities on the host (omo-relay-daemon#307): `stale` is the host's command-local
+	 * refusal of a declaration from a retired incarnation; a conflict still fails the worker.
+	 */
+	declareOnHost(message: CreditRequest): "declared" | "stale";
 	/** Installs the isolate's session-write grant, reporting denials as domain errors. */
 	installWriteReservation(canonical: (path: string) => string): void;
 }
@@ -34,12 +39,12 @@ export function createWorkerCredit(
 		const state = new Int32Array(signal);
 		if (payload) post(() => message(signal));
 		else send(message(signal));
-		Atomics.wait(state, 0, 0, SESSION_WORKER_LIMITS.controlMs);
+		Atomics.wait(state, 0, 0, SESSION_WORKER_LIMITS.creditDeadlockMs);
 		return Atomics.load(state, 0);
 	};
 	const settle = (result: number, deniedError: string): void => {
 		if (result === WORKER_CREDIT_CODES.conflict) fail(deniedError);
-		if (result !== WORKER_CREDIT_CODES.granted) fail("session_worker_credit_timeout");
+		if (result !== WORKER_CREDIT_CODES.granted) fail("session_worker_credit_deadlock");
 	};
 	return {
 		exchange(message, deniedError = "session_worker_output_denied", signal = new SharedArrayBuffer(4)) {
@@ -49,6 +54,12 @@ export function createWorkerCredit(
 			settle(request(message, new SharedArrayBuffer(4), true), "session_worker_output_denied");
 		},
 		post,
+		declareOnHost(message) {
+			const result = request(message, new SharedArrayBuffer(4));
+			if (result === WORKER_CREDIT_CODES.stale) return "stale";
+			settle(result, "session_worker_capabilities_denied");
+			return "declared";
+		},
 		installTransport(installed) {
 			transport = installed;
 		},
@@ -62,7 +73,7 @@ export function createWorkerCredit(
 				// another owner holds the path, or this worker's own budget is exhausted.
 				if (result === WORKER_CREDIT_CODES.conflict) throw new Error("session_path_in_use");
 				if (result === WORKER_CREDIT_CODES.limit) throw new Error("session_reservation_limit");
-				if (result !== WORKER_CREDIT_CODES.granted) fail("session_worker_credit_timeout");
+				if (result !== WORKER_CREDIT_CODES.granted) fail("session_worker_credit_deadlock");
 			});
 		},
 	};

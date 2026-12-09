@@ -12,11 +12,17 @@
  * generation, and the next load compiles a new one. An importer that cannot report the files it
  * compiled (the Node jiti path) is never cached, because its graph cannot be checked for staleness.
  *
+ * The check runs on every cached lookup - once per extension per session open - so it must not
+ * re-read the graph (senpi#6256: hashing a large extension graph cost ~10 ms per extension per open).
+ * A file whose content was proven to match is remembered with its stat identity; a later lookup
+ * re-hashes it only when that identity moved. ctime cannot be set from userland and moves on every
+ * write, and a file modified too recently to trust its timestamps is never remembered (git's "racy
+ * clean" rule), so an edit within one timestamp tick is still caught by the hash.
+ *
  * @module core/extensions/extension-module-cache
  */
 
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { forgetVerifiedSources, sourceUnchanged } from "./extension-source-identity.ts";
 
 export type ExtensionModuleImporter = {
 	import(path: string, options: { default: true }): Promise<unknown>;
@@ -38,18 +44,10 @@ let generation: Generation | undefined;
 let pendingImporter: Promise<ExtensionModuleImporter> | undefined;
 let generationsCreated = 0;
 
-function fingerprintOf(file: string): string | undefined {
-	try {
-		return createHash("sha256").update(readFileSync(file, "utf8")).digest("hex");
-	} catch {
-		return undefined;
-	}
-}
-
 /** Stale means a file this generation already compiled changed or disappeared. */
 function sourcesUnchanged(live: Generation): boolean {
 	for (const [file, fingerprint] of live.importer.compiledSources?.() ?? []) {
-		if (fingerprintOf(file) !== fingerprint) return false;
+		if (!sourceUnchanged(file, fingerprint)) return false;
 	}
 	return true;
 }
@@ -114,6 +112,7 @@ export function rememberExtensionFactory(
 
 export function clearExtensionCache(): void {
 	dropGeneration();
+	forgetVerifiedSources();
 }
 
 /** Test seam: how many module generations this process has compiled. */

@@ -4,6 +4,7 @@ import { Worker } from "node:worker_threads";
 import { vi } from "vitest";
 import { parseArgs } from "../../src/cli/args.ts";
 import { buildRpcSessionState } from "../../src/modes/rpc/connection-handler.ts";
+import type { RpcCommand } from "../../src/modes/rpc/rpc-types.ts";
 import { SessionCommandRouter } from "../../src/modes/rpc/session-command-router.ts";
 import { SessionEventWriter } from "../../src/modes/rpc/session-event-writer.ts";
 import {
@@ -21,6 +22,7 @@ interface OpenFields {
 	sessionPath?: string;
 	retain_on_disconnect?: boolean;
 	kind?: "interactive" | "worker";
+	telemetry?: { consent: "granted" | "declined" | "unanswered" };
 }
 
 function acknowledged(signal: SharedArrayBuffer): Promise<void> {
@@ -33,19 +35,29 @@ function acknowledged(signal: SharedArrayBuffer): Promise<void> {
 }
 
 /** Production host lifecycle and controlled worker transport; the caller installs the worker mock. */
-export async function retainHost(options: { idleEvictionMs?: number; onRecord?: (record: WireRecord) => void } = {}) {
+export async function retainHost(
+	options: {
+		idleEvictionMs?: number;
+		onRecord?: (record: WireRecord) => void;
+		onTelemetryContainmentLost?: (sessionId: string) => void;
+	} = {},
+) {
 	const harness = await createHarness();
 	const baseState = buildRpcSessionState(harness.session);
 	const clock = { now: 0 };
 	const paths = new Map<EventEmitter, string>();
 	const posted: Array<{ worker: EventEmitter; message: HostToSessionWorker }> = [];
 	let serial = 0;
+	/** How this fixture's workers answer a telemetry verdict update (senpi#7446 fail-closed coverage). */
+	const telemetryUpdates: { mode: "acknowledge" | "refuse" | "silent" } = { mode: "acknowledge" };
 	const snapshotFor = (path: string, activity?: Partial<WorkerSnapshot>): WorkerSnapshot => ({
 		state: { ...baseState, sessionId: `durable-${path}`, sessionFile: path },
 		sessionPath: path,
 		liveSessionPaths: [path],
 		busy: false,
 		streaming: false,
+		archived: false,
+		settled: false,
 		...activity,
 	});
 	vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
@@ -76,19 +88,34 @@ export async function retainHost(options: { idleEvictionMs?: number; onRecord?: 
 			case "permission_preset":
 				queueMicrotask(() => this.emit("message", { type: "result", request: message.request }));
 				break;
+			case "telemetry_callers":
+				if (telemetryUpdates.mode === "silent") break;
+				queueMicrotask(() =>
+					this.emit(
+						"message",
+						telemetryUpdates.mode === "refuse"
+							? { type: "result", request: message.request, error: "telemetry_update_refused" }
+							: { type: "result", request: message.request },
+					),
+				);
+				break;
 			case "close":
 				queueMicrotask(() => this.emit("exit", 0));
 				break;
 			case "cancel_ui":
+			case "answerer_presence":
 			case "cancel_grant":
 			case "cancel_secret":
 			case "subscription_limits":
+			case "usage_refreshed":
 			case "owners_retired":
 				break;
 			case "mcp_form_bound":
 			case "mcp_form_availability":
 			case "mcp_form_settlement":
 				throw new Error("Private forms must be disabled in this fixture");
+			case "secret_sealed_answer":
+				throw new Error("This fixture raises no secret prompts");
 			default: {
 				const exhaustive: never = message;
 				throw new Error(`Unexpected message ${exhaustive}`);
@@ -125,7 +152,13 @@ export async function retainHost(options: { idleEvictionMs?: number; onRecord?: 
 		{ cwd: harness.tempDir },
 		undefined,
 		{},
-		{ now: () => clock.now, idleEvictionMs: options.idleEvictionMs },
+		{
+			now: () => clock.now,
+			idleEvictionMs: options.idleEvictionMs,
+			...(options.onTelemetryContainmentLost
+				? { onTelemetryContainmentLost: options.onTelemetryContainmentLost }
+				: {}),
+		},
 	);
 	let requests = 0;
 	const settle = () => writer.flush();
@@ -135,6 +168,7 @@ export async function retainHost(options: { idleEvictionMs?: number; onRecord?: 
 		writer,
 		records,
 		posted,
+		telemetryUpdates,
 		clock,
 		cwd: harness.tempDir,
 		settle,
@@ -145,6 +179,13 @@ export async function retainHost(options: { idleEvictionMs?: number; onRecord?: 
 			);
 			await settle();
 			return (failure as WireRecord | undefined) ?? records.find((record) => record.id === id);
+		},
+		/** Any command as `connection` (registering it first), answered directly or through its own record. */
+		async send(connection: string, command: RpcCommand): Promise<WireRecord | undefined> {
+			const id = `send-${++requests}`;
+			const direct = await writer.withConnection(connect(connection), () => router.handle({ ...command, id }));
+			await settle();
+			return (direct as WireRecord | undefined) ?? records.find((record) => record.id === id);
 		},
 		async close(connection: string, sessionId: string): Promise<void> {
 			await writer.withConnection(connection, () =>

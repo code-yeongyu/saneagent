@@ -2,7 +2,7 @@ import { SessionExtensionUiRequests } from "../../modes/rpc/session-extension-ui
 import type { RpcExtensionUIRequest, RpcExtensionUIResponse } from "../../modes/rpc/rpc-types.ts";
 import { noOpUIContext } from "../extensions/runner.ts";
 import { SecretInputUnavailableError } from "../extensions/secret-input.ts";
-import type { ExtensionUIContext, ExtensionUIDialogOptions } from "../extensions/types.ts";
+import type { ExtensionUIContext, ExtensionUIDialogOptions, PermissionPromptRequest } from "../extensions/types.ts";
 
 /**
  * The UI of a runtime that has no session (senpi#5228). One presenter at a time answers the runtime's extension
@@ -33,11 +33,17 @@ export interface RpcUiPresenter {
 	dispose(): void;
 }
 
-function dialogCall(opts: ExtensionUIDialogOptions | undefined): { toolCallId?: string; parentToolCallId?: string } {
-	if (opts?.toolCallId === undefined) return {};
+function dialogCall(opts: ExtensionUIDialogOptions | undefined): {
+	toolCallId?: string;
+	parentToolCallId?: string;
+	permissionRequest?: PermissionPromptRequest;
+} {
+	const permission = opts?.permissionRequest === undefined ? {} : { permissionRequest: opts.permissionRequest };
+	if (opts?.toolCallId === undefined) return permission;
 	return {
 		toolCallId: opts.toolCallId,
 		...(opts.parentToolCallId === undefined ? {} : { parentToolCallId: opts.parentToolCallId }),
+		...permission,
 	};
 }
 
@@ -125,6 +131,8 @@ export function createRpcUiPresenter(output: (frame: RpcExtensionUIRequest) => v
 		notify: (message, type) => fireAndForget({ method: "notify", message, notifyType: type }),
 		setStatus: (key, text) => fireAndForget({ method: "setStatus", statusKey: key, statusText: text }),
 		setTitle: (title) => fireAndForget({ method: "setTitle", title }),
+		// OSC 7501 is a terminal report and this connection owns no terminal.
+		setProgramStatus: () => {},
 	};
 
 	return {

@@ -1,12 +1,19 @@
 import { formatAccountRetryTime } from "../credential-account-status.ts";
 import { type AccountLimits, type SubscriptionLimitStore, subscriptionLimits } from "./limit-store.ts";
 
-function age(ms: number): string {
+/** How old a limit reading is, for account lists. */
+export function readingAge(ms: number): string {
 	const minutes = Math.floor(ms / 60_000);
 	if (minutes < 1) return "just now";
 	if (minutes < 60) return `${minutes} min ago`;
 	const hours = Math.floor(minutes / 60);
 	return hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
+}
+
+/** When a reading was taken, for account lists; a reading time that does not parse says so instead of `NaN`. */
+function readingUpdated(reportedAt: string, now: number): string {
+	const reported = Date.parse(reportedAt);
+	return Number.isFinite(reported) ? `updated ${readingAge(now - reported)}` : "update time unknown";
 }
 
 /**
@@ -22,10 +29,11 @@ export function describeAccountLimits(limits: AccountLimits | undefined, now: nu
 	const windows = limits.windows.map((window) => {
 		const resetsAt = window.resetsAt === undefined ? undefined : Date.parse(window.resetsAt);
 		if (resetsAt !== undefined && resetsAt <= now) return `${window.label} reset since this reading`;
-		const used = `${window.label} ${Math.round(window.usedPercent)}% used`;
+		// Floored, so a window that is not used up never reads "100% used".
+		const used = `${window.label} ${Math.floor(window.usedPercent)}% used`;
 		return resetsAt === undefined ? used : `${used}, resets ${formatAccountRetryTime(resetsAt)}`;
 	});
-	const reading = `updated ${age(now - Date.parse(limits.reportedAt))}`;
+	const reading = readingUpdated(limits.reportedAt, now);
 	const failed = limits.error === undefined ? "" : `; last check failed: ${limits.error}`;
 	return `limits: ${windows.join("; ")} (${reading}${failed})`;
 }

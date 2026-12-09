@@ -7,11 +7,52 @@ export class OAuthTokenEndpointError extends Error {
 	/** The adapter itself decided that the endpoint refused this credential, so it needs a new login. */
 	readonly credentialRefused: boolean;
 
-	constructor(message: string, status: number, facts: { oauthError?: string; credentialRefused?: boolean } = {}) {
-		super(message);
+	constructor(
+		message: string,
+		status: number,
+		facts: { oauthError?: string; credentialRefused?: boolean; cause?: unknown } = {},
+	) {
+		super(message, facts.cause === undefined ? undefined : { cause: facts.cause });
 		this.status = status;
 		this.oauthError = facts.oauthError;
 		this.credentialRefused = facts.credentialRefused ?? false;
+	}
+}
+
+export type OAuthReauthorizationCode =
+	| "invalid_grant"
+	| "invalid_refresh_token"
+	| "token_expired"
+	| "refresh_token_expired"
+	| "refresh_token_invalidated"
+	| "refresh_token_reused";
+
+/** The renewable session is unusable; sign in again with its saved client ID. */
+export class OAuthReauthorizationRequiredError extends OAuthTokenEndpointError {
+	readonly code: OAuthReauthorizationCode;
+
+	/** `cause` keeps the endpoint's own response (status and diagnostic text) for debugging. */
+	constructor(code: OAuthReauthorizationCode, status: number, cause?: unknown) {
+		super(`OAuth refresh requires reauthorization (${code})`, status, {
+			oauthError: code,
+			credentialRefused: true,
+			cause,
+		});
+		this.name = "OAuthReauthorizationRequiredError";
+		this.code = code;
+	}
+}
+
+/** Repeating sign-in cannot repair an invalid client configuration. */
+export class OAuthClientConfigurationError extends OAuthTokenEndpointError {
+	readonly code = "invalid_client";
+
+	constructor(status: number, cause?: unknown) {
+		super("OAuth refresh failed: invalid client configuration (invalid_client)", status, {
+			oauthError: "invalid_client",
+			cause,
+		});
+		this.name = "OAuthClientConfigurationError";
 	}
 }
 

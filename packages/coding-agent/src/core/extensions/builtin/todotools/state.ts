@@ -12,6 +12,8 @@ export {
 	formatSummary,
 	getTodoMarker,
 	getTodoResultLines,
+	GPT_HANDOFF_CUES,
+	GPT_HANDOFF_LABELS,
 	HANDOFF_CUES,
 	type HandoffMoment,
 	handoffMomentOf,
@@ -41,6 +43,7 @@ export {
 	getLatestPhasesFromBranchEntries,
 	getLatestTodoStateFromBranchEntries,
 	getLatestTodosFromBranchEntries,
+	getTodoStateFromToolResult,
 	isTodoAsk,
 	isTodoItem,
 	isTodoItemArray,
@@ -64,7 +67,7 @@ export {
 } from "./todo-types.ts";
 export {
 	getTodoWidgetLines,
-	getTodoWidgetModel,
+	
 	type TodoWidgetModel,
 	type TodoWidgetRow,
 } from "./todo-widget.ts";

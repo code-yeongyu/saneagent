@@ -34,8 +34,10 @@ afterEach(async () => {
 	await Promise.all(directories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-function runtime(options: Parameters<CreateAgentSessionRuntimeFactory>[0]): CreateAgentSessionRuntimeResult {
-	new ProjectTrustStore(options.agentDir).set(options.cwd, true);
+async function runtime(
+	options: Parameters<CreateAgentSessionRuntimeFactory>[0],
+): Promise<CreateAgentSessionRuntimeResult> {
+	await new ProjectTrustStore(options.agentDir).set(options.cwd, true);
 	return {
 		session: {
 			...fakeSessionBase(options),
@@ -46,7 +48,7 @@ function runtime(options: Parameters<CreateAgentSessionRuntimeFactory>[0]): Crea
 			favoriteModels: [],
 			scopedModels: [],
 			isBashRunning: false,
-			extensionRunner: { hasHandlers: () => false, emit: async () => {} },
+			extensionRunner: { getFlagValues: () => new Map(), hasHandlers: () => false, emit: async () => {} },
 			abort: async () => {},
 			waitForIdle: async () => {},
 			dispose: () => {},
@@ -84,5 +86,55 @@ test("a failed entry build frees the path even when the claim release rejects, s
 	await expect(registry.openSession({ cwd: dir, sessionPath: path })).resolves.toMatchObject({
 		sessionId: expect.any(String),
 	});
+	expect(registry.list()).toHaveLength(1);
+});
+
+// senpi#3491 item 1: a concurrent open parked behind the failing open's claim must be woken by that
+// open's rollback (not by the close grace deadline), and the rollback must give the claim back.
+test("a failed entry build releases its claim and wakes an open parked behind it", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "senpi-3491-parked-"));
+	directories.push(dir);
+	const path = join(dir, "parked.jsonl");
+	const firstClaim = Promise.withResolvers<void>();
+	const firstClaimEntered = Promise.withResolvers<void>();
+	const released: string[] = [];
+	let claims = 0;
+	const reservations: SessionPathReservations = {
+		claim: async (): Promise<SessionPathOwner | undefined> => {
+			claims += 1;
+			if (claims === 1) {
+				firstClaimEntered.resolve();
+				await firstClaim.promise;
+			}
+			return undefined;
+		},
+		release: async (sessionPath) => {
+			released.push(sessionPath);
+		},
+		setAttached: () => {},
+	};
+	// Everything before the claim wait is synchronous, so the rollback wakes the parked open within microtasks;
+	// a waiter woken only by this deadline fails with claim_in_progress instead.
+	const registry = new RpcSessionRegistry({
+		agentDir: dir,
+		createRuntime: async (options) => runtime(options),
+		pathReservations: reservations,
+		closeGraceMs: 1_000,
+	});
+
+	build.failNext = true;
+	const failing = registry.openSession({ cwd: dir, sessionPath: path });
+	const failed = expect(failing).rejects.toThrow("synthetic entry build failure");
+	await firstClaimEntered.promise;
+
+	const parkedOpen = registry.openSession({ cwd: dir, sessionPath: path });
+	// No warm or closing entry to wait on: one macrotask turn lets the second open run up to its claim wait.
+	await new Promise<void>((resolve) => setImmediate(resolve));
+
+	firstClaim.resolve();
+	await failed;
+	await expect(parkedOpen).resolves.toMatchObject({ sessionId: expect.any(String) });
+	expect(released).toEqual([path]);
+	expect(claims).toBe(2);
 	expect(registry.list()).toHaveLength(1);
 });

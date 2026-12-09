@@ -144,7 +144,7 @@ describe("senpi#2093: environment context message", () => {
 		const sessionFile = harness.sessionManager.getSessionFile();
 		if (!sessionFile) throw new Error("persisted harness has no session file");
 
-		const resumed = SessionManager.open(sessionFile).buildSessionContext().messages;
+		const resumed = (await SessionManager.open(sessionFile).buildSessionContext()).messages;
 		expect(roles(resumed)).toEqual([`custom:${ENVIRONMENT_CONTEXT_MESSAGE_TYPE}`, "user", "assistant"]);
 		expect(getMessageText(resumed[0])).toBe(expectedText(harness, DAY_ONE));
 
@@ -164,7 +164,12 @@ describe("senpi#2093: environment context message", () => {
 		await harness.session.prompt("two");
 
 		await harness.session.compact();
-		expect(harness.session.messages[0]?.role).toBe("compactionSummary");
+		// The compaction pins the session's first user message verbatim ahead of its summary (oh-my-openagent#9570).
+		expect(harness.session.messages.slice(0, 2).map((message) => message.role)).toEqual([
+			"user",
+			"compactionSummary",
+		]);
+		expect(getMessageText(harness.session.messages[0])).toBe("one");
 
 		harness.setResponses([fauxAssistantMessage("third")]);
 		await harness.session.prompt("three");

@@ -1,8 +1,9 @@
 import type { AssistantMessage, AssistantMessageDiagnostic } from "@earendil-works/pi-ai";
+import { LONG_CONTEXT_FALLBACK_DIAGNOSTIC, LONG_CONTEXT_FALLBACK_NOTICE } from "../../../core/provider-notices.ts";
 import { theme } from "../theme/theme.ts";
 
 export const CONTINUITY_DIAGNOSTIC_TYPE = "claude_sdk_oauth_session_continuity";
-export const RESUME_FALLBACK_DIAGNOSTIC_TYPE = "claude_sdk_oauth_resume_fallback";
+const RESUME_FALLBACK_DIAGNOSTIC_TYPE = "claude_sdk_oauth_resume_fallback";
 
 /** Only degradation kinds reach the transcript; healthy kinds stay in session.log and RPC. */
 const DEGRADATION_KINDS = new Set(["flatten", "disabled"]);
@@ -10,6 +11,18 @@ const DEGRADATION_KINDS = new Set(["flatten", "disabled"]);
 const KIND_LABELS: Readonly<Record<string, string>> = {
 	flatten: "Session continuity lost - resent the full conversation",
 	disabled: "Session continuity disabled (resumeMode: off) - resending the conversation each turn",
+};
+
+/**
+ * A flatten the session asked for (compaction, model switch, tree navigation, a config-dir account move) is an
+ * expected rebuild, not lost continuity; the observation marks it `expectedRebuild` (senpi#1976).
+ */
+const REBUILD_LABELS: Readonly<Record<string, string>> = {
+	tainted_compaction: "Session context rebuilt after compaction",
+	model_changed: "Session context rebuilt after the model change",
+	branch_diverged: "Session context rebuilt after tree navigation",
+	tainted_fork: "Session context rebuilt after tree navigation",
+	cross_root_unsupported: "Session context rebuilt for another account's config directory",
 };
 
 const RESUME_FALLBACK_LABEL = "Session continuity lost - resume failed, resent the full conversation";
@@ -20,6 +33,9 @@ type ContinuityDetails = {
 	payloadBytes?: number;
 	collapsedDirectives?: number;
 	settingSource?: string;
+	expectedRebuild?: boolean;
+	cacheRead?: number;
+	cacheWrite?: number;
 };
 
 const SETTING_SOURCE_LABELS: Readonly<Record<string, string>> = {
@@ -38,6 +54,9 @@ function continuityDetails(diagnostic: AssistantMessageDiagnostic): ContinuityDe
 		...(typeof details.payloadBytes === "number" ? { payloadBytes: details.payloadBytes } : {}),
 		...(typeof details.collapsedDirectives === "number" ? { collapsedDirectives: details.collapsedDirectives } : {}),
 		...(typeof details.settingSource === "string" ? { settingSource: details.settingSource } : {}),
+		...(details.expectedRebuild === true ? { expectedRebuild: true } : {}),
+		...(typeof details.cacheRead === "number" ? { cacheRead: details.cacheRead } : {}),
+		...(typeof details.cacheWrite === "number" ? { cacheWrite: details.cacheWrite } : {}),
 	};
 }
 
@@ -46,6 +65,18 @@ function formatBytes(bytes: number): string {
 	if (bytes < 1024) return `${bytes}B`;
 	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
 	return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
+}
+
+function formatTokens(tokens: number): string {
+	if (tokens < 1000) return `${tokens}`;
+	if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(1)}K`;
+	return `${(tokens / 1_000_000).toFixed(1)}M`;
+}
+
+/** The turn's prompt-cache bill when the SDK result reported it: a cold re-send reads nothing and writes everything. */
+function cacheSuffix(details: ContinuityDetails): string {
+	if (details.cacheRead === undefined && details.cacheWrite === undefined) return "";
+	return ` - cache read ${formatTokens(details.cacheRead ?? 0)} / write ${formatTokens(details.cacheWrite ?? 0)} tokens`;
 }
 
 /**
@@ -81,8 +112,16 @@ export class ContinuityNoticeTracker {
 	}
 
 	noticeFor(message: AssistantMessage): string | undefined {
+		const notices: string[] = [];
 		for (const diagnostic of message.diagnostics ?? []) {
-			if (diagnostic.type === RESUME_FALLBACK_DIAGNOSTIC_TYPE) return this.format(RESUME_FALLBACK_LABEL);
+			if (diagnostic.type === RESUME_FALLBACK_DIAGNOSTIC_TYPE) {
+				notices.push(this.format(RESUME_FALLBACK_LABEL));
+				continue;
+			}
+			if (diagnostic.type === LONG_CONTEXT_FALLBACK_DIAGNOSTIC) {
+				notices.push(this.format(LONG_CONTEXT_FALLBACK_NOTICE));
+				continue;
+			}
 			const details = continuityDetails(diagnostic);
 			if (!details || !DEGRADATION_KINDS.has(details.kind)) continue;
 			if (details.kind === "disabled") {
@@ -93,16 +132,23 @@ export class ContinuityNoticeTracker {
 				const where =
 					details.settingSource === undefined ? undefined : SETTING_SOURCE_LABELS[details.settingSource];
 				if (where !== undefined) {
-					return this.format(
-						`Session continuity disabled (resumeMode: off, set by ${where}) - resending the conversation each turn${payloadSuffix(details)}`,
+					notices.push(
+						this.format(
+							`Session continuity disabled (resumeMode: off, set by ${where}) - resending the conversation each turn${payloadSuffix(details)}`,
+						),
 					);
+					continue;
 				}
 			}
+			const rebuilt =
+				details.kind === "flatten" && details.expectedRebuild === true && details.reason !== undefined
+					? REBUILD_LABELS[details.reason]
+					: undefined;
 			const label = KIND_LABELS[details.kind] ?? "Session continuity degraded";
-			const base = details.reason ? `${label} (${details.reason})` : label;
-			return this.format(`${base}${payloadSuffix(details)}`);
+			const base = rebuilt ?? (details.reason ? `${label} (${details.reason})` : label);
+			notices.push(this.format(`${base}${payloadSuffix(details)}${cacheSuffix(details)}`));
 		}
-		return undefined;
+		return notices.length > 0 ? notices.join("\n") : undefined;
 	}
 
 	private format(text: string): string {

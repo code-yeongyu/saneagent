@@ -22,6 +22,7 @@ const WORKSPACE = {
 	"@earendil-works/chord": "packages/chord/src",
 	"@earendil-works/pi-ai": "packages/ai/src",
 	"@earendil-works/pi-agent-core": "packages/agent/src",
+	"@earendil-works/pi-realm-registry": "packages/realm-registry/src",
 	"@earendil-works/pi-telemetry": "packages/telemetry/src",
 	"@earendil-works/pi-tui": "packages/tui/src",
 };
@@ -48,7 +49,20 @@ const BUDGETS = {
 			// +2 (senpi#4272 S02c): assistant-capture-record.ts separates frozen-value construction to keep files
 			// below 250 pure LOC; assistant-seed-frontier.ts shares the producer/projector frontier contract.
 			// Both are browser-safe leaves without new runtime dependencies. Measured: 33 files.
-			maxFiles: 33,
+			// +1 (senpi#4099): auth/pool/login-id.ts, the one-function leaf that stamps a fresh loginId on a sign-in's
+			// credential so a re-login (never a token refresh) releases a billing-pinned fallback. Measured: 34 files.
+			// +3 (senpi#3975): api/lazy.ts keeps the diagnostic a credential pool attaches to its all-blocked refusal
+			// (a rate limit with the soonest unblock time), read through provider-diagnostic.ts, which validates it
+			// against utils/provider-diagnostic-vocabulary.ts from utils/provider-diagnostic-carrier.ts. All three are
+			// dependency-free leaves. Measured with senpi#4099 in the graph: 36 files.
+			// +1 (senpi#8286): provider-diagnostic-account-pool.ts, the dependency-free leaf provider-diagnostic.ts validates
+			// an all-blocked pool's per-account list and next step with. Measured: 37 files.
+			// +2 (senpi#5107): auth/sign-out-gate.ts, the dependency-free leaf that scopes a running sign-out to one account,
+			// and auth/refused-refresh.ts, which clears a refused refresh token using only modules already in this graph.
+			// Measured: 39 files.
+			// +1 (senpi#3407): auth/oauth-refresh-continuity.ts, the dependency-free leaf oauth-refresh.ts binds a completed
+			// refresh to its tokens and compares the accounts of two credentials with. Measured: 40 files.
+			maxFiles: 40,
 			forbid: ["providers/", "models.generated.ts", "index.ts", "utils/validation.ts", "utils/typebox-helpers.ts"],
 		},
 		"./utils/*": {
@@ -63,6 +77,8 @@ const BUDGETS = {
 	},
 	"packages/agent": {
 		"./harness/runtime/reducer": { maxFiles: 1 },
+		// The read folder a Worker-bundled tool host imports: no agent loop, no AI package (tools-core in coding-agent).
+		"./read-folders": { maxFiles: 10, forbid: ["packages/ai/", "agent-loop.ts", "harness/runtime/", "harness/env/"] },
 		"./harness/context": { maxFiles: 6, forbid: ["harness/runtime/", "harness/execution/", "packages/ai/"] },
 		// 6: windows-process-tree.ts, the leaf that plans Windows tree kills by creation time (senpi#2999).
 		"./harness/env/nodejs": { maxFiles: 6, forbid: ["packages/ai/", "harness/runtime/"] },
@@ -134,7 +150,13 @@ for (const [pkgDir, budgets] of Object.entries(BUDGETS)) {
 			failures += 1;
 			continue;
 		}
-		const target = typeof declared === "string" ? declared : declared.import;
+		// An export served from a bundle names its compiled module through its declaration (scripts/bundle-entry-points.mjs).
+		const target =
+			typeof declared === "string"
+				? declared
+				: declared.import?.startsWith("./dist/bundle/")
+					? declared.types.replace(/\.d\.ts$/, ".js")
+					: declared.import;
 		for (const [name, distPath] of expand(pkgDir, entry, target)) {
 			const source = sourceFor(pkgDir, distPath);
 			if (!source) {

@@ -1,6 +1,7 @@
 import type { AssistantProgress } from "@earendil-works/pi-ai";
 import type { ClientMessageIdentity } from "../../core/client-message-identity.ts";
 import type { JsonAgentSessionEvent } from "../json-event.ts";
+import type { RpcSessionLifecycleEvent } from "./lifecycle-delivery.ts";
 import type {
 	RpcAccountFailoverEvent,
 	RpcAuthAccountsChangedEvent,
@@ -8,7 +9,10 @@ import type {
 	RpcExtensionUIRequest,
 	RpcOpenQueuedEvent,
 	RpcSecretInputSettledEvent,
+	RpcSessionArchivedChangedEvent,
+	RpcSessionSettledChangedEvent,
 	RpcSessionParkedEvent,
+	RpcSessionReleasedEvent,
 	RpcSessionReplacedEvent,
 } from "./rpc-types.ts";
 import type { RpcSocketClosingEvent } from "./socket-closing.ts";
@@ -17,7 +21,10 @@ import type { RpcSocketClosingEvent } from "./socket-closing.ts";
 export type RpcProviderAccountEvent = RpcAuthAccountsChangedEvent | RpcAccountFailoverEvent;
 export type RpcClientEvent =
 	| RpcSecretInputSettledEvent
-	| (JsonAgentSessionEvent & ClientMessageIdentity & { readonly clientMessages?: readonly ClientMessageIdentity[] })
+	| (Exclude<JsonAgentSessionEvent, { type: "session_lifecycle" }> &
+			ClientMessageIdentity & { readonly clientMessages?: readonly ClientMessageIdentity[] })
+	// The host stamps each lifecycle delivery with the wire-only `observedAt` (senpi#4286).
+	| RpcSessionLifecycleEvent
 	| RpcProviderAccountEvent
 	| RpcExtensionEvent
 	| RpcExtensionUIRequest
@@ -31,6 +38,12 @@ export type RpcClientEvent =
 	// because it REPLACES `session_closed` for that handle: a client that treats it as
 	// a close loses the session it was told to reopen by path.
 	| RpcSessionParkedEvent
+	// A quiet takeover let this connection go (senpi#5732); the session runs on for its new holder.
+	| RpcSessionReleasedEvent
+	// `set_session_archived` (from any client) changed the session's archived flag.
+	| RpcSessionArchivedChangedEvent
+	// `set_session_settled` (from any client) changed the session's Done flag.
+	| RpcSessionSettledChangedEvent
 	// The host accepted an open_session and says where it is queued; the client also uses it to
 	// switch that open to its post-acknowledgement deadline (senpi#2209).
 	| RpcOpenQueuedEvent

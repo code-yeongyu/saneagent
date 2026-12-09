@@ -1,6 +1,6 @@
 import { LEGACY_PROVIDER_IDS } from "../../legacy-provider-ids.ts";
 import type { ProviderEnv } from "../../types.ts";
-import type { Credential } from "../types.ts";
+import type { AccountLoginReceipt, Credential, OAuthAuth, OAuthCredential, OAuthCredentials } from "../types.ts";
 
 export type { Credential };
 
@@ -8,7 +8,25 @@ export const DEFAULT_SLOT_NAME = "default";
 
 export type CredentialSlotSource = "login" | "import" | "env";
 
-export type CredentialSlot = {
+/** The named OAuth fields a slot carries; no index signature, so a misspelled slot field does not compile. */
+type SlotOAuthFields = Pick<
+	OAuthCredential,
+	| "refresh"
+	| "access"
+	| "expires"
+	| "route"
+	| "issuer"
+	| "subject"
+	| "clientId"
+	| "email"
+	| "idToken"
+	| "scopes"
+	| "planUsageEnabled"
+	| "loginId"
+	| "refreshContinuity"
+>;
+
+export type CredentialSlot = Partial<SlotOAuthFields> & {
 	/** Immutable operational identity. */
 	name: string;
 	/** Optional presentation metadata; never used for credential selection. */
@@ -20,7 +38,32 @@ export type CredentialSlot = {
 	expires?: number;
 	/** Provider-scoped values this account carries (a Kimi region, a Cloudflare account id). */
 	env?: ProviderEnv;
+	/** The account signed out: its tokens are cleared and rotation never hands it to a session. */
+	signedOut?: boolean;
 };
+
+const OAUTH_ACCOUNT_FIELDS = [
+	"route",
+	"issuer",
+	"subject",
+	"clientId",
+	"email",
+	"idToken",
+	"scopes",
+	"planUsageEnabled",
+	"signedOut",
+	"refreshContinuity",
+] as const;
+
+/** Replace account metadata as a unit; an absent field must not inherit a sibling's identity. */
+function withOAuthAccountFields<T extends object>(target: T, source: OAuthCredentials | CredentialSlot): T {
+	const next = { ...target };
+	for (const field of OAUTH_ACCOUNT_FIELDS) {
+		if (source[field] === undefined) Reflect.deleteProperty(next, field);
+		else Reflect.set(next, field, source[field]);
+	}
+	return next;
+}
 
 export type PooledCredential = Credential & {
 	accounts?: CredentialSlot[];
@@ -194,8 +237,64 @@ export function listSlots(credential: PooledCredential | undefined): CredentialS
 	return slots.length > 0 ? [...slots] : [slotFromFlatCredential(credential)];
 }
 
+function signedOutMaterial(value: { signedOut?: boolean; access?: string; refresh?: string; key?: string }): boolean {
+	return value.signedOut === true || (!value.access && !value.refresh && value.key === undefined);
+}
+
+/**
+ * An OAuth registration a sign-out left behind: the flat fields and every pooled account are signed out or hold no
+ * material, so no request can resolve against it. It is kept for re-login, never counted as configured (senpi#6884).
+ */
+export function isSignedOutRegistration(credential: PooledCredential | undefined): boolean {
+	return (
+		credential?.type === "oauth" && signedOutMaterial(credential) && storedSlots(credential).every(signedOutMaterial)
+	);
+}
+
 export function findSlot(credential: PooledCredential | undefined, name: string): CredentialSlot | undefined {
 	return listSlots(credential).find((slot) => slot.name === name);
+}
+
+function sameSiwcRegistration(credential: OAuthCredential, slot: CredentialSlot): boolean {
+	return (
+		credential.route === "siwc" &&
+		slot.route === "siwc" &&
+		(["issuer", "subject", "clientId"] as const).every(
+			(field) =>
+				typeof credential[field] === "string" &&
+				credential[field].trim() !== "" &&
+				credential[field] === slot[field],
+		)
+	);
+}
+
+/** Finds the single slot represented by the flat OAuth credential, if it can be identified. */
+export function findFlatOAuthSlot(
+	credential: OAuthCredential,
+	accountIdentity?: OAuthAuth["accountIdentity"],
+): CredentialSlot | undefined {
+	const slots = listSlots(credential);
+	const tokenMatches = slots.filter(
+		(slot) =>
+			(credential.access !== "" && slot.access === credential.access) ||
+			(credential.refresh !== "" && slot.refresh === credential.refresh),
+	);
+	if (tokenMatches.length > 0) return tokenMatches.length === 1 ? tokenMatches[0] : undefined;
+	if (credential.route === "siwc") {
+		const registrations = slots.filter((slot) => sameSiwcRegistration(credential, slot));
+		return registrations.length === 1 ? registrations[0] : undefined;
+	}
+	if (!accountIdentity || !credential.access) return undefined;
+	const identity = accountIdentity(credential);
+	if (!identity) return undefined;
+	const identityMatches = slots.filter(
+		(slot) =>
+			slot.route !== "siwc" &&
+			typeof slot.access === "string" &&
+			slot.access !== "" &&
+			accountIdentity({ access: slot.access }) === identity,
+	);
+	return identityMatches.length === 1 ? identityMatches[0] : undefined;
 }
 
 /**
@@ -230,7 +329,10 @@ function projectFlatFields(credential: PooledCredential, slot: CredentialSlot): 
 	const env = slot.env === undefined ? {} : { env: slot.env };
 	if (credential.type === "oauth") {
 		if (slot.access === undefined || slot.refresh === undefined || slot.expires === undefined) return credential;
-		return { ...credential, access: slot.access, refresh: slot.refresh, expires: slot.expires, ...env };
+		return withOAuthAccountFields(
+			{ ...credential, access: slot.access, refresh: slot.refresh, expires: slot.expires, ...env },
+			slot,
+		);
 	}
 	return { ...credential, key: slot.key, ...env };
 }
@@ -278,21 +380,27 @@ export function projectSlot(credential: PooledCredential | undefined, name: stri
 	const env = slot.env === undefined ? {} : { env: slot.env };
 	if (flat.type === "oauth") {
 		if (slot.access === undefined || slot.refresh === undefined || slot.expires === undefined) return undefined;
-		return { ...flat, access: slot.access, refresh: slot.refresh, expires: slot.expires, ...env };
+		return withOAuthAccountFields(
+			{ ...flat, access: slot.access, refresh: slot.refresh, expires: slot.expires, ...env },
+			slot,
+		);
 	}
 	return { ...flat, key: slot.key, ...env };
 }
 
 function slotFromFlatCredentialNamed(credential: Credential, name: string): CredentialSlot {
 	if (credential.type === "oauth") {
-		return {
-			name,
-			source: "login",
-			access: credential.access,
-			refresh: credential.refresh,
-			expires: credential.expires,
-			...credentialSlotEnv(credential),
-		};
+		return withOAuthAccountFields(
+			{
+				name,
+				source: "login" as const,
+				access: credential.access,
+				refresh: credential.refresh,
+				expires: credential.expires,
+				...credentialSlotEnv(credential),
+			},
+			credential,
+		);
 	}
 	return { name, source: "login", key: credential.key, ...credentialSlotEnv(credential) };
 }
@@ -356,6 +464,23 @@ export class EmptyApiKeyError extends Error {
 	}
 }
 
+/**
+ * A reauthorization signed in a different ChatGPT account than the saved one it was started for (#5003). Nothing
+ * is written: the selected account keeps its registration and the other sign-in is not silently swapped in.
+ */
+export class ReauthorizeAccountMismatchError extends Error {
+	override readonly name = "ReauthorizeAccountMismatchError";
+
+	readonly slotName: string;
+
+	constructor(slotName: string) {
+		super(
+			`Signed in to a different ChatGPT account than '${slotName}'; nothing was changed. Sign in as that account, or add the other one as a new account.`,
+		);
+		this.slotName = slotName;
+	}
+}
+
 /** True when an API-key credential names a `key` that is blank, whitespace or not a string. */
 function hasBlankKey(credential: Credential): boolean {
 	if (credential.type !== "api_key" || !Object.hasOwn(credential, "key")) return false;
@@ -398,10 +523,12 @@ export function assertLoginKeyPresent(credential: Credential): void {
  * accounts is a re-login of that account, not a new one (omo#9633): see
  * `replaceSameAccount`.
  */
+type OnAllocated = (name: string, origin: AccountLoginReceipt["origin"]) => void;
+
 export function appendLoginSlot(
 	stored: PooledCredential | undefined,
 	flat: Credential,
-	onAllocated?: (name: string, origin: "generated" | "provider") => void,
+	onAllocated?: OnAllocated,
 	options?: AppendLoginSlotOptions,
 ): Credential {
 	assertLoginKeyPresent(flat);
@@ -424,23 +551,58 @@ export function appendLoginSlot(
 		if (!provided) onAllocated?.(DEFAULT_SLOT_NAME, "generated");
 		return flat;
 	}
+	const target =
+		provided || options?.reauthorizeSlot === undefined ? undefined : findSlot(current, options.reauthorizeSlot);
+	if (target) {
+		assertSameReauthorizedAccount(target, flat, options?.accountIdentity);
+		return restoreReauthorizedSlot(current, target, flat, onAllocated);
+	}
 	const storedAccounts = Array.isArray(current.accounts) ? current.accounts : undefined;
 	if (!provided && "signedOut" in current && current.signedOut === true) {
-		// Sign-out keeps only the registration for a later sign-in (senpi#5003 W7). That sign-in takes over
-		// the flat projection; as a sibling slot it would leave the provider resolving to the signed-out copy.
+		// Sign-out keeps only the registration for a later sign-in (senpi#5003 W7). A sign-in of that same SIWC
+		// account restores it in place; another one takes over the flat projection as a new account, and a pin on
+		// a signed-out account is dropped so selection cannot keep choosing the dead copy (senpi#5107).
+		const same = findSameSiwcAccount(listSlots(current), flat);
+		if (same && storedAccounts) return restoreReauthorizedSlot(current, same, flat, onAllocated);
 		const name = storedAccounts ? nextLoginSlotName(current) : DEFAULT_SLOT_NAME;
 		const base = storedAccounts ? upsertSlot(current, slotFromFlatCredentialNamed(flat, name)) : current;
 		const next = { ...base, ...flat, ...(storedAccounts ? { accounts: base.accounts } : {}) };
 		Reflect.deleteProperty(next, "signedOut");
-		onAllocated?.(name, "generated");
+		if (next.pinned !== undefined && storedAccounts?.some((slot) => slot.name === next.pinned && slot.signedOut)) {
+			Reflect.deleteProperty(next, "pinned");
+		}
+		onAllocated?.(name, same ? "replaced" : "generated");
 		return next;
 	}
 	if (provided) {
 		// A pool merges onto the stored pool; a flat current keeps the whole-write
 		// shape because the provider's accounts already carry this login.
-		return storedAccounts ? mergeProvidedPool(current, storedAccounts, provided) : flat;
+		return storedAccounts ? signedInProjection(mergeProvidedPool(current, storedAccounts, provided)) : flat;
 	}
-	const replaced = replaceSameAccount(current, flat, options?.accountIdentity, onAllocated);
+	if (flat.type === "oauth" && flat.route === "siwc") {
+		const existing = listSlots(current);
+		const matched = findSameSiwcAccount(existing, flat);
+		if (matched) {
+			const replacement = {
+				...slotFromFlatCredentialNamed(flat, matched.name),
+				...(matched.displayName === undefined ? {} : { displayName: matched.displayName }),
+			};
+			const next = slotMirrorsFlat(current, matched) ? projectFlatFields(current, replacement) : current;
+			onAllocated?.(matched.name, "replaced");
+			if (!storedAccounts) return next;
+			const pooled: PooledCredential = {
+				...next,
+				accounts: existing.map((slot) => (slot === matched ? replacement : slot)),
+			};
+			return pooled;
+		}
+	}
+	// Sign in with ChatGPT names an account by its issuer, subject and issued client ID (matched above). Without
+	// that tuple, a shared ChatGPT token identity is not the same SIWC sign-in, so the login is appended.
+	const replaced =
+		flat.type === "oauth" && flat.route === "siwc"
+			? undefined
+			: replaceSameAccount(current, flat, options?.accountIdentity, onAllocated);
 	if (replaced) return replaced;
 	const name = nextLoginSlotName(current);
 	const next = upsertSlot(current, slotFromFlatCredentialNamed(flat, name));
@@ -448,10 +610,100 @@ export function appendLoginSlot(
 	return next;
 }
 
+/**
+ * The saved SIWC account a login signs in again: SIWC names an account by issuer, subject and issued client ID, which
+ * a sign-out keeps. An environment account is configuration, never rewritten by a login.
+ */
+function findSameSiwcAccount(slots: readonly CredentialSlot[], flat: Credential): CredentialSlot | undefined {
+	if (flat.type !== "oauth" || flat.route !== "siwc") return undefined;
+	return slots.find(
+		(slot) =>
+			slot.source !== "env" &&
+			slot.route === "siwc" &&
+			(["issuer", "subject", "clientId"] as const).every(
+				(field) => typeof flat[field] === "string" && flat[field].trim() !== "" && flat[field] === slot[field],
+			),
+	);
+}
+
+/** A whole signed-out pool that a provider-owned login gave a signed-in account projects that account again. */
+function signedInProjection(pool: PooledCredential): PooledCredential {
+	if (!("signedOut" in pool) || pool.signedOut !== true) return pool;
+	const active = listSlots(pool).find((slot) => slot.signedOut !== true && slot.access && slot.refresh);
+	if (!active) return pool;
+	const next = projectFlatFields(pool, active);
+	Reflect.deleteProperty(next, "signedOut");
+	return next;
+}
+
 export type AppendLoginSlotOptions = {
 	/** The provider's `OAuthAuth.accountIdentity`. */
 	accountIdentity?: (credential: { access: string }) => string | undefined;
+	/** `LoginOptions.reauthorizeSlot`: the saved account this login reauthorizes. */
+	reauthorizeSlot?: string;
 };
+
+/**
+ * A reauthorization of a named saved account rewrites that account and nothing else (#5003). A signed-out account
+ * holds blank tokens, so neither the token-identity match nor the sign-in takeover can find it, and both used to
+ * append a duplicate `login-N`. The account keeps its name, label and source and drops `signedOut`; the flat
+ * projection moves to it when it carried that account or when the whole credential was signed out.
+ */
+/**
+ * The identity a reauthorization must keep. SIWC names an account by issuer, subject and issued client ID, which a
+ * sign-out keeps. A legacy Codex account is named by its token identity, or, once signed out and without a token,
+ * by its workspace (`accountId`). A field the saved account never recorded cannot be compared and is not checked.
+ */
+function assertSameReauthorizedAccount(
+	target: CredentialSlot,
+	flat: Credential,
+	accountIdentity: AppendLoginSlotOptions["accountIdentity"],
+): void {
+	if (flat.type !== "oauth") return;
+	const saved = target as CredentialSlot & Record<string, unknown>;
+	const fresh = flat as Credential & Record<string, unknown>;
+	const differs = (field: string) =>
+		typeof saved[field] === "string" &&
+		saved[field] !== "" &&
+		typeof fresh[field] === "string" &&
+		saved[field] !== fresh[field];
+	if ((saved.route ?? "codex") !== (flat.route ?? "codex")) throw new ReauthorizeAccountMismatchError(target.name);
+	if (flat.route === "siwc") {
+		if (["issuer", "subject", "clientId"].some(differs)) throw new ReauthorizeAccountMismatchError(target.name);
+		return;
+	}
+	const savedIdentity =
+		accountIdentity && typeof target.access === "string" && target.access !== ""
+			? accountIdentity({ access: target.access })
+			: undefined;
+	const freshIdentity = accountIdentity?.(flat);
+	if (savedIdentity !== undefined && freshIdentity !== undefined) {
+		if (savedIdentity !== freshIdentity) throw new ReauthorizeAccountMismatchError(target.name);
+		return;
+	}
+	if (differs("accountId")) throw new ReauthorizeAccountMismatchError(target.name);
+}
+
+function restoreReauthorizedSlot(
+	current: PooledCredential,
+	target: CredentialSlot,
+	flat: Credential,
+	onAllocated: OnAllocated | undefined,
+): Credential {
+	onAllocated?.(target.name, "replaced");
+	if (!Array.isArray(current.accounts) || current.accounts.length === 0) return flat;
+	const fresh: CredentialSlot = {
+		...slotFromFlatCredentialNamed(flat, target.name),
+		...(target.displayName === undefined ? {} : { displayName: target.displayName }),
+		...(target.source === undefined ? {} : { source: target.source }),
+	};
+	const accounts = listSlots(current).map((slot) => (slot.name === target.name ? fresh : slot));
+	const wholeSignedOut = "signedOut" in current && current.signedOut === true;
+	const reproject = wholeSignedOut || slotMirrorsFlat(current, target);
+	const next: PooledCredential = { ...(reproject ? projectFlatFields(current, fresh) : current), accounts };
+	if (reproject) Reflect.deleteProperty(next, "signedOut");
+	return next;
+}
 
 /**
  * A login of an account that is already saved rewrites that account instead of
@@ -473,30 +725,34 @@ function replaceSameAccount(
 	current: PooledCredential,
 	flat: Credential,
 	accountIdentity: AppendLoginSlotOptions["accountIdentity"],
-	onAllocated: ((name: string, origin: "generated" | "provider") => void) | undefined,
+	onAllocated: OnAllocated | undefined,
 ): Credential | undefined {
 	if (!accountIdentity || flat.type !== "oauth") return undefined;
 	const identity = accountIdentity(flat);
 	if (identity === undefined) return undefined;
 	const slots = listSlots(current);
+	// A token identity names a ChatGPT account, not a sign-in: the legacy Codex route and Sign in with ChatGPT
+	// hold separate grants for one person, so a login replaces only a slot on its own route (#5003).
+	const route = flat.route ?? "codex";
 	const matches = slots.filter(
 		(slot) =>
-			slot.source !== "env" && slot.access !== undefined && accountIdentity({ access: slot.access }) === identity,
+			slot.source !== "env" &&
+			(slot.route ?? "codex") === route &&
+			slot.access !== undefined &&
+			accountIdentity({ access: slot.access }) === identity,
 	);
 	const kept = matches[0];
 	if (!kept) return undefined;
 	if (!Array.isArray(current.accounts) || current.accounts.length === 0) {
-		onAllocated?.(kept.name, "generated");
+		onAllocated?.(kept.name, "replaced");
 		return flat;
 	}
+	// Built through the account-field projection, so the slot carries the login's account fields (legacy route only;
+	// SIWC matches by tuple above); a hand-copied token triple dropped them (#5003).
 	const fresh: CredentialSlot = {
-		name: kept.name,
+		...slotFromFlatCredentialNamed(flat, kept.name),
 		...(kept.displayName === undefined ? {} : { displayName: kept.displayName }),
 		...(kept.source === undefined ? {} : { source: kept.source }),
-		access: flat.access,
-		refresh: flat.refresh,
-		expires: flat.expires,
-		...credentialSlotEnv(flat),
 	};
 	const dropped = new Set(matches.slice(1).map((slot) => slot.name));
 	const accounts = slots.flatMap((slot) => (slot === kept ? [fresh] : dropped.has(slot.name) ? [] : [slot]));
@@ -509,7 +765,7 @@ function replaceSameAccount(
 		const order = next.order.map((name) => (dropped.has(name) ? kept.name : name));
 		next.order = order.filter((name, index) => order.indexOf(name) === index);
 	}
-	onAllocated?.(kept.name, "generated");
+	onAllocated?.(kept.name, "replaced");
 	return next;
 }
 
@@ -570,39 +826,46 @@ export function repairManagedSentinelSlots(providerId: string, credential: Crede
 	return repaired;
 }
 
-/**
- * Merges a rotated OAuth credential back into the pool: the slot whose material
- * matches the pre-refresh flat fields is updated in place together with those
- * flat fields, while every sibling and the pin survive byte-identical. A flat
- * current entry keeps today's whole-write shape.
- */
-/**
- * Merges a rotated OAuth credential into the NAMED slot. The flat top-level
- * projection rotates only when it mirrored that slot's previous material, so
- * refreshing a secondary slot never disturbs what an older binary reads.
- */
-export function mergeRefreshedSlot(current: PooledCredential, name: string, refreshed: Credential): Credential {
+/** Rotates a named slot and, only when identified as the same account, its flat projection. */
+export function mergeRefreshedSlot(
+	current: PooledCredential,
+	name: string,
+	refreshed: Credential,
+	flatSlot?: CredentialSlot | null,
+): Credential {
 	if (refreshed.type !== "oauth" || current.type !== "oauth") return current;
 	if (!Array.isArray(current.accounts) || current.accounts.length === 0) return mergeRefreshed(current, refreshed);
 	const target = current.accounts.find((slot) => slot.name === name);
 	if (!target) return current;
-	const rotated = { access: refreshed.access, refresh: refreshed.refresh, expires: refreshed.expires };
+	const rotated = withOAuthAccountFields(
+		{ access: refreshed.access, refresh: refreshed.refresh, expires: refreshed.expires },
+		refreshed,
+	);
 	const accounts = current.accounts.map((slot) => (slot === target ? { ...slot, ...rotated } : slot));
-	const mirrorsFlat = target.access === current.access || target.refresh === current.refresh;
+	const matchedFlat = flatSlot === undefined ? findFlatOAuthSlot(current) : flatSlot;
+	const mirrorsFlat = matchedFlat?.name === target.name;
 	return mirrorsFlat ? { ...current, ...rotated, accounts } : { ...current, accounts };
 }
 
-export function mergeRefreshed(current: PooledCredential, refreshed: Credential): Credential {
+/** Rotates the flat credential and its identified slot without guessing an account. */
+export function mergeRefreshed(
+	current: PooledCredential,
+	refreshed: Credential,
+	matchedSlot?: CredentialSlot | null,
+): Credential {
 	if (!Array.isArray(current.accounts) || current.accounts.length === 0) {
 		return refreshed;
 	}
 	if (refreshed.type !== "oauth" || current.type !== "oauth") return refreshed;
-	const target = current.accounts.find((slot) => slot.access === current.access || slot.refresh === current.refresh);
-	const rotated = {
-		access: refreshed.access,
-		refresh: refreshed.refresh,
-		expires: refreshed.expires,
-	};
+	const target = matchedSlot === undefined ? findFlatOAuthSlot(current) : matchedSlot;
+	const rotated = withOAuthAccountFields(
+		{
+			access: refreshed.access,
+			refresh: refreshed.refresh,
+			expires: refreshed.expires,
+		},
+		refreshed,
+	);
 	const accounts = target
 		? current.accounts.map((slot) => (slot === target ? { ...slot, ...rotated } : slot))
 		: current.accounts;

@@ -6,6 +6,8 @@ import net from "node:net";
 import { mock } from "node:test";
 import { runHostSupervisor } from "../../src/modes/rpc/host-lifecycle.ts";
 import { attachJsonlLineReader } from "../../src/modes/rpc/jsonl.ts";
+import { createServerArgs } from "../helpers/net-server-args.ts";
+import { signalEndpointReady } from "../helpers/rpc-endpoint-ready.ts";
 import { admitInternalConnection } from "../helpers/sealed-internal-admit.ts";
 
 const [mode, socket, agentDir] = process.argv.slice(2);
@@ -96,15 +98,17 @@ if (mode === "host" || mode === "successor-host") {
 		}
 		return rename(...args);
 	});
-	mock.method(net, "createServer", (accept: (peer: net.Socket) => void) => {
-		const server = createServer((peer) => {
+	const onServer = signalEndpointReady(socket, () => process.send?.({ type: "ready" }));
+	mock.method(net, "createServer", (...args: Parameters<typeof createServerArgs>) => {
+		const { options, accept } = createServerArgs(...args);
+		const server = createServer(options, (peer) => {
 			accept(peer);
 			attachJsonlLineReader(peer, (line) => {
 				const request = JSON.parse(line);
 				if (request.type === "get_protocol_info") process.send?.({ type: "public-probe" });
 			});
 		});
-		server.once("listening", () => process.send?.({ type: "ready" }));
+		onServer(server);
 		return server;
 	});
 	syncBuiltinESMExports();

@@ -19,10 +19,8 @@ import { parseArgs, resolveSessionRuntime } from "../../cli/args.ts";
 import { getAgentDir } from "../../config.ts";
 import { engineBuildIdentity } from "../../core/engine-build-identity.ts";
 import { HOST_GENERATION_ENV, HOST_INSTANCE_ID_ENV } from "./host-identity-env.ts";
-import { RPC_METHOD_CLASSES_DIGEST, RPC_METHOD_CLASSES_VERSION } from "./method-classes.ts";
+import { describeRpcMethodClasses } from "./method-classes.ts";
 import type { RpcLaunchProfile, RpcLaunchProfileCore, RpcProtocolIdentity } from "./rpc-types.ts";
-
-export { HOST_GENERATION_ENV, HOST_INSTANCE_ID_ENV };
 
 /** Identity of THIS host process, fixed for its lifetime. */
 const INSTANCE_ID = resolveInstanceId(process.env[HOST_INSTANCE_ID_ENV]);
@@ -80,6 +78,6 @@ export function protocolIdentity(agentDir: string = resolve(getAgentDir())): Rpc
 		engineOrdinal: build.ordinal,
 		launch_profile: cachedProfile,
 		agentDir,
-		method_classes: { version: RPC_METHOD_CLASSES_VERSION, digest: RPC_METHOD_CLASSES_DIGEST },
+		method_classes: describeRpcMethodClasses(),
 	};
 }

@@ -14,6 +14,7 @@ import {
 	parseKittyGraphicsProbeResponse,
 } from "./kitty-graphics-probe.ts";
 import { isMultiplexerSession, useLegacyMuxRender, viewportRenderEnabled } from "./mux.ts";
+import { copyLineSources } from "./selection-source.ts";
 import type { Terminal } from "./terminal.ts";
 import {
 	parseOscColorResponse,
@@ -34,7 +35,7 @@ import {
 import { consumeTmuxFocusEvent, DISABLE_FOCUS_REPORTING, ENABLE_FOCUS_REPORTING } from "./tmux-focus.ts";
 import { extractSegments, normalizeTerminalOutput, sliceByColumn, sliceWithWidth, visibleWidth } from "./utils.ts";
 import { planViewportInsertScroll, type ViewportInsertScrollPlan } from "./viewport-insert-scroll.ts";
-import { insertedAboveViewport } from "./viewport-shift.ts";
+import { insertedAboveViewport, movedAboveViewport } from "./viewport-shift.ts";
 
 const KITTY_SEQUENCE_PREFIX = "\x1b_G";
 const MAX_RENDER_WRITE_CHARS = 1024 * 1024;
@@ -938,12 +939,20 @@ const JOIN_BATCH = 1024;
  * which keeps a frame over a long transcript from paying a per-line iterator and push.
  */
 export function joinLineArrays(chunks: readonly (readonly string[])[]): string[] {
-	if (chunks.length <= JOIN_BATCH) return ([] as string[]).concat(...chunks);
+	if (chunks.length <= JOIN_BATCH) {
+		const result = ([] as string[]).concat(...chunks);
+		let offset = 0;
+		for (const chunk of chunks) {
+			copyLineSources(chunk, result, offset);
+			offset += chunk.length;
+		}
+		return result;
+	}
 	const batches: string[][] = [];
 	for (let start = 0; start < chunks.length; start += JOIN_BATCH) {
-		batches.push(([] as string[]).concat(...chunks.slice(start, start + JOIN_BATCH)));
+		batches.push(joinLineArrays(chunks.slice(start, start + JOIN_BATCH)));
 	}
-	return ([] as string[]).concat(...batches);
+	return joinLineArrays(batches);
 }
 
 /**
@@ -2719,7 +2728,8 @@ export abstract class TuiBase extends Container {
 		this.#scrollbackStale = false;
 		let buffer = TUI.FRAME_BEGIN;
 		buffer += this.deleteKittyImages(this.previousKittyImageIds);
-		if (!this.shouldPreserveMuxScrollback()) {
+		// Same win32 skip as fullRender: on ConPTY ESC[3J makes the host re-emit the whole buffer (#3926).
+		if (!this.shouldPreserveMuxScrollback() && process.platform !== "win32") {
 			buffer += "\x1b[3J";
 		}
 
@@ -2752,7 +2762,9 @@ export abstract class TuiBase extends Container {
 	 * The held frame of `setScrollbackReplayHold` (#2836): rows above the old viewport stay as the terminal
 	 * shows them (possibly stale), and the frame is rewritten from the old viewport top down, or from where the
 	 * old viewport's rows moved to when rows were inserted above it (senpi#3649), so rows already in the
-	 * scrollback are not written into it again. Rows the document grew by scroll naturally into scrollback in
+	 * scrollback are not written into it again. When the old viewport's rows may have moved up across its top
+	 * (senpi#3669), the rewrite starts that many rows higher, so no row that was on screen is overwritten without
+	 * reaching the scrollback. Rows the document grew by scroll naturally into scrollback in
 	 * their current form, so nothing is lost there and nothing is cleared, and a reader who scrolled up keeps
 	 * their place. Returns false when an image row is involved, so the caller replays as before.
 	 */
@@ -2764,6 +2776,8 @@ export abstract class TuiBase extends Container {
 		height: number,
 		prevViewportTop: number,
 		hardwareCursorRow: number,
+		firstChanged: number,
+		movedAbove?: number,
 	): boolean {
 		const shift = insertedAboveViewport(
 			this.previousLines,
@@ -2771,8 +2785,11 @@ export abstract class TuiBase extends Container {
 			prevViewportTop,
 			height,
 			newLines.length - this.previousLines.length,
+			firstChanged,
 		);
-		const start = Math.min(prevViewportTop + shift, Math.max(0, newLines.length - height));
+		const movedUp =
+			shift > 0 ? 0 : (movedAbove ?? movedAboveViewport(this.previousLines, newLines, prevViewportTop, height));
+		const start = Math.min(prevViewportTop + shift - movedUp, Math.max(0, newLines.length - height));
 		const rowCount = Math.max(height, newLines.length - start);
 		const rows = Array.from({ length: rowCount }, (_, index) => newLines[start + index] ?? "");
 		const previousVisible = this.getViewportRows(this.previousLines, prevViewportTop, height);
@@ -3179,7 +3196,14 @@ export abstract class TuiBase extends Container {
 		const insertScrollPlan =
 			this.overlayStack.length > 0
 				? undefined
-				: planViewportInsertScroll(this.previousLines, newLines, prevViewportTop, height, lineCountDelta);
+				: planViewportInsertScroll(
+						this.previousLines,
+						newLines,
+						prevViewportTop,
+						height,
+						lineCountDelta,
+						firstChanged,
+					);
 
 		// No changes - but still need to update hardware cursor position if it moved
 		if (firstChanged === -1) {
@@ -3284,6 +3308,7 @@ export abstract class TuiBase extends Container {
 							height,
 							prevViewportTop,
 							hardwareCursorRow,
+							firstChanged,
 						)
 					) {
 						// Held: rows above the old viewport stay stale until the catch-up replay.
@@ -3331,6 +3356,7 @@ export abstract class TuiBase extends Container {
 							height,
 							prevViewportTop,
 							hardwareCursorRow,
+							firstChanged,
 						)
 					) {
 						// Held: rows above the old viewport stay stale until the catch-up replay.
@@ -3377,6 +3403,28 @@ export abstract class TuiBase extends Container {
 				return;
 			}
 
+			// Held: a visible-row diff would overwrite rows that moved up across the viewport top (senpi#3669).
+			const movedAbove =
+				this.#holdScrollbackReplay && !preserveMuxScrollback
+					? movedAboveViewport(this.previousLines, newLines, prevViewportTop, height)
+					: 0;
+			if (
+				movedAbove > 0 &&
+				this.renderHeldRepaint(
+					newLines,
+					rawLines,
+					cursorPos,
+					width,
+					height,
+					prevViewportTop,
+					hardwareCursorRow,
+					firstChanged,
+					movedAbove,
+				)
+			) {
+				return;
+			}
+
 			firstChanged = viewportTop + firstVisibleChanged;
 			lastChanged = Math.min(newLines.length - 1, viewportTop + lastVisibleChanged);
 		}
@@ -3419,10 +3467,13 @@ export abstract class TuiBase extends Container {
 			const isImage = isImageLine(line);
 			const imageReservedRows = isImage ? this.getKittyImageReservedRows(newLines, i, renderEnd) : 1;
 			if (imageReservedRows > 1) {
+				// Reserving rows at or past the viewport bottom scrolls the terminal exactly like appended text, and the
+				// relative move back up still lands on the image's first row; only an image that starts above the viewport
+				// or is taller than it cannot be placed in place (senpi#4583).
 				const imageStartScreenRow = i - viewportTop;
-				if (imageStartScreenRow < 0 || imageStartScreenRow + imageReservedRows > height) {
+				if (imageStartScreenRow < 0 || imageReservedRows > height) {
 					logRedraw(
-						`kitty image pre-clear would scroll (${imageStartScreenRow} + ${imageReservedRows} > ${height})`,
+						`kitty image cannot be placed in place (start row ${imageStartScreenRow}, ${imageReservedRows} rows, height ${height})`,
 					);
 					fullRender(true, !preserveMuxScrollback);
 					return;

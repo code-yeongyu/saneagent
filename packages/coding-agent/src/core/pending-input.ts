@@ -5,6 +5,7 @@ import type {
 	PendingInputDecision,
 	PendingInputEvent,
 	PendingInputFailure,
+	RemovalCause,
 	SubmitEvent,
 } from "./pending-input-types.ts";
 
@@ -23,7 +24,9 @@ export function reducePendingInput(current: PendingInput | undefined, event: Pen
 }
 
 function submit(current: PendingInput | undefined, event: SubmitEvent): PendingInputDecision {
-	if (current !== undefined) {
+	// A steer refused for its turn was never queued, so its id carries no delivery to replay (senpi#5776).
+	const neverQueued = current?.phase === "removed" && current.removedBy === "turn_conflict";
+	if (current !== undefined && !neverQueued) {
 		if (current.fingerprint !== event.fingerprint) {
 			return { next: current, result: answer(current, "client_message_id_conflict"), effects: [] };
 		}
@@ -55,7 +58,9 @@ type LifecycleEvent = Exclude<PendingInputEvent, { readonly type: "submit" | "ed
 function reduceLifecycle(current: PendingInput, event: LifecycleEvent): PendingInputDecision {
 	switch (event.type) {
 		case "reject_before_dispatch":
-			return current.phase === "queued" ? persist(fail(current, "not_delivered", event.reason)) : unchanged(current);
+			return current.phase === "queued"
+				? persist(fail(current, "not_delivered", event.reason, event.code))
+				: unchanged(current);
 		case "reserve": {
 			if (current.phase !== "queued" || !tokenFitsInput(current, event.token)) return unchanged(current);
 			const next: PendingInput = {
@@ -109,7 +114,11 @@ function reduceLifecycle(current: PendingInput, event: LifecycleEvent): PendingI
 	}
 }
 
-function cancel(current: PendingInput, cause: "stop" | "child_cancel", consumerFenced: boolean): PendingInputDecision {
+function cancel(
+	current: PendingInput,
+	cause: Exclude<RemovalCause, "remove">,
+	consumerFenced: boolean,
+): PendingInputDecision {
 	const removable = current.phase === "queued" || (current.phase === "sending" && consumerFenced);
 	if (!removable) {
 		return current.phase === "sending"
@@ -155,13 +164,23 @@ function deliver(input: PendingInput, deliveredBy: PendingInput["deliveredBy"]):
 	return settled({ ...input, phase: "delivered", ...(deliveredBy === undefined ? {} : { deliveredBy }) });
 }
 
-function fail(input: PendingInput, delivery: PendingInputFailure["delivery"], reason: string): PendingInput {
+function fail(
+	input: PendingInput,
+	delivery: PendingInputFailure["delivery"],
+	reason: string,
+	code?: PendingInputFailure["code"],
+): PendingInput {
 	const { attempt, ...rest } = input;
 	const failedAttempt = attempt ?? input.failure?.attempt;
 	return {
 		...rest,
 		phase: "failed",
-		failure: { delivery, reason, ...(failedAttempt === undefined ? {} : { attempt: failedAttempt }) },
+		failure: {
+			delivery,
+			reason,
+			...(code === undefined ? {} : { code }),
+			...(failedAttempt === undefined ? {} : { attempt: failedAttempt }),
+		},
 	};
 }
 

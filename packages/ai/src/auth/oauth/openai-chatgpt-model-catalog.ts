@@ -28,8 +28,8 @@ export type OpenAIChatGptCatalogModel = Pick<Model<"openai-responses">, "id" | "
 export class OpenAIChatGptModelCatalogError extends ModelsError {
 	readonly status?: number;
 
-	constructor(message: string, status?: number) {
-		super("model_source", message);
+	constructor(message: string, status?: number, cause?: unknown) {
+		super("model_source", message, cause === undefined ? undefined : { cause });
 		this.name = "OpenAIChatGptModelCatalogError";
 		this.status = status;
 	}
@@ -85,6 +85,8 @@ function parseCatalog(raw: unknown): OpenAIChatGptCatalogModel[] {
 export class OpenAIChatGptModelCatalog {
 	private readonly catalogs = new Map<string, readonly OpenAIChatGptCatalogModel[]>();
 	private readonly generations = new Map<string, number>();
+	/** The generation whose list `catalogs` holds; an older refresh finishing later must not replace or return it. */
+	private readonly published = new Map<string, number>();
 	private activeKey?: string;
 	private activeNeedsRefresh = true;
 
@@ -116,11 +118,17 @@ export class OpenAIChatGptModelCatalog {
 		const key = identityKey(account);
 		const generation = (this.generations.get(key) ?? 0) + 1;
 		this.generations.set(key, generation);
-		const response = await fetch("https://api.openai.com/v1/models", {
-			method: "GET",
-			headers: { Authorization: `Bearer ${account.access}` },
-			signal,
-		});
+		let response: Response;
+		try {
+			response = await fetch("https://api.openai.com/v1/models", {
+				method: "GET",
+				headers: { Authorization: `Bearer ${account.access}` },
+				signal,
+			});
+		} catch (error) {
+			signal.throwIfAborted();
+			throw new OpenAIChatGptModelCatalogError("SIWC model catalog request failed", undefined, error);
+		}
 		if (!response.ok) {
 			throw new OpenAIChatGptModelCatalogError(
 				`SIWC model catalog request failed (HTTP ${response.status})`,
@@ -135,7 +143,10 @@ export class OpenAIChatGptModelCatalog {
 		}
 		const models = parseCatalog(raw);
 		signal.throwIfAborted();
-		if (this.generations.get(key) === generation) this.catalogs.set(key, models);
+		const published = this.published.get(key);
+		if (published !== undefined && published > generation) return this.catalogs.get(key) ?? [];
+		this.published.set(key, generation);
+		this.catalogs.set(key, models);
 		return models;
 	}
 }

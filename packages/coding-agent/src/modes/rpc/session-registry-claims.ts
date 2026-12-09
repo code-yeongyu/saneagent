@@ -2,8 +2,10 @@
  * The registry's path claims: the in-process reservation set and the cross-generation claim
  * (`host-reservations.ts`) follow whatever file each entry's runtime is actually writing.
  */
+import { replacementLaunchProfile } from "../../core/opener-approvals.ts";
 import { SESSION_PATH_RETRY_AFTER_MS, type SessionPathReservations } from "./host-reservations.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import { type RpcSessionEntry, RpcSessionRegistryError } from "./session-registry-types.ts";
 
 /** Opens between their in-process reservation and their entry, by path: their cross-generation claim is in flight. */
@@ -89,40 +91,82 @@ export function syncRuntimeMetadata(
 	reservations: Set<string>,
 	pathReservations: SessionPathReservations | undefined,
 ): void {
-	for (const entry of entries) {
-		const manager = entry.runtime?.session.sessionManager;
-		if (!manager) continue;
-		const currentPath = manager.getSessionFile();
-		const currentKey = currentPath ? canonicalSessionPath(currentPath) : undefined;
-		// Preserve the originally canonicalized key while the runtime still points at
-		// the same path. SessionManager may expose a symlink-resolved spelling after
-		// opening a file that did not exist yet; treating that as replacement would
-		// break ordinary attach-on-open aliases.
-		//
-		// A moved path is not the only reason to reconcile: a session opened WITHOUT
-		// `sessionPath` lands its created file straight into `sessionPath` and never
-		// takes a reservation, so comparing paths alone leaves that file unclaimed
-		// forever and a later open of it builds a SECOND runtime over the same
-		// transcript. Reconcile whenever the canonical key we hold is not the key the
-		// runtime is actually writing.
-		if (currentPath !== entry.sessionPath || currentKey !== entry.reservationKey) {
-			if (entry.reservationKey) {
-				reservations.delete(entry.reservationKey);
-				pathReservations?.release(entry.reservationKey);
-			}
-			if (currentKey) {
-				reservations.add(currentKey);
-				// A replacement moved this session to another file; the claim follows it, carrying the
-				// attachment state it is now held at. A file a live foreign generation holds is left
-				// alone by claim() itself.
-				void pathReservations?.claim(currentKey, entry.attachments > 0);
-			}
-			entry.reservationKey = currentKey;
-			entry.sessionPath = currentPath;
+	for (const entry of entries) followRunningSession(entry, reservations, pathReservations);
+}
+
+/**
+ * Reserves the file a `switch_session` of `entry` names before the runtime replaces anything (senpi#6495): a file
+ * another handle of this host holds (open, opening or closing) is refused, so two handles never run one transcript.
+ * The returned give-back drops the reservation unless the switch left `entry` on that file; once it did,
+ * `followRunningSession` owns it.
+ */
+export function reserveSwitchTarget(
+	entry: RpcSessionEntry,
+	reservations: Set<string>,
+	sessionPath: string,
+): () => void {
+	const key = canonicalSessionPath(sessionPath, outsideThisMachine);
+	if (key === entry.reservationKey) return () => {};
+	if (reservations.has(key))
+		throw new RpcSessionRegistryError("session_path_in_use", "another handle of this host holds the session file", {
+			reason: "held_by_another_handle",
+		});
+	reservations.add(key);
+	return () => {
+		if (entry.reservationKey !== key) reservations.delete(key);
+	};
+}
+
+/**
+ * Brings one entry's stored path, path claim, durable id and cwd in line with the session its runtime runs. Called
+ * for every entry by the sync, and for one entry in the same synchronous step as each replacement of its session
+ * (senpi#6484), so a reader never finds the record naming a session the handle no longer runs.
+ */
+export function followRunningSession(
+	entry: RpcSessionEntry,
+	reservations: Set<string>,
+	pathReservations: SessionPathReservations | undefined,
+): void {
+	if (entry.speculative) return;
+	const manager = entry.runtime?.session.sessionManager;
+	if (!manager) return;
+	const currentPath = manager.getSessionFile();
+	const currentKey = currentPath ? canonicalSessionPath(currentPath, outsideThisMachine) : undefined;
+	// Preserve the originally canonicalized key while the runtime still points at
+	// the same path. SessionManager may expose a symlink-resolved spelling after
+	// opening a file that did not exist yet; treating that as replacement would
+	// break ordinary attach-on-open aliases.
+	//
+	// A moved path is not the only reason to reconcile: a session opened WITHOUT
+	// `sessionPath` lands its created file straight into `sessionPath` and never
+	// takes a reservation, so comparing paths alone leaves that file unclaimed
+	// forever and a later open of it builds a SECOND runtime over the same
+	// transcript. Reconcile whenever the canonical key we hold is not the key the
+	// runtime is actually writing.
+	if (currentPath !== entry.sessionPath || currentKey !== entry.reservationKey) {
+		if (entry.reservationKey) {
+			reservations.delete(entry.reservationKey);
+			pathReservations?.release(entry.reservationKey);
 		}
-		entry.durableSessionId = manager.getSessionId();
-		entry.cwd = manager.getCwd();
+		if (currentKey) {
+			reservations.add(currentKey);
+			// A replacement moved this session to another file; the claim follows it, carrying the
+			// attachment state it is now held at. A file a live foreign generation holds is left
+			// alone by claim() itself.
+			void pathReservations?.claim(currentKey, entry.attachments > 0);
+		}
+		entry.reservationKey = currentKey;
+		entry.sessionPath = currentPath;
 	}
+	const sessionId = manager.getSessionId();
+	// A replacement is another session: the opener's approvals label stays with the one it opened, including in
+	// the profile a retained session is recorded and later reopened from.
+	if (entry.durableSessionId !== undefined && entry.durableSessionId !== sessionId) {
+		const profile = replacementLaunchProfile(entry.profile);
+		if (profile !== undefined) entry.profile = profile;
+	}
+	entry.durableSessionId = sessionId;
+	entry.cwd = manager.getCwd();
 }
 
 /**

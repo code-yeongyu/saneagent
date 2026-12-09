@@ -1,20 +1,36 @@
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHostDaemonPaths } from "../../src/modes/rpc/host-daemon-paths.ts";
 import { HeldAnthropicModel, openedSessionId } from "../helpers/rpc-generation-support.ts";
 import { MOCK_MODEL, MOCK_PROVIDER, writeRpcModelsJson } from "../helpers/rpc-hermetic.ts";
 import { enrollmentRequest } from "../mcp/fixtures/presenter-enrollment.ts";
-import { acknowledgedRequest, bootstrap, enroll, next, send, signature } from "./host-cli-presenter-support.ts";
+import {
+	acknowledgedRequest,
+	authenticated,
+	bootstrap,
+	connected,
+	enroll,
+	hostCloses,
+	next,
+	peerRecord,
+	send,
+	signature,
+} from "./host-cli-presenter-support.ts";
 import { hostCliSandbox, onlyJsonLine, runHostCli, sweepHostCliSandboxes } from "./host-cli-support.ts";
-import { authenticate, HOST_TEST_TIMEOUT_MS, Peer, type Wire } from "./rpc-public-auth-harness.ts";
+import { Peer, type Wire } from "./rpc-public-auth-harness.ts";
 
 const sockets: Socket[] = [];
 const models: HeldAnthropicModel[] = [];
 const enforcement = ["--mcp-presenter-enforcement", "--mcp-presenter-fd", "4"];
+/** The running test's own signal: every wait below ends on a host or channel event, or with the test (#4652). */
+let signal: AbortSignal;
+
+beforeEach((context) => {
+	signal = context.signal;
+});
 
 afterEach(async () => {
 	for (const socket of sockets.splice(0)) socket.destroy();
@@ -27,7 +43,7 @@ async function privateSocket(endpoint: unknown): Promise<Socket> {
 	if (typeof endpoint !== "string") throw new Error("missing management endpoint");
 	const socket = connect(endpoint);
 	sockets.push(socket);
-	await once(socket, "connect", { signal: AbortSignal.timeout(10_000) });
+	await connected(socket, "the management endpoint", signal);
 	return socket;
 }
 
@@ -38,7 +54,7 @@ async function launched(
 ) {
 	let enrolled: Wire | undefined;
 	const result = await runHostCli(qa, args, { SENPI_RUNTIME: options.runtime ?? "bun" }, async (socket) => {
-		enrolled = await bootstrap(socket, options.predecessor);
+		enrolled = await bootstrap(socket, signal, options.predecessor);
 	});
 	expect(result.exitCode, `${result.stdout}${result.stderr}`).toBe(0);
 	expect(enrolled).toMatchObject({ type: "enrolled", backendGeneration: enroll.backendGeneration });
@@ -54,23 +70,30 @@ async function heldModel(qa: Awaited<ReturnType<typeof hostCliSandbox>>) {
 }
 
 async function busy(qa: Awaited<ReturnType<typeof hostCliSandbox>>) {
-	const peer = await Peer.connect(qa.socket, { deadlineMs: HOST_TEST_TIMEOUT_MS });
+	const peer = await Peer.connect(qa.socket);
 	sockets.push(peer.socket);
-	await authenticate(peer, qa.agentDir);
+	await authenticated(peer, qa.agentDir, signal);
 	const sessionId = openedSessionId(
-		await acknowledgedRequest(peer, {
-			id: "open",
-			type: "open_session",
-			cwd: qa.root,
-			provider: MOCK_PROVIDER,
-			modelId: MOCK_MODEL,
-		}),
+		await acknowledgedRequest(
+			peer,
+			{ id: "open", type: "open_session", cwd: qa.root, provider: MOCK_PROVIDER, modelId: MOCK_MODEL },
+			signal,
+		),
 	);
-	await acknowledgedRequest(peer, { id: "prompt", type: "prompt", sessionId, message: "hold this turn" });
-	// Armed after the accepted prompt, not before it: waitFor also matches records already received.
-	await peer.waitFor((record) => record.type === "agent_start");
+	const accepted = peer.records.length;
+	await acknowledgedRequest(peer, { id: "prompt", type: "prompt", sessionId, message: "hold this turn" }, signal);
+	await peerRecord(peer, (record) => record.type === "agent_start", "agent_start", signal, accepted);
 	return { peer, sessionId };
 }
+
+it("reports a closed presenter channel separately from a usable RPC host (#4532)", async () => {
+	const qa = await hostCliSandbox("pc");
+	const result = await runHostCli(qa, ["ensure", ...enforcement], {}, async (socket) => {
+		socket.end();
+	});
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(onlyJsonLine(result)).toMatchObject({ action: "start", reused: false, presenterEnrollment: "closed" });
+});
 
 // #4247: all launches enter the PUBLIC source CLI, not a bootstrap-only relay fixture.
 describe.skipIf(process.platform === "win32")("public host presenter deployment option", () => {
@@ -79,7 +102,7 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 		async (runtime) => {
 			const qa = await hostCliSandbox("pe");
 			const { payload } = await launched(qa, ["ensure", ...enforcement], { runtime });
-			expect(payload).toMatchObject({ action: "start", reused: false });
+			expect(payload).toMatchObject({ action: "start", reused: false, presenterEnrollment: "enrolled" });
 			expect(payload.capabilities).toContain("mcp_form_presenter_v1");
 			const paths = createHostDaemonPaths({ agentDir: qa.agentDir, socket: qa.socket });
 			expect(await readFile(paths.settingsFile, "utf8")).not.toContain("presenter");
@@ -100,14 +123,21 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 			expect(second.enrolled.hostInstance).not.toBe(first.enrolled.hostInstance);
 			expect(second.enrolled.principalId).not.toBe(first.enrolled.principalId);
 			const stale = await privateSocket(second.enrolled.endpoint);
-			const closed = once(stale, "close", { signal: AbortSignal.timeout(10_000) });
-			send(stale, {
+			const frames: string[] = [];
+			stale.on("data", (chunk) => frames.push(String(chunk)));
+			const closed = hostCloses(stale, "the stale management channel", signal);
+			const challenge = (principalId: unknown) => ({
 				type: "challenge",
-				principalId: first.enrolled.principalId,
+				principalId,
 				backendGeneration: enroll.backendGeneration,
 				command: { type: "mcp_presenter_assign" },
 			});
+			// Promptness by order: the host refuses AT the stale record, so the current principal's challenge
+			// right behind it on the same channel is never answered (a host that let it pass would answer it).
+			send(stale, challenge(first.enrolled.principalId));
+			send(stale, challenge(second.enrolled.principalId));
 			await closed;
+			expect(frames).toEqual([]);
 		},
 		180_000,
 	);
@@ -128,7 +158,7 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 			const frames: string[] = [];
 			const result = await runHostCli(qa, ["handoff", ...enforcement], {}, async (socket) => {
 				socket.on("data", (chunk) => frames.push(String(chunk)));
-				const closed = once(socket, "close", { signal: AbortSignal.timeout(60_000) });
+				const closed = hostCloses(socket, "the refused bootstrap channel", signal);
 				send(socket, enrollmentRequest({ launchKind: "replacement", predecessorHostInstance: claimed }));
 				await closed;
 			});
@@ -154,9 +184,10 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 			const { peer, sessionId } = await busy(qa);
 			let management: Socket | undefined;
 			if (first.enrolled) {
-				const context = await peer.request({ id: "context", type: "mcp_presenter_context", sessionId });
+				const context = peerRecord(peer, (record) => record.id === "context", "the presenter context", signal);
+				send(peer.socket, { id: "context", type: "mcp_presenter_context", sessionId });
 				management = await privateSocket(first.enrolled.endpoint);
-				const challenge = next(management, "challenge");
+				const challenge = next(management, "challenge", signal);
 				send(management, {
 					type: "challenge",
 					principalId: first.enrolled.principalId,
@@ -164,12 +195,12 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 					command: {
 						type: "mcp_presenter_assign",
 						sessionId,
-						bindingEpoch: (context.context as Wire).bindingEpoch,
+						bindingEpoch: ((await context).context as Wire).bindingEpoch,
 						purpose: "mcp_form",
 					},
 				});
 				const proof = signature((await challenge).transcript);
-				const assigned = next(management, "mcp_presenter_assigned");
+				const assigned = next(management, "mcp_presenter_assigned", signal);
 				send(management, { type: "proof", signature: proof });
 				await assigned;
 			}
@@ -187,7 +218,11 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 			const targetResult = await runHostCli(qa, ["ensure", "--policy", "never", "--launch-spec", spec]);
 			expect(targetResult.exitCode, `${targetResult.stdout}${targetResult.stderr}`).toBe(0);
 			const target = onlyJsonLine(targetResult);
-			const pending = await runHostCli(qa, [
+			const successorPrepare = management ? next(management, "mcp_presenter_successor_prepare", signal) : undefined;
+			const superseded = peerRecord(peer, (record) => record.type === "host_superseded", "host_superseded", signal);
+			// omo#10091: the host starts and proves the successor while the turn still runs, so its presenter exchange
+			// happens while the CLI waits for the answer, and the predecessor announces before the turn ends.
+			const handedOver = runHostCli(qa, [
 				"handoff",
 				"--when",
 				"idle",
@@ -203,11 +238,6 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 				spec,
 				"--mcp-presenter-enforcement",
 			]);
-			expect(pending.exitCode, `${pending.stdout}${pending.stderr}`).toBe(0);
-			expect(onlyJsonLine(pending).action).toBe("handover_pending");
-			const successorPrepare = management ? next(management, "mcp_presenter_successor_prepare") : undefined;
-			const superseded = next(peer.socket, "host_superseded");
-			model.release();
 			if (successorPrepare && management && first.enrolled) {
 				const preparation = await successorPrepare;
 				expect(preparation.predecessorHostInstance).toBe(first.enrolled.hostInstance);
@@ -216,7 +246,7 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 					predecessorHostInstance: first.enrolled.hostInstance,
 				});
 				expect(authorization.launchRequestNonce).not.toBe(first.enrolled.launchRequestNonce);
-				const successorChallenge = next(management, "mcp_presenter_successor_challenge");
+				const successorChallenge = next(management, "mcp_presenter_successor_challenge", signal);
 				send(management, {
 					type: "mcp_presenter_successor_authorize",
 					id: preparation.id,
@@ -231,7 +261,7 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 				expect(tuple[6]).toBe(first.enrolled.hostInstance);
 				expect(tuple[9]).toBe(fresh.hostInstance);
 				expect(tuple).toHaveLength(12);
-				const successorEnrolled = next(management, "mcp_presenter_successor_enrolled");
+				const successorEnrolled = next(management, "mcp_presenter_successor_enrolled", signal);
 				send(management, {
 					type: "mcp_presenter_successor_proof",
 					id: request.id,
@@ -242,7 +272,11 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 				expect(enrollment.launchRequestNonce).toBe(authorization.launchRequestNonce);
 				expect(enrollment.principalId).not.toBe(first.enrolled.principalId);
 			}
+			const completed = await handedOver;
+			expect(completed.exitCode, `${completed.stdout}${completed.stderr}`).toBe(0);
+			expect(onlyJsonLine(completed).action).toBe("handover_completed");
 			await superseded;
+			model.release();
 			const after = onlyJsonLine(await runHostCli(qa, ["status"]));
 			expect(after.capabilities).toContain("mcp_form_presenter_v1");
 			expect(after.runtimeBuildId).toBe(target.clientRuntimeBuildId);
@@ -269,6 +303,7 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 		const firstResult = await runHostCli(qa, ["ensure"]);
 		expect(firstResult.exitCode, `${firstResult.stdout}${firstResult.stderr}`).toBe(0);
 		const first = onlyJsonLine(firstResult);
+		expect(first).not.toHaveProperty("presenterEnrollment");
 		expect(first.capabilities).not.toContain("mcp_form_presenter_v1");
 		const { peer } = await busy(qa);
 		const received: string[] = [];
@@ -285,8 +320,9 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 			instanceId: first.instanceId,
 		});
 		expect(onlyJsonLine(reused).capabilities).not.toContain("mcp_form_presenter_v1");
+		expect(onlyJsonLine(reused)).not.toHaveProperty("presenterEnrollment");
 		expect(received).toEqual([]);
-		const ended = peer.waitFor((record) => record.type === "agent_end");
+		const ended = peerRecord(peer, (record) => record.type === "agent_end", "agent_end", signal);
 		model.release();
 		await ended;
 	}, 180_000);

@@ -1,3 +1,512 @@
+## 2026-12-08 - Requests name their account; sign-out is per account (senpi#8390)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `ModelsRequestTransforms.slotName` authenticates a `Models` request as one account of a pooled credential and is never sent to the provider. `getAuth` and `applyAuth` consult `SignOutGate` with the request's account instead of a provider-wide flag and abort controller.
+
+### Why
+
+- `packages/ai/src/models.ts`: senpi#5107 (from #5025): signing out one account blocked and interrupted requests on every account.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/models.ts` owns request auth and logout.
+
+### Expected merge conflict zones
+
+- LOW: `ModelsRequestTransforms`, the `getAuth` gate, `logout`'s begin/end, and `applyAuth`'s signal and option strip in `packages/ai/src/models.ts`.
+
+## 2026-12-08 - Unknown-account sign-out and receipt origin in Models (senpi#8386)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `Models.logout` surfaces `UnknownCredentialAccountError` as itself; `Models.login` forwards the `replaced` receipt origin.
+- `packages/ai/src/cli-device-id.ts`: documents that the `pi-ai` CLI keeps its own device id on purpose.
+
+### Why
+
+- `packages/ai/src/models.ts`: callers must see why a sign-out changed nothing (senpi#5107).
+- `packages/ai/src/cli-device-id.ts`: the dev CLI and the coding agent are separate installations (decision recorded, senpi#5107).
+
+### Why an extension could not handle it
+
+- `packages/ai/src/models.ts` is the runtime's login and logout entry point; `packages/ai/src/cli-device-id.ts` belongs to the `pi-ai` CLI, which loads no extensions.
+
+### Expected merge conflict zones
+
+- LOW: the `logout` catch and the login receipt variable in `packages/ai/src/models.ts`; the doc comment in `packages/ai/src/cli-device-id.ts`.
+
+## 2026-12-08 - `AssistantMessage.abortSource` admits `"compaction"` (senpi#4172)
+
+### What changed
+
+- `packages/ai/src/types.ts`: `AssistantMessage.abortSource` is `"provider" | "compaction"`.
+
+### Why
+
+A compaction that stops the running turn to rebuild the context is an intentional, self-recovering pause; rendering it as `System operation aborted` and, after a transcript rebuild, `The operation was aborted` read as failures (#4172). The owner is persisted with the message so a replay renders it like the live view.
+
+### Why an extension could not handle it
+
+The message type is the provider-neutral contract every consumer reads.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/types.ts`: the `abortSource` field of `AssistantMessage`.
+
+## 2026-12-07 - The CLI device id is published atomically and a corrupt one is repaired (senpi#8234)
+
+### What changed
+
+- `packages/ai/src/cli-device-id.ts` (new): `getOrCreateDeviceId(directory)` writes a new id whole to a private temp file, links it into place when no file exists (concurrent first runs agree on the first link) and renames it over a file that is not a v4 UUID.
+- `packages/ai/src/cli.ts`: login passes `getOrCreateDeviceId` the CLI's own directory instead of creating the file in one non-atomic step.
+
+### Why
+
+- The CLI created the device-id file with `wx` and wrote it in the same step, so a concurrent CLI could read an empty id, and a corrupt or non-v4 id was never repaired (#5107).
+
+### Why an extension could not handle it
+
+- The device id belongs to the `pi-ai` CLI itself, which loads no extensions.
+
+### Expected merge conflict zones
+
+- LOW: the imports and the `getDeviceId` option of `login` in `cli.ts`.
+
+## 2026-12-06 - `sendsTransportKeepAlives` export (senpi#4608)
+
+### What changed
+
+- `packages/ai/src/index.ts`: exports `sendsTransportKeepAlives` from the new `utils/transport-keep-alive-routes.ts`.
+
+### Why
+
+- The agent loop enforces the transport-silence bound only on routes known to send keep-alives while the model thinks.
+
+### Why an extension could not handle it
+
+- The route table belongs with the adapters that report transport bytes; the browser-safe root is how the agent package reaches it.
+
+### Expected merge conflict zones
+
+- LOW: one export line beside `./utils/tool-pair-repair.ts`.
+
+## 2026-11-22 - Export `isToolCallRecoveryStreamFailure` (senpi#5723)
+
+### What changed
+
+- `packages/ai/src/index.ts`: exports `isToolCallRecoveryStreamFailure` from the tool-call middleware.
+
+### Why
+
+- `coding-agent` uses it to keep the model on a recovery stream failure.
+
+### Why an extension could not handle it
+
+- It is a package export.
+
+### Expected merge conflict zones
+
+- LOW: the tool-call-middleware export block of `index.ts`.
+
+## 2026-12-05 - Nested call timing fields (#8073)
+
+### What changed
+- `packages/ai/src/types.ts` describes the three stage durations and bounded hook ranking on a nested call.
+
+### Why
+- Total time alone cannot distinguish a slow tool from a slow extension.
+
+### Why an extension could not handle it
+- The session record is a shared message type.
+
+### Expected merge conflict zones
+- LOW: `NestedToolCallRecord` in `packages/ai/src/types.ts`.
+
+## 2026-12-04 - A signed-out OAuth registration does not pass the auth check (senpi#6884)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `checkProviderAuth` answers `undefined` for a stored OAuth credential that `isSignedOutRegistration` reports, before the provider's own `check` or the no-`check` default, so `checkAuth`, `getAvailable` and `getAllAvailable` drop the provider.
+
+### Why
+
+- A ChatGPT sign-out keeps the registration with every token cleared and `signedOut: true`. `chatgpt-subscription` has no `check`, so the default answered "configured" for it, and its models stayed available after sign-out and across restarts, although the request path already refuses that entry.
+
+### Why an extension could not handle it
+
+- Provider auth checks run inside `Models`; an extension cannot change how a builtin provider's stored credential is judged.
+
+### Expected merge conflict zones
+
+- LOW: the `credential?.type === "oauth"` branch of `checkProviderAuth` and the `./auth/pool/slots.ts` import list in `models.ts`.
+
+## 2026-12-01 - ProviderRequestOptions.sessionGrants (senpi#7944)
+
+### What changed
+
+- `packages/ai/src/types.ts`: `ProviderRequestOptions.sessionGrants?: readonly string[]`, the originating session's policy (`open_session.persona.grants`; absent is unrestricted), so a subprocess-backed provider that loads instruction files, skills or prompt text of its own can load none the grants omit.
+
+### Why
+
+- The Claude subscription lane launches Claude Code, which reads CLAUDE.md files, skills, agents and plugins from its setting sources; a session whose policy withholds them must not get them through the provider.
+
+### Why an extension could not handle it
+
+- The stream options are the only per-request channel from the session to a provider, and their type is owned here.
+
+### Expected merge conflict zones
+
+- LOW: `ProviderRequestOptions` after `affinitySessionId`.
+
+## 2026-11-22 - An out-of-credit refusal is worded as out of credit (senpi#5518)
+
+### What changed
+
+- `packages/ai/src/utils/provider-failure-description.ts`: `describeProviderFailureForUser` describes credit-balance, `insufficient_quota`, and credits-required refusals for both account and model scopes. It tells users to add credit or choose another configured provider.
+
+### Why
+
+- An empty credit balance does not reset. A refusal naming a model can be scoped to that model, so formatting only account-scoped refusals left model-scoped errors unexplained.
+
+### Why an extension could not handle it
+
+- The user-facing failure wording is produced inside pi-ai.
+
+### Expected merge conflict zones
+
+- LOW: the usage-limit wording in `describeProviderFailureForUser`.
+
+## 2026-11-22 - AiUsage carries a summarized-reasoning marker (senpi#3399)
+
+### What changed
+
+- `packages/ai/src/types.ts`: `AiUsage` gains optional `reasoningSummarized?: true` — the billed `output` includes reasoning the provider delivered only as a summary. Stamped only by adapters that know the request's reasoning-display mode.
+
+### Why
+
+- Gives `reasonedBeforeFirstDelta` (senpi#3393, senpi#3399) a contract-based signal so a streamed summary no longer short-circuits the generation window to the first summary chunk.
+
+### Why an extension could not handle it
+
+- The marker travels on the provider-neutral usage object the adapters build; extensions never see the request's display mode.
+
+### Expected merge conflict zones
+
+- LOW: directly below `reasoning` in `AiUsage`.
+
+## 2026-11-24 - Models.logout honours expectedLoginId (senpi#7406)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `logout` routes the slot and whole-entry removals through the login comparison and rethrows `stale_login` unwrapped instead of as an `auth` store failure.
+
+### Why
+
+- Callers must tell "the sign-in changed, nothing happened" apart from a storage failure.
+
+### Why an extension could not handle it
+
+- `Models.logout` is the core removal path every surface uses.
+
+### Expected merge conflict zones
+
+- LOW: the `logout` body in `models.ts`.
+
+## 2026-11-22 - Document structured status in retry decisions (senpi#3251)
+
+### What changed
+
+- `packages/ai/src/provider-diagnostic.ts`: the contract now states that a structured 408 makes an otherwise non-terminal failure eligible for same-model retry. The SDK guide documents the same behavior.
+
+### Why
+
+- The diagnostic preserves the status used by the existing retry policy; it no longer serves only as descriptive metadata.
+
+### Why an extension could not handle it
+
+- The contract belongs with the shared `ProviderDiagnostic` type in `packages/ai/src/provider-diagnostic.ts`.
+
+### Expected merge conflict zones
+
+- LOW: the type documentation in `packages/ai/src/provider-diagnostic.ts`.
+
+## 2026-11-22 - Carry a local sign-in requirement on assistant errors (senpi#5722)
+
+### What changed
+
+- `packages/ai/src/types.ts` accepts a `sign_in_required` error cause containing local account labels.
+
+### Why
+
+- Clients need to distinguish a required sign-in from a provider rejecting a request.
+
+### Why an extension could not handle it
+
+- The assistant message contract is shared across providers and the agent.
+
+### Expected merge conflict zones
+
+- LOW: the optional `AssistantMessage.errorCause` union.
+
+## 2026-11-17 - Root export of the OAuth refresh (custody CK18, senpi#5865)
+
+### What changed
+
+- `packages/ai/src/index.ts`: exports `refreshOAuthCredential` and `OAuthRefreshRequest` from `auth/oauth-refresh.ts`.
+
+### Why
+
+`AuthStorage.refreshOAuthCredential` in the coding-agent package delegates to it, so a refresh started there and one started by request-time resolution take the same per-account refresh lock (#5837).
+
+### Why an extension could not handle it
+
+The package root's export list is the public contract; an extension cannot add exports to it.
+
+### Expected merge conflict zones
+
+- LOW: the `auth/` export block in `index.ts`.
+
+## 2026-11-18 - GPT-6.2 ids in the map-less effort inference (senpi#6948, senpi#6942)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `GPT_6_NO_NONE_EFFORT_MODEL_IDS`, `XHIGH_MODEL_IDS` and `OPENAI_MAX_MODEL_IDS` gain `gpt-6.2-astra` and `gpt-6.2-sol`.
+
+### Why
+
+- A custom provider or gateway row for either id without a `thinkingLevelMap` would otherwise lose `xhigh` and `max` and keep `off` selectable, which sends `reasoning.effort: none`. Both models reject that value.
+
+### Why an extension could not handle it
+
+- The inference runs inside the core thinking-level resolution that every provider row goes through. An extension can only supply an explicit map for its own rows.
+
+### Expected merge conflict zones
+
+- LOW: the three id lists.
+
+## 2026-11-11 - Provider strict mode and scope are one registry per realm (omo#12965)
+
+### What changed
+
+- `packages/ai/src/provider-scope-registry.ts` (new): the browser-neutral lookup of the realm's `provider-scope/v1` registry (`lookupProviderScopeRegistry`, never creates one) and the structural check of a scope object another pi-ai copy may have placed.
+- `packages/ai/src/node/provider-scope.ts`: creates that registry through `@earendil-works/pi-realm-registry`. The `AsyncLocalStorage` and both strict modes live in its closure. `activeProviderScope`, `runWithProviderScope` and `bindToProviderScope` go through it. A scope whose members another copy shaped differently refuses: the lookups read it as a closed scope, and `activeProviderScope()` throws an error whose `code` is `PI_PROVIDER_SCOPE_UNREADABLE` instead of reading it as no scope. It no longer installs scope accessors.
+- `packages/ai/src/api-registry.ts`, `packages/ai/src/images-api-registry.ts`: strict mode and the active scope are read from the registry at call time; with no registry in the realm they keep the module-local strict mode and no scope. A strict mode that is not a boolean reads as on. `getApiProviderAtEvaluation` is the non-throwing lookup for registration that runs while a module evaluates.
+- `packages/ai/src/api-registry.ts`, `packages/ai/src/images-api-registry.ts`: `installProviderScopeAccessor` and `installImagesProviderScopeAccessor` are removed. They installed a per-copy lookup of the active scope; the registry is that lookup now, and a per-copy one would split it again. Their only callers were in `node/provider-scope.ts`.
+- `packages/ai/src/compat.ts`: `registerBuiltInApiProviders()` uses `getApiProviderAtEvaluation` for its two lookups, so a pi-ai copy evaluated while the realm's strict mode is on still loads. Every runtime lookup keeps strict mode.
+
+### Why
+
+- A process can hold more than one copy of pi-ai in one realm (the bundled engine next to the SDK graph a plugin imports). Strict mode and the scope were module state, so a second copy resolved providers from its global registry while the first one refused.
+
+### Why an extension could not handle it
+
+- The state belongs to pi-ai's registries; an extension cannot make two copies of a module share module state.
+
+### Expected merge conflict zones
+
+- MEDIUM: the scope lookup at the top of `api-registry.ts` and `images-api-registry.ts`, and `registerBuiltInApiProviders()` in `compat.ts`.
+
+## 2026-11-10 - Export the shared Ultrafast documented-model list (senpi#2978)
+
+### What changed
+
+- `packages/ai/src/index.ts`: re-exports `ULTRAFAST_DOCUMENTED_MODEL_IDS` from `./api/openai-responses-shared.ts` so the selection warning in coding-agent reads the same list as the pricing adapters.
+
+### Why
+
+- The warning policy lives in another package and needs the same single list (senpi#2978 item 2).
+
+### Why an extension could not handle it
+
+- The list is a package export, not extension behavior.
+
+### Expected merge conflict zones
+
+- LOW: the one added export line only.
+
+## 2026-11-10 - Cursor capability row for Claude Fable 5.2 (senpi#3893)
+
+### What changed
+
+- `packages/ai/src/cursor/capability-table.ts`: `claude-fable-5-2` takes the same served shape as `claude-fable-5-1` (300k default context, 1M max, thinking/context/effort parameters, low..max levels) until a live AvailableModels capture lists it.
+
+### Why
+
+- Without a row a Cursor-served Fable 5.2 would fall to the 256k default with no effort or thinking controls.
+
+### Why an extension could not handle it
+
+- The capability table is the provider's own static data, read before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the post-2026-10-18 family block of `CURSOR_MODEL_CAPABILITIES`.
+
+## 2026-11-09 - Export the OpenAI 12-hour prompt-cache TTL constant (senpi#6292, closes #6290)
+
+### What changed
+
+- `packages/ai/src/index.ts`: exports `PROMPT_CACHE_TTL_OPENAI_LONG_SECONDS`.
+- `packages/ai/src/openai-responses-compat.ts`: the `supportsLongCacheRetention` doc names `"12h"` on GPT-5.6+.
+
+### Why
+
+- Callers that read the lifetime can compare against the new 12-hour lane.
+
+### Why an extension could not handle it
+
+- Package root exports.
+
+### Expected merge conflict zones
+
+- LOW: one export line and one doc comment.
+
+## 2026-11-05 - Login forwards the reauthorized account name (part of #5003)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `Models.login` passes `LoginOptions.reauthorizeSlot` to `appendLoginSlot`.
+- `Models.login` rethrows `ReauthorizeAccountMismatchError` unwrapped, so the user sees why nothing changed.
+
+### Why
+
+- So a reauthorization restores the selected account instead of adding a copy.
+
+### Why an extension could not handle it
+
+- `Models.login` owns the credential write for every provider.
+
+### Expected merge conflict zones
+
+- The `appendLoginSlot` call inside `Models.login`.
+
+## 2026-11-06 - The warming-eligibility helper is exported from the package root (senpi#1248)
+
+### What changed
+
+- `packages/ai/src/index.ts`: re-exports `supportsAnthropicCacheWarming` from `./utils/prompt-cache-ttl.ts`, so the builtin keep-alive in `packages/coding-agent` decides warmth eligibility with the same helper its warm request uses.
+
+### Why
+
+- Two independent host checks let the keep-alive pre-flight disagree with `warmPromptCache`: one warmed a host the other refused, which is how an Anthropic-compatible gateway stayed cold while its requests carried `cache_control` (senpi#1248).
+
+### Why an extension could not handle it
+
+- A root barrel export is package surface, outside any extension.
+
+### Expected merge conflict zones
+
+- LOW: one name in the `prompt-cache-ttl` export list.
+
+## 2026-10-30 - Carry credential-selected chat transport into dispatch (part of senpi#5003)
+
+### What changed
+
+- `packages/ai/src/models.ts`: apply an optional credential-selected chat API alongside its base URL.
+
+### Why
+
+- `packages/ai/src/models.ts`: a model's catalog API cannot choose the route of the selected account.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/models.ts`: auth resolution and provider dispatch are shared core operations.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/models.ts`: `applyAuth`.
+
+## 2026-10-30 - Add an explicit credential-route switch for SIWC (senpi#5003 W8)
+
+### What changed
+
+- `packages/ai/src/types.ts`: add optional `OpenAIResponsesCompat.siwc`. The provider integration sets it on the model for a selected SIWC credential route; it defaults to false.
+
+### Why
+
+- `packages/ai/src/types.ts`: SIWC placement is still separate work. Provider IDs and token prefixes cannot identify the selected route without guessing.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/types.ts`: the exported compatibility contract must carry the route to the Responses adapter.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/types.ts`: the fork's `OpenAIResponsesCompat` extension.
+
+## 2026-10-30 - Keep retained SIWC hints out of CLI output (senpi#5046)
+
+### What changed
+
+- `packages/ai/src/cli.ts` prints a hint-free authorization URL through the new browser-safe `packages/ai/src/utils/oauth-url.ts` helper.
+
+### Why
+
+- `packages/ai/src/cli.ts` must not log retained ID tokens inside authorization URLs.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/cli.ts` owns its authorization URL console output.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/cli.ts`: auth_url output; `packages/ai/src/utils/oauth-url.ts`: new helper.
+
+## 2026-10-30 - Session-affinity key option for Anthropic Messages (senpi#2553)
+
+### What changed
+
+- `packages/ai/src/types.ts`: `StreamOptions` gains `sessionAffinityKey?: string`, an opaque routing key that Anthropic Messages sends in its session-affinity header instead of `sessionId`.
+
+### Why
+
+- A gateway that spreads requests over several upstream accounts needs a stable per-session key to keep one session on one account and its prompt cache; the header carried the raw session id, and only for named gateways (senpi#2553).
+
+### Why an extension could not handle it
+
+- The affinity header is built inside the Anthropic client construction from the session id; no hook replaces that value without also changing `sessionId`, which keys per-session caches and resource cleanup.
+
+### Expected merge conflict zones
+
+- LOW: the `sessionId` doc block in `StreamOptions`.
+
+## 2026-10-27 - Models.login stamps a login id that refreshes never mint (senpi#4099)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `Models.login` stamps the credential it commits through `stampLogin(appendLoginSlot(...))`, so every sign-in stores a fresh `loginId`.
+
+### Why
+
+- Retry fallback needs a durable "someone signed in" signal that a token refresh never produces (senpi#4099). The material HMAC moves on every refresh.
+
+### Why an extension could not handle it
+
+- Extension login flows commit through `Models.login`, and only that write path knows a sign-in happened.
+
+### Expected merge conflict zones
+
+- The `appendLoginSlot` call inside `Models.login`'s `modify`.
+
+## 2026-10-30 - Stable SIWC host identity and app name (senpi#5014, part of #5003)
+
+### What changed
+
+- `packages/ai/src/cli.ts`: persist the standalone AI CLI's UUIDv4 in user-level state and reuse it across invocations and working directories.
+
+### Why
+
+- `packages/ai/src/cli.ts`: OpenAI requires a stable host identifier rather than a fresh UUID on every invocation.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/cli.ts`: the standalone CLI owns its installation persistence.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/cli.ts`: login options and installation persistence.
+
 ## 2026-11-01 - Tool names with a stray word prefix resolve to their unique suffix tool (senpi#5316)
 
 ### What changed

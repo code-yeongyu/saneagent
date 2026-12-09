@@ -2,7 +2,7 @@
  * The terminal's tool bodies as tool-child job kinds (senpi#3566 todo 9): the child owns one TerminalManager - its PTYs
  * and background sessions - for the life of the child, and runs the same bash / bash_output / bash_input / bash_resize
  * / kill_bash bodies the in-process extension runs. Every command starts behind the execution barrier: the go-line
- * shim runs inside the PTY (echo off around the read), the server records the started session's group, and only then
+ * shim runs inside the PTY (`spawnCommandSession`), the server records the started session's group, and only then
  * is the go-line written. Foreground output streams back as job updates.
  */
 import type { AgentToolUpdateCallback } from "@earendil-works/pi-agent-core";
@@ -24,9 +24,6 @@ import type {
 import { createKillBashTool } from "../../../core/extensions/builtin/terminal/tools/kill-bash.ts";
 import type { ToolChildJobContext, ToolChildJobHandler } from "./entry.ts";
 import { ToolChildJobError } from "./entry-error.ts";
-
-/** Inside the PTY: no echo while it waits for the go-line, then the real command keeps the PTY's pid and group. */
-const PTY_GO_SHIM = 'stty -echo 2>/dev/null; IFS= read -r _go || exit 127; stty echo 2>/dev/null; exec "$0" "$@"';
 
 import {
 	childTerminalIdScope,
@@ -59,6 +56,7 @@ export interface TerminalJobArgs {
 	readonly defaultRows: number;
 	readonly timeoutAction?: TimeoutAction;
 	readonly redactSecretsInOutput?: boolean;
+	readonly backgroundAutoReapMinutes?: number;
 }
 
 function parseArgs(value: unknown): TerminalJobArgs {
@@ -71,6 +69,7 @@ function parseArgs(value: unknown): TerminalJobArgs {
 		throw new ToolChildJobError("terminal_job_bad_args", "a terminal job needs cwd, toolCallId and env");
 	const shellPath = field("shellPath");
 	const timeoutAction = field("timeoutAction");
+	const autoReap = field("backgroundAutoReapMinutes");
 	return {
 		params: field("params"),
 		toolCallId,
@@ -83,13 +82,13 @@ function parseArgs(value: unknown): TerminalJobArgs {
 		defaultRows: Number(field("defaultRows")) || 0,
 		redactSecretsInOutput: field("redactSecretsInOutput") === true,
 		...(timeoutAction === "background" || timeoutAction === "kill" ? { timeoutAction } : {}),
+		...(typeof autoReap === "number" && Number.isFinite(autoReap) ? { backgroundAutoReapMinutes: autoReap } : {}),
 	};
 }
 
 function barrierFor(job: ToolChildJobContext): TerminalLaunchBarrier {
 	return {
-		wrap: (command, args) => ({ command: "/bin/sh", args: ["-c", PTY_GO_SHIM, command, ...args] }),
-		async release(session) {
+		async admit(session) {
 			if (session.pid === undefined) throw new ToolChildJobError("terminal_spawn_failed", "the PTY reported no pid");
 			const gated = job.gate.request({
 				jobId: job.jobId,
@@ -103,7 +102,6 @@ function barrierFor(job: ToolChildJobContext): TerminalLaunchBarrier {
 			session.onExit((exitCode) => job.gate.done(gated.launchId, exitCode === null ? {} : { exitCode }));
 			if (!job.gate.skipsAckWait) await gated.acked;
 			job.gate.invokeNow(gated.launchId);
-			session.write("go\n");
 		},
 	};
 }
@@ -120,6 +118,9 @@ function exitSummary(id: string, runtime: TerminalExitView): TerminalBackgroundW
 				? null
 				: { exitCode: exit.exitCode, signal: exit.signal, cancelled: exit.cancelled, timedOut: exit.timedOut },
 		output: output.length > NOTICE_TAIL_MAX_CHARS ? output.slice(output.length - NOTICE_TAIL_MAX_CHARS - 1) : output,
+		...(runtime.autoReapedAfterMinutes === undefined
+			? {}
+			: { autoReapedAfterMinutes: runtime.autoReapedAfterMinutes }),
 	};
 }
 
@@ -143,9 +144,21 @@ export function createTerminalJobHandlers(injected?: TerminalManager): Readonly<
 	const contextFor = (args: TerminalJobArgs, job: ToolChildJobContext): TerminalToolContext => ({
 		manager: managerFor(job.generation),
 		...(args.timeoutAction === undefined ? {} : { timeoutAction: args.timeoutAction }),
-		onBackgroundStart: (id, description, startedAtMs) =>
-			tell(job, { event: "background_start", id, description, startedAtMs }),
+		...(args.backgroundAutoReapMinutes === undefined
+			? {}
+			: { backgroundAutoReapMinutes: args.backgroundAutoReapMinutes }),
+		onBackgroundStart: (id, description, startedAtMs, command, autoReapMinutes) =>
+			tell(job, {
+				event: "background_start",
+				id,
+				description,
+				startedAtMs,
+				...(command === undefined ? {} : { command }),
+				...(autoReapMinutes === undefined ? {} : { autoReapMinutes }),
+			}),
 		onBackgroundExit: (id, runtime) => tell(job, exitSummary(id, runtime)),
+		onBackgroundReapFailed: (id, autoReapMinutes, reason) =>
+			tell(job, { event: "background_reap_failed", id, autoReapMinutes, reason }),
 		cwd: args.cwd,
 		...(args.shellPath === undefined ? {} : { shellPath: args.shellPath }),
 		defaultCols: args.defaultCols,

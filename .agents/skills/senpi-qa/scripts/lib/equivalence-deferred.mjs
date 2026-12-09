@@ -5,9 +5,10 @@
 //   - golden exists                    -> compare it (a listed cell whose golden exists is STALE and fails the run)
 //   - golden missing, cell listed      -> DEFERRED(<owner>, <issue>): never a PASS, never a failure
 //   - golden missing, cell not listed  -> missing: the case FAILS
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeIfClean } from "./equivalence-record-guard.mjs";
 
 const EQ_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scenarios", "fused-equivalence");
 const MODES = ["rpc", "tui"];
@@ -54,6 +55,12 @@ export function goldenCellVerdict(entries, cell, root = EQ_DIR) {
 }
 
 /**
+ * `--leave-unrecorded rest`: leave every golden this run did not select, so a single-case re-record stays one flag
+ * (senpi#5215). A selected golden the run failed or skipped is still reported.
+ */
+export const LEAVE_UNSELECTED = "REST";
+
+/**
  * The goldens a record run leaves stale (senpi#5189). Every golden already in the platform dir must be rewritten by the
  * run (`written` on its result) or named in `--leave-unrecorded`; one that was not selected, failed, or was skipped (E29
  * without a gondolin image store) would otherwise keep the old tree's observations next to a baseline.json that claims
@@ -61,8 +68,9 @@ export function goldenCellVerdict(entries, cell, root = EQ_DIR) {
  */
 export function unrecordedGoldens({ goldenIds, results, leaveUnrecorded = [] }) {
 	const byId = new Map(results.map((r) => [r.id, r]));
+	const leaveUnselected = leaveUnrecorded.includes(LEAVE_UNSELECTED);
 	return goldenIds
-		.filter((id) => !byId.get(id)?.written && !leaveUnrecorded.includes(id))
+		.filter((id) => !byId.get(id)?.written && !leaveUnrecorded.includes(id) && !(leaveUnselected && !byId.has(id)))
 		.map((id) => {
 			const result = byId.get(id);
 			const why = !result ? "not selected" : result.skipped ? `skipped: ${result.skipped}` : "its run failed";
@@ -81,20 +89,27 @@ export function finishRecord({ dir, results, leaveUnrecorded, manifest }) {
 				.map((name) => name.slice(0, -".json".length))
 		: [];
 	const unrecorded = unrecordedGoldens({ goldenIds, results, leaveUnrecorded });
-	if (unrecorded.length === 0) writeFileSync(join(dir, "baseline.json"), `${JSON.stringify(manifest, null, 1)}\n`);
-	return unrecorded;
+	if (unrecorded.length > 0) return unrecorded;
+	const refusal = writeIfClean(join(dir, "baseline.json"), `${JSON.stringify(manifest, null, 1)}\n`);
+	return refusal ? [refusal] : [];
 }
 
 /**
- * The run's summary line and exit code. DEFERRED cells are counted on their own and do not fail the run; a failed
- * case, a stale deferred entry or a golden a record run left unrecorded does, and so does a run with nothing selected.
+ * The run's summary line and exit code. DEFERRED and SKIPPED (host-capability, senpi#5265) cells are counted on their own
+ * and do not fail the run, unless no selected case executed (every one deferred or skipped, senpi#5215); a failed case, a
+ * stale deferred entry or a golden a record run left unrecorded does, and so does a run with nothing selected. A golden
+ * left unrecorded because its own case failed is that one failure, counted once.
  */
 export function summarizeRun(results, staleEntries, mode, unrecorded = []) {
 	const passed = results.filter((r) => r.pass).length;
 	const deferred = results.filter((r) => r.deferred).length;
-	const failed = results.length - passed - deferred + staleEntries.length + unrecorded.length;
+	const skipped = results.filter((r) => r.skipped).length;
+	const failedIds = new Set(results.filter((r) => !r.pass && !r.deferred && !r.skipped).map((r) => r.id));
+	const unrecordedElsewhere = unrecorded.filter((line) => !failedIds.has(line.split(":")[0]));
+	const failed = results.length - passed - deferred - skipped + staleEntries.length + unrecordedElsewhere.length;
+	const executed = results.length - deferred - skipped;
 	return {
-		line: `fused-equivalence-qa ${mode}: ${passed}/${results.length} passed, ${deferred} deferred, ${failed} failed`,
-		exitCode: failed === 0 && results.length > 0 ? 0 : 1,
+		line: `fused-equivalence-qa ${mode}: ${passed}/${results.length} passed, ${deferred} deferred, ${failed} failed${skipped ? `, ${skipped} skipped` : ""}`,
+		exitCode: failed === 0 && executed > 0 ? 0 : 1,
 	};
 }

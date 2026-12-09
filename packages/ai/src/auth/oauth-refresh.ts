@@ -9,7 +9,9 @@
  * re-acquires the lock and compare-and-swaps on the slot's refresh token, so a
  * slot rotated meanwhile by another process is adopted instead of overwritten.
  *
- * Within a process, concurrent refreshes of the same slot join one exchange.
+ * Persistent stores inject a session-scoped lock around read/exchange/write so
+ * two processes cannot consume the same rotating token. Within a process,
+ * concurrent refreshes of the same slot join one exchange.
  * Waiters that own the exchange (per-request resolution) cancel it once none of
  * them is waiting; the catalog-refresh lane joins without owning it, so a
  * superseded catalog refresh stops waiting but never aborts the exchange.
@@ -17,10 +19,12 @@
 
 import { raceWithAbortSignal } from "../utils/abort.ts";
 import { oauthRefreshFailureCause } from "../utils/oauth-refresh-error.ts";
-import { mergeRefreshed, mergeRefreshedSlot, projectSlot } from "./pool/slots.ts";
+import { compareOAuthAccounts, refreshContinuity } from "./oauth-refresh-continuity.ts";
+import { DEFAULT_SLOT_NAME, findFlatOAuthSlot, mergeRefreshed, mergeRefreshedSlot, projectSlot } from "./pool/slots.ts";
+import { forgetRefusedRefresh } from "./refused-refresh.ts";
 import type { Credential, CredentialStore, OAuthAuth, OAuthCredential } from "./types.ts";
 
-export const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 15_000;
+const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 15_000;
 
 export interface OAuthRefreshRequest {
 	credentials: CredentialStore;
@@ -52,6 +56,44 @@ export class OAuthRefreshStoreError extends Error {
 	}
 }
 
+/** The flat credential cannot be safely associated with one saved account. */
+export class OAuthRefreshIdentityError extends Error {
+	constructor(providerId: string) {
+		super(
+			`The saved ${providerId} credential does not identify a unique account. Select an account or sign in again.`,
+		);
+		this.name = "OAuthRefreshIdentityError";
+	}
+}
+
+class OAuthRefreshAccountChangedError extends OAuthRefreshIdentityError {
+	constructor(providerId: string) {
+		super(providerId);
+		this.message = `The saved ${providerId} account changed during authentication. Retry the request.`;
+	}
+}
+
+async function assertAccountContinuity(
+	providerId: string,
+	original: OAuthCredential,
+	current: OAuthCredential | undefined,
+	accountIdentity: OAuthAuth["accountIdentity"],
+): Promise<void> {
+	if (!current) return;
+	const account = compareOAuthAccounts(original, current, accountIdentity);
+	if (account === "changed") throw new OAuthRefreshAccountChangedError(providerId);
+	if (account === "same") return;
+	if (original.access !== current.access && original.refresh !== current.refresh) {
+		if (
+			current.refreshContinuity !== undefined &&
+			current.refreshContinuity === (await refreshContinuity(original, current))
+		) {
+			return;
+		}
+		throw new OAuthRefreshAccountChangedError(providerId);
+	}
+}
+
 type InflightRefresh = {
 	promise: Promise<Credential | undefined>;
 	controller: AbortController;
@@ -76,7 +118,8 @@ export function captureOAuthRefreshes(credentials: CredentialStore, providerId: 
 			pending.push(
 				promise.then(
 					() => true,
-					() => false,
+					// An account-switch rejection occurs only before the exchange or after its cleanup.
+					(error: unknown) => error instanceof OAuthRefreshAccountChangedError,
 				),
 			);
 	};
@@ -113,7 +156,7 @@ export function refreshOAuthCredential(request: OAuthRefreshRequest): Promise<Cr
 	if (!inflight) {
 		const controller = new AbortController();
 		const created: InflightRefresh = { controller, waiters: 0, owned: false, promise: Promise.resolve(undefined) };
-		created.promise = exchangeAndStore(request, controller.signal).finally(() => {
+		created.promise = serializeExchange(request, controller.signal).finally(() => {
 			if (registry.get(key) === created) registry.delete(key);
 		});
 		registry.set(key, created);
@@ -137,7 +180,74 @@ function join(inflight: InflightRefresh, signal: AbortSignal, owning: boolean): 
 	else signal.addEventListener("abort", leave, { once: true });
 }
 
-async function exchangeAndStore(request: OAuthRefreshRequest, signal: AbortSignal): Promise<Credential | undefined> {
+function refreshSlotName(
+	credential: OAuthCredential,
+	slotName: string | undefined,
+	accountIdentity: OAuthAuth["accountIdentity"],
+): string {
+	// Flat/catalog resolution and named resolution of its mirrored slot must
+	// acquire the same lock. Matching locates the stable ID; it is not the key.
+	return slotName ?? findFlatOAuthSlot(credential, accountIdentity)?.name ?? DEFAULT_SLOT_NAME;
+}
+
+async function serializeExchange(request: OAuthRefreshRequest, signal: AbortSignal): Promise<Credential | undefined> {
+	const { credentials, providerId, slotName, oauth } = request;
+	const originalSlot = slotName === undefined ? findFlatOAuthSlot(request.stale, oauth.accountIdentity) : undefined;
+	const assertOriginalAccount = (credential: Credential | undefined) => {
+		if (slotName !== undefined || credential?.type !== "oauth") return;
+		const currentSlot = findFlatOAuthSlot(credential, oauth.accountIdentity);
+		if (
+			(originalSlot && currentSlot && originalSlot.name !== currentSlot.name) ||
+			compareOAuthAccounts(request.stale, credential, oauth.accountIdentity) === "changed"
+		) {
+			throw new OAuthRefreshAccountChangedError(providerId);
+		}
+	};
+	let identity = refreshSlotName(request.stale, slotName, oauth.accountIdentity);
+	let retry: boolean;
+	do {
+		retry = false;
+		const run = async (lockSignal: AbortSignal) => {
+			const latest = await credentials.read(providerId, { signal: lockSignal });
+			assertOriginalAccount(latest);
+			if (credentials.withRefreshLock && latest?.type === "oauth") {
+				const currentIdentity = refreshSlotName(latest, slotName, oauth.accountIdentity);
+				if (currentIdentity !== identity) {
+					// A login/removal changed the flat projection while we waited.
+					// Release before acquiring that account's lock; never nest locks.
+					identity = currentIdentity;
+					retry = true;
+					return undefined;
+				}
+			}
+			return exchangeAndStore(request, lockSignal, latest);
+		};
+		try {
+			const result = credentials.withRefreshLock
+				? await credentials.withRefreshLock(providerId, identity, run, { signal })
+				: await run(signal);
+			if (!retry) {
+				assertOriginalAccount(result);
+				return result;
+			}
+		} catch (error) {
+			if (
+				error instanceof OAuthRefreshExchangeError ||
+				error instanceof OAuthRefreshStoreError ||
+				error instanceof OAuthRefreshIdentityError
+			)
+				throw error;
+			throw new OAuthRefreshStoreError(error);
+		}
+	} while (retry);
+	return undefined;
+}
+
+async function exchangeAndStore(
+	request: OAuthRefreshRequest,
+	signal: AbortSignal,
+	latest: Credential | undefined,
+): Promise<Credential | undefined> {
 	const { credentials, providerId, oauth, slotName } = request;
 	const view = (credential: Credential | undefined): OAuthCredential | undefined => {
 		if (credential?.type !== "oauth") return undefined;
@@ -146,22 +256,25 @@ async function exchangeAndStore(request: OAuthRefreshRequest, signal: AbortSigna
 		return projected;
 	};
 
-	let latest: Credential | undefined;
-	try {
-		latest = await credentials.read(providerId, { signal });
-	} catch (error) {
-		throw new OAuthRefreshStoreError(error);
-	}
 	const current = view(latest);
 	if (!current) return undefined; // logged out or slot removed meanwhile
+	await assertAccountContinuity(providerId, request.stale, current, oauth.accountIdentity);
 	if (!request.isStale(current)) return latest; // another process/request refreshed
+
+	const initialFlatSlot = slotName === undefined ? findFlatOAuthSlot(current, oauth.accountIdentity) : undefined;
+	if (slotName === undefined && Array.isArray(current.accounts) && current.accounts.length > 0 && !initialFlatSlot) {
+		throw new OAuthRefreshIdentityError(providerId);
+	}
+	const expectedSlot =
+		initialFlatSlot === undefined
+			? undefined
+			: { name: initialFlatSlot.name, access: initialFlatSlot.access, refresh: initialFlatSlot.refresh };
+	const initialFlat = latest?.type === "oauth" ? { access: latest.access, refresh: latest.refresh } : undefined;
 
 	let refreshed: Credential;
 	try {
 		const exchangeSignal = AbortSignal.any([signal, AbortSignal.timeout(DEFAULT_OAUTH_REFRESH_TIMEOUT_MS)]);
 		refreshed = await oauth.refresh(current, exchangeSignal);
-		// A result that arrives after every owning waiter left is not persisted.
-		if (!oauth.revoke) signal.throwIfAborted();
 	} catch (error) {
 		signal.throwIfAborted();
 		const causeClass = oauthRefreshFailureCause(error);
@@ -175,28 +288,52 @@ async function exchangeAndStore(request: OAuthRefreshRequest, signal: AbortSigna
 				}),
 			);
 		}
+		await forgetRefusedRefresh(credentials, providerId, slotName, current, view, error);
 		throw new OAuthRefreshExchangeError(error);
 	}
 
+	let continuityFailure: { error: unknown } | undefined;
+	if (refreshed.type === "oauth") {
+		const { refreshContinuity: _oldContinuity, ...tokens } = refreshed;
+		refreshed = tokens;
+		try {
+			refreshed = { ...tokens, refreshContinuity: await refreshContinuity(current, tokens) };
+		} catch (error) {
+			// Persist the consumed token even when continuity metadata cannot be computed.
+			continuityFailure = { error };
+		}
+	}
+
 	let discarded = false;
+	let reconciliationLost = false;
 	let post: Credential | undefined;
 	try {
-		// The write is not cancellable: the exchange consumed `current.refresh`, so
-		// dropping the rotated token here would strand the account.
+		// The write is not cancellable, and neither a caller leaving nor a lost refresh lock (both abort `signal`)
+		// skips it: the exchange consumed `current.refresh`, so the replacement is the only usable token
+		// (senpi#5107). The compare-and-swap still refuses it after a sign-out cleared the slot or another
+		// writer rotated it.
 		post = await credentials.modify(providerId, async (stored) => {
 			const slot = view(stored);
-			if (
-				stored?.type !== "oauth" ||
-				!slot ||
-				slot.refresh !== current.refresh ||
-				(oauth.revoke && signal.aborted)
-			) {
+			if (stored?.type !== "oauth" || !slot || slot.refresh !== current.refresh) {
 				discarded = true;
-				return undefined; // logged out, rotated, or cancelled meanwhile
+				return undefined; // signed out or rotated meanwhile
 			}
-			return slotName === undefined
-				? mergeRefreshed(stored, refreshed)
-				: mergeRefreshedSlot(stored, slotName, refreshed);
+			if (slotName === undefined) {
+				const matched = findFlatOAuthSlot(stored, oauth.accountIdentity);
+				const unchanged =
+					expectedSlot !== undefined &&
+					matched?.name === expectedSlot.name &&
+					matched.access === expectedSlot.access &&
+					matched.refresh === expectedSlot.refresh;
+				if (Array.isArray(stored.accounts) && stored.accounts.length > 0 && !unchanged) {
+					reconciliationLost = true;
+				}
+				return mergeRefreshed(stored, refreshed, unchanged ? matched : null);
+			}
+			const flatUnchanged =
+				initialFlat !== undefined && stored.access === initialFlat.access && stored.refresh === initialFlat.refresh;
+			const matchedFlat = flatUnchanged ? findFlatOAuthSlot(stored, oauth.accountIdentity) : undefined;
+			return mergeRefreshedSlot(stored, slotName, refreshed, matchedFlat ?? null);
 		});
 	} catch (error) {
 		throw new OAuthRefreshStoreError(error);
@@ -209,5 +346,8 @@ async function exchangeAndStore(request: OAuthRefreshRequest, signal: AbortSigna
 			throw new OAuthRefreshExchangeError(new Error("Discarded refresh revocation was not confirmed"));
 		}
 	}
+	if (continuityFailure) throw new OAuthRefreshStoreError(continuityFailure.error);
+	if (discarded) await assertAccountContinuity(providerId, current, view(post), oauth.accountIdentity);
+	if (!discarded && reconciliationLost) throw new OAuthRefreshIdentityError(providerId);
 	return view(post) ? post : undefined;
 }

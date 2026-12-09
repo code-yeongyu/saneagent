@@ -228,11 +228,11 @@ If your command is slow, expensive, rate-limited, or should keep using a previou
 | `thinkingLevelMap` | No | omitted | Maps senpi thinking levels to provider values and marks unsupported levels (see below) |
 | `defaultThinkingLevel` | No | omitted | Level a session starts at for this model when you have not chosen one for it (see below) |
 | `input` | No | `["text"]` | Input types: `["text"]` or `["text", "image"]` |
-| `contextWindow` | No | `128000` | Context window size in tokens |
+| `contextWindow` | No | Discovered or catalog window; otherwise `128000` | Context window size in tokens |
 | `maxTokens` | No | `16384` | Maximum output tokens |
 | `samplingParams` | No | omitted | Sampling parameters merged verbatim into every request body (see below) |
 | `inputLimits` | No | omitted | Image resize profile and request limits (see [Image Input Limits](#image-input-limits)) |
-| `cost` | No | the built-in model's price, else unknown | Per-million-token rates with optional request-wide input pricing tiers. An entry whose `id` matches a built-in model of the same provider keeps that model's price when it omits `cost`. A model with no price anywhere has an unknown cost: its turns report `costUnknown` instead of `$0`. A local `ollama` model is the exception: an omitted `cost` is a real `0`. A `modelOverrides` `cost` on an unknown-priced model keeps it unknown until the override sets all four rates. |
+| `cost` | No | the built-in model's price, else unknown | Per-million-token rates with optional request-wide input pricing tiers. An entry whose `id` matches a built-in model of the same provider keeps that model's price when it omits `cost`. A model with no price anywhere has an unknown cost: its turns report `costUnknown` instead of `$0`. The exception is the provider ID `ollama`: its fallback is `0` regardless of `baseUrl`. If you point that provider at a paid endpoint, set `cost` explicitly to avoid reporting it as free. A `modelOverrides` `cost` on an unknown-priced model keeps it unknown until the override sets all four rates. |
 | `recoverTextToolCalls` | No | Claude ID default | Enables or disables recovery of leaked Claude XML tool calls from streamed assistant text. This is a top-level model field, not a `compat` field. |
 | `compat` | No | provider `compat` | Provider compatibility overrides. Merged with provider-level `compat` when both are set. |
 
@@ -452,6 +452,8 @@ When the provider sets `"compat": { "supportsReasoningEffort": true }`, discover
 
 For a model whose entry advertises `reasoning_efforts`, discovery owns `reasoning`, `thinkingLevelMap`, and `defaultThinkingLevel`: it sets `reasoning` to `true` (overriding an explicit `false`), replaces the map, and replaces the default, removing a previous `defaultThinkingLevel` when the listing marks none. Values that name no senpi level are reported and not used; if none of the advertised values is usable, the model's reasoning controls are turned off (`reasoning: false`, no map, no default) instead of keeping an old map. A model whose entry has no `reasoning_efforts` field keeps its reasoning fields as they are. Without the compat flag, advertised efforts are ignored and only the model ids are added.
 
+Context-length discovery is independent of reasoning-effort support. A positive integer `context_length` or `max_context_tokens` is stored as `discoveredContextWindow`; an explicit `contextWindow` always wins. If neither exists, senpi looks for the model's exact ID in the catalog, preferring the same provider and taking the smallest catalog window when other providers disagree. With no match it uses 128,000 tokens and raises a configuration warning. Resolving a window does not trigger a network request.
+
 ### Image Input Limits
 
 Use `inputLimits.images.resize` to control how senpi encodes new image attachments, `read` results, and tool-result images before storing them in conversation history:
@@ -648,7 +650,7 @@ Built-in Anthropic models enable `supportsStrictTools` in their model metadata. 
 | Field | Description |
 |-------|-------------|
 | `supportsEagerToolInputStreaming` | Whether the provider accepts per-tool `eager_input_streaming`. Default: `true`. Set to `false` to omit that field and use the legacy fine-grained tool streaming beta header on tool-enabled requests. |
-| `supportsLongCacheRetention` | Whether the provider accepts Anthropic long cache retention (`cache_control.ttl: "1h"`) when cache retention is `long`. Default: `true`. |
+| `supportsLongCacheRetention` | Whether the provider accepts Anthropic long cache retention (`cache_control.ttl: "1h"`) when cache retention is `long`. Tri-state. Leave it unset (the default) and senpi infers support from the `baseUrl` host, enabling the 1-hour TTL only on the native Anthropic host. Set it to `true` and that's authoritative: the 1-hour TTL is sent on any host, including a custom proxy. Set it to `false` and that's authoritative too: the long TTL is refused on every host, native Anthropic included. Only set `true` for a proxy you've verified actually honors `cache_control.ttl`; the flag is your assertion, not a capability probe, and 1-hour cache writes cost more than 5-minute writes. |
 | `sendSessionAffinityHeaders` | Whether to send `x-session-affinity` from the session id when caching is enabled. Default: auto-detected for known providers. |
 | `supportsCacheControlOnTools` | Whether the provider accepts Anthropic-style `cache_control` markers on tool definitions. Default: `true`. |
 | `forceAdaptiveThinking` | Whether to send adaptive thinking (`thinking.type: "adaptive"` plus `output_config.effort`) for this model. Built-in adaptive models set this automatically. Default: `false`. |
@@ -703,7 +705,7 @@ For providers with partial OpenAI compatibility, use the `compat` field.
 | `supportsOpenAIGrammarTools` | Whether OpenAI-compatible APIs emit custom Lark/regex grammar tools. When `false`, grammar-constrained tools fall back to normal function tools. Default: `false`; the built-in model catalog enables it for GPT-5+ models on OpenAI, OpenAI Codex, Azure OpenAI, GitHub Copilot, opencode, and Cloudflare AI Gateway. |
 | `supportsRemoteCompactionV2` | For `openai-responses`, opt a verified proxy into native Responses remote compaction v2. Unknown custom proxies default to `false`; official OpenAI defaults to native support. |
 | `deferredToolsMode` | Use provider-specific deferred tool serialization. Currently only `"kimi"` is supported for Kimi's OpenAI-compatible Chat Completions format. |
-| `supportsLongCacheRetention` | Whether the provider accepts long cache retention when cache retention is `long`: `prompt_cache_options.ttl: "30m"` for GPT-5.6+ Responses models, `prompt_cache_retention: "24h"` for earlier OpenAI models, or `cache_control.ttl: "1h"` when `cacheControlFormat` is `anthropic`. Default: `true`. |
+| `supportsLongCacheRetention` | Whether the provider accepts long cache retention when cache retention is `long`: `prompt_cache_options.ttl: "12h"` for GPT-5.6+ Responses models, `prompt_cache_retention: "24h"` for earlier OpenAI models, or `cache_control.ttl: "1h"` when `cacheControlFormat` is `anthropic`. Default: `true`. |
 | `supportsForcedToolChoice` | For `openai-completions` and `openai-responses`, whether the provider accepts a `tool_choice` that forces a tool (`required` or a named function). When `false`, a forced choice is dropped before the request is sent and the first-turn plan opener sends only its reminder. Default: `true`; a provider that refuses a forced choice with a 400 gets the request once more without it, and senpi stops forcing that model for the rest of the process. |
 | `openRouterRouting` | OpenRouter provider routing preferences. This object is sent as-is in the `provider` field of the [OpenRouter API request](https://openrouter.ai/docs/guides/routing/provider-selection). |
 | `vercelGatewayRouting` | Vercel AI Gateway routing config for provider selection (`only`, `order`) |

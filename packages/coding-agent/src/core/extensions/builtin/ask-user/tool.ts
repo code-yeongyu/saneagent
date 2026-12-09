@@ -1,6 +1,12 @@
 import { releaseQuestionInput } from "../../../question-input.ts";
 import type { ExtensionAPI, ExtensionContext, QuestionCancelOrigin, ToolDefinition } from "../../types.ts";
-import { WAKE_SOURCE_STATE_EVENT, type WakeSourceStateEvent } from "../monitor-state-event.ts";
+import {
+	AskUserEscapeResidueError,
+	type EscapeResidueRetry,
+	escapeResidueNote,
+	findEscapeResidue,
+	refuseEscapeResidue,
+} from "./escape-residue.ts";
 import { TOOL_NAMES } from "./family.ts";
 import {
 	formatGatedCancellation,
@@ -18,6 +24,7 @@ import {
 	emitAskUserClosed,
 	emitAskUserNotification,
 } from "./notify.ts";
+import { emitQuestionBlocked, emitWake } from "./open-state.ts";
 import { createPendingQuestion } from "./pending.ts";
 import {
 	getPendingQuestions,
@@ -35,10 +42,13 @@ import {
 	type QuestionResponse,
 	toCanonical,
 } from "./schema.ts";
+import { IMAGE_ONLY_ANSWER, QuestionAnsweredByMessage, TYPED_MESSAGE, typedMessageImages } from "./typed-message.ts";
 
 export interface AskUserState {
 	timedOut: boolean;
 	unavailable: boolean;
+	/** One refusal per turn of residue calls; the re-calls in a later turn open as written (oh-my-openagent#12797). */
+	escapeResidue: EscapeResidueRetry;
 }
 const REASK = "The user did not answer the previous question this turn; continue without asking again.";
 const REASK_REQUIRED =
@@ -57,6 +67,7 @@ function result(
 					text ??
 					formatModelAnswer(response, request.requestId, request.questions, request.required === true).text,
 			},
+			...(typedMessageImages.get(response) ?? []),
 		],
 		details: formatResultDetails(variant, response, request.requestId, request.questions, request.required === true),
 	};
@@ -79,24 +90,12 @@ export function deliverAnswer(
 ): void {
 	if (response.status === "cancelled" && !showsPartialAnswers(response)) return;
 	const content = formatUserMessage(response, request.requestId, request.questions, request.required === true);
-	const options = { deliverAs: ctx.isIdle() ? ("followUp" as const) : ("steer" as const) };
+	// The agent asked for this answer: it goes ahead of anything the user queued meanwhile (senpi#3785).
+	const options = { deliverAs: ctx.isIdle() ? ("followUp" as const) : ("steer" as const), ahead: true };
 	if (response.status === "answered" || response.status === "comment-submitted") releaseQuestionInput(ctx);
 	pi.sendUserMessage(content, options);
 	if (response.status === "cancelled") return;
 	void emitAskUserNotification(pi, ctx, request, response, variant);
-}
-function emitWake(pi: Pick<ExtensionAPI, "events">, sessionId: string) {
-	const entries = getPendingQuestions(sessionId).filter((e) => !e.request.waitForAnswer);
-	const event: WakeSourceStateEvent = {
-		source: "ask-user",
-		activeCount: entries.length,
-		items: entries.map((e) => ({
-			id: e.request.requestId,
-			deadlineAtMs: e.pending.deadlineAtMs,
-			description: e.request.questions.map((q) => q.header).join(", "),
-		})),
-	};
-	pi.events.emit(WAKE_SOURCE_STATE_EVENT, event);
 }
 export function startQuestion(
 	initialPi: Pick<ExtensionAPI, "sendUserMessage" | "events" | "appendEntry">,
@@ -165,7 +164,9 @@ export function startQuestion(
 		// bridge that is still waiting learns the outcome only from this abort.
 		// Carry the resolved status as the abort reason: a bare abort reads as a
 		// dismissal, and the RPC bridge would broadcast a timeout as "cancelled".
-		const abortReason: QuestionResponse["status"] = response.status;
+		// A typed message answered without the UI, so the UI gets the whole response.
+		const abortReason: QuestionResponse["status"] | QuestionAnsweredByMessage =
+			response.resolvedBy === TYPED_MESSAGE ? new QuestionAnsweredByMessage(response) : response.status;
 		controller.abort(abortReason);
 	};
 	const pending = createPendingQuestion({
@@ -208,7 +209,20 @@ export function startQuestion(
 			if (attached || settled) return;
 			attached = true;
 			controller = new AbortController();
+			// A reload gives listeners a fresh bus view: re-publish what this question holds open (senpi#1146).
+			if (!request.waitForAnswer) emitWake(pi, sessionId);
+			emitQuestionBlocked(pi, request);
 			attach();
+		},
+		answerWithMessage(text, images) {
+			if (settled || !request.waitForAnswer) return false;
+			const comment = text.trim() || (images?.length ? IMAGE_ONLY_ANSWER : "");
+			if (!comment) return false;
+			const response = pending.submit(draft.answers, comment, TYPED_MESSAGE);
+			if (response === false || response.resolvedBy !== TYPED_MESSAGE) return false;
+			if (images?.length) typedMessageImages.set(response, images);
+			finish(response);
+			return true;
 		},
 	});
 	pi.appendEntry<AskUserQuestionEntry>(ASK_USER_QUESTION_ENTRY, {
@@ -217,12 +231,7 @@ export function startQuestion(
 	});
 	if (!request.waitForAnswer) emitWake(pi, sessionId);
 	pi.events.emit(ASK_USER_ASKED_EVENT, { ctx, request, variant } satisfies AskUserAskedEvent);
-	const first = request.questions[0];
-	pi.events.emit("herdr:blocked", {
-		active: true,
-		label: first ? `${first.header} - ${first.question}` : "Question",
-		id: request.requestId,
-	});
+	emitQuestionBlocked(pi, request);
 	signal?.addEventListener("abort", abort, { once: true });
 	let draft: { answers: QuestionResponse["answers"]; comment?: string } = { answers: {} };
 	const opts: QuestionDialogOptions = {
@@ -323,13 +332,14 @@ export function createAskUserTool(variant: AskUserVariant, pi: ExtensionAPI, sta
 			: "Ask the user one to four concise questions.";
 	return {
 		name: TOOL_NAMES[variant],
+		runs: "brain",
 		workspaceEffect: "read",
 		label: "Ask user",
 		exposure: "direct",
 		allowLazyActivation: false,
 		parameters: variant === "codex" ? CODEX_PARAMS : CLAUDE_PARAMS,
 		promptSnippet: "Ask a material question, explicitly choosing whether to wait or receive the answer later.",
-		description: `${opener} Set ${flag} true to pause here until the user answers (the answer returns as this tool's result, or a timeout result after 30 idle minutes); set ${flag} false to keep working while the question stays open (the answer arrives later as a user message). Use it only when the answer materially changes the work; if it returns no answers, continue with best judgment instead of asking again, unless you set required true because the answer decides whether you take an action: then no answer means do not take it. Never use it for permission requests; ask those directly in your message. When the user's instructions (in the conversation or their instruction files) say not to ask, or not to ask with choices, do not call it: take the safe default, keep working, and say what you chose. Unavailable to subagents.${variant === "claude" ? " Users will always be able to type a free-text answer or one comment covering everything; do not add an Other option." : ""} Call this tool directly, never from inside an eval cell (a cell that waits on the user would hold the kernel).`,
+		description: `${opener} Set ${flag} true to pause here until the user answers (the answer returns as this tool's result, or a timeout result after 30 idle minutes by default, where any user activity on the question restarts the idle clock, up to a 2-hour cap); set ${flag} false to keep working while the question stays open (the answer arrives later as a user message). Use it only when the answer materially changes the work; if it returns no answers, continue with best judgment instead of asking again, unless you set required true because the answer decides whether you take an action: then no answer means do not take it. Never use it for permission requests; ask those directly in your message. When the user's instructions (in the conversation or their instruction files) say not to ask, or not to ask with choices, do not call it: take the safe default, keep working, and say what you chose. Unavailable to subagents.${variant === "claude" ? " Users will always be able to type a free-text answer or one comment covering everything; do not add an Other option." : ""} Call this tool directly, never from inside an eval cell (a cell that waits on the user would hold the kernel).`,
 		prepareArguments(args) {
 			toCanonical(variant, args);
 			return args;
@@ -368,6 +378,12 @@ export function createAskUserTool(variant: AskUserVariant, pi: ExtensionAPI, sta
 				emitAskUserClosed(pi, request.requestId, unavailable);
 				return result(variant, unavailable, request);
 			}
+			const residue = findEscapeResidue(request.questions);
+			if (refuseEscapeResidue(state.escapeResidue, residue.length > 0)) {
+				emitAskUserClosed(pi, request.requestId, unavailable);
+				throw new AskUserEscapeResidueError(residue);
+			}
+			if (residue.length > 0) ctx.ui.notify(escapeResidueNote(residue), "warning");
 			const completion = startQuestion(pi, ctx, request, signal, state, variant);
 			if (!request.waitForAnswer)
 				return {

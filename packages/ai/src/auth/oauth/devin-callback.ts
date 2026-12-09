@@ -8,13 +8,14 @@
  */
 
 import { createServer, type Server, type ServerResponse } from "node:http";
+import { OAuthAuthorizationError } from "../../utils/oauth-authorization-error.ts";
 import { oauthErrorHtml, oauthSuccessHtml } from "../../utils/oauth-page.ts";
 import { getProviderEnvValue } from "../../utils/provider-env.ts";
 import type { OAuthCredential } from "../types.ts";
 import { exchangeDevinAuthorizationCode } from "./devin-token.ts";
 
-export const DEVIN_CALLBACK_PORT = 59653;
-export const DEVIN_CALLBACK_PATH = "/callback";
+const DEVIN_CALLBACK_PORT = 59653;
+const DEVIN_CALLBACK_PATH = "/callback";
 
 export type DevinCallbackServer = {
 	callbackUrl: string;
@@ -81,20 +82,18 @@ export async function startDevinCallbackServer(input: {
 				return;
 			}
 
-			const oauthError = requestUrl.searchParams.get("error");
-			if (oauthError) {
-				const description = requestUrl.searchParams.get("error_description") ?? oauthError;
-				sendHtml(response, 400, oauthErrorHtml("Devin authorization was denied.", description));
-				finish({ error: new Error(`Devin authorization failed: ${description}`) });
-				return;
-			}
-
-			// The state guard runs before the code is spent: a forged callback must
-			// never reach the token endpoint.
+			// The state guard runs before the error and the code: a forged callback must neither end the
+			// pending login nor reach the token endpoint, so it is refused and the login keeps waiting.
 			const state = requestUrl.searchParams.get("state") ?? "";
 			if (state !== input.state) {
 				sendHtml(response, 400, oauthErrorHtml("Devin authorization state mismatch."));
-				finish({ error: new Error("Devin OAuth callback state mismatch") });
+				return;
+			}
+
+			if (requestUrl.searchParams.get("error")) {
+				const refusal = new OAuthAuthorizationError("Devin", requestUrl.searchParams);
+				sendHtml(response, 400, oauthErrorHtml("Devin authorization was denied.", refusal.message));
+				finish({ error: refusal });
 				return;
 			}
 

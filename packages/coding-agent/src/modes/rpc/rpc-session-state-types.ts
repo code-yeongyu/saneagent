@@ -2,9 +2,13 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Model, ProviderDiagnostic, ThinkingSelection } from "@earendil-works/pi-ai";
 
 import type { AgentAbortSource } from "../../core/agent-abort-provenance.ts";
-import type { QueuedInput } from "../../core/agent-session.ts";
+import type { AgentSession, QueuedInput } from "../../core/agent-session.ts";
 import type { HoldKind } from "../../core/engine-turn-hold.ts";
+import type { EngineTurnCap } from "../../core/engine-turn-limit.ts";
+import type { PermissionMode } from "../../core/permission-mode.ts";
+import type { BlockedByHistory } from "../../core/policy-refusal-streak.ts";
 import type { ProviderOrigin } from "../../core/provider-origin.ts";
+import type { RetryWait } from "../../core/retry-wait.ts";
 
 import type { ServiceTier } from "../../core/extensions/builtin/service-tier.ts";
 import type { ContextUsage } from "../../core/extensions/types.ts";
@@ -34,6 +38,22 @@ export interface RpcAuthProvider {
 	keyHint?: string;
 	/** Where the provider is defined, so a client can name the file or extension to edit (senpi#4328). */
 	origin?: ProviderOrigin;
+	/**
+	 * Random, non-secret id of the stored sign-in, new on every sign-in (senpi#4099); absent when none is stored or
+	 * it predates the id. Send it as `logout` `expectedLoginId` to sign out only this sign-in (senpi#7406).
+	 */
+	loginId?: string;
+}
+
+/**
+ * `get_auth_providers` `storeError`: auth.json exists but could not be loaded, so stored sign-ins read
+ * as unconfigured and every write is refused until it is repaired. `write_back_failed` is the exception:
+ * the file was read, so its sign-ins stay configured and writes are not refused (senpi#4413).
+ * Never a path or contents.
+ */
+export interface RpcAuthStoreError {
+	kind: "malformed_json" | "invalid_format" | "unreadable" | "write_back_failed";
+	reason: string;
 }
 
 /** Auth status mirror (no credential values), from getProviderAuthStatus. */
@@ -64,6 +84,12 @@ export interface RpcProviderAccount {
 	/** Epoch ms when the block lifts; absent for `disabled` and for a block that names no time. */
 	blockedUntil?: number;
 	pinned: boolean;
+	/** Epoch ms of the account's last request the pool saw succeed; absent when none is recorded (senpi#4092). */
+	lastSuccessAt?: number;
+	/** Same ChatGPT registration metadata rendered by /gpt-account. */
+	route?: "siwc" | "legacy";
+	planUsageEnabled?: boolean;
+	signedOut?: boolean;
 	/** `claude-cli`: signed in through the bundled Claude Code CLI, whose own store holds the login (senpi#4436). */
 	store?: "claude-cli";
 	/** Epoch ms of the account's last sign-in. */
@@ -73,9 +99,14 @@ export interface RpcProviderAccount {
 	orgName?: string;
 	subscriptionType?: string;
 	/** The sign-in connection test's last result. */
-	check?: { model: string; outcome: "ok" | "failed"; reason?: string; at: number };
+	check?: { model: string; outcome: "ok" | "failed"; reason?: string; message?: string; status?: number; at: number };
 	/** `needs_sign_in`: the account must sign in again before it is used. */
 	signIn?: "signed_in" | "needs_sign_in";
+	/** Actual session-local selection, not a prediction from account order or pin. */
+	active?: boolean;
+	/** SIWC usage pause; the internal probe cooldown is not a reset time. */
+	paused?: true;
+	usageUrl?: string;
 }
 
 // ============================================================================
@@ -94,6 +125,7 @@ export type RpcMcpServerStatus =
 	| "enabled"
 	| "disabled"
 	| "untrusted"
+	| "invalid"
 	| "idle"
 	| "connecting"
 	| "connected"
@@ -122,12 +154,18 @@ export interface RpcSessionModelEntry {
 	serviceTier?: ServiceTier;
 }
 
-export interface RpcSessionState {
+export interface RpcSessionState extends Partial<PermissionMode> {
+	/** The running turn's id; absent when no turn is running. A steer or follow-up names it as `expectedTurnId` (senpi#5776). */
+	currentTurnId?: string;
 	/** Latest 64 UI-answer receipts in this session generation, oldest first. */
 	answeredUiRequests?: UiAnswerReceipt[];
 	paused: boolean;
 	pausedNoticeCount: number;
 	holds: { kind: HoldKind; key: string; since: string; data?: unknown; sourceCounts: Record<string, number> }[];
+	/** Present while the engine-turn cap pauses automatic turns: the `engine-paused` reason and its count (senpi#7138). */
+	engineTurnCap?: EngineTurnCap;
+	/** Present while two policy refusals in a row on one model hold automatic turns on the history (senpi#8003). */
+	blockedByHistory?: BlockedByHistory;
 	lifecycle: RpcSessionLifecycle;
 	model?: Model<any>;
 	/**
@@ -169,6 +207,7 @@ export interface RpcSessionState {
 	/** True when the active model is served at the priority ("fast") tier. */
 	fastMode: boolean;
 	isStreaming: boolean;
+	activity?: AgentSession["ownedActivity"];
 	/** Human input held for delivery when the session resumes (senpi#3811). */
 	pausedHeldInputCount?: number;
 	/** A run this session started is paused by its Stop (senpi#3811). */
@@ -200,6 +239,12 @@ export interface RpcSessionState {
 	usageTotals: UsageTotals;
 	contextUsage?: ContextUsage;
 	retryAttempt: number;
+	retryWait?: RetryWait;
+	/**
+	 * The provider stream-start timeout the session's next request runs with (`retry.provider.streamStartTimeoutMs`,
+	 * read live from the agent); 0 means the guard is off. A retry after a stream-start timeout has its own watchdog.
+	 */
+	streamStartTimeoutMs: number;
 	isBashRunning: boolean;
 	/** Open question prompts awaiting an answer. Absent when none are pending. */
 	pendingQuestions?: RpcQuestionUiRequest[];

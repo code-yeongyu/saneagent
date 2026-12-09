@@ -1,8 +1,8 @@
 import type { Settings, SettingsManager } from "../../../settings-manager.ts";
 import { PERMISSION_PRESET_NAMES, parsePermissionPresetName } from "./cli.ts";
-import { DEFAULT_PERMISSION_PRESET, fromConfig, merge, rulesForPreset } from "./config.ts";
+import { DEFAULT_PERMISSION_PRESET, fromConfig, merge, presetWithin, rulesForPreset } from "./config.ts";
 import { loadApproved } from "./storage.ts";
-import type { PermissionConfig, PermissionPresetName, Ruleset } from "./types.ts";
+import type { PermissionConfig, PermissionPresetLayer, PermissionPresetName, Ruleset } from "./types.ts";
 
 type PermissionSettings = {
 	permission?: PermissionConfig;
@@ -27,14 +27,26 @@ export function loadPermissionSettings(
 	projectDir: string,
 	cliPresetOverride?: PermissionPresetName,
 	agentDir?: string,
-): { staticRuleset: Ruleset; approved: Ruleset; preset: PermissionPresetName } {
+	/** The session's trust decision for the project; defaults to the decision `settingsManager` holds (senpi#8324). */
+	projectTrusted = settingsManager.isProjectTrusted(),
+): {
+	staticRuleset: Ruleset;
+	approved: Ruleset;
+	preset: PermissionPresetName;
+	presetLayer: PermissionPresetLayer;
+	notice: string | undefined;
+} {
 	const globalSettings = settingsManager.getGlobalSettings() as Settings & PermissionSettings;
 	const globalPreset = parseSettingsPreset(globalSettings.permissionPreset, "global");
 	const globalPresetRuleset = globalPreset ? rulesForPreset(globalPreset) : [];
 	const globalRuleset = globalSettings.permission ? fromConfig(globalSettings.permission) : [];
 
 	const projectSettings = settingsManager.getProjectSettings() as Settings & PermissionSettings;
-	const projectPreset = parseSettingsPreset(projectSettings.permissionPreset, "project");
+	const { preset: projectPreset, notice } = honouredProjectPreset(
+		projectTrusted,
+		parseSettingsPreset(projectSettings.permissionPreset, "project"),
+		globalPreset,
+	);
 	const projectPresetRuleset = projectPreset ? rulesForPreset(projectPreset) : [];
 	const projectRuleset = projectSettings.permission ? fromConfig(projectSettings.permission) : [];
 
@@ -53,8 +65,54 @@ export function loadPermissionSettings(
 	);
 	const approved = agentDir === undefined ? [] : loadApproved(agentDir, projectDir);
 
-	const preset = cliPresetOverride ?? projectPreset ?? globalPreset ?? DEFAULT_PERMISSION_PRESET;
-	return { staticRuleset, approved, preset };
+	const { preset, layer } = pickPermissionPreset(cliPresetOverride, projectPreset, globalPreset);
+	return { staticRuleset, approved, preset, presetLayer: layer, notice };
+}
+
+/**
+ * The project preset as honoured (senpi#8324): an untrusted project may only narrow the person's own preset (global, else
+ * the default). A wider or incomparable one is ignored, with its rules, and the notice names it. Unknown trust is untrusted.
+ */
+function honouredProjectPreset(
+	projectTrusted: boolean,
+	projectPreset: PermissionPresetName | undefined,
+	globalPreset: PermissionPresetName | undefined,
+): { preset: PermissionPresetName | undefined; notice: string | undefined } {
+	const ownPreset = globalPreset ?? DEFAULT_PERMISSION_PRESET;
+	if (projectPreset === undefined || presetWithin(projectPreset, ownPreset) || projectTrusted) {
+		return { preset: projectPreset, notice: undefined };
+	}
+	return {
+		preset: undefined,
+		notice: `Project permission preset "${projectPreset}" ignored: the project is not trusted, and that preset allows more than your preset "${ownPreset}".`,
+	};
+}
+
+function pickPermissionPreset(
+	cliPreset: PermissionPresetName | undefined,
+	projectPreset: PermissionPresetName | undefined,
+	globalPreset: PermissionPresetName | undefined,
+): { preset: PermissionPresetName; layer: PermissionPresetLayer } {
+	if (cliPreset) return { preset: cliPreset, layer: "cli" };
+	if (projectPreset) return { preset: projectPreset, layer: "project" };
+	if (globalPreset) return { preset: globalPreset, layer: "global" };
+	return { preset: DEFAULT_PERMISSION_PRESET, layer: "default" };
+}
+
+/** The preset `loadPermissionSettings` would enforce, without loading rules; throws on an invalid settings preset. */
+export function resolvePermissionPreset(
+	settingsManager: SettingsManager,
+	cliPresetOverride?: PermissionPresetName,
+): PermissionPresetName {
+	const globalSettings = settingsManager.getGlobalSettings() as Settings & PermissionSettings;
+	const projectSettings = settingsManager.getProjectSettings() as Settings & PermissionSettings;
+	const projectPreset = parseSettingsPreset(projectSettings.permissionPreset, "project");
+	const globalPreset = parseSettingsPreset(globalSettings.permissionPreset, "global");
+	return pickPermissionPreset(
+		cliPresetOverride,
+		honouredProjectPreset(settingsManager.isProjectTrusted(), projectPreset, globalPreset).preset,
+		globalPreset,
+	).preset;
 }
 
 function parseSettingsPreset(value: unknown, scope: "global" | "project"): PermissionPresetName | undefined {

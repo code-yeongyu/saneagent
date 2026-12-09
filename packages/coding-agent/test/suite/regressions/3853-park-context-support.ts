@@ -14,7 +14,7 @@ export async function parkWithTaskStatus(agentDir: string, sessionPath: string, 
 		agentDir,
 		now: () => now,
 		createRuntime: async (options) => {
-			new ProjectTrustStore(options.agentDir).set(options.cwd, true);
+			await new ProjectTrustStore(options.agentDir).set(options.cwd, true);
 			const h = await createHarness({ cwd: options.cwd, sessionManager: options.sessionManager });
 			harnesses.push(h);
 			return {
@@ -53,7 +53,7 @@ export async function parkWithTaskStatus(agentDir: string, sessionPath: string, 
 		if (!patched?.success) throw new Error("context patch failed");
 		// Exercise the router's actual park path, not a hand-written park record.
 		now = 10_000;
-		router.sweepIdleSessions();
+		void router.sweepIdleSessions();
 		await parked.promise;
 	} finally {
 		await router.dispose();

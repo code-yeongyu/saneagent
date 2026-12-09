@@ -260,7 +260,7 @@ type PendingEntry =
     // absent custom payload = a custom entry with no data
 ```
 
-`DurableStructuralPreparation` (`session/types.ts`) is a two-variant union: `kind: "compaction"` with `messagesToSummarize`, `turnPrefixMessages`, `retainedTail`, `isSplitTurn`, `tokensBefore`, optional `previousSummary`, `fileOps`, `settings`; and `kind: "branch_summary"` with `messages`, `fileOps`, `totalTokens`. `fileOps` is `{ read, written, edited: string[] }`.
+`DurableStructuralPreparation` (`session/types.ts`) is a two-variant union: `kind: "compaction"` with `messagesToSummarize`, `turnPrefixMessages`, `retainedTail`, optional `firstUserMessage`, `isSplitTurn`, `tokensBefore`, optional `previousSummary`, `fileOps`, `settings`; and `kind: "branch_summary"` with `messages`, `fileOps`, `totalTokens`. `fileOps` is `{ read, written, edited: string[] }`.
 
 Lifetimes:
 
@@ -437,6 +437,7 @@ interface MessageEntry extends EntryBase {
 }
 interface CompactionEntry extends EntryBase {
   type: "compaction"; summary: string; retainedTail: AgentMessage[];
+  firstUserMessage?: AgentMessage;
   tokensBefore: number; details?: JsonValue; usage?: Usage; fromHook: boolean;
 }
 /** fromId: the summarized branch's pre-navigation tip — the producing
@@ -508,7 +509,7 @@ Semantics: take the path from `start` toward the root, order it (default `newest
 **Context projection** — how a provider request is built:
 
 1. `scanBranch({ start: tip, order: "newestFirst", stopAtType: "compaction" })`.
-2. Reverse to oldest-first. If a compaction terminated the scan, the context is its `summary`, then its `retainedTail`, then every entry after it. **Nothing earlier is read.**
+2. Reverse to oldest-first. If a compaction terminated the scan, the context is its `firstUserMessage` (when present), then its `summary`, then its `retainedTail`, then every entry after it. **Nothing earlier is read.** `firstUserMessage` is the session's first user message, stored whenever it lies before the retained tail and carried forward by every later compaction, so a session's brief stays verbatim exactly once in every request. An overflow is not recovered by compaction when that message alone fills the model's context window: the run fails instead of retrying without it.
 3. Drop assistant responses whose stop reason is `error`, `aborted`, or `deferred`; retain genuine output-limit `length`.
 4. Run custom entries through `entryProjectors`; an unprojected custom entry never enters context.
 5. Run `transform_context`, then `toProviderMessages`.
@@ -1083,7 +1084,7 @@ Passing an open `Session` to `create` transfers orchestration ownership to the a
 
 ### Options
 
-`AgentHarnessOptions<TContext>`: `session`, `models`; the immutable lane seed `model`, `thinkingLevel?` (default `"off"`), `activeToolNames?` (default: initial tool names) — captured at `create`, initializing every missing AgentLane, never overriding an existing complete lane configuration; `tools?`, `toolContext?` (a `TContext` value or `(context) => TContext | Promise<TContext>`), `systemPrompt?` (string or sync/async `(toolContext, context) => string`, evaluated per request), `resources?` (skills, prompt templates), `streamOptions?`, `retry?`, `compaction?`, `steeringMode?`, `followUpMode?`, `toolExecution?` (`"sequential" | "parallel"`, default parallel), `toProviderMessages?`, `entryProjectors?: Record<string, EntryProjector>` where `EntryProjector` is a sync/async `(entry: CustomEntry, context) => AgentMessage[] | undefined`. `Resources = AgentHarnessResources<Skill, PromptTemplate>`. `AgentHarnessStreamOptions` is the curated §0.7 type; it excludes signal and provider lifecycle callbacks, which the harness owns.
+`AgentHarnessOptions<TContext>`: `session`, `models`; the immutable lane seed `model`, `thinkingLevel?` (default `"off"`), `activeToolNames?` (default: initial tool names) — captured at `create`, initializing every missing AgentLane, never overriding an existing complete lane configuration; `tools?`, `toolContext?` (a `TContext` value or `(context) => TContext | Promise<TContext>`), `systemPrompt?` (string or sync/async `(toolContext, context) => string`, evaluated per request), `resources?` (skills, prompt templates), `streamOptions?`, `retry?`, `compaction?`, `steeringMode?`, `followUpMode?`, `toolExecution?` (`"sequential" | "parallel"`, default parallel), `toProviderMessages?`, `entryProjectors?: Record<string, EntryProjector>` where `EntryProjector` is a sync/async `(entry: CustomEntry, context) => AgentMessage[] | undefined`. `onExecutionPipeline?` receives `{ pipeline: "prepared", toolCallId }` for every tool call whose body runs: each body runs as a one-call batch on the in-process prepared ToolHost, after the harness's own preparation, validation and `before_tool` decision, with its arguments passed through unchanged. `Resources = AgentHarnessResources<Skill, PromptTemplate>`. `AgentHarnessStreamOptions` is the curated §0.7 type; it excludes signal and provider lifecycle callbacks, which the harness owns.
 
 `AgentHarnessTool` replaces `AgentTool.execute` with `execute(toolCallId, params, onUpdate, toolContext, invocation, context)`; the update callback is `(partialResult, options?: { checkpoint?: true }) => void`; `AgentHarnessToolInvocation` is `{ invocationId, operationId, turnId, getMemo(name), setMemo(name, value | undefined) }` — `invocationId` is an opaque session-unique logical call id equal to the reserved result entry id, and `setMemo(name, undefined)` deletes.
 

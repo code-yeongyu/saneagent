@@ -40,6 +40,7 @@ export {
 	RPC_ERROR_MODEL_NOT_FOUND,
 	RPC_ERROR_MULTI_SESSION_DISABLED,
 	RPC_ERROR_NO_MODEL_SELECTED,
+	RPC_ERROR_TURN_CONFLICT,
 	RPC_ERROR_NOT_ASSISTANT,
 	RPC_ERROR_NOT_USER,
 	RPC_ERROR_OPEN_FAILED,
@@ -56,6 +57,7 @@ export {
 	RPC_ERROR_SESSION_HELD,
 	RPC_ERROR_SESSION_ID_IN_USE,
 	RPC_ERROR_SESSION_IDENTITY_MISMATCH,
+	RPC_ERROR_SESSION_MISMATCH,
 	RPC_ERROR_SESSION_NOT_ATTACHED,
 	RPC_ERROR_SESSION_NOT_HELD,
 	RPC_ERROR_SESSION_PATH_IN_USE,
@@ -72,6 +74,7 @@ export {
 	RPC_ERROR_WARM_FAILED,
 } from "./rpc-error-types.ts";
 export type { RpcCommand, RpcInboundRecord } from "./rpc-host-command-types.ts";
+export type { RpcDetachDeferredReason } from "./rpc-host-response-types.ts";
 export type { RpcHostRequest, RpcHostResponse, RpcRelocationDueEvent } from "./rpc-relocation-types.ts";
 export type {
 	RpcHostKernelMemory,
@@ -105,6 +108,8 @@ export type {
 	EditAssistantMessageResult,
 	EditUserMessageResult,
 	NavigateTreeResult,
+	RpcBackgroundItem,
+	RpcBackgroundSet,
 	RpcEvalCell,
 	RpcEvalCellSnapshot,
 } from "./rpc-result-types.ts";
@@ -113,6 +118,7 @@ export { STEER_WHEN_IDLE_CAPABILITY, USER_ACTIVITY_CAPABILITY } from "./rpc-sess
 export type {
 	RpcAccountFailoverEvent,
 	RpcAuthAccountsChangedEvent,
+	RpcBackgroundSetEvent,
 	RpcExtensionEvent,
 	RpcHighReasoningWarningEvent,
 	RpcLoadedSurfacesChangedEvent,
@@ -120,10 +126,13 @@ export type {
 	RpcOpenQueuedEvent,
 	RpcPendingInputUpdateEvent,
 	RpcServiceTierChangedEvent,
+	RpcSessionArchivedChangedEvent,
+	RpcSessionSettledChangedEvent,
 	RpcSessionClosedEvent,
 	RpcSessionClosedReason,
 	RpcSessionOpenedEvent,
 	RpcSessionParkedEvent,
+	RpcSessionReleasedEvent,
 	RpcSessionReplacedEvent,
 	RpcSettingsSourceSelectedEvent,
 	RpcSkillInvocationEvent,
@@ -132,6 +141,7 @@ export type {
 export type {
 	RpcAuthProvider,
 	RpcAuthStatus,
+	RpcAuthStoreError,
 	RpcLoadedExtension,
 	RpcLoadedMcpServer,
 	RpcMcpServerStatus,

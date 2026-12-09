@@ -41,9 +41,12 @@ describe("extension context without a session (senpi#5223)", () => {
 		expect(context.mode).toBe("print");
 		expect(context.hasUI).toBe(false);
 		expect(context.loadedExtensionPaths).toHaveLength(1);
-		expect(context.isProjectTrusted()).toBe(true);
+		// No session bound means no trust decision, which is untrusted (senpi#8324).
+		expect(context.isProjectTrusted()).toBe(false);
 		expect(context.getImageSettings()).toEqual(expect.objectContaining({ autoResize: expect.any(Boolean) }));
 		expect(typeof context.agentDir).toBe("string");
+		// senpi#6676: a context with no turn serves an absent signal instead of refusing the read.
+		expect(context.signal).toBeUndefined();
 	});
 
 	it("has no session identity", async () => {

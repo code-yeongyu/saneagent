@@ -14,6 +14,7 @@ const TERMINAL_PROGRESS_KEEPALIVE_MS = 1000;
 const TERMINAL_PROGRESS_ACTIVE_SEQUENCE = "\x1b]9;4;3\x07";
 const TERMINAL_PROGRESS_CLEAR_SEQUENCE = "\x1b]9;4;0\x07";
 const NATIVE_SHIFT_ENTER_SEQUENCE = "\x1b[13;2u";
+const APPLE_TERMINAL_ESCAPED_RETURN_SEQUENCE = "\x1b\r";
 const DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS = 7;
 const DEAD_TERMINAL_ERROR_CODES = new Set(["EIO", "EPIPE", "ENOTCONN"]);
 // Bun's macOS tty shim can report synchronous ioctl EIO as raw positive errno 5 without a string code.
@@ -96,30 +97,59 @@ export function normalizeNativeShiftEnterInput(
 	return data;
 }
 
+/**
+ * Terminal.app can deliver Shift+Return as ESC CR, which legacy key parsing reads as Alt+Enter.
+ * The pressed native Shift keeps it apart from an Option-as-Meta Return, which stays Alt+Enter.
+ */
 export function normalizeAppleTerminalInput(data: string, isAppleTerminal: boolean, isShiftPressed: boolean): string {
+	if (isAppleTerminal && data === APPLE_TERMINAL_ESCAPED_RETURN_SEQUENCE && isShiftPressed) {
+		return NATIVE_SHIFT_ENTER_SEQUENCE;
+	}
 	return normalizeNativeShiftEnterInput(data, isAppleTerminal, isShiftPressed);
 }
 
-export function isWarpWslSession(
-	env: NodeJS.ProcessEnv = process.env,
-	platform: NodeJS.Platform = process.platform,
-	socketExists: (socketPath: string) => boolean = (socketPath) => {
-		try {
-			return fs.statSync(socketPath).isSocket();
-		} catch {
-			return false;
-		}
-	},
+function interopSocketExists(socketPath: string): boolean {
+	try {
+		return fs.statSync(socketPath).isSocket();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * A terminal running directly on this WSL instance: Linux, no SSH or multiplexer between the terminal and
+ * senpi, and a validated WSL interop socket. Callers check their terminal marker first, so ordinary
+ * sessions never stat the socket.
+ */
+function isDirectWslInteropSession(
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+	socketExists: (socketPath: string) => boolean,
 ): boolean {
 	if (platform !== "linux") return false;
 	if (isMultiplexerSession(env) || env.SSH_CONNECTION?.trim() || env.SSH_CLIENT?.trim() || env.SSH_TTY?.trim()) {
 		return false;
 	}
-	const isWarp = Boolean(env.WARP_SESSION_ID?.trim() || env.WARP_TERMINAL_SESSION_UUID?.trim());
 	const interopPath = env.WSL_INTEROP?.trim();
-	const isWsl =
-		isWarp && interopPath !== undefined && /^\/run\/WSL\/\d+_interop$/.test(interopPath) && socketExists(interopPath);
-	return isWarp && isWsl;
+	return interopPath !== undefined && /^\/run\/WSL\/\d+_interop$/.test(interopPath) && socketExists(interopPath);
+}
+
+export function isWarpWslSession(
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+	socketExists: (socketPath: string) => boolean = interopSocketExists,
+): boolean {
+	const isWarp = Boolean(env.WARP_SESSION_ID?.trim() || env.WARP_TERMINAL_SESSION_UUID?.trim());
+	return isWarp && isDirectWslInteropSession(env, platform, socketExists);
+}
+
+/** Windows Terminal (`WT_SESSION`) hosting this WSL instance directly, with the same boundaries as Warp. */
+export function isWindowsTerminalWslSession(
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+	socketExists: (socketPath: string) => boolean = interopSocketExists,
+): boolean {
+	return Boolean(env.WT_SESSION?.trim()) && isDirectWslInteropSession(env, platform, socketExists);
 }
 
 export function normalizeWarpWslShiftEnterInput(
@@ -457,6 +487,9 @@ export class ProcessTerminal implements Terminal {
 			const cb = typeof encodingOrCallback === "function" ? encodingOrCallback : callback;
 			const encoding = typeof encodingOrCallback === "string" ? encodingOrCallback : undefined;
 			const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString(encoding);
+			if (/^\x1b]52;c;(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\x07(?![\s\S])/.test(text)) {
+				return rawWrite(text, cb);
+			}
 			if (!handler || this.forwardingExternalWrite) {
 				this.noteExternalWrite();
 				rawWrite(text);
@@ -719,13 +752,13 @@ export class ProcessTerminal implements Terminal {
 
 	private forwardInputSequence(sequence: string): void {
 		if (!this.inputHandler) return;
-		const shouldDetectNativeShiftEnter =
-			sequence === "\r" && (isAppleTerminalSession() || process.platform === "win32");
-		const input = normalizeNativeShiftEnterInput(
-			sequence,
-			shouldDetectNativeShiftEnter,
-			shouldDetectNativeShiftEnter && isNativeModifierPressed("shift"),
-		);
+		const isReturn = sequence === "\r" || sequence === APPLE_TERMINAL_ESCAPED_RETURN_SEQUENCE;
+		const isAppleTerminal = isReturn && isAppleTerminalSession();
+		const shouldDetectNativeShiftEnter = isAppleTerminal || (sequence === "\r" && process.platform === "win32");
+		const isShiftPressed = shouldDetectNativeShiftEnter && isNativeModifierPressed("shift");
+		const input = isAppleTerminal
+			? normalizeAppleTerminalInput(sequence, true, isShiftPressed)
+			: normalizeNativeShiftEnterInput(sequence, shouldDetectNativeShiftEnter, isShiftPressed);
 		this.inputHandler(input);
 	}
 
