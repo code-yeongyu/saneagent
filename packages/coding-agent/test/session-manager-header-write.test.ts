@@ -7,6 +7,8 @@ import { SessionManager } from "../src/core/session-manager.ts";
 
 const hooks = vi.hoisted(() => ({
 	beforeClose: undefined as (() => void) | undefined,
+	afterWrite: undefined as ((data: string) => Promise<void>) | undefined,
+	beforeWrite: undefined as ((data: string) => void) | undefined,
 	writeFails: undefined as Error | undefined,
 }));
 
@@ -18,8 +20,13 @@ vi.mock("fs/promises", async (importOriginal) => {
 			const handle = await real.open(...args);
 			const writeFile = handle.writeFile.bind(handle);
 			handle.writeFile = (async (data: string) => {
+				hooks.beforeWrite?.(data);
 				const failure = hooks.writeFails;
-				if (failure === undefined) return writeFile(data);
+				if (failure === undefined) {
+					await writeFile(data);
+					await hooks.afterWrite?.(data);
+					return;
+				}
 				hooks.writeFails = undefined;
 				await writeFile(data.slice(0, Math.floor(data.length / 2)));
 				throw failure;
@@ -38,6 +45,8 @@ const roots: string[] = [];
 
 afterEach(() => {
 	hooks.beforeClose = undefined;
+	hooks.afterWrite = undefined;
+	hooks.beforeWrite = undefined;
 	hooks.writeFails = undefined;
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -85,6 +94,85 @@ function idsOnDisk(file: string): string[] {
 }
 
 describe("persistHeaderNow's asynchronous header write", () => {
+	// #8195 R15.1: the real unbound JSONL writer and the live manager are independently observed.
+	it.each([
+		{ disposition: "answer", refuse: false },
+		{ disposition: "answer", refuse: true },
+		{ disposition: "action", refuse: false },
+		{ disposition: "action", refuse: true },
+	])(
+		"does not issue a durable $disposition receipt while the header drain is held (refuse=$refuse)",
+		async ({ disposition, refuse }) => {
+			const { manager, file } = freshSession();
+			const header = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			const failure = new Error("fixture: authoritative message append refused");
+			hooks.afterWrite = async () => {
+				hooks.afterWrite = undefined;
+				header.resolve();
+				await release.promise;
+			};
+			const firstWrite = manager.persistHeaderNow();
+			const firstVerdict = firstWrite.then(
+				() => undefined,
+				(error: unknown) => error,
+			);
+			let receiptIssued = false;
+			try {
+				await header.promise;
+				const candidate: AssistantMessage =
+					disposition === "answer"
+						? assistant("settled answer")
+						: {
+								...assistant("unused"),
+								stopReason: "toolUse",
+								content: [
+									{ type: "toolCall", id: "declared-one", name: "read", arguments: { path: "notes.md" } },
+								],
+							};
+				const ack = manager.appendSettlementMessage(candidate).then(
+					(value) => {
+						receiptIssued = true;
+						return { value };
+					},
+					(error: unknown) => ({ error }),
+				);
+				const live = manager.getMessageEntryPosition(candidate);
+				expect(live).toBeDefined();
+				const entry = await manager.getEntry(live?.entryId ?? "");
+				expect(entry).toMatchObject({ type: "message", message: candidate });
+				expect(manager.getLeafId()).toBe(live?.entryId);
+				expect(idsOnDisk(file)).toEqual([]);
+				expect(receiptIssued).toBe(false);
+				if (refuse)
+					hooks.beforeWrite = () => {
+						throw failure;
+					};
+				release.resolve();
+				if (refuse) {
+					expect(await firstVerdict).toBe(failure);
+					expect(await ack).toEqual({ error: failure });
+					expect(receiptIssued).toBe(false);
+					expect(existsSync(file)).toBe(false);
+				} else {
+					expect(await firstVerdict).toBeUndefined();
+					expect(await ack).toMatchObject({
+						value: { kind: "durable", entryId: live?.entryId, order: live?.order },
+					});
+					expect(readFileSync(file, "utf8").endsWith("\n")).toBe(true);
+					expect(linesOnDisk(file).at(-1)).toMatchObject({
+						id: live?.entryId,
+						parentId: null,
+						message: candidate,
+					});
+				}
+			} finally {
+				release.resolve();
+				await firstVerdict;
+			}
+		},
+	);
+
 	it("writes the entries persisted while its file handle closes before the transcript counts as flushed", async () => {
 		const { manager, file } = freshSession();
 		manager.appendCustomEntry("before", { n: 0 });

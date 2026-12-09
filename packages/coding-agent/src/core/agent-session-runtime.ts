@@ -658,7 +658,10 @@ export class AgentSessionRuntime {
 		const sessionDir = this.session.sessionManager.getHomeSessionDir();
 		const sessionManager = this.session.sessionManager.isPersisted()
 			? SessionManager.create(this.cwd, sessionDir)
-			: SessionManager.inMemory(this.cwd);
+			: SessionManager.inMemory(
+					this.cwd,
+					this.session.sessionManager.hasExplicitMemoryPolicy() ? { persistence: "none" } : undefined,
+				);
 		if (options?.parentSession) {
 			sessionManager.newSession({ parentSession: options.parentSession });
 		}

@@ -90,6 +90,20 @@ describe("ProjectTrustStore", () => {
 			expect(hasTrustRequiringProjectResources(cwd)).toBe(true);
 			rmSync(join(cwd, CONFIG_DIR_NAME), { recursive: true, force: true });
 
+			// An acp.json names a command the acp tool spawns, so under the current config dir it asks
+			// for trust; the ACP loader never reads the legacy .pi dir, so a .pi/acp.json alone must not.
+			mkdirSync(join(cwd, CONFIG_DIR_NAME), { recursive: true });
+			writeFileSync(join(cwd, CONFIG_DIR_NAME, "acp.json"), "{}");
+			expect(hasTrustRequiringProjectResources(cwd)).toBe(true);
+			rmSync(join(cwd, CONFIG_DIR_NAME), { recursive: true, force: true });
+			mkdirSync(join(cwd, ".pi"), { recursive: true });
+			writeFileSync(join(cwd, ".pi", "acp.json"), "{}");
+			expect(hasTrustRequiringProjectResources(cwd)).toBe(false);
+			writeFileSync(join(cwd, ".pi", "mcp.json"), "{}");
+			expect(hasTrustRequiringProjectResources(cwd)).toBe(true);
+			rmSync(join(cwd, ".pi"), { recursive: true, force: true });
+			expect(hasTrustRequiringProjectResources(cwd)).toBe(false);
+
 			writeFileSync(join(cwd, "AGENTS.md"), "Project instructions");
 			expect(hasTrustRequiringProjectResources(cwd)).toBe(false);
 			rmSync(join(cwd, "AGENTS.md"), { force: true });

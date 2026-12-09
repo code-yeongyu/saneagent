@@ -29,6 +29,12 @@ const TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES = [
 	"APPEND_SYSTEM.md",
 ] as const;
 
+/**
+ * Resources only the current config dir's loaders discover. The ACP loader reads no legacy
+ * `.pi/acp.json`, so a legacy file alone must not ask for a trust decision (senpi#7954 review).
+ */
+const CONFIG_DIR_ONLY_RESOURCES = ["acp.json"] as const;
+
 const LEGACY_PROJECT_CONFIG_DIR_NAME = ".pi";
 
 function* exists(path: string): Walk<boolean> {
@@ -135,6 +141,9 @@ function* trustRequiringResources(cwd: string): Walk<boolean> {
 			for (const entry of TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES) {
 				if (yield* exists(join(configDir, entry))) return true;
 			}
+		}
+		for (const entry of CONFIG_DIR_ONLY_RESOURCES) {
+			if (yield* exists(join(currentDir, CONFIG_DIR_NAME, entry))) return true;
 		}
 		if (yield* projectCodemodeNamesExecutable(join(currentDir, CONFIG_DIR_NAME))) return true;
 	}

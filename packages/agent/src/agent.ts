@@ -1,3 +1,4 @@
+import { AssistantCommitError } from "./step-commit.ts";
 import {
 	type ImageContent,
 	type Message,
@@ -341,6 +342,7 @@ export class Agent {
 		signal?: AbortSignal,
 	) => Promise<AfterToolCallResult | undefined>;
 	public finishTurn?: FinishTurn;
+	public assistantSettlement?: AgentLoopConfig["assistantSettlement"];
 	public queuedInputPort?: QueuedInputPort;
 	public prepareRequest?: PrepareRequest;
 	public prepareNextTurn?: (
@@ -896,6 +898,7 @@ export class Agent {
 			afterToolFreeze: this.afterToolFreeze,
 			executionScope: this.getExecutionScope?.() ?? this.executionScope,
 			...(this.commitStep ? { commitStep: this.commitStep } : {}),
+			assistantSettlement: this.assistantSettlement,
 			onExecutionPipeline: this.onExecutionPipeline,
 			messageRecorded: this.messageRecorded,
 			removedToolHints: this.removedToolHints,
@@ -1000,6 +1003,7 @@ export class Agent {
 				this.followUpQueue.hasItems() &&
 				this.lastAssistantStopReason() === "error";
 		} catch (error) {
+			if (error instanceof AssistantCommitError) throw error;
 			await this.handleRunFailure(error, abortController.signal.aborted && error !== run.listenerFailure);
 		} finally {
 			this.finishRun();

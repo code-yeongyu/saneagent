@@ -1,3 +1,4 @@
+import { isSealedHookAnswer } from "../mistral-sub/seal.ts";
 import { getKeybindings } from "@earendil-works/pi-tui";
 
 import { enginePauseHistory } from "../../../engine-paused.ts";
@@ -254,6 +255,7 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		manager?.resetBuffers();
 		if (genState.userCancelled) return undefined;
 		if (event.message.role !== "assistant") return undefined;
+		if (isSealedHookAnswer(event.message)) return undefined;
 		const turnText = collectAssistantText(event.message);
 		if (pendingRuleNudge !== null) {
 			const pending = pendingRuleNudge;

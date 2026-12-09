@@ -12498,6 +12498,50 @@
 			"class": "constant",
 			"reason": "fixed shutdown stage durations; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/acp/config.ts#VALID_PERMISSION_MODES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/acp/index.ts#ACP_PARAMETERS": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/acp/protocol.ts#retainedChildren": {
+			"class": "per-copy-safe",
+			"reason": "keeps only the child handles spawned by this ACP implementation instance alive until its own exit observers run"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/acp/protocol.ts#unconfirmedChildren": {
+			"class": "per-copy-safe",
+			"reason": "supervisor admission interlock for builtin ACP attempts; the builtin uses the same transport instance for both spawn and admission"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/acp/settlement-clock.ts#acpClock": {
+			"class": "constant",
+			"reason": "stateless monotonic clock adapter"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mistral-sub/models.ts#MISTRAL_SUB_MODELS": {
+			"class": "constant",
+			"reason": "catalog snapshot literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mistral-sub/protocol.ts#ALIASES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mistral-sub/protocol.ts#RESERVED": {
+			"class": "constant",
+			"reason": "fixed wire tokens used only by the settlement grammar"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mistral-sub/seal.ts#seals": {
+			"class": "per-copy-safe",
+			"reason": "host-private provenance on one builtin stream's in-process message object; another module incarnation must not recognize historic seals"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mistral-sub/seal.ts#sealedHookAnswers": {
+			"class": "per-copy-safe",
+			"reason": "host-private provenance on detached message-end hook objects scoped to the builtin and host runner"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mistral-sub/stream.ts#DEFAULT_MISTRAL_SUB_BUDGET": {
+			"class": "constant",
+			"reason": "fixed time bounds; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/receipt-history.ts#effectReceiptHistory": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"

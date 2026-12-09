@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { MistralHostSettlement, type MistralEpisodeCompletion } from "./mistral-host-settlement.ts";
 import { bindPipelineWitness } from "./execution/pipeline-witness.ts";
 import { runExecuteToolOnHost } from "./execute-tool-on-host.ts";
 import { carryPreflightFacts } from "./execution/preflight-carry.ts";
@@ -1606,6 +1607,124 @@ function sameItems(a: readonly string[], b: readonly string[]): boolean {
 	return left.length === right.length && left.every((id, index) => id === right[index]);
 }
 
+/**
+ * A native clone needs rebuilding if it still shares bytes with the hook, or if installing its fields on the live
+ * message would leave a reference to the discarded clone root.
+ */
+function needsSettledMessageRebuild(root: AgentMessage): boolean {
+	const seen = new WeakSet<object>();
+	const pending: unknown[] = [root];
+	let rebuild = false;
+	while (pending.length > 0) {
+		const node = pending.pop();
+		if (typeof node !== "object" || node === null) continue;
+		if (seen.has(node)) {
+			if (node === root) rebuild = true;
+			continue;
+		}
+		seen.add(node);
+		if (node instanceof SharedArrayBuffer) {
+			rebuild = true;
+			continue;
+		}
+		if (ArrayBuffer.isView(node)) {
+			if (node.buffer instanceof SharedArrayBuffer) rebuild = true;
+			continue;
+		}
+		if (node instanceof Map) for (const [key, value] of node) pending.push(key, value);
+		else if (node instanceof Set) for (const value of node) pending.push(value);
+		else if (node instanceof Error) {
+			// Native clones can keep non-enumerable Error properties such as cause.
+			for (const key of Reflect.ownKeys(node)) pending.push(Object.getOwnPropertyDescriptor(node, key)?.value);
+		} else {
+			const proto = Object.getPrototypeOf(node);
+			if (Array.isArray(node) || proto === Object.prototype || proto === null) {
+				for (const key of Object.keys(node)) pending.push(Reflect.get(node, key));
+			} else if (!(node instanceof ArrayBuffer || node instanceof Date || node instanceof RegExp)) {
+				// A native clone of an opaque handle (e.g. WebAssembly.Memory) can still share hidden mutable state.
+				throw new TypeError("Mistral tool result contains an unsupported opaque value");
+			}
+		}
+	}
+	return rebuild;
+}
+
+type TypedArrayConstructor = new (buffer: ArrayBuffer, byteOffset: number, length: number) => ArrayBufferView;
+type TypedArray = ArrayBufferView & { readonly length: number };
+
+/**
+ * Rebuild the fields for in-place installation. Shared backing stores become private without changing view windows,
+ * and any reference back to the cloned root becomes a reference to the live message.
+ */
+function rebuildSettledMessage(clone: AgentMessage, target: AgentMessage): AgentMessage {
+	const buffers = new WeakMap<SharedArrayBuffer, ArrayBuffer>();
+	const copies = new WeakMap<object, object>();
+	copies.set(clone, target);
+	function privateBuffer(shared: SharedArrayBuffer): ArrayBuffer {
+		let copy = buffers.get(shared);
+		if (copy === undefined) {
+			const bytes = new Uint8Array(shared.byteLength);
+			bytes.set(new Uint8Array(shared));
+			buffers.set(shared, (copy = bytes.buffer));
+		}
+		return copy;
+	}
+	function rebuild(node: unknown): unknown {
+		if (typeof node !== "object" || node === null) return node;
+		const copy = copies.get(node);
+		if (copy !== undefined) return copy;
+		if (node instanceof SharedArrayBuffer) return privateBuffer(node);
+		if (ArrayBuffer.isView(node)) {
+			if (!(node.buffer instanceof SharedArrayBuffer)) return node;
+			const buffer = privateBuffer(node.buffer);
+			const privatized =
+				node instanceof DataView
+					? new DataView(buffer, node.byteOffset, node.byteLength)
+					: new (node.constructor as TypedArrayConstructor)(buffer, node.byteOffset, (node as TypedArray).length);
+			copies.set(node, privatized);
+			return privatized;
+		}
+		if (node instanceof Map) {
+			const map = new Map();
+			copies.set(node, map);
+			for (const [key, value] of node) map.set(rebuild(key), rebuild(value));
+			return map;
+		}
+		if (node instanceof Set) {
+			const set = new Set();
+			copies.set(node, set);
+			for (const value of node) set.add(rebuild(value));
+			return set;
+		}
+		if (node instanceof Error) {
+			// Update the private clone in place to retain its native Error type and property descriptors.
+			copies.set(node, node);
+			for (const key of Reflect.ownKeys(node)) {
+				const descriptor = Object.getOwnPropertyDescriptor(node, key);
+				if (descriptor === undefined || !("value" in descriptor)) continue;
+				const value = rebuild(descriptor.value);
+				if (value !== descriptor.value) Object.defineProperty(node, key, { ...descriptor, value });
+			}
+			return node;
+		}
+		const array = Array.isArray(node);
+		if (!array && Object.getPrototypeOf(node) !== Object.prototype && Object.getPrototypeOf(node) !== null) return node;
+		const result: unknown[] | Record<string, unknown> = array
+			? new Array<unknown>(node.length)
+			: (Object.create(Object.getPrototypeOf(node)) as Record<string, unknown>);
+		copies.set(node, result);
+		for (const key of Object.keys(node)) {
+			const item = rebuild(Reflect.get(node, key));
+			if (key === "__proto__")
+				Object.defineProperty(result, key, { value: item, enumerable: true, writable: true, configurable: true });
+			else (result as Record<string, unknown>)[key] = item;
+		}
+		return result;
+	}
+	// Stage the rebuilt fields separately so the live root is not written until the copy is ready.
+	return rebuild({ ...clone }) as AgentMessage;
+}
+
 export class AgentSession {
 	readonly agent: Agent;
 	readonly sessionManager: SessionManager;
@@ -3037,6 +3156,7 @@ export class AgentSession {
 	 * agent emits `turn_end`, and a boundary `continue` forces one more request.
 	 */
 	private _installAgentBoundaryHooks(): void {
+		this.agent.assistantSettlement = this._mistralSettlement.port;
 		const previousFinishTurn = this.agent.finishTurn;
 		this.agent.finishTurn = async (turn, signal) => {
 			this._boundaryDispatchedMessages.add(turn.message);
@@ -3052,6 +3172,20 @@ export class AgentSession {
 			return undefined;
 		};
 	}
+
+	private readonly _mistralSettlement = new MistralHostSettlement({
+		manager: () => this.sessionManager,
+		active: () => !this._disposed && (this._extensionMode === "print" || this._extensionMode === "json" || this._extensionMode === "rpc"),
+		progress: () => this._agentEventQueue,
+		extensions: () => this._extensionRunner,
+		// The settlement installs only a copy, so a handler that keeps the block it returned shares nothing with agent state.
+		replaceMessage: (target, replacement) => this._installSettledReplacement(target, replacement),
+		reportWriteFailure: (role, error) => {
+			const errorMessage = error instanceof Error ? error.message : String(error);
+			this._sessionLogger.warn("transcript_write_failed", { role, error: errorMessage });
+			this._emit({ type: "transcript_write_failed", role, errorMessage });
+		},
+	});
 
 	/**
 	 * Cursor states a model's real context ceiling on every conversation
@@ -4569,6 +4703,12 @@ export class AgentSession {
 					? withResolvedToolName(event, (name) => this.resolveToolCallName(name))
 					: event;
 		let consumedEntry: string | undefined;
+		const protectedReceipt =
+			event.type === "message_end" && event.message.role === "assistant"
+				? this._mistralSettlement.receipt(event.message)
+				: event.type === "message_end" && event.message.role === "toolResult"
+					? this._mistralSettlement.resultReceipt(event.message)
+					: undefined;
 		if (event.type === "message_end") {
 			try {
 				consumedEntry = this._lifecycleBinding.consumedEntry(event.message);
@@ -4578,7 +4718,11 @@ export class AgentSession {
 		}
 		this._recoveryIdentity?.hint(event, consumedEntry);
 		this._bridgedCallKeys.observe(event);
-		this._emit(carryRecovery(event, sessionEvent), event);
+		const protectedProgress = event.type === "message_update"
+			&& event.message.role === "assistant" && this._mistralSettlement.port.protects(event.message.provider)
+			&& (event.assistantMessageEvent.type === "toolcall_start" || event.assistantMessageEvent.type === "toolcall_delta"
+				|| event.assistantMessageEvent.type === "toolcall_end");
+		if (!protectedProgress) this._emit(carryRecovery(event, sessionEvent), event);
 		if (event.type === "agent_end") {
 			if (this._abortProvenance.takeLateUserJoin()) await this._emitSessionAbort();
 		}
@@ -4616,7 +4760,7 @@ export class AgentSession {
 					event.message.role === "toolResult"
 				) {
 					// Regular LLM message - persist as SessionMessageEntry
-					entryId = this.sessionManager.appendOwnedMessage(event.message, {
+					entryId = protectedReceipt?.entryId ?? this.sessionManager.appendOwnedMessage(event.message, {
 						inputSource: this._userInputSources.get(event.message),
 						recoveryOwner: recoveryCarrier(event),
 						...(event.message.role === "assistant" ? { bridgedCalls: this._bridgedCallKeys.take() } : {}),
@@ -4644,6 +4788,7 @@ export class AgentSession {
 				this._lastAssistantMessage = event.message;
 
 				const assistantMsg = event.message as AssistantMessage;
+				if (entryId !== undefined) this._mistralSettlement.observeFallback(assistantMsg);
 				const succeeded =
 					!assistantMsg.errorMessage &&
 					assistantMsg.stopReason !== "error" &&
@@ -5223,14 +5368,33 @@ export class AgentSession {
 		// SessionManager persistence happens later in _processAgentEvent() with event.message.
 		// Mutating this object in place keeps agent state, later turn/agent events, listeners,
 		// and the eventual SessionManager.appendOwnedMessage(event.message) persistence in sync.
-		if (target === replacement) {
+		// Untyped extension handlers can return messages with null/missing content;
+		// normalize so it never enters agent state or session history.
+		const normalized =
+			(replacement.role === "user" ||
+				replacement.role === "assistant" ||
+				replacement.role === "toolResult" ||
+				replacement.role === "custom") &&
+			replacement.content == null
+				? ({ ...replacement, content: [] } as AgentMessage)
+				: replacement;
+		if (target === normalized) {
 			return;
 		}
 
 		for (const key of Object.keys(target)) {
 			Reflect.deleteProperty(target, key);
 		}
-		Object.assign(target, replacement);
+		Object.assign(target, normalized);
+	}
+
+	/**
+	 * Installs a settled `message_end` replacement without sharing bytes with the hook or changing the live identity.
+	 */
+	private _installSettledReplacement(target: AgentMessage, replacement: AgentMessage): void {
+		const clone = structuredClone(replacement);
+		const settled = needsSettledMessageRebuild(clone) ? rebuildSettledMessage(clone, target) : clone;
+		this._replaceMessageInPlace(target, settled);
 	}
 
 	/** Emit extension events based on agent events */
@@ -5279,24 +5443,20 @@ export class AgentSession {
 			};
 			await this._extensionRunner.emit(extensionEvent);
 		} else if (event.type === "message_end") {
+			// The settlement owner already ran message_end for a message it committed: the sealed assistant's value
+			// is fixed, and a protected result's replacement was acknowledged with it. A second run would change
+			// live history against the receipt, since the object keeps its identity.
+			if (
+				(event.message.role === "assistant" || event.message.role === "toolResult") &&
+				this._mistralSettlement.receipt(event.message) !== undefined
+			)
+				return;
 			const extensionEvent: MessageEndEvent = {
 				type: "message_end",
 				message: event.message,
 			};
 			const replacement = await this._extensionRunner.emitMessageEnd(extensionEvent);
-			if (replacement) {
-				// Untyped extension handlers can return messages with null/missing content;
-				// normalize so it never enters agent state or session history.
-				const normalized =
-					(replacement.role === "user" ||
-						replacement.role === "assistant" ||
-						replacement.role === "toolResult" ||
-						replacement.role === "custom") &&
-					replacement.content == null
-						? ({ ...replacement, content: [] } as AgentMessage)
-						: replacement;
-				this._replaceMessageInPlace(event.message, normalized);
-			}
+			if (replacement) this._replaceMessageInPlace(event.message, replacement);
 		} else if (event.type === "tool_execution_start") {
 			this._deadlineTracker.renew();
 			const extensionEvent: ToolExecutionStartEvent = {
@@ -6697,8 +6857,18 @@ export class AgentSession {
 		}
 	}
 
+	async promptForTextCompletion(text: string, options?: PromptOptions): Promise<MistralEpisodeCompletion> {
+		const work = this.prompt(text, options);
+		const receipt = this._mistralSettlement.episodeReceipt();
+		await work;
+		if (!receipt.participated()) return { kind: "other" };
+		await this.waitForSettledSessionWork();
+		return receipt.completion();
+	}
+
 	/** A person's input (prompt, steer, follow-up, answer) attends the session and releases what it holds. */
 	private _beginPersonInput(): void {
+		if (!this.isStreaming) this._mistralSettlement.newInput();
 		emitUserActivity(this, "prompt");
 		this._deadlineTracker.clearHold();
 		this._engineResumeWindow = false;
@@ -15541,6 +15711,7 @@ export class AgentSession {
 		// Only an answer can be continued; a prompt left as the leaf (an edited one) is retried, not continued.
 		const leaf = this.agent.state.messages[this.agent.state.messages.length - 1];
 		if (leaf?.role !== "assistant") throw new ContinueFromLeafError("leaf_not_assistant");
+		if (this._mistralSettlement.replaySuppressedTerminal(leaf) !== undefined) return;
 		const turnClaim = new DeferredTurnClaim();
 		const admission = trackTurnAdmission({
 			disposition: turnClaim.disposition,

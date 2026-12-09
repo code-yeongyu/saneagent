@@ -36,3 +36,11 @@ export class StepCommitError extends Error {
 export function isStepCommitError(value: unknown): value is StepCommitError {
 	return typeof value === "object" && value !== null && Reflect.get(value, STEP_COMMIT_BRAND) === true;
 }
+
+/** A local transcript refusal is not a provider failure and must not synthesize a saved response. */
+export class AssistantCommitError extends Error {
+	constructor(cause: unknown) {
+		super(cause instanceof Error ? cause.message : String(cause), { cause });
+		this.name = "AssistantCommitError";
+	}
+}

@@ -1,5 +1,6 @@
 import type { ExtensionFactory } from "../types.ts";
 import accountExtension from "./account/index.ts";
+import acpExtension from "./acp/index.ts";
 import anthropicBashExtension from "./anthropic-bash/index.ts";
 import anthropicSubscriptionExtension from "./anthropic-subscription/index.ts";
 import anthropicWebSearchExtension from "./anthropic-web-search/index.ts";
@@ -32,6 +33,7 @@ import loopExtension from "./loop/index.ts";
 import loopGuardExtension from "./loop-guard/index.ts";
 import mcpExtension from "./mcp/index.ts";
 import modelFallbackExtension from "./model-fallback/index.ts";
+import mistralSubExtension from "./mistral-sub/index.ts";
 import movedPathGuardExtension from "./moved-path-guard/index.ts";
 import nestedAgentsMdExtension from "./nested-agents-md/index.ts";
 import openaiImageGenExtension from "./openai-image-gen/index.ts";
@@ -147,6 +149,8 @@ export const builtinExtensions: BuiltinExtensionFactory[] = [
 	{ id: "relocate-session", factory: relocateSessionExtension },
 	{ id: "ttsr", factory: ttsrExtension },
 	{ id: "btw", factory: btwExtension },
+	// Delegation tool beside btw: spawns an external ACP agent per call and returns its answer.
+	{ id: "acp", factory: acpExtension },
 	// Provider-neutral account listing; sits before the provider lanes so their
 	// dedicated commands (claude-account, cursor accounts) keep their own names.
 	{ id: "account", factory: accountExtension },
@@ -156,6 +160,8 @@ export const builtinExtensions: BuiltinExtensionFactory[] = [
 	{ id: "cursor-cli-oauth", factory: cursorCliOauthExtension },
 	// Provider-only lane beside the other provider registrations; no hooks, so order is not load-bearing.
 	{ id: "vertex-model-garden", factory: vertexModelGardenExtension },
+	// Mistral Vibe subscription lane over vibe-acp; provider-only like vertex-model-garden.
+	{ id: "mistral-sub", factory: mistralSubExtension },
 	// Config reload follows settings-dependent builtins so reloads rebuild their resolved settings before catalog feeders observe them.
 	{ id: "config-reload", factory: configReloadExtension },
 	// Shared catalog wiring loads before MCP, which feeds its tools into the shared catalog as the final builtin.

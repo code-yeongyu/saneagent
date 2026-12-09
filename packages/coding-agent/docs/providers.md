@@ -302,6 +302,30 @@ curl https://cursor.com/install -fsS | bash
 
 **Plan alternative.** `cursorCliOauthProvider.executionMode: "plan"` sends `--mode plan`: the CLI only plans and never executes tools, so no acknowledgement is required - a way to use the lane before deciding to trust force execution. `cursorCliOauthProvider.denyCommands` additionally refuses exact full commands inside the per-account HOME's `cli-config.json` (globs are not supported).
 
+### Mistral Vibe (subscription lane)
+
+The `mistral-sub` provider runs Mistral's own Vibe harness (`vibe-acp`, the ACP entry point of the [Mistral Vibe CLI](https://github.com/mistralai/mistral-vibe)) as an agent, so a Vibe / Le Chat subscription's **Vibe allowance** can be used from senpi. This is the route Mistral accepts for third-party tools: usage through non-Mistral products otherwise counts against the API monthly allowance (docs.mistral.ai/admin/billing-usage/subscriptions), while Mistral states that using its harnesses via ACP with third-party tools is accepted, and its support confirmed that a `vibe-acp` session keeps drawing from the Vibe allowance whichever editor launched it. senpi never calls Mistral's models directly on this lane.
+
+- **Requirements:** `vibe-acp` on `PATH` (or `MISTRAL_VIBE_ACP_BIN` pointing at the executable) and a Vibe login: `vibe --setup`, or `MISTRAL_API_KEY` in the environment. The provider is ambient like `vertex-garden`: it is available only while `vibe-acp` is found, never outranks a provider you configured, and is never an automatic fallback target. Vibe resolves authentication after launch; senpi does not infer login state from the presence of a dotenv file. On Linux the Vibe child receives `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` when set, so Vibe can reach the desktop session bus for a keyring login.
+- **Models:** the Vibe catalog (`mistral-large-4-0`, `mistral-medium-latest`, `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-3-flash-vibe-free`, `deepseek-v4-1-flash-1017` on 2026-12-06; a snapshot, since the catalog is account-dependent). The model is pinned per session through ACP's `session/set_config_option`, and an id the account's catalog lacks is refused by the agent (`Unknown model`) rather than silently swapped.
+- **How a turn runs:** Senpi renders the transcript into one ACP prompt. Vibe's native tools remain disabled and its permission requests are refused. With active host tools, the peer declares an action or a final, or returns a supported whole literal document (such as JSON or a closed fenced example). Senpi never executes an unannounced record in prose or in documentation.
+
+  ```text
+  TOOL_ACTIONS
+  TOOL_CALL read {"path":"notes.md"}
+  ```
+
+  ```text
+  FINAL_ANSWER
+  Here is the answer.
+  ```
+
+  These headers are peer-side syntax, not user input. Senpi removes the final header and its line ending and prints the exact answer plus one LF. To quote a header, put it in the answer body. Only matching-session updates can settle the request; declarations must be in one known assistant message entry. Anonymous entries can carry literal data but cannot declare a final or an action. A final frame does not prove a tool ran; a matching successful host result does. Without host tools, nonblank text is passed through literally and an empty reply fails.
+- **Bounds and failures:** With active tools, invalid content gets one fresh correction, then fails without returning the rejected draft. Only a client deadline can retry a slot once; retries may consume allowance. The 120 s attempt bound covers setup, configuration, prompt and cleanup, inside the 300 s request budget, with at least 20 s needed for another start. Replies are limited to 1,000,000 UTF-16 units and stdout records to 8 MiB of raw bytes. Malformed correlated responses, in-window wire loss and non-successful stops cannot deliver partial text or dispatch a staged action.
+- **Headless settlement:** Senpi validates the exact answer or ordered calls after hooks and awaits the selected session authority before delivering or dispatching them. A host tool result likewise becomes history only after that authority acknowledges it: while its append is pending, or after a refusal, no reader of the session sees the result, the read is not re-run and no further prompt is sent. Explicit `--no-session` and RPC `persistence: "none"` acknowledge entries in the live memory manager without a session file or restart recovery. File-backed runs require the persistent backend; a refused write never falls back to RAM. Two identical matched all-error batches stop locally, and ending a batch without a settled answer also fails, even after a successful tool result. A failed Mistral episode ends text `--print` nonzero without submitting later positional prompts.
+- **Homes:** Vibe pins one active model per home, so each model gets its own home under `<agent-dir>/mistral-sub/<model-id>/` (created on demand, mode 0700): a `config.toml` with the pin and every tool disabled, and a `.env` symlink to the login store (`$VIBE_HOME/.env`, else `~/.vibe/.env`) - a link, never a copy, so `vibe --setup` stays authoritative. Relative `VIBE_HOME` paths are resolved before linking. If an existing model home is linked to another profile, senpi refuses the mismatch without overwriting that login; use a separate agent directory for the other profile. If set, `MISTRAL_API_KEY` is forwarded to Vibe and masked in progress, final answers, decoded tool arguments and errors. This masking does not cover credentials known only to Vibe's login store.
+- Models are declared text-only; images reach the model through senpi's vision delegation, not through the harness.
+
 ## Ollama Cloud
 
 Set `OLLAMA_API_KEY` or store an API key under the `ollama` auth key, then refresh the dynamic catalog:
