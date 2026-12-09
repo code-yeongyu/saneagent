@@ -2706,7 +2706,7 @@ export class SessionManager {
 			usage,
 			fromHook,
 			...(systemMessage ? { systemMessage: { ...systemMessage, timestamp: new Date(timestamp).getTime() } } : {}),
-			...compactionReplyLanguageFields(from.messages),
+			...compactionReplyLanguageFields(this._replyLanguageContext()),
 			...(firstUserMessage ? { firstUserMessage } : {}),
 		};
 		this._appendEntry(entry, undefined, undefined, () =>
@@ -3104,6 +3104,18 @@ export class SessionManager {
 	 */
 	private _structuralProjection(): SessionProjection {
 		return projectSession(this._tokenEntries(), this.leafId, undefined, this._structuralBranch()).projection;
+	}
+
+	/**
+	 * The leaf path's context with the user's own words in it, for reading the reply language a compaction records
+	 * (omo#11527): a loaded entry is a skeleton whose user content is a page token, and a live entry's long text is a
+	 * resident-store token, so the structural projection alone reads no language from either.
+	 */
+	private _replyLanguageContext(): AgentMessage[] {
+		const branch = this._hydrate(this._structuralBranch());
+		return projectSession(branch, this.leafId, undefined, branch).projection.messages.map((message) =>
+			message.role === "user" ? this.residentStore.materialize(message) : message,
+		);
 	}
 
 	/** The leaf path's projection with its bodies, for a journaled branch move's installed messages (senpi#7775). */

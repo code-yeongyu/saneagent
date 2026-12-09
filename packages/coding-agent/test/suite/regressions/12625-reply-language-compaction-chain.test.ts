@@ -19,6 +19,8 @@ import { assistantMsg, userMsg } from "../../utilities.ts";
 
 const KOREAN_REQUEST = "빌드 로그 확인하고 실패한 테스트 고쳐줘";
 const KOREAN_NOTE = "Reply language: Korean (the language of the user's messages)";
+// Longer than the resident store's 32 KiB threshold, so a live session keeps it as a token, not inline.
+const LONG_KOREAN_REQUEST = `${KOREAN_REQUEST} `.repeat(1_600);
 const LONG_ENGLISH_OUTPUT = "The build finished and every check reported green on this head. ".repeat(80);
 
 let callCount = 0;
@@ -140,6 +142,36 @@ describe("omo#12625 reply language across compactions of a persisted session", (
 		for (const current of [session, reopened(session)]) {
 			expect(texts(await context(current)).some((text) => text.includes("빌드"))).toBe(false);
 			expect(await summaryNotes(current)).toHaveLength(1);
+		}
+	});
+
+	// Kanye review: a reopened session holds loaded entries as skeletons (page tokens instead of user content), and a
+	// live session keeps long user text as resident-store tokens; the compaction must still read the user's words.
+	it.each([
+		[
+			"a session reopened before its first compaction",
+			(session: SessionManager) => reopened(session),
+			KOREAN_REQUEST,
+		],
+		["a live session whose user text was externalized", (session: SessionManager) => session, LONG_KOREAN_REQUEST],
+	])("records the language for %s and keeps naming it after the compaction", async (_case, before, request) => {
+		// given a Korean request cut by the compaction
+		const session = before(persistedSession(request));
+
+		// when
+		await summarisedCompaction(session);
+
+		// then the entry records Korean and the context names it, live and after another reopen
+		const checkpoint = (await session.getBranch()).findLast(
+			(entry): entry is CompactionEntry => entry.type === "compaction",
+		);
+		expect(checkpoint?.userLanguage).toBe("Korean");
+		for (const current of [session, reopened(session)]) {
+			expect(texts(await context(current)).some((text) => text.includes("빌드"))).toBe(false);
+			expect(await summaryNotes(current)).toHaveLength(1);
+			appendToolStep(current);
+			const last = (await context(current)).at(-1);
+			expect(texts(last ? [last] : [])).toEqual([expect.stringContaining(KOREAN_NOTE)]);
 		}
 	});
 
