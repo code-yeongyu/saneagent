@@ -21,6 +21,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
 	for (const path of cleanups.splice(0)) await rm(path, { recursive: true, force: true });
 	await rm(base, { recursive: true, force: true });
 });
@@ -74,6 +75,16 @@ it.skipIf(process.platform === "win32")(
 		expect((await lstat(shared)).mode & 0o777).toBe(0o777);
 	},
 );
+
+it.skipIf(process.platform === "win32")("refuses a private fallback root owned by another user", async () => {
+	const root = await tempRootOfBytes(LONGEST_OWNED_ROOT_BYTES);
+	const agentDir = join(root, "deep-".repeat(40));
+	await mkdir(fallbackRoot(root, agentDir), { mode: 0o700 });
+	// The directory is a real 0700 directory; only its owner differs from the uid this process claims.
+	const uid = process.getuid?.() ?? 0;
+	vi.spyOn(process, "getuid").mockReturnValue(uid + 1);
+	await expect(resolveTuiSocket(agentDir, crypto.randomUUID())).rejects.toThrow(/alt_root_unsafe/);
+});
 
 it.skipIf(process.platform === "win32")(
 	"moves the fallback socket to a private /tmp directory only when no owned path fits (#3758)",
