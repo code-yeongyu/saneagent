@@ -82,10 +82,13 @@ describe("epoch catch-up to the owner's recorded epoch (senpi#5860)", () => {
 
 		expect(await fence.raise("s", 1, "p")).toEqual({ kind: "acked", floor: 2 });
 		expect(fence.admits("s", 1, "p")).toBe(false);
-		const gate = createEpochGate(() => 1, async () => {});
+		const gate = createEpochGate(
+			() => 1,
+			async () => {},
+		);
 		const verdict = gate.open("s");
 		gate.answer("s", { kind: "floor_ack", floor: 2 });
-		expect(await verdict).toBe("epoch_superseded");
+		expect(await verdict).toEqual({ kind: "refused", reason: "epoch_superseded" });
 		expect(await fence.raise("s", 2, "p")).toEqual({ kind: "acked", floor: 2 });
 	});
 
@@ -180,9 +183,12 @@ describe("epoch catch-up to the owner's recorded epoch (senpi#5860)", () => {
 
 		expect(await fence.raise("s", 2, "b")).toEqual({ kind: "acked", floor: 1 });
 		expect(fence.admits("s", 1, "a")).toBe(true);
-		const gate = createEpochGate(() => 2, async () => {});
+		const gate = createEpochGate(
+			() => 2,
+			async () => {},
+		);
 		const verdict = gate.open("s");
 		gate.answer("s", { kind: "floor_ack", floor: 1 });
-		expect(await verdict).toBe("epoch_superseded");
+		expect(await verdict).toEqual({ kind: "refused", reason: "epoch_superseded" });
 	});
 });

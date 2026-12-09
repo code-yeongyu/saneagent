@@ -136,13 +136,16 @@ describe("owner-record reads (senpi#6040)", () => {
 			onFault: (error) => faults.push(error),
 		});
 		await executor.ready;
-		const gate = createEpochGate(() => 2, async (lane, floor) => {
-			await link.deliver(floor, lane);
-			const answer = link.sent.at(-1);
-			if (answer?.kind !== "floor_ack" && answer?.kind !== "floor_refused")
-				throw new Error(`the hand answered no floor (last frame: ${answer?.kind})`);
-			gate.answer(lane, answer);
-		});
+		const gate = createEpochGate(
+			() => 2,
+			async (lane, floor) => {
+				await link.deliver(floor, lane);
+				const answer = link.sent.at(-1);
+				if (answer?.kind !== "floor_ack" && answer?.kind !== "floor_refused")
+					throw new Error(`the hand answered no floor (last frame: ${answer?.kind})`);
+				gate.answer(lane, answer);
+			},
+		);
 
 		const verdict = gate.open("s");
 		for (let attempt = 2; attempt <= OWNER_RECORD_READ_ATTEMPTS; attempt++) {
@@ -150,7 +153,7 @@ describe("owner-record reads (senpi#6040)", () => {
 			await vi.advanceTimersByTimeAsync(backoffBefore(attempt));
 		}
 
-		expect(await verdict).toBe("peer_unauthorized");
+		expect(await verdict).toEqual(refused);
 		expect(reads.calls()).toBe(OWNER_RECORD_READ_ATTEMPTS);
 		expect(faults).toEqual([expect.objectContaining({ name: "OwnerRecordReadError", cause: unreachable })]);
 		await executor.close();
