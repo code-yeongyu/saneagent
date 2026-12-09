@@ -1758,7 +1758,11 @@ The choice is written to the session file (a `custom` entry `hand_selection`) be
 next tool batch then runs on that hand through a remote ToolHost. Choosing the hand the session is already on changes
 nothing. When the session opens again, the recorded hand is applied again. If it cannot be linked then, the session's
 tool calls end as "The hand is unreachable" error results: a chosen hand never falls back to running the calls in this
-process.
+process. Once the directory lists that hand as reachable again, the session's next tool batch links it and runs there,
+with no new `select_hand` (with presence on, the batches wait while the hand is offline and resume on it).
+
+A headless host with a hand directory cannot run the worker session runtime: building one with both is refused at
+startup, because a worker session has no session object here for a hand to take over.
 
 Errors. Each of these carries `errorData.device`, and nothing is recorded:
 
