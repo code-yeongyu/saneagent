@@ -70,7 +70,9 @@ export const TODO_PARAMS_SCHEMA = Type.Object({
 	// Keep this unconstrained at the schema boundary. init and append return
 	// operation-specific errors, while unrelated operations may ignore it.
 	items: Type.Optional(
-		Type.Array(Type.String({ description: "Task content, in the language the user writes in" }), { description: "Task texts to append" }),
+		Type.Array(Type.String({ description: "Task content, in the language the user writes in" }), {
+			description: "Task texts to append",
+		}),
 	),
 });
 
