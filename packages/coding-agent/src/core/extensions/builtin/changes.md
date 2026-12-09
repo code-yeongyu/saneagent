@@ -1,3 +1,178 @@
+## 2026-12-08 - Skipped project hooks in an untrusted project say why (senpi#8422)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/hooks/untrusted-project-notice.ts` (new): at `session_start`, when the project is not trusted and project hook sources declare handlers, the hooks builtin shows one warning that names the sources and says to use `/trust` or `--approve`.
+- `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`: calls it from the `session_start` handler.
+
+### Why
+
+- An untrusted project's hooks never run, and nothing said so: a skipped hook looked like a broken one.
+
+### Why an extension could not handle it
+
+- It is the hooks builtin's own behavior.
+
+### Expected merge conflict zones
+
+- LOW: the `session_start` handler in `hooks/index.ts`.
+
+## 2026-12-08 - /gpt-account rows and re-login messages (senpi#8386)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/gpt-account.ts`: rows with a state override keep the block, limit and `unused` detail; `add` of a saved account says it "signed in again" and does not ask for a display name.
+
+### Why
+
+- senpi#5107 (from #5080, #5081).
+
+### Why an extension could not handle it
+
+- This is the builtin command itself.
+
+### Expected merge conflict zones
+
+- LOW: `showAccounts` and the `addAccount` notice.
+
+## 2026-12-08 - /gpt-account try names a timed-out usage re-read (senpi#8341)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/gpt-account.ts`: a `timed_out` refresh keeps the block and the notice says the re-read got no answer in time.
+
+### Why
+
+- The notice must not claim the account is still at its limit when no reading arrived.
+
+### Why an extension could not handle it
+
+- This is the builtin extension's own command.
+
+### Expected merge conflict zones
+
+- LOW: the closing notices of `tryAccount`.
+
+## 2026-12-06 - A typed or messenger message answers a waiting blocking question (senpi#8229)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/extension.ts`: an `input` handler settles a waiting blocking question with the submitted message (not for extension input, slash commands or `!`).
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/typed-message.ts` (new): the `typed_message` resolver id, the image-only answer text, the abort reason a question UI receives, and the images side table.
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/tool.ts`, `pending.ts`, `registry.ts`: `answerWithMessage` settles the pending question as `comment-submitted` with `resolvedBy: "typed_message"`, images ride in the tool result; `hasBlockingQuestion` reports whether one waits.
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/format.ts`, `render.ts`: the tool result and the TUI card read "answered with your message" and list no part as unanswered.
+- `packages/coding-agent/src/core/extensions/builtin/handoff-hint/index.ts`, `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`: ignore `session_control` input, which is not a person's own prompt.
+
+### Why
+
+- While a blocking ask-user question waited, a message the user typed or sent through a messenger was queued as a steer behind the blocking tool, so the question waited for its 30-minute timeout and Stop dropped the message (#3774, #3786). Ported from #3777.
+
+### Why an extension could not handle it
+
+- The answer has to settle the builtin's own pending question and tool result, and the other builtins must tell a delivered message from a person's prompt.
+
+### Expected merge conflict zones
+
+- LOW: the ask-user `input` handler and the `comment-submitted` branch of `formatBody`.
+
+## 2026-10-27 - The repetitive-turns activation no longer says output was interrupted (senpi#4537)
+
+### What changed
+
+- `rule-activation/renderer.ts`: a `nudge` activation owned by `repetitive-turns` reads "Reply repeated the previous one; a corrective nudge was queued." Other stream rules keep "Output interrupted; a corrective nudge was queued."
+
+### Why
+
+- repetitive-turns now judges a completed reply and never cuts it off, so "Output interrupted" would be false (senpi#4537).
+
+### Why an extension could not handle it
+
+- The renderer belongs to the built-in rule-activation extension.
+
+### Expected merge conflict zones
+
+- LOW: `summaryLine` in `rule-activation/renderer.ts`.
+
+## 2026-12-05 - Turn-scoped mtime cache and single missing-trust warning for builtin hooks (senpi#8110)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/hooks/hook-state-cache.ts` (new), `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`: cache parsed hook config and trust state by `mtimeMs`/`size` checked once at `turn_start` so `tool_call` and `tool_result` perform zero synchronous filesystem calls within a turn; ignore trust entries whose source file no longer exists on disk and warn at most once per missing source path.
+
+### Why
+
+- senpi#8072 (Wave 2D: L12): eliminates synchronous filesystem sweeps on every `tool_call`/`tool_result` inside a turn and stops stale trust entries from repeatedly warning or polluting active trust state.
+
+### Why an extension could not handle it
+
+- This is the builtin hooks extension itself.
+
+### Expected merge conflict zones
+
+- LOW: handler registration and state-cache wiring in `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`.
+
+## 2026-11-19 - The stop builtin: /stop all and stop_session (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/stop/index.ts` (new): registers `/stop all` (a person; ends a turn in flight first) and the search-exposed `stop_session` tool (the model). Both call `ctx.stopSession()` and print what each owner stopped, then what could not be stopped and why; an owner is named by its builtin id, its file name, or its folder for an `index` entry file.
+- `packages/coding-agent/src/core/extensions/builtin/index.ts`: registers the `stop` builtin.
+- `packages/coding-agent/src/core/extensions/builtin/command-names.ts`: reserves the `stop` command name.
+- `packages/coding-agent/src/core/extensions/builtin/moved-path-guard/tool-classes.ts`: classifies `stop_session` (it names no path).
+
+### Why
+
+A user who said "do this, then stop" had to know `/goal clear`, `kill_bash` per watch and `/tasks`; one command and one tool now stop everything a session owns.
+
+### Why an extension could not handle it
+
+This is a builtin extension: it adds a command and a tool through the public API and changes no core path.
+
+### Expected merge conflict zones
+
+- LOW: the import block and `builtinExtensions` array in `builtin/index.ts`; the name list in `command-names.ts`; the tool class table in `tool-classes.ts`.
+
+## 2026-11-23 - Job widget state goes to the new subscriber only (senpi#4669)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/job-widgets/extension.ts` answers a new RPC subscriber through the subscription's reply with the current `job_widget_state`, instead of republishing to every subscriber.
+- `packages/coding-agent/src/core/extensions/builtin/job-widgets/session-host.ts` drops `resendJobWidgetState`, which only that republish used.
+
+### Why
+- A republish reached clients that already had the state and every in-process listener; a client that just attached needs it for itself.
+
+### Why an extension could not handle it
+- This is the builtin's own resend path.
+
+### Expected merge conflict zones
+- The job-widgets `session_start` subscription wiring.
+
+## 2026-11-22 - A text-only model is told about look_at, and tool-result images are described for it (senpi#7260)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/look-at/index.ts`: two handlers. Both act only while `look_at` is an active tool, the model has no image input and `images.blockImages` is off. The `tool_result` handler is registered only while `look_at` is active and the model has no image input, re-checked at `session_start`, `model_select` and after `/look-at`: every registered `tool_result` handler adds a PostToolUse `tool_hook_status` start and end to each tool call's event stream, even when it returns at once, so a session that cannot use the description keeps the event stream it had before.
+  - `context_with_system`, registered with `mutatesMessages: false`: replaces the images in user and tool-result messages with placeholders that name `look_at`, through `downgradeUnsupportedImages` in `packages/ai`. Only the request changes; the transcript keeps the images.
+  - `tool_result`: describes up to three images of a tool result through `runLookAt` (the same model chain, credentials, 10 MiB per-image limit, resize, 4096-token output cap and 120 s request deadline as the tool, aborted with the turn) and returns the content with each described image replaced by one text block, `[Image described by <provider/model> because this model cannot see images. For another question about it, call look_at with the file path.]` followed by the description. A call another tool made (`parentToolCallId`) is left alone. A failed description leaves its image in place, shows one warning, and never changes `isError`.
+- `packages/coding-agent/src/core/extensions/builtin/look-at/image-placeholder.ts` (new): the per-message replacement. A replaced message keeps its session entry identity (`inheritSessionContextEntryId`), like the compaction stages that derive messages.
+- `packages/coding-agent/src/core/extensions/builtin/look-at/tool-result-images.ts` (new): the per-result description and its three-image bound.
+- `packages/coding-agent/src/core/extensions/builtin/look-at/prompts.ts`: the goal sent to the vision model for such an image and the label of the description block.
+- `packages/coding-agent/test/suite/regressions/7233-non-vision-image-description.test.ts` (new), `packages/coding-agent/test/suite/look-at-image-placeholder.test.ts` (new).
+
+### Why
+
+- senpi#7233. In a multi-harness build comparison two runs on a text-only model read a screenshot of their own product and got only the placeholder. One guessed `look_at` and used it 12 times. The other never found it, checked the screenshot by pixel statistics and shipped a broken render.
+- The description replaces the image in the stored tool result, so it is requested once and the bytes are not kept in the transcript. After a switch to a model with image input, an earlier described result stays a description; reading the file again shows the pixels. An image that was not described stays in the transcript and such a model sees it.
+- With no image-capable model available `look_at` is not active (unchanged), so nothing is described and the placeholder names no tool.
+
+### Why an extension could not handle it
+
+- It is one. Both handlers use existing extension events, and nothing under `core/` outside this builtin changed.
+
+### Expected merge conflict zones
+
+- NONE upstream: look-at is fork-only. The placeholder handler depends on `downgradeUnsupportedImages` staying exported from `packages/ai/src/api/transform-messages.ts` (tracked in `packages/ai/src/api/changes.md`).
+
 ## 2026-11-12 - The schedule runner awaits the boot instant (senpi#3152)
 
 ### What changed

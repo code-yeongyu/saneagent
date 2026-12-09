@@ -151,9 +151,19 @@ for (const shared of [false, true]) {
 			expect(reloaded.dynamicIdentity).toBe(true);
 			console.log(JSON.stringify({ mode: shared ? "shared" : "classic", sentinel: reloaded.sentinel, helper: reloaded.value, dynamicIdentity: reloaded.dynamicIdentity }));
 		} finally {
-			child.kill("SIGKILL");
-			await exit;
-			lines.close();
+			// senpi#5704: end the session the way a client does. Closing stdin runs RPC mode's own shutdown, which
+			// disposes everything the binary started before it exits, so no process outlives the test holding a handle
+			// in `scratch` (SIGKILL ends only the direct child on Windows). SIGKILL stays for a session that never exits.
+			child.stdin.end();
+			try {
+				const [code, signal] = await exit;
+				expect({ code, signal }, stderr).toEqual({ code: 0, signal: null });
+			} catch (error) {
+				child.kill("SIGKILL");
+				throw error;
+			} finally {
+				lines.close();
+			}
 		}
 	}, 190_000);
 }

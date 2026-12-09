@@ -1,3 +1,129 @@
+## 2026-11-22 - The prompt-size report and help say SessionStart command hooks are not named (senpi#4104)
+
+### What changed
+
+- `packages/coding-agent/src/cli/args.ts`: the `--print-prompt-sizes` help line says trusted SessionStart command hooks still run and are not named.
+
+### Why
+
+- Trusted SessionStart command hooks run during `--print-prompt-sizes` but never appear in the report's named list, which the text claimed they did.
+
+### Why an extension could not handle it
+
+- The text is the CLI's own help and report wording.
+
+### Expected merge conflict zones
+
+- LOW: the one changed string.
+
+## 2026-11-25 - auth check body shared with engine.auth.check (senpi#7451)
+
+### What changed
+
+- `packages/coding-agent/src/cli/auth-check.ts`: `runAuthCheck` holds the body of `auth check` (store choice by refresh, the readiness check, the optional credential for the CLI's own print, the account summary under `--json`), moved unchanged from `main.ts`.
+
+### Why
+
+- `engine.auth.check` and `auth check` must answer from one core (senpi#7451).
+
+### Why an extension could not handle it
+
+- `auth check` is a built-in command dispatched before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: one added function and its imports.
+
+## 2026-11-30 - list-models renders from the model registry (senpi#7891)
+
+### What changed
+
+- `packages/coding-agent/src/cli/list-models.ts`: `listModels` takes the `ModelRegistry` and hands it to the engine's `listModelsOf`; the printed table is unchanged.
+
+### Why
+
+- `listModelsOf` now reads model availability from the registry (senpi#7891), so the CLI renderer passes the registry instead of the bare runtime.
+
+### Why an extension could not handle it
+
+- The renderer is a thin view over the engine's shared listing core; its argument follows that core's signature.
+
+### Expected merge conflict zones
+
+- LOW: the `listModels` signature and its `listModelsOf` call in `cli/list-models.ts`.
+
+## 2026-11-16 - Parse the conditional named-drain flag (senpi#6819)
+
+### What changed
+
+- `host stop --drain --instance <id> --if-idle [--wait-ms <n>]` passes the conditional request to the host runner. Missing drain or instance arguments remain usage errors with exit 2.
+
+### Why
+
+- Updaters need a stable CLI contract that distinguishes a successful drain from a typed refusal and an older unsupported CLI.
+
+### Why an extension could not handle it
+
+- Host CLI argument parsing runs before extensions and is part of the process contract.
+
+### Expected merge conflict zones
+
+- LOW: host stop argument parsing, dispatch, and help text.
+
+## 2026-11-30 - host stop --immediate (senpi#7811)
+
+### What changed
+
+- `packages/coding-agent/src/cli/host-command-args.ts`, `host-command.ts`: `senpi host stop --immediate`, refused with `--drain`.
+
+### Why
+
+- The owner's stop from a client (the desktop's Stop) needs a way to say "end it now".
+
+### Why an extension could not handle it
+
+- Host CLI flags are parsed before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the stop flag branch of `parseHostArgs`.
+
+## 2026-11-22 - Help flags cache catches same-tick edits (senpi#7306)
+
+### What changed
+
+- `packages/coding-agent/src/cli/help-flags-cache.ts`: input stamps carry inode and ctime, and an input changed within 2 s of the cache write also stores a content digest that the read verifies.
+
+### Why
+
+- On coarse-timestamp filesystems a same-size edit or a new extension within the cached tick left `--help` showing stale extension flags (senpi#4561).
+
+### Why an extension could not handle it
+
+- The help fast path runs before extensions load.
+
+### Expected merge conflict zones
+
+- LOW: `stamp`, `readHelpFlagsCache` and `writeHelpFlagsCache` in `help-flags-cache.ts`.
+
+## 2026-11-25 - Engine-forwarded CLI commands render engine functions (senpi#7450)
+
+### What changed
+
+- `packages/coding-agent/src/cli/list-models.ts`: the listing (filter, sort, load error) comes from `listModelsOf` in `src/engine/models.ts`; the table and messages are unchanged.
+
+### Why
+
+- `engine.models.list` and `--list-models` must answer from one core (senpi#7450).
+
+### Why an extension could not handle it
+
+- `--list-models` is a built-in root flag handled before a session exists.
+
+### Expected merge conflict zones
+
+- LOW: the body of `listModels` before the column-width code.
+
 ## 2026-11-20 - An attaching start does not refuse the distribution's own extension (#7118, oh-my-openagent#14465)
 
 ### What changed

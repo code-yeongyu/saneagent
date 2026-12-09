@@ -20,6 +20,10 @@ export class TerminalSealedSecrets {
 	private readonly source: SealedSecretSource;
 	private readonly sessionId: string;
 	private readonly unsubscribe: () => void;
+	private closed = false;
+	/** Set while `dispose()` cancels the open requests, so each one it cancels is recorded as withdrawn. */
+	private disposing = false;
+	private readonly withdrawnIds = new Set<string>();
 
 	constructor(source: SealedSecretSource, sessionId: string, admit: () => void) {
 		this.source = source;
@@ -34,6 +38,8 @@ export class TerminalSealedSecrets {
 		placeholder: string | undefined,
 		opts: ExtensionUIInputOptions | undefined,
 	): { readonly id: string; readonly result: Promise<string | undefined> } | undefined {
+		// After the presenter control is gone no holder can be offered a prompt; the terminal's input runs alone.
+		if (this.closed) return undefined;
 		let id: string | undefined;
 		const result = this.requests.input(title, placeholder, opts, (created) => {
 			id = created;
@@ -52,9 +58,23 @@ export class TerminalSealedSecrets {
 		});
 	}
 
+	/**
+	 * Whether `dispose()` cancelled request `id` while it was still open. A request a holder or the terminal had
+	 * already settled is not withdrawn, even if the presenter control is disposed before its result is read.
+	 */
+	withdrawn(id: string): boolean {
+		return this.withdrawnIds.has(id);
+	}
+
 	dispose(): void {
+		this.closed = true;
 		this.unsubscribe();
-		this.requests.close();
+		this.disposing = true;
+		try {
+			this.requests.close();
+		} finally {
+			this.disposing = false;
+		}
 	}
 
 	private route(): SecretInputRoute {
@@ -84,7 +104,10 @@ export class TerminalSealedSecrets {
 			bindSealedResponder: (latch) => {
 				this.latch = latch;
 			},
-			settled: (id) => this.source.retire(id),
+			settled: (id) => {
+				if (this.disposing) this.withdrawnIds.add(id);
+				this.source.retire(id);
+			},
 			forget: (id) => {
 				this.owners.delete(id);
 				this.source.withdraw(id);
@@ -96,6 +119,8 @@ export class TerminalSealedSecrets {
 /**
  * The terminal's secret input when sealed holders may answer too: the local component and the sealed request race,
  * the first answer settles both, and the losing side is dismissed. Without a holder, the local component alone.
+ * Disposing the presenter control withdraws the sealed offer only: the local component still runs to its own answer,
+ * cancel or deadline (senpi#5990).
  */
 export function raceTerminalSecretInput(
 	sealed: TerminalSealedSecrets | undefined,
@@ -108,9 +133,12 @@ export function raceTerminalSecretInput(
 	const signal = opts?.signal ? AbortSignal.any([opts.signal, dismiss.signal]) : dismiss.signal;
 	const opened = opts?.secret ? sealed?.open(title, placeholder, { ...opts, signal }) : undefined;
 	if (!sealed || !opened) return local(opts);
-	void local({ ...opts, signal }).then(
+	const typed = local({ ...opts, signal });
+	void typed.then(
 		(value) => sealed.requests.answerLocal(opened.id, value),
 		() => dismiss.abort(),
 	);
-	return opened.result.finally(() => dismiss.abort());
+	return opened.result
+		.then((value) => (sealed.withdrawn(opened.id) ? typed.catch(() => undefined) : value))
+		.finally(() => dismiss.abort());
 }

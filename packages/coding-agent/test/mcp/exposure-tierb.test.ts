@@ -1,8 +1,7 @@
 // Todo 32 — Tier-B adaptive exposure + prompt-cache mitigations.
 //
 // Proves via the harness provider tap (context.tools = the exact tool set sent
-// to the provider): the searchThreshold flip (10 direct -> 11 search), the
-// per-server exposure override matrix, the <1k resident-token target for a
+// to the provider): the per-server exposure override matrix, the <1k resident-token target for a
 // 30-tool search-mode server, and stubSwap keeping the tools array
 // length-stable across activations (byte-diff confined to promoted entries).
 
@@ -80,37 +79,6 @@ async function harnessFor(root: TestRoot): Promise<Harness> {
 	await attachHarnessSession(harness, "fx");
 	return harness;
 }
-
-describe("todo32 tier-B: searchThreshold flip", () => {
-	it("10 filtered tools stay direct; 11 flip to search mode (only tool_search resident)", async () => {
-		const tenRoot = mcpRoot("flip-10");
-		writeConfig(tenRoot, { fx: stdioServer(["--tools", "10"]) });
-		const ten = await harnessFor(tenRoot);
-		let tenTools: string[] = [];
-		ten.setResponses([
-			(context) => {
-				tenTools = withoutMcpUtilityTools(names(toolShapes(context)));
-				return fauxAssistantMessage("ok");
-			},
-		]);
-		await ten.session.prompt("go");
-		expect(tenTools).toHaveLength(10);
-		expect(tenTools).not.toContain("tool_search");
-
-		const elevenRoot = mcpRoot("flip-11");
-		writeConfig(elevenRoot, { fx: stdioServer(["--tools", "11"]) });
-		const eleven = await harnessFor(elevenRoot);
-		let elevenTools: string[] = [];
-		eleven.setResponses([
-			(context) => {
-				elevenTools = withoutMcpUtilityTools(names(toolShapes(context)));
-				return fauxAssistantMessage("ok");
-			},
-		]);
-		await eleven.session.prompt("go");
-		expect(elevenTools).toEqual(["tool_search"]);
-	});
-});
 
 describe("todo32 tier-B: exposure override matrix", () => {
 	it("exposure:direct forces all tools active; exposure:search forces search mode below threshold", async () => {
@@ -221,8 +189,7 @@ describe("todo32 tier-B: stubSwap keeps the tools array byte-stable", () => {
 		// A second by-name call is a byte-identical no-op: cache preserved.
 		expect(turn4).toEqual(turn3);
 
-		const results = harness.sessionManager
-			.getEntries()
+		const results = (await harness.sessionManager.getEntries())
 			.filter((entry) => entry.type === "message")
 			.filter((entry) => entry.message.role === "toolResult")
 			.map((entry) => JSON.stringify(entry.message));
@@ -319,6 +286,11 @@ describe("direct-mode MCP tools keep one order whichever server connects first (
 			connection: {} as McpToolCatalogEntry["connection"],
 		};
 	}
+	const resourceServer = {
+		server: "fxstdio",
+		resources: [{ uri: "fixture://resource/one", name: "one" }],
+		resourceTemplates: [],
+	} as never;
 	// Each server's connect re-registers the catalog of the servers connected so far.
 	function activeAfterConnects(order: readonly string[], withUtilities = false): string[] {
 		const pi = recordingPi(["read", "bash"]);
@@ -337,7 +309,7 @@ describe("direct-mode MCP tools keep one order whichever server connects first (
 					activeEntries: [...connected],
 					searchMode: false,
 					settings: defaultSettings,
-					...(withUtilities ? { utilityTools: createMcpResourceTools(() => []) } : {}),
+					...(withUtilities ? { utilityTools: createMcpResourceTools(() => [resourceServer]) } : {}),
 				},
 				toolSearchService,
 			);

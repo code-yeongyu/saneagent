@@ -61,7 +61,7 @@ function member(node) {
 }
 function normalized(node, source) {
   const spans = allNodes(node).filter((n) => ts.isStringLiteralLike(n) || ts.isRegularExpressionLiteral(n) || n.kind === ts.SyntaxKind.TemplateHead || n.kind === ts.SyntaxKind.TemplateMiddle || n.kind === ts.SyntaxKind.TemplateTail).sort((a, b) => a.getStart(source) - b.getStart(source));
-  const plain = (s) => s.replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/,\s*([)}])/g, "$1").replace(/\s+([)}])/g, "$1");
+  const plain = (s) => s.replace(/\s+/g, " ").replace(/([({])\s+/g, "$1").replace(/,\s*([)}])/g, "$1").replace(/\s+([)}])/g, "$1");
   let end = node.getStart(source), text = "";
   for (const span of spans) {
     const start = span.getStart(source);
@@ -79,6 +79,8 @@ export function normalizeCallText(text) {
 export function findRawTlsClients(content, file = "source.ts") {
   const source = parse(content, file), list = allNodes(source);
   const bindings = new Map([...Object.keys(CLIENTS), "globalThis"].map((module) => [module, { module }]));
+  // The other global object spellings reach Bun the same way (senpi#3116).
+  for (const name of ["self", "window", "global"]) bindings.set(name, { module: "globalThis" });
   const builtinNames = new Set;
   const requireFactories = new Set;
   const requireNames = new Set(["require", "__require"]);
@@ -151,6 +153,12 @@ export function findRawTlsClients(content, file = "source.ts") {
       }
     };
     for (const node of list) {
+      // A plain assignment aliases like a declaration: `let g; g = globalThis;` (senpi#3116).
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(unwrap(node.left))) {
+        const value = kind(node.right);
+        if (value)
+          bind(unwrap(node.left).text, value);
+      }
       if (!ts.isVariableDeclaration(node) || !node.initializer)
         continue;
       const init = unwrap(node.initializer), value = kind(init);

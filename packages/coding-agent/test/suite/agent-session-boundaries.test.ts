@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { estimateTokens } from "../../src/core/compaction/index.ts";
 import { createHarness, getMessageText, type Harness } from "./harness.ts";
+import { createHarnessWithMinimalRequestPrefix } from "./minimal-request-prefix.ts";
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
 	let resolve = () => {};
@@ -55,15 +56,15 @@ describe("AgentSession actionable boundaries", () => {
 			},
 		]);
 
-		await harness.session.prompt("discarded prompt");
+		await harness.session.prompt("pinned first prompt");
 
-		const compaction = harness.sessionManager.getEntries().find((entry) => entry.type === "compaction");
+		const compaction = (await harness.sessionManager.getEntries()).find((entry) => entry.type === "compaction");
 		expect(compaction).toMatchObject({ type: "compaction", summary: "exact handoff" });
 		if (compaction?.type !== "compaction") throw new Error("expected compaction");
 		expect(compaction.firstKeptEntryId).toBe(compaction.id);
 		expect(requests).toHaveLength(1);
 		expect(requests[0]).toContain("exact handoff");
-		expect(requests[0]).not.toContain("discarded prompt");
+		expect(requests[0]).toContain("pinned first prompt");
 		expect(requests[0]).not.toContain("discarded response");
 		expect(observedIds).toHaveLength(2);
 		expect(harness.eventsOfType("agent_settled")).toHaveLength(1);
@@ -135,10 +136,10 @@ describe("AgentSession actionable boundaries", () => {
 			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
 			extensionFactories: [
 				(pi) => {
-					pi.on("turn_end", (event, ctx) => {
+					pi.on("turn_end", async (event, ctx) => {
 						if (handled) return;
 						handled = true;
-						const user = [...ctx.sessionManager.getBranch()]
+						const user = [...(await ctx.sessionManager.getBranch())]
 							.reverse()
 							.find((entry) => entry.type === "message" && entry.message.role === "user");
 						if (!user) throw new Error("missing user entry");
@@ -164,7 +165,7 @@ describe("AgentSession actionable boundaries", () => {
 		harnesses.push(harness);
 		harness.sessionManager.appendMessage({ role: "user", content: "older input", timestamp: Date.now() - 2 });
 		harness.sessionManager.appendMessage(fauxAssistantMessage("older answer", { timestamp: Date.now() - 1 }));
-		harness.session.refreshContext();
+		await harness.session.refreshContext();
 		harness.setResponses([
 			fauxAssistantMessage("answered original input"),
 			(context) => {
@@ -184,8 +185,8 @@ describe("AgentSession actionable boundaries", () => {
 		let handled = false;
 		const requests: string[] = [];
 		const instruction = "EXACT-UNSENT-INSTRUCTION ".repeat(100);
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 2_000, maxTokens: 100 }],
+		const harness = await createHarnessWithMinimalRequestPrefix({
+			models: [{ id: "faux-1", contextWindow: 1_000, maxTokens: 100 }],
 			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
 			extensionFactories: [
 				(pi) => {
@@ -312,7 +313,7 @@ describe("AgentSession actionable boundaries", () => {
 		await harness.session.prompt("start");
 
 		expect(requests[0]).toContain("continue now");
-		expect(harness.sessionManager.getEntries()).toContainEqual(
+		expect(await harness.sessionManager.getEntries()).toContainEqual(
 			expect.objectContaining({ type: "custom_message", customType: "test-continuation", display: false }),
 		);
 		expect(harness.eventsOfType("agent_start")).toHaveLength(2);
@@ -356,7 +357,7 @@ describe("AgentSession actionable boundaries", () => {
 		await harness.session.prompt("start");
 
 		expect(requests[0]).toContain("queued after agent end");
-		expect(harness.sessionManager.getEntries()).toContainEqual(
+		expect(await harness.sessionManager.getEntries()).toContainEqual(
 			expect.objectContaining({ type: "custom_message", customType: "agent-end-context" }),
 		);
 	});
@@ -458,8 +459,8 @@ describe("AgentSession actionable boundaries", () => {
 			tools: [tool],
 			extensionFactories: [
 				(pi) => {
-					pi.on("turn_end", (event, ctx) => {
-						const user = [...ctx.sessionManager.getBranch()]
+					pi.on("turn_end", async (event, ctx) => {
+						const user = [...(await ctx.sessionManager.getBranch())]
 							.reverse()
 							.find((entry) => entry.type === "message" && entry.message.role === "user");
 						if (!user) throw new Error("missing user entry");
@@ -508,7 +509,7 @@ describe("AgentSession actionable boundaries", () => {
 
 		expect(turnEnds).toBe(1);
 		expect(harness.faux.state.callCount).toBe(0);
-		expect(harness.sessionManager.getEntries()).toContainEqual(
+		expect(await harness.sessionManager.getEntries()).toContainEqual(
 			expect.objectContaining({ type: "custom", customType: "failure-boundary" }),
 		);
 	});
@@ -564,10 +565,10 @@ describe("AgentSession actionable boundaries", () => {
 							},
 						};
 					});
-					pi.on("turn_end", (_event, ctx) => {
+					pi.on("turn_end", async (_event, ctx) => {
 						if (handled) return;
 						handled = true;
-						const user = [...ctx.sessionManager.getBranch()]
+						const user = [...(await ctx.sessionManager.getBranch())]
 							.reverse()
 							.find((entry) => entry.type === "message" && entry.message.role === "user");
 						if (!user) throw new Error("missing user entry");
@@ -601,7 +602,7 @@ describe("AgentSession actionable boundaries", () => {
 		response.usage = { ...response.usage, input: 50_000, output: 1, totalTokens: 50_001 };
 		harness.sessionManager.appendMessage(response);
 		harness.sessionManager.appendCompaction("small summary", userId, 50_001);
-		harness.session.refreshContext();
+		await harness.session.refreshContext();
 		const runAutoCompaction = vi.spyOn(
 			harness.session as unknown as {
 				_runAutoCompaction: (reason: "overflow" | "threshold", willRetry: boolean) => Promise<boolean>;
@@ -631,7 +632,7 @@ describe("AgentSession actionable boundaries", () => {
 		retained.usage = { ...retained.usage, input: 10_000, totalTokens: 10_001 };
 		const retainedId = harness.sessionManager.appendMessage(retained);
 		harness.sessionManager.appendCompaction("summary", retainedId, 10_001);
-		harness.session.refreshContext();
+		await harness.session.refreshContext();
 
 		// Fork 3640c66976 (agent-session-stats.test.ts): with no post-compaction usage the fork estimates the
 		// current messages instead of reporting unknown; the retained 10,001-token usage is not reused.
@@ -671,7 +672,7 @@ describe("AgentSession actionable boundaries", () => {
 
 		expect(harness.faux.state.callCount).toBe(2);
 		expect(requests[0]).toContain("persist before continue");
-		expect(harness.sessionManager.getEntries()).toContainEqual(
+		expect(await harness.sessionManager.getEntries()).toContainEqual(
 			expect.objectContaining({ type: "custom_message", customType: "pending-boundary" }),
 		);
 	});
@@ -681,20 +682,18 @@ describe("AgentSession actionable boundaries", () => {
 		const harness = await createHarness({
 			extensionFactories: [
 				(pi) => {
-					pi.on("agent_before_settle", (_event, ctx) => {
+					pi.on("agent_before_settle", async (_event, ctx) => {
 						if (handled) return;
 						handled = true;
 						pi.sendUserMessage("still queued", { deliverAs: "followUp" });
-						const targets = ctx.sessionManager
-							.getBranch()
-							.flatMap((entry) =>
-								entry.type === "message" &&
-								(entry.message.role === "user" ||
-									entry.message.role === "assistant" ||
-									entry.message.role === "toolResult")
-									? [entry.id]
-									: [],
-							);
+						const targets = (await ctx.sessionManager.getBranch()).flatMap((entry) =>
+							entry.type === "message" &&
+							(entry.message.role === "user" ||
+								entry.message.role === "assistant" ||
+								entry.message.role === "toolResult")
+								? [entry.id]
+								: [],
+						);
 						return {
 							entries: targets.map((targetId) => ({
 								type: "context_edit" as const,
@@ -743,7 +742,7 @@ describe("AgentSession actionable boundaries", () => {
 		await Promise.all([prompt, abort]);
 
 		expect(harness.faux.state.callCount).toBe(1);
-		expect(harness.sessionManager.getEntries()).toContainEqual(
+		expect(await harness.sessionManager.getEntries()).toContainEqual(
 			expect.objectContaining({ type: "custom", customType: "committed-after-abort", data: true }),
 		);
 		expect(harness.eventsOfType("agent_settled")).toHaveLength(1);
@@ -788,7 +787,7 @@ describe("durable length recovery", () => {
 		expect(harness.faux.state.callCount).toBe(2);
 		// Fork agent-loop wording (createIncompleteToolCallErrorMessage, kept by L1) for the same refusal.
 		expect(requests[0]).toContain("hit the output token limit");
-		expect(harness.sessionManager.getEntries().some((entry) => entry.type === "context_edit")).toBe(false);
+		expect((await harness.sessionManager.getEntries()).some((entry) => entry.type === "context_edit")).toBe(false);
 	});
 
 	it("resets length recovery after a successful intermediate assistant turn", async () => {
@@ -799,7 +798,7 @@ describe("durable length recovery", () => {
 			parameters: Type.Object({}),
 			execute: async () => ({ content: [{ type: "text", text: "done" }], details: {} }),
 		};
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
 			settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
 			tools: [tool],
@@ -823,19 +822,21 @@ describe("durable length recovery", () => {
 			() => fauxAssistantMessage("completed second recovery", { timestamp: Date.now() + 2_000 }),
 		]);
 
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		await harness.session.prompt("x".repeat(5000));
 
-		const lengthResponses = harness.sessionManager
-			.getEntries()
-			.filter(
-				(entry) =>
-					entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "length",
-			);
+		const lengthResponses = (await harness.sessionManager.getEntries()).filter(
+			(entry) =>
+				entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "length",
+		);
 		// L3a decision (decisions.md:127): the fork drops each truncated attempt from agent state and
 		// compacts before retrying it once, instead of a persistent context_edit omission. The reset budget
 		// shows as a second full compact-and-retry for the second truncation.
 		expect(lengthResponses).toHaveLength(2);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(2);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			2,
+		);
 		expect(harness.session.messages.some((message) => /^(first|second) partial$/.test(getMessageText(message)))).toBe(
 			false,
 		);
@@ -844,7 +845,7 @@ describe("durable length recovery", () => {
 
 	it("gives a distinct queued follow-up its own length-recovery budget", async () => {
 		let queued = false;
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
 			settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
 			extensionFactories: [
@@ -873,15 +874,15 @@ describe("durable length recovery", () => {
 			() => fauxAssistantMessage("follow-up recovered", { timestamp: Date.now() + 2_000 }),
 		]);
 
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		await harness.session.prompt("x".repeat(5000));
 
-		const lengthIds = harness.sessionManager
-			.getEntries()
-			.flatMap((entry) =>
-				entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "length"
-					? [entry.id]
-					: [],
-			);
+		const lengthIds = (await harness.sessionManager.getEntries()).flatMap((entry) =>
+			entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "length"
+				? [entry.id]
+				: [],
+		);
 		// L3a decision (decisions.md:127): each truncated attempt is dropped from agent state and retried after
 		// its own recovery compaction; neither survives in the model context.
 		expect(lengthIds).toHaveLength(2);
@@ -929,7 +930,7 @@ describe("durable length recovery", () => {
 		harness.sessionManager.appendContextEdit(partialId, {
 			content: [{ type: "text", text: "edited partial" }],
 		});
-		harness.session.refreshContext();
+		await harness.session.refreshContext();
 		harness.setResponses([fauxAssistantMessage("new answer")]);
 
 		// L3a decision (decisions.md:127): the fork recovers the truncated attempt through compaction without a
@@ -937,7 +938,7 @@ describe("durable length recovery", () => {
 		// and the replacement recorded for the source entry is left as it was.
 		await expect(harness.session.prompt("next prompt")).rejects.toThrow("compaction did not complete");
 
-		const edits = harness.sessionManager.getEntries().filter((entry) => entry.type === "context_edit");
+		const edits = (await harness.sessionManager.getEntries()).filter((entry) => entry.type === "context_edit");
 		expect(edits.filter((entry) => entry.targetId === partialId).at(-1)?.replacement).toEqual({
 			content: [{ type: "text", text: "edited partial" }],
 		});
@@ -947,7 +948,7 @@ describe("durable length recovery", () => {
 	it("recovers an explicit overflow error after a retained boundary replacement", async () => {
 		let replaced = false;
 		let overflowId: string | undefined;
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "faux-1", contextWindow: 1_000, maxTokens: 100 }],
 			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
 			extensionFactories: [
@@ -982,13 +983,68 @@ describe("durable length recovery", () => {
 			fauxAssistantMessage("recovered"),
 		]);
 
-		await harness.session.prompt("x".repeat(5_000));
+		await harness.session.prompt("overflowing prompt");
 
 		expect(harness.faux.state.callCount).toBe(2);
 		expect(overflowId).toBeDefined();
 		// L3a decision (decisions.md:127): the retained error is dropped from agent state and compacted, not
 		// omitted by a context_edit, so the retry context no longer carries it.
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			1,
+		);
+		expect(harness.session.messages.some((message) => getMessageText(message) === "retained error")).toBe(false);
+	});
+
+	it("recovers an explicit overflow of an oversized turn when earlier history exists (senpi#8308)", async () => {
+		// Given: an earlier answered turn, then a turn whose own prompt is larger than the whole window.
+		let replaced = false;
+		const retries: number[] = [];
+		const harness = await createHarnessWithMinimalRequestPrefix({
+			models: [{ id: "faux-1", contextWindow: 1_000, maxTokens: 100 }],
+			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
+			extensionFactories: [
+				(pi) => {
+					pi.on("turn_end", (event) => {
+						if (replaced || event.outcome !== "error") return;
+						replaced = true;
+						return {
+							entries: [
+								{
+									type: "context_edit",
+									targetId: event.messageEntryId,
+									replacement: { content: [{ type: "text", text: "retained error" }] },
+								},
+							],
+						};
+					});
+					pi.on("session_before_compact", (event) => ({
+						compaction: {
+							summary: "recovered overflow",
+							firstKeptEntryId: event.preparation.firstKeptEntryId,
+							tokensBefore: event.preparation.tokensBefore,
+						},
+					}));
+				},
+			],
+		});
+		harnesses.push(harness);
+		harness.setResponses([
+			fauxAssistantMessage("earlier answer"),
+			fauxAssistantMessage("retained error", { stopReason: "error", errorMessage: "prompt is too long" }),
+			(context) => {
+				retries.push(context.messages.length);
+				return fauxAssistantMessage("recovered");
+			},
+		]);
+		await harness.session.prompt("earlier prompt");
+
+		// When: the oversized turn overflows.
+		await harness.session.prompt("x".repeat(5_000));
+
+		// Then: the overflow is compacted and retried once, exactly as it is without earlier history.
+		expect(retries).toHaveLength(1);
+		expect(harness.faux.state.callCount).toBe(3);
+		expect(harness.session.getLastAssistantText()).toBe("recovered");
 		expect(harness.session.messages.some((message) => getMessageText(message) === "retained error")).toBe(false);
 	});
 
@@ -1051,7 +1107,7 @@ describe("durable length recovery", () => {
 	});
 
 	it("keeps omissions and does not retry when recovery compaction fails", async () => {
-		const harness = await createHarness({
+		const harness = await createHarnessWithMinimalRequestPrefix({
 			models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
 			settings: {
 				compaction: { keepRecentTokens: 1, reserveTokens: 0 },
@@ -1069,7 +1125,7 @@ describe("durable length recovery", () => {
 
 		// L3a decision (decisions.md:127): no persistent omission is written; a failed recovery compaction
 		// restores the truncated attempt into agent state from the session and does not retry.
-		const entries = harness.sessionManager.getEntries();
+		const entries = await harness.sessionManager.getEntries();
 		expect(entries.some((entry) => entry.type === "context_edit")).toBe(false);
 		expect(entries.some((entry) => entry.type === "compaction")).toBe(false);
 		expect(

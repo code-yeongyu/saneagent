@@ -13,10 +13,12 @@ import { registerMcpCommands } from "./commands.ts";
 import { forwardMcpControlInventory } from "./control-inventory.ts";
 import { injectMcpInstructions, refreshMcpInstructionsForSession } from "./instructions.ts";
 import { createMcpLogger } from "./log.ts";
-import { registerMcpPromptCommands } from "./prompts.ts";
+import { mcpPromptAutocomplete } from "./prompt-autocomplete.ts";
+import { createMcpPromptCommandSync, registeredMcpPromptCommands } from "./prompts.ts";
 import { expandMcpResourceMentions } from "./resources.ts";
 import { getMcpService, McpService } from "./service.ts";
 import { createMcpSkillReveal } from "./skill-reveal.ts";
+import { UNTRUSTED_SKILL_SERVER_REFUSAL_PREFIX } from "./skill-server.ts";
 import type { SkillLike } from "./skills.ts";
 import { reportMcpAsyncError, wrapAsync } from "./wrap.ts";
 
@@ -43,6 +45,8 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 		};
 
 		registerMcpCommands(pi, service, () => attachPromise);
+		// Prompts that arrive in a later catalog generation (startup race, list_changed) register too (senpi#7249).
+		const promptCommands = createMcpPromptCommandSync(service, pi);
 
 		installMcpNativeToolSearchGate(() => {
 			const setting = service.getNativeToolSearchSetting();
@@ -75,16 +79,20 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 			}
 			return undefined;
 		});
-		pi.on("tool_call", (event, ctx) => {
-			if (event.toolName !== "read") return undefined;
-			const path = (event.input as { path?: string }).path;
-			if (path === undefined) return undefined;
-			const scope = contextKey(ctx);
-			for (const [name, skill] of skillReveal.skills(scope)) {
-				if (path === skill.filePath || path.endsWith(skill.filePath)) skillReveal.reveal(scope, name);
-			}
-			return undefined;
-		});
+		pi.on(
+			"tool_call",
+			(event, ctx) => {
+				if (event.toolName !== "read") return undefined;
+				const path = (event.input as { path?: string }).path;
+				if (path === undefined) return undefined;
+				const scope = contextKey(ctx);
+				for (const [name, skill] of skillReveal.skills(scope)) {
+					if (path === skill.filePath || path.endsWith(skill.filePath)) skillReveal.reveal(scope, name);
+				}
+				return undefined;
+			},
+			{ tools: ["read"] },
+		);
 
 		// Attach is single-flight: the prompt uses the original attach's bindings
 		// and known catalog, without waiting for deferred remote discovery.
@@ -95,8 +103,7 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 			attachPromise = (async () => {
 				await service.attachSession(event, ctx, pi);
 				refreshMcpInstructionsForSession(service);
-				if (sessionOwned) registerMcpPromptCommands(service, pi, service.getMcpPromptServers(pi));
-				else registerMcpPromptCommands(pi, service.getMcpPromptServers(pi));
+				promptCommands.register();
 			})();
 			scopeAttaches.set(contextKey(ctx), attachPromise);
 			return attachPromise;
@@ -143,6 +150,8 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 			const work = onSessionStart(event, ctx);
 			// First paint does not wait for attach; prompt preparation reuses its promise.
 			void work;
+			// After attach starts, so a host UI failure cannot keep MCP from attaching.
+			if (ctx.hasUI) ctx.ui.addAutocompleteProvider(mcpPromptAutocomplete(() => registeredMcpPromptCommands(pi)));
 		});
 		const onBeforeAgentStart: ExtensionHandler<BeforeAgentStartEvent, BeforeAgentStartEventResult> = async (
 			event,
@@ -160,6 +169,7 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 					service.setMcpElicitationUiProvider(() => (ctx.hasUI ? ctx.ui : undefined));
 					await (ownAttach ?? attach({ type: "session_start", reason: "startup" }, ctx));
 					service.bindMcpMrtrPresentation(pi, ctx.ui, ctx.sessionManager);
+					service.noteMcpTurnStart(pi);
 				}
 				const skills = preview ? [] : ((event.systemPromptOptions.skills ?? []) as readonly SkillLike[]);
 				if (skills.length > 0) {
@@ -170,6 +180,9 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 					];
 					for (const warning of warnings) {
 						if (!warning.startsWith("Project MCP server")) createMcpLogger("skills").warn(warning);
+						// The person is told once per session why a project skill's server did not start and how to trust it.
+						if (warning.startsWith(UNTRUSTED_SKILL_SERVER_REFUSAL_PREFIX))
+							void ctx.ui?.notify?.(warning, "warning");
 						if (warning.startsWith("Blocked skill link")) {
 							pi.events.emit("security_notice", { category: "skill-link-blocked", message: warning });
 						}
@@ -191,6 +204,7 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 			wrapAsync(
 				"mcp.session_shutdown",
 				async (event) => {
+					promptCommands.dispose();
 					if (sessionOwned) {
 						disposeControlInventory();
 						await service.handleSessionShutdown(event);
@@ -213,6 +227,7 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 				"mcp.session_extensions_removed",
 				async (event) => {
 					if (event.removed.some((extension) => extension.path === MCP_BUILTIN_EXTENSION_PATH)) {
+						promptCommands.dispose();
 						disposeControlInventory();
 						if (sessionOwned) await service.dispose("reload");
 						else await service.releaseSession(pi, "reload");

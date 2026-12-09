@@ -3,12 +3,15 @@
  * binding over REAL `AgentSession`s (faux provider, real extension runner, real admission ledger and
  * queues), so an extension's drain, the agent-level queue and the teardown window all run the code
  * the daemon runs. Sessions are opened retained and then detached, as `omo daemon adopt` finds them.
+ *
+ * Importing this module registers {@link warmUpRealHost} as a `beforeAll` of the importing file (senpi#6512).
  */
 import type { RouterContext } from "../../src/modes/rpc/session-router-context.ts";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FauxResponseStep, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/compat";
+import { beforeAll } from "vitest";
 import type { AgentSession } from "../../src/core/agent-session.ts";
 import {
 	type CreateAgentSessionRuntimeFactory,
@@ -16,15 +19,14 @@ import {
 	createAgentSessionServices,
 } from "../../src/core/agent-session-runtime.ts";
 import { AuthStorage } from "../../src/core/auth-storage.ts";
-import type { ExtensionFactory } from "../../src/core/extensions/types.ts";
+import type { ExtensionFactory, InlineExtension, LoadExtensionsResult } from "../../src/core/extensions/types.ts";
 import { ModelRuntime } from "../../src/core/model-runtime.ts";
-import { SessionManager } from "../../src/core/session-manager.ts";
 import type { RpcCommand } from "../../src/modes/rpc/rpc-types.ts";
 import { createHostDaemonPaths } from "../../src/modes/rpc/host-daemon-paths.ts";
 import { SessionCommandRouter } from "../../src/modes/rpc/session-command-router.ts";
 import { SessionEventWriter } from "../../src/modes/rpc/session-event-writer.ts";
+import { ATTACH_GATE_EXEMPT } from "../../src/modes/rpc/session-attachment-gate.ts";
 import { RpcSessionRegistry } from "../../src/modes/rpc/session-registry.ts";
-import { SESSION_RELEASED_ENTRY_TYPE } from "../../src/modes/rpc/session-release.ts";
 
 type WireRecord = Record<string, unknown> & { id?: string; type?: string };
 
@@ -46,6 +48,12 @@ export interface ReleaseHostOptions {
 	readonly capabilities?: readonly string[];
 	/** Every record, with the connection whose socket received it (`undefined`: the host's default output). */
 	readonly onRecord?: (record: WireRecord, connection: string | undefined) => void;
+	/** More inline extensions every session loads. */
+	readonly extensions?: readonly InlineExtension[];
+	/** Applied to each session's loaded extensions as it is built: a test drops one from the sessions built later. */
+	readonly extensionsOverride?: (base: LoadExtensionsResult) => LoadExtensionsResult;
+	/** Awaited before each session is built: a test holds a replacement after the old session was disposed. */
+	readonly beforeBuild?: () => Promise<void>;
 	/** Keep the endpoint's handover-parked record in its daemon directory, as a daemon does (senpi#3282). */
 	readonly handoverParked?: boolean;
 }
@@ -74,12 +82,14 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 		sessionManager,
 		sessionStartEvent,
 	}) => {
+		await options.beforeBuild?.();
 		const services = await createAgentSessionServices({
 			agentDir,
 			cwd: sessionCwd,
 			modelRuntime,
 			resourceLoaderOptions: {
-				extensionFactories: [registerFaux, extension],
+				extensionFactories: [registerFaux, extension, ...(options.extensions ?? [])],
+				...(options.extensionsOverride === undefined ? {} : { extensionsOverride: options.extensionsOverride }),
 				noSkills: true,
 				noPromptTemplates: true,
 				noThemes: true,
@@ -101,7 +111,6 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 		if (record.type === "response" && typeof record.id === "string") answerWaiters.get(record.id)?.(record);
 	};
 	const writer = new SessionEventWriter(receive);
-	// Session-scoped commands need no attachment: this connection sends them, like a gateway client.
 	const sink = (connection: string) => ({
 		writeRaw: (line: string) => receive(line, connection),
 		waitForBackpressure: async () => {},
@@ -120,12 +129,31 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 	let serial = 0;
 
 	const connections = new Set(["driver"]);
+	const attached = new Set<string>();
+	// senpi#6245: a connection sends session commands only for a session it is attached to. Another client of the
+	// suites attaches on its first such command, after whatever the test already started on the session.
+	const attachOnFirstUse = (command: RpcCommand, connection: string): Promise<void> | undefined => {
+		if (connection === "driver" || ATTACH_GATE_EXEMPT.has(command.type)) return undefined;
+		const sessionId = "sessionId" in command && typeof command.sessionId === "string" ? command.sessionId : undefined;
+		if (sessionId === undefined || attached.has(`${connection}\0${sessionId}`)) return undefined;
+		attached.add(`${connection}\0${sessionId}`);
+		const durableSessionId = registry.peek(sessionId)?.runtime?.session.sessionId;
+		if (durableSessionId === undefined) return undefined;
+		return writer
+			.withConnection(connection, () =>
+				router.handle({ type: "attach_session", id: `attach-${++serial}`, sessionId, durableSessionId }),
+			)
+			.then(() => writer.flush());
+	};
 	// A connection's commands are handled in order: a command held in preflight holds back later ones on it.
 	const send = async (command: RpcCommand & { id: string }, connection = "driver"): Promise<WireRecord> => {
 		if (!connections.has(connection)) {
 			connections.add(connection);
 			writer.registerConnection(connection, sink(connection));
 		}
+		// Only a command that attaches first waits: every other one reaches the router in the turn it was sent.
+		const attaching = attachOnFirstUse(command, connection);
+		if (attaching !== undefined) await attaching;
 		const answered = new Promise<WireRecord>((resolve) => answerWaiters.set(command.id, resolve));
 		const direct = await writer.withConnection(connection, () => router.handle(command));
 		await writer.flush();
@@ -144,6 +172,7 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 		async open(name: string): Promise<OpenedSession> {
 			const connection = `open-${name}`;
 			writer.registerConnection(connection, sink(connection));
+			connections.add(connection);
 			if (options.capabilities !== undefined) {
 				const capabilities = [...options.capabilities];
 				await writer.withConnection(connection, () =>
@@ -163,12 +192,15 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 			if (sessionId === undefined || session === undefined) throw new Error(`open failed: ${JSON.stringify(reply)}`);
 			// `agent_settled` ends every run, but reaches subscribers before its extension handlers finish (omo#11419),
 			// so the seed prompt call can still be open then: wait for it to return, as a release would count it busy.
+			// senpi#6245: the driver is an attached client of every session it drives, like a real caller.
+			await send({ type: "open_session", id: `driver-${serial}`, cwd, sessionPath, retain_on_disconnect: true });
 			const settled = nextEvent(session, "agent_settled");
 			await send({ type: "prompt", id: `seed-${serial}`, sessionId, message: "seed the transcript" });
 			await settled;
 			const bindings = (Reflect.get(router, "context") as RouterContext).bindings;
 			const pending = () => bindings.get(sessionId)?.pendingPrompts?.() ?? [];
 			for (let calls = pending(); calls.length > 0; calls = pending()) await Promise.allSettled(calls);
+			connections.delete(connection);
 			writer.unregisterConnection(connection);
 			await router.releaseConnection(connection);
 			return { sessionId, sessionPath: data?.state?.sessionFile ?? sessionPath, session };
@@ -201,7 +233,15 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 			await writer.flush();
 			const answer = records.find((record) => record.id === id) ?? (await answered);
 			answerWaiters.delete(id);
+			// This open_session attached the connection: its later session commands must not attach it a second time,
+			// or one close_session would leave it holding the session (senpi#6245).
+			const sessionId = (answer.data as { sessionId?: unknown } | undefined)?.sessionId;
+			if (answer.success === true && typeof sessionId === "string") attached.add(`${connection}\0${sessionId}`);
 			return answer;
+		},
+		/** The seeding driver lets go of `sessionId`, so the clients a test attaches are its only holders. */
+		async letGo(sessionId: string): Promise<WireRecord> {
+			return send({ type: "release_attachment", id: `driver-release-${++serial}`, sessionId });
 		},
 		release(sessionId: string, fields: { interrupt?: boolean } = {}): Promise<WireRecord> {
 			return send({ type: "release_session", id: `release-${++serial}`, sessionId, reason: "takeover", ...fields });
@@ -213,6 +253,24 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 	};
 }
 
+/** Set once {@link warmUpRealHost} has finished in this file. */
+export const realHostWarmUp = { done: false };
+
+/**
+ * Builds one real host, opens one session through it (one seeded turn) and disposes it. The first host of a file pays
+ * the engine's cold start (first load of its lazy modules, first runtime, first session, first turn); this pays it
+ * outside every test's timer, so a suite's first test costs what its later tests cost (senpi#6512).
+ */
+export async function warmUpRealHost(): Promise<void> {
+	await using host = await startReleaseHost(() => {});
+	host.faux.setResponses([fauxAssistantMessage("warm-up reply")]);
+	await host.open("warm-up");
+	realHostWarmUp.done = true;
+}
+
+// Its own bound: a cold engine on a busy machine, which the 30 s per-test default does not cover.
+beforeAll(warmUpRealHost, 120_000);
+
 export function nextEvent(session: AgentSession, type: string): Promise<void> {
 	return new Promise((resolve) => {
 		const unsubscribe = session.subscribe((event) => {
@@ -221,20 +279,4 @@ export function nextEvent(session: AgentSession, type: string): Promise<void> {
 			resolve();
 		});
 	});
-}
-
-export function afterReleased(sessionPath: string): string[] | null {
-	const kinds = SessionManager.open(sessionPath)
-		.getEntries()
-		.map((entry) =>
-			entry.type === "custom"
-				? `custom:${entry.customType}`
-				: entry.type === "custom_message"
-					? `custom_message:${entry.customType}`
-					: entry.type === "message"
-						? `message:${entry.message.role}`
-						: entry.type,
-		);
-	const index = kinds.indexOf(`custom:${SESSION_RELEASED_ENTRY_TYPE}`);
-	return index === -1 ? null : kinds.slice(index + 1);
 }

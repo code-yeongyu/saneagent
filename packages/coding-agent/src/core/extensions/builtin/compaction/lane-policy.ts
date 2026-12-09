@@ -69,14 +69,14 @@ export interface LaneContext {
 	 */
 	getCompactionSettings?: () => { model?: string };
 	/** Branch reader (present on the real ExtensionContext) used to find a failed cold-seed turn. */
-	sessionManager?: { getBranch(): readonly SessionEntry[] };
+	sessionManager?: { getBranch(): Promise<readonly SessionEntry[]> };
 }
 
 export interface CompactionLanePolicy {
 	/** True when the SDK owns this lane's context and senpi compaction must stand down. */
 	disablesSenpiCompaction(context: LaneContext): boolean;
 	/** Manual requests are explicitly owned by senpi for recovery, even on SDK lanes. */
-	ownsCompaction(context: LaneContext, reason: CompactionReason): boolean;
+	ownsCompaction(context: LaneContext, reason: CompactionReason): Promise<boolean>;
 	/**
 	 * True when the active lane replays its transcript into a resident SDK session that
 	 * only accepts appended messages. Per-turn history rewrites (no-LLM context reduction)
@@ -98,8 +98,8 @@ export interface CompactBoundaryEntry {
  * so an overflow of that request is senpi's to recover. Only the newest assistant
  * since the latest compaction counts: an already-compacted failure is settled.
  */
-function lastTurnIsColdSeedOverflow(context: LaneContext): boolean {
-	const branch = context.sessionManager?.getBranch() ?? [];
+async function lastTurnIsColdSeedOverflow(context: LaneContext): Promise<boolean> {
+	const branch = (await context.sessionManager?.getBranch()) ?? [];
 	for (let index = branch.length - 1; index >= 0; index -= 1) {
 		const entry = branch[index];
 		if (entry?.type === "compaction") return false;
@@ -170,7 +170,7 @@ export function createCompactionLanePolicy(
 			if (!providerSettings) return false;
 			return providerSettings.resumeMode !== "off";
 		},
-		ownsCompaction(context: LaneContext, reason: CompactionReason): boolean {
+		async ownsCompaction(context: LaneContext, reason: CompactionReason): Promise<boolean> {
 			// Manual is senpi-owned everywhere: it is the user's explicit recovery path,
 			// including on an SDK-native lane whose automatic routes stay SDK-owned.
 			if (reason === "manual" || !disablesSenpiCompaction(context)) return true;

@@ -35,6 +35,12 @@ export const RPC_ERROR_RESPONSE_TOO_LARGE = "response_too_large";
 export const RPC_ERROR_RESPONSE_UNWRITABLE = "response_unwritable";
 
 /**
+ * A host-level command's handler failed unexpectedly; `errorData.detail` carries the message. Sent in place of the reply
+ * so the caller is never left waiting (senpi#6483).
+ */
+export const RPC_ERROR_INTERNAL = "internal_error";
+
+/**
  * A project write stated the folder its caller means (`expectedCwd`) and the session is in another one: nothing is
  * written. A client that names a session by a key that may since point at another session states the folder it
  * means, so a write never lands in the wrong project.
@@ -141,6 +147,14 @@ export const RPC_ERROR_INVALID_SESSION_ID = "invalid_session_id";
 export const RPC_ERROR_SESSION_ID_IN_USE = "session_id_in_use";
 
 /**
+ * `release_session`: the session behind the route is not the one the release is about, so nothing was released. Either
+ * `expectSessionId` names another session (`errorData.expected` repeats the caller's id), or the session was replaced
+ * while the release was in progress (no `expected` unless the caller sent one). After an interrupt, `taken_from` is the
+ * durable id of the session the input in `dropped` came out of, which the handle no longer names.
+ */
+export const RPC_ERROR_SESSION_MISMATCH = "session_mismatch";
+
+/**
  * Sent only by hosts released before senpi#2207, which declined NEW worker sessions above an RSS
  * watermark with `errorData { rssMb, retry_after_ms }`. Current hosts never refuse an open for
  * memory; clients keep recognizing the code while older generations may still answer.
@@ -227,6 +241,12 @@ export const RPC_ERROR_RELEASE_FAILED = "release_failed";
 /** A draining host parks every session itself; `release_session` and `open_session` are refused meanwhile. */
 export const RPC_ERROR_HOST_DRAINING = "host_draining";
 
+/**
+ * A draining host's `prompt` answer when the prompt was still in preflight as the handoff grace ended: it was cancelled
+ * before its turn started and nothing of it was recorded, so the client sends it again to the successor (senpi#8061).
+ */
+export const RPC_ERROR_HANDOFF_PREFLIGHT_EXPIRED = "handoff_preflight_expired";
+
 /** The supervisor has closed admission; a launch-owning caller may ensure a successor. */
 export const RPC_ERROR_HOST_STOPPING = "host_stopping";
 
@@ -298,5 +318,7 @@ export type RpcErrorCode =
 	| typeof RPC_ERROR_RELEASE_UNSUPPORTED
 	| typeof RPC_ERROR_RELEASE_FAILED
 	| typeof RPC_ERROR_HOST_DRAINING
+	| typeof RPC_ERROR_HANDOFF_PREFLIGHT_EXPIRED
 	| typeof RPC_ERROR_RESPONSE_UNWRITABLE
+	| typeof RPC_ERROR_INTERNAL
 	| typeof RPC_ERROR_PROJECT_CWD_MISMATCH;

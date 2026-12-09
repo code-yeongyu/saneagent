@@ -24,6 +24,8 @@ export function buildMcpServerSnapshot(
 		pid: connection?.getRootPid() ?? null,
 		lastError:
 			connection?.lastError === undefined ? null : redactResolvedReferenceValues(connection.lastError.message),
+		problem: server?.problem ?? null,
+		skippedTools: [...(connection?.skippedTools.keys() ?? [])].sort(),
 		uptimeMs: entry === undefined ? null : now - entry.createdAtMs,
 		counters: entry?.counters ?? { callCount: 0, errorCount: 0, totalLatencyMs: 0, reconnectCount: 0 },
 	};

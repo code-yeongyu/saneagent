@@ -1,5 +1,156 @@
 # core/tools changes
 
+## 2026-12-08 - Reland the core Bash timeout description (senpi#5345)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/bash-schema.ts`, the bash-timeout and websearch builtins and the README tool descriptions: #7294 relanded unchanged after its #8231 revert (senpi#8230), with the E29 gondolin fused-equivalence golden re-recorded for the new `timeout` description and prompt line.
+
+### Why
+
+- The revert was only for the stale E29 golden. Without the change, the core Bash schema still promises "no default timeout" while the bash-timeout extension applies 1800 s.
+
+### Why an extension could not handle it
+
+- The `timeout` parameter description is part of the core tool schema.
+
+### Expected merge conflict zones
+
+- The core Bash timeout parameter and the bash-timeout builtin prompt guidance.
+
+## 2026-12-06 - Revert the core Bash timeout description change (senpi#8230)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/bash-schema.ts`, the bash-timeout and websearch builtins and the README tool descriptions: restored to their state before #7294 (`git revert -m 1 0e9ee7b68c`). The "Avoid a false core Bash default (senpi#5345)" entry is withdrawn until #5345 relands.
+
+### Why
+
+#7294 changed the bash `timeout` schema description and the system prompt text (+67 chars) without re-recording the E29 gondolin golden, so `E29 example extension gondolin, unmodified` failed on `main` (senpi#8230).
+
+### Why an extension could not handle it
+
+This is a revert of the core tool schema text.
+
+### Expected merge conflict zones
+
+The core Bash timeout parameter and the bash-timeout builtin prompt guidance.
+
+## 2026-11-22 - Windows bash redirects to nul reach /dev/null instead of creating a nul file (senpi#3765)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/bash.ts`: `createLocalBashOperations` passes every command through `commandForShell` (new fork-only `windows-nul-redirect.ts`), deciding by the platform of the machine that runs it (`machine.ops.info.host().os`), so a session's Windows device gets the mapping and a non-Windows device does not. The same helper runs in the terminal tools' `spawnCommandSession` (PTY `bash`, `monitor`, durable commands) and the tool child's `!` user command (`user-bash-job.ts`).
+- `commandForShell` changes the command only on Windows and only for a POSIX shell (`bash`, `sh`): cmd.exe and PowerShell keep `nul`, their own null device. `mapWindowsNulRedirects` rewrites an unquoted output-redirect target that is exactly `nul` to `/dev/null`, and returns the command unchanged when it holds syntax the scanner does not track (`$'...'`, `[[ ]]`, `(( ))`, `$[ ]`, `${...}`, a here-document, or a command substitution inside double quotes). A `#` after whitespace or `;`, `&`, `|`, `(`, `)` starts a comment. A rewrite is logged once at debug level (`windows_nul_redirect_rewritten`, with the shell kind and the count).
+
+### Why
+
+- Git Bash creates a literal `nul` file for a cmd.exe-style `2>nul`/`>nul`, which git cannot index, so later checkpoints failed on every turn.
+
+### Why an extension could not handle it
+
+- The local bash operations are built inside the core tool; a `spawnHook` is per-tool-instance user configuration and is not applied to `user_bash` or other callers of `createLocalBashOperations`.
+
+### Expected merge conflict zones
+
+- LOW: `createLocalBashOperations` in `bash.ts`; the fork-only callers (`terminal/tools/spawn.ts`, `tool-child/user-bash-job.ts`) take the command from the helper where they build the shell argv.
+
+## 2026-11-22 - Avoid a false core Bash default (senpi#5345)
+
+### What changed
+- `packages/coding-agent/src/core/tools/bash-schema.ts` describes an optional timeout without claiming the runtime applies no default.
+
+### Why
+- The timeout builtin supplies a configured deadline when the caller leaves the timeout out.
+
+### Why an extension could not handle it
+- The core definition supplies the schema text independently of the extension's prompt.
+
+### Expected merge conflict zones
+- The core Bash timeout parameter.
+
+## 2026-11-27 - The read path variants take an injected existence check (senpi#4565, senpi#7574)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/path-utils.ts`: `resolveReadPathWith(filePath, cwd, exists)` is `resolveReadPath` over an injected existence check; `resolveReadPath` keeps its synchronous one. The permission parser passes its prefetched path facts, so classifying a `read` call no longer stats the path on the host thread.
+
+### Why
+
+- The permission decision runs on the host thread for every tool call; a synchronous probe of a path on a mount that does not answer froze the host (senpi#4565).
+
+### Why an extension could not handle it
+
+- The read tool and the permission parser share this resolver; both must agree on the file a read opens.
+
+### Expected merge conflict zones
+
+- LOW: `path-utils.ts`, the head of `resolveReadPath`.
+
+## 2026-11-27 - Read path variants skip paths under an unmounted automount (senpi#4565, senpi#7557)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/path-utils.ts`: the synchronous `fileExists` behind `resolveReadPath` answers `false` for a path under an unmounted automount trigger (`automountTriggerPathSync`) instead of calling `accessSync` on it.
+
+### Why
+
+- `resolveReadPath` runs on the host thread while the permission system parses a `read` call. A synchronous access of a path under a macOS `/home` whose automounter does not answer never returns and stops the whole host (senpi#4565).
+
+### Why an extension could not handle it
+
+- The permission system and the read tool share this resolver; it is core tool code.
+
+### Expected merge conflict zones
+
+- LOW: `path-utils.ts`, the top of `fileExists`.
+
+## 2026-11-27 - find, ls and grep apply a policy's entry pruning before counting (senpi#7576)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/ls.ts`: entries a policy excludes are dropped before the limit and notices.
+- `packages/coding-agent/src/core/tools/find.ts`: entries a policy excludes are dropped; a page left short of `limit` is refilled by asking the walk for twice as many, so the page and its limit notice read as if those entries did not exist.
+- `packages/coding-agent/src/core/tools/grep/index.ts`, `grep/engine.ts`, `grep/rg-engine.ts`, `grep/rg/enumerate.ts`: a walk that may prune runs on the rg engine, whose candidate enumeration drops excluded files before ordinals, binary counts, `filesSearched` and the search argv. A walk below a root no policy prunes keeps the native engine.
+
+### Why
+
+- omo#12466: a pruned entry must leave no trace in the result: no line, no count, no notice beyond what an empty directory would give.
+
+### Why an extension could not handle it
+
+- Counts, limits and scan statistics are computed inside the tools.
+
+### Expected merge conflict zones
+
+- LOW: the policy check blocks in `find.ts`, `ls.ts` and `grep/index.ts`; `enumerateCandidates` in `grep/rg/enumerate.ts`.
+
+## 2026-11-22 - edit and write warn when a JS, TS or JSON file stops parsing (senpi#7256)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/syntax-check.ts` (new, worker-safe): `createSyntaxChecker({ parseScript? })` checks `.json` with `JSON.parse` and `.js .jsx .mjs .cjs .ts .tsx .mts .cts` with an injected `ScriptParser`; files over 1 MiB of text, unknown extensions, a missing parser and any parser failure that is not a syntax error give no verdict. Loaders: `.mjs` and `.cjs` parse as plain JS and `.mts`/`.cts` as TS, all without JSX; `.js` keeps JSX because React toolchains and Bun accept JSX in `.js` files, so JSX added to a `.js` file meant for plain Node gets no warning (a stated limitation). A leading BOM is not content: it is skipped before checking, and positions are counted after it. `parseBreakWarning` builds the one advisory block: it fires only when the content after the call does not parse and the content before it did (a newly created file counts as having parsed), and names the first syntax error's `line:column` when one is known. It is the single advisory boundary of both tools and returns a plain string or `undefined` for any input: every call into the checker or locator and every read of their result fields happens inside it, a failure there gives no warning and leaves the tool's success result as it is, and a position that is not a positive integer line and column is left out. For JSON, the message is always the `JSON.parse` message; `SyntaxChecker.locate` adds a position only when it is confirmed: the offset where strict parsing stops, and where V8 appends `at position N` to the message (only that trailing suffix is read, never input quoted earlier in the message, and never an offset past the content), the same offset.
+- `packages/coding-agent/src/core/tools/strict-json-offset.ts` (new, worker-safe): `strictJsonErrorOffset` scans the ECMA-404 grammar that `JSON.parse` implements and returns the first offset at which no valid JSON text can continue (the text length when it ends early). It is linear and keeps nesting in an array: about 25 ms for a 1 MiB file on Bun 1.4.5, about 130 ms for 1 MiB of nested `[`.
+- `packages/coding-agent/src/core/tools/text-position.ts` (new, worker-safe): `lineAndColumn` turns an offset into a 1-based line and UTF-16 column, counting a lone LF, a lone CR and a CRLF pair as one line break each (scripts also break at U+2028/U+2029, JSON does not), matching V8's JSON positions and Bun's script lines; `utf16IndexOfUtf8Offset` maps Bun's UTF-8 byte offsets to string indices.
+- `packages/coding-agent/src/core/tools/bun-syntax-check.ts` (new, local only): `createLocalSyntaxChecker(bun?)` uses `Bun.Transpiler#scan` for JS/TS when the `Bun` global is present (tests pass a stand-in). A `BuildMessage` is a syntax error and an `AggregateError` of them (several errors at once) reports its first; a `BuildMessage` for an exhausted parser stack, and anything else thrown, is no verdict. The position is recomputed from Bun's byte offset with `lineAndColumn` (Bun's own column is one short after a lone CR) and used where its line agrees with Bun's; otherwise Bun's own line and column stand (Bun puts an end-of-file error at the end of the last line). JSON needs nothing from the host; on Node only JSON is checked.
+- `packages/coding-agent/src/core/tools/edit-core.ts`: new `CoreEditToolOptions.checkSyntax` (default: JSON only). After the write, the BOM-stripped, LF-normalized content before and after the edit is checked and the warning, if any, is appended to the success text after a blank line. No extra file read; the written bytes, `isError` and `details` are unchanged.
+- `packages/coding-agent/src/core/tools/write-core.ts`: new `CoreWriteToolOptions.checkSyntax` (default: JSON only). The existing write baseline supplies the before content: `present` compares, `missing` treats the call as a new file (new-file warning text), `unavailable` (custom operations, unreadable file) gives no warning.
+- `packages/coding-agent/src/core/tools/edit.ts`, `packages/coding-agent/src/core/tools/write.ts`: the local tools pass `checkSyntax: createLocalSyntaxChecker()`.
+
+### Why
+
+- In a multi-harness build comparison, a model wrote garbled JavaScript three times and found out each time from a later runtime error. The result now tells the model at once, the way the reference harness's advisory parse warning does, without rejecting the edit (senpi#7234).
+- Review findings: a throwing checker made `write` reject after the file was on disk; a more lenient JSON parser could replace the strict error with a later one (`{"a": 0x1, "b": 2,}` was reported as a trailing comma); and a position could be read from input that V8 quotes in its message. Hence one advisory boundary, the strict message with a confirmed position only, and the anchored suffix.
+- Second review findings: formatting read the checker's result fields outside the boundary, so a throwing field still failed the call; a lone CR was not counted as a line break; and `.mjs` was parsed with JSX. An adversarial pass over the whole path also found that a BOM made valid JSON warn, that Bun's several-error `AggregateError` gave no verdict, and that Bun's parser-stack overflow on deeply nested valid code was reported as a syntax error.
+
+### Why an extension could not handle it
+
+- The edit and write result text is built inside the built-in tools, which are the only place holding both the before and after contents without a second read; an extension wrapping the tool would have to re-read the file before and after every call.
+
+### Expected merge conflict zones
+
+- LOW: the options interfaces and the returned `content` in the `execute` bodies of `edit-core.ts` and `write-core.ts`; the `createCore*ToolDefinition` option lists in `edit.ts` and `write.ts`.
+
 ## 2026-11-18 - The local shell attests its spawned shell to the calling session (#6978)
 
 ### What changed

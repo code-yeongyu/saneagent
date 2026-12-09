@@ -43,8 +43,8 @@ function assistantWithToolCall(incomplete: boolean): AssistantMessage {
 	};
 }
 
-function reloadedToolCall(session: SessionManager) {
-	const entry = session.getEntries().find((candidate) => {
+async function reloadedToolCall(session: SessionManager) {
+	const entry = (await session.getEntries()).find((candidate) => {
 		return candidate.type === "message" && candidate.message.role === "assistant";
 	});
 	if (entry?.type !== "message" || entry.message.role !== "assistant") {
@@ -65,7 +65,7 @@ function expectSystemTempDir(directory: string): void {
 }
 
 describe("incomplete tool-call session round-trip", () => {
-	it("round-trips incomplete tool-call flags through the SessionManager JSONL write path", () => {
+	it("round-trips incomplete tool-call flags through the SessionManager JSONL write path", async () => {
 		expectSystemTempDir(tempDir);
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendMessage(assistantWithToolCall(true));
@@ -83,13 +83,13 @@ describe("incomplete tool-call session round-trip", () => {
 			throw new Error("Expected a persisted session file");
 		}
 		const reloaded = SessionManager.open(sessionFile, tempDir);
-		const toolCall = reloadedToolCall(reloaded);
+		const toolCall = await reloadedToolCall(reloaded);
 
 		expect(toolCall.incomplete).toBe(true);
 		expect(toolCall.errorMessage).toBe("truncated");
 	});
 
-	it("loads legacy tool calls without incomplete flags", () => {
+	it("loads legacy tool calls without incomplete flags", async () => {
 		expectSystemTempDir(tempDir);
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendMessage(assistantWithToolCall(false));
@@ -99,7 +99,7 @@ describe("incomplete tool-call session round-trip", () => {
 			throw new Error("Expected a persisted session file");
 		}
 		const reloaded = SessionManager.open(sessionFile, tempDir);
-		const toolCall = reloadedToolCall(reloaded);
+		const toolCall = await reloadedToolCall(reloaded);
 
 		expect(toolCall).toMatchObject({
 			id: "tool-1",

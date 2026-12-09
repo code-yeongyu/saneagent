@@ -3,10 +3,10 @@ import { type ProcessFootprint, type ProcessFootprintMeasure, readOwnFootprint }
 import type { RpcHostKernelMemory, RpcHostMemoryPressureEvent } from "./rpc-types.ts";
 
 /** Environment override for the memory warning threshold (compared with the footprint), in megabytes. */
-export const HOST_RSS_WARN_MB_ENV = "SENPI_RPC_HOST_RSS_WARN_MB";
+const HOST_RSS_WARN_MB_ENV = "SENPI_RPC_HOST_RSS_WARN_MB";
 export const DEFAULT_HOST_RSS_WARN_MB = 4096;
 /** Sampling interval. Memory moves slowly; this is bookkeeping, not a hot loop. */
-export const HOST_MEMORY_SAMPLE_MS = 30_000;
+const HOST_MEMORY_SAMPLE_MS = 30_000;
 /** One stderr line per window, however many samples stay above the threshold. */
 export const HOST_MEMORY_STDERR_INTERVAL_MS = 5 * 60_000;
 
@@ -36,6 +36,8 @@ export interface HostMemorySamplerOptions {
 	 * generation in that state is pure cost and leaves (#1893).
 	 */
 	readonly onIdlePressure?: (reading: HostMemoryReading) => void;
+	/** Every sample's footprint in bytes, whatever the threshold says: the busy-host trim reads its growth from it. */
+	readonly onFootprint?: (bytes: number) => void;
 	/** Defaults to one stderr line; tests capture it. */
 	readonly log?: (message: string) => void;
 	readonly now?: () => number;
@@ -75,6 +77,7 @@ export class HostMemorySampler {
 	private readonly sessions: () => number;
 	private readonly onPressure: (pressure: boolean) => void;
 	private readonly onIdlePressure?: (reading: HostMemoryReading) => void;
+	private readonly onFootprint?: (bytes: number) => void;
 	private readonly log: (message: string) => void;
 	private readonly now: () => number;
 	private readonly readFootprint: () => ProcessFootprint;
@@ -93,6 +96,7 @@ export class HostMemorySampler {
 		this.sessions = options.sessions;
 		this.onPressure = options.onPressure;
 		if (options.onIdlePressure) this.onIdlePressure = options.onIdlePressure;
+		if (options.onFootprint) this.onFootprint = options.onFootprint;
 		this.log = options.log ?? ((message) => void process.stderr.write(message));
 		this.now = options.now ?? Date.now;
 		this.readFootprint = options.readFootprint ?? readOwnFootprint;
@@ -118,6 +122,7 @@ export class HostMemorySampler {
 	/** One sample. Public so tests drive it on an injected clock and memory readings. */
 	sample(): void {
 		const footprint = this.readFootprint();
+		this.onFootprint?.(footprint.bytes);
 		const reading: HostMemoryReading = {
 			footprintMb: Math.round(footprint.bytes / BYTES_PER_MEGABYTE),
 			measure: footprint.measure,

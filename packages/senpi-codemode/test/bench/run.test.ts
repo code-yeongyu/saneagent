@@ -30,6 +30,16 @@ const plan: RunPlan = {
 };
 
 describe("paired runtime scheduling", () => {
+	it("reports only the explicitly selected scenario, with all comparison and calibration pairs", async () => {
+		const run = await runBlocks({ ...plan, scenario: "hooked-roundtrip" });
+		expect(run.failures).toEqual([]);
+		expect(run.series.map((s) => s.scenario)).toEqual(["hooked-roundtrip"]);
+		for (const block of run.blocks) {
+			expect(block.measurements.every((sample) => sample.scenario === "hooked-roundtrip")).toBe(true);
+			expect(block.measurements.filter((sample) => sample.rep >= 0)).toHaveLength(4 * plan.reps);
+		}
+	});
+
 	it("keeps each paired repetition adjacent when runtime processes are retained", async () => {
 		// Given real subprocesses whose measurement replies arrive only on request.
 		// When three complete blocks run through the production benchmark scheduler.
