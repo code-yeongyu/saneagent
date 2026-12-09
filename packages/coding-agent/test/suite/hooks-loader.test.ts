@@ -33,23 +33,15 @@ describe("builtin hooks config loader", () => {
 				readTextFile: (path) => files[path],
 			},
 			globalHooksPath: "/home/agent/hooks.json",
-			globalSettingsHooks: {
-				PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: "global-inline" }] }],
-			},
 			preSessionHookSourcePaths: ["/repo/plugin-a/hooks.json", "/repo/plugin-b/hooks.json"],
 			projectHooksPath: "/repo/.senpi/hooks.json",
-			projectSettingsHooks: {
-				PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: "project-inline" }] }],
-			},
 			runtimeHookSourcePaths: ["/repo/runtime/hooks.json"],
 		});
 
 		// Then
 		expect(parsed.diagnostics).toEqual([]);
 		expect(parsed.executableHandlers.map((handler) => handler.config.command)).toEqual([
-			"global-inline",
 			"global-file",
-			"project-inline",
 			"project-file",
 			"pre-session-a",
 			"pre-session-b",
@@ -60,41 +52,29 @@ describe("builtin hooks config loader", () => {
 				discoveredAt: "pre-session",
 				displayOrder: 0,
 				scope: "global",
-				sourcePath: "<global-settings-hooks>",
-			},
-			{
-				discoveredAt: "pre-session",
-				displayOrder: 1,
-				scope: "global",
 				sourcePath: "/home/agent/hooks.json",
 			},
 			{
 				discoveredAt: "pre-session",
-				displayOrder: 2,
-				scope: "project",
-				sourcePath: "<project-settings-hooks>",
-			},
-			{
-				discoveredAt: "pre-session",
-				displayOrder: 3,
+				displayOrder: 1,
 				scope: "project",
 				sourcePath: "/repo/.senpi/hooks.json",
 			},
 			{
 				discoveredAt: "pre-session",
-				displayOrder: 4,
+				displayOrder: 2,
 				scope: "plugin",
 				sourcePath: "/repo/plugin-a/hooks.json",
 			},
 			{
 				discoveredAt: "pre-session",
-				displayOrder: 5,
+				displayOrder: 3,
 				scope: "plugin",
 				sourcePath: "/repo/plugin-b/hooks.json",
 			},
 			{
 				discoveredAt: "runtime",
-				displayOrder: 6,
+				displayOrder: 4,
 				scope: "runtime",
 				sourcePath: "/repo/runtime/hooks.json",
 			},
@@ -105,6 +85,7 @@ describe("builtin hooks config loader", () => {
 		// Given
 		const files: Readonly<Record<string, string>> = {
 			"/home/agent/hooks.json": "{",
+			"/home/agent/extra/hooks.json": commandHook("global-valid"),
 			"/repo/.senpi/hooks.json": JSON.stringify({ hooks: "bad" }),
 			"/repo/plugin/hooks.json": commandHook("plugin-valid"),
 			"/repo/runtime/hooks.json": commandHook("runtime-session-start", "SessionStart"),
@@ -117,10 +98,8 @@ describe("builtin hooks config loader", () => {
 			fileSystem: {
 				readTextFile: (path) => files[path],
 			},
+			globalHookSourcePaths: ["/home/agent/extra/hooks.json"],
 			globalHooksPath: "/home/agent/hooks.json",
-			globalSettingsHooks: {
-				PreToolUse: [{ hooks: [{ type: "command", command: "global-valid" }] }],
-			},
 			preSessionHookSourcePaths: ["/repo/plugin/hooks.json"],
 			projectHooksPath: "/repo/.senpi/hooks.json",
 			runtimeHookSourcePaths: ["/repo/runtime/hooks.json"],

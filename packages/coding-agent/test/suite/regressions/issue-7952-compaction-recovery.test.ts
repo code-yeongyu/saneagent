@@ -38,8 +38,8 @@ function appendResult(manager: SessionManager, id: string, text: string) {
 	});
 }
 
-function recover(manager: SessionManager, boundary: string, window: number, previousSummary?: string) {
-	const branch = manager.getBranch();
+async function recover(manager: SessionManager, boundary: string, window: number, previousSummary?: string) {
+	const branch = await manager.getBranch();
 	const preparation = prepareCompaction(branch, settings, true);
 	if (!preparation) throw new Error("Fixture needs a compaction preparation");
 	const diagnostics: DeterministicFallbackDiagnostic = {};
@@ -71,7 +71,7 @@ describe("issue #7952: fitting suffix recovery", () => {
 				timestamp: 4,
 			});
 		}
-		const snapshot = createSpeculativeCompactionSnapshot(harness.ctx, { generation: 1, origin: "speculative" });
+		const snapshot = await createSpeculativeCompactionSnapshot(harness.ctx, { generation: 1, origin: "speculative" });
 		if (!snapshot) throw new Error("Fixture needs a speculative snapshot");
 		harness.registration.setResponses([fauxAssistantMessage("")]);
 		try {
@@ -86,7 +86,7 @@ describe("issue #7952: fitting suffix recovery", () => {
 					willRetry: false,
 					requestId: "7952-core-warm",
 					preparation: snapshot.preparation,
-					branchEntries: harness.sessionManager.getBranch(),
+					branchEntries: await harness.sessionManager.getBranch(),
 					signal: new AbortController().signal,
 				},
 				harness.ctx,
@@ -173,28 +173,31 @@ describe("issue #7952: fitting suffix recovery", () => {
 		}
 	});
 
-	it("retains a 136k-token tool result even when its storage exceeds the window", () => {
+	it("retains a 136k-token tool result even when its storage exceeds the window", async () => {
 		// Given: the report's latest-turn geometry, with a complete tool pair.
 		const manager = SessionManager.inMemory();
 		const boundary = manager.appendMessage({ role: "user", content: "Keep this request", timestamp: 1 });
 		appendCall(manager, "read-1");
 		appendResult(manager, "read-1", "ordinary prose ".repeat(36_200));
-		const original = JSON.stringify(manager.getBranch());
-		const tokens = manager.buildSessionContext().messages.reduce((sum, message) => sum + estimateTokens(message), 0);
+		const original = JSON.stringify(await manager.getBranch());
+		const tokens = (await manager.buildSessionContext()).messages.reduce(
+			(sum, message) => sum + estimateTokens(message),
+			0,
+		);
 		expect(tokens).toBeGreaterThan(135_000);
 		expect(tokens).toBeLessThan(137_000);
 		expect(original.length).toBeGreaterThan(400_000);
 
 		// When: the provider summarizer failed but this suffix fits its token window.
-		const { result } = recover(manager, boundary, 400_000);
+		const { result } = await recover(manager, boundary, 400_000);
 
 		// Then: no retained message is sacrificed to a storage-byte accounting error.
 		expect(result).toMatchObject({ firstKeptEntryId: boundary, details: { retainedSuffix: "prepared" } });
 		expect(result?.estimatedTokensAfter).toBeLessThan(140_000);
-		expect(JSON.stringify(manager.getBranch())).toBe(original);
+		expect(JSON.stringify(await manager.getBranch())).toBe(original);
 	});
 
-	it("counts the checkpoint in token units as well as the retained suffix", () => {
+	it("counts the checkpoint in token units as well as the retained suffix", async () => {
 		// Given: prose and an older checkpoint together fit a 10k-token window.
 		const manager = SessionManager.inMemory();
 		manager.appendMessage({ role: "user", content: "Previous request", timestamp: 0 });
@@ -202,29 +205,30 @@ describe("issue #7952: fitting suffix recovery", () => {
 		const boundary = manager.appendMessage({ role: "user", content: "word ".repeat(6_400), timestamp: 1 });
 
 		// When: recovery carries a bounded prior checkpoint.
-		const { result } = recover(manager, boundary, 10_000, "checkpoint ".repeat(300));
+		const { result } = await recover(manager, boundary, 10_000, "checkpoint ".repeat(300));
 
 		// Then: both estimates use tokens, not serialized bytes.
 		expect(result?.firstKeptEntryId).toBe(boundary);
 		expect(result?.estimatedTokensAfter).toBeLessThan(9_500);
 	});
 
-	it("backtracks from the latest user to a fitting declaring assistant", () => {
+	it("backtracks from the latest user to a fitting declaring assistant", async () => {
 		// Given: prepared history is too large; the latest user interrupts a tool pair.
 		const manager = SessionManager.inMemory();
+		manager.appendMessage({ role: "user", content: "session brief", timestamp: 0 });
 		const prepared = manager.appendMessage({ role: "user", content: "old ".repeat(20_000), timestamp: 1 });
 		const safeBoundary = appendCall(manager, "read-1");
 		manager.appendMessage({ role: "user", content: "Keep this steering request", timestamp: 2 });
 		appendResult(manager, "read-1", "result");
 
 		// When: the latest-user boundary alone would orphan that result.
-		const { result } = recover(manager, prepared, 10_000);
+		const { result } = await recover(manager, prepared, 10_000);
 
 		// Then: its complete pair is retained without losing the latest request.
 		expect(result?.firstKeptEntryId).toBe(safeBoundary);
 	});
 
-	it("ignores repeated tool IDs entirely outside the retained suffix", () => {
+	it("ignores repeated tool IDs entirely outside the retained suffix", async () => {
 		// Given: separate historical turns reused an ID; only the newest pair is kept.
 		const manager = SessionManager.inMemory();
 		manager.appendMessage({ role: "user", content: "Old request", timestamp: 1 });
@@ -235,7 +239,7 @@ describe("issue #7952: fitting suffix recovery", () => {
 		appendResult(manager, "reused", "new result");
 
 		// When: recovery projects the newest turn.
-		const { result } = recover(manager, boundary, 10_000);
+		const { result } = await recover(manager, boundary, 10_000);
 
 		// Then: discarded history cannot invalidate an internally unique pair.
 		expect(result?.firstKeptEntryId).toBe(boundary);
@@ -256,7 +260,7 @@ describe("issue #7952: fitting suffix recovery", () => {
 				errorMessage: "upstream_stream_truncated: Responses stream ended before a terminal event",
 			}),
 		]);
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		if (!preparation) throw new Error("Fixture needs preparation");
 

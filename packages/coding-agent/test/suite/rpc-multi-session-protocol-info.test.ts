@@ -32,6 +32,7 @@ describe("multi-session RPC protocol info", () => {
 					"session_lifecycle",
 					"expected_host_instance",
 					"attach_session",
+					"session_replaced_origin",
 					"release_attachment",
 					"release_caller_aware",
 					"reclaim_session",
@@ -44,7 +45,10 @@ describe("multi-session RPC protocol info", () => {
 					"find_session", // senpi#6429: which session file carries a durable id, read-only.
 					"steer_when_idle",
 					"continue_from_leaf",
+					"abort_keep_queued",
+					"stop_keep_person_queued", // senpi#7983: a person's Stop with keepQueued runs the person's queued input next.
 					"eval_cells",
+					"background_set", // senpi#7862: list_background, the background_set event, the whole-set background stop.
 					"auth_key_verify",
 					"provider_account_test",
 					"account_reset",
@@ -53,13 +57,20 @@ describe("multi-session RPC protocol info", () => {
 					"user_activity",
 					"session_model_scope", // senpi#5933: set_model honours scope "session".
 					"session_held",
+					"session_row_hold", // senpi#7583: a listed session row carries its engine hold.
+					"external_admission_position", // senpi#7590: an admission receipt names its own pending position.
+					"delivery_notice", // senpi#7964: admit_external_message takes deliverAs "notice".
 					"resume_session",
+					"stream_start_timeout_state", // state carries the effective provider stream-start timeout.
 					"attended",
+					"person_inputs",
 					"observe_reads",
 					"entries_tail",
 					"set_permission_preset_v1",
+					"prompt_answerer", // senpi#7572: an opener can ask that only its run's designated answerer resolve its prompts.
 					"retain_on_disconnect",
 					"open_session_header_cwd", // senpi#6427: an open by path with no cwd works where the file's header says.
+					"open_session_fork", // omo#13031: an open with forkFrom forks a session file of this host.
 					"detach_connection",
 					"delegated_connection_v1",
 					"delegation_roles_v1",
@@ -68,6 +79,9 @@ describe("multi-session RPC protocol info", () => {
 					"machine_op_v1", // senpi#6752: the local relay host's device ops run in the engine.
 					"unload_session",
 					"unload_refuse_deliveries", // senpi#7004: an unload can refuse to drop a busy session's unwritten deliveries.
+					"unload_graceful", // oh-my-openagent#14313: unload_session { graceful, waitMs } drains the turn.
+					"unload_session_dry_run",
+					"client_identity",
 					"move_session",
 					"move_session_revoke",
 					"move_session_copy",
@@ -78,9 +92,12 @@ describe("multi-session RPC protocol info", () => {
 					"move_session_inline_max_bytes:1048576",
 					"move_session_identity", // senpi#6435: a session's recorded repository, read without a release.
 					"move_session_prepare_repository", // senpi#6435: prepare checks the folder's repository.
+					"move_session_prepare_occupied", // senpi#6471: prepare refuses a landing file that is already taken.
 					"move_session_status_landed_path", // senpi#6436: where an accepted move landed.
 					"move_session_status_writable", // senpi#6473: whether the landed copy can still be written.
 					"move_session_status_landing",
+					"release_session_expect_id",
+					"move_session_ownership",
 					"session_relocation",
 					"session_context",
 					"session_kind",
@@ -92,8 +109,17 @@ describe("multi-session RPC protocol info", () => {
 					"prompt_surface_chat",
 					"browser_engine",
 					"host_tools", // senpi#5045: sessions attach show_html_page through the SDK, so an app may serve it.
+					"inline_html", // senpi#6346: show_html_page says the page was shown only to a client that declared this.
 					"session_env",
 					"retry_fallback_profile",
+					"session_persona",
+					"session_persona_durable", // senpi#7979: the persona is recorded in the session file.
+					"session_grants", // senpi#7944: persona.grants is the session's own policy.
+					"session_persistence_none",
+					"session_tools_none_enforced",
+					"session_retirement",
+					"retire_session",
+					"telemetry_consent", // senpi#7446: each session's telemetry follows its own callers' answers.
 					"permission_preset_accept_edits",
 					"permission_preset_auto",
 					"tool_runtime:in-process",

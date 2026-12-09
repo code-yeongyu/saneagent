@@ -73,23 +73,20 @@ function isCustomEntryOfType(entry: SessionEntry, customType: string): entry is 
 	return entry.type === "custom" && entry.customType === customType;
 }
 
-function readStopStates(harness: Awaited<ReturnType<typeof createHarness>>): unknown[] {
-	return harness.sessionManager
-		.getEntries()
+async function readStopStates(harness: Awaited<ReturnType<typeof createHarness>>): Promise<unknown[]> {
+	return (await harness.sessionManager.getEntries())
 		.filter((entry) => isCustomEntryOfType(entry, STOP_STATE_CUSTOM_TYPE))
 		.map((entry) => entry.data);
 }
 
-function readStopDiagnostics(harness: Awaited<ReturnType<typeof createHarness>>): unknown[] {
-	return harness.sessionManager
-		.getEntries()
+async function readStopDiagnostics(harness: Awaited<ReturnType<typeof createHarness>>): Promise<unknown[]> {
+	return (await harness.sessionManager.getEntries())
 		.filter((entry) => isCustomEntryOfType(entry, STOP_DIAGNOSTICS_CUSTOM_TYPE))
 		.map((entry) => entry.data);
 }
 
-function readStopOutputs(harness: Awaited<ReturnType<typeof createHarness>>): unknown[] {
-	return harness.sessionManager
-		.getEntries()
+async function readStopOutputs(harness: Awaited<ReturnType<typeof createHarness>>): Promise<unknown[]> {
+	return (await harness.sessionManager.getEntries())
 		.filter((entry) => isCustomEntryOfType(entry, "senpi.hooks.stop-output"))
 		.map((entry) => entry.data);
 }
@@ -133,7 +130,7 @@ describe("builtin hooks Stop adapter", () => {
 				hook_event_name: "Stop",
 				session_id: harness.session.sessionId,
 			});
-			expect(readStopStates(harness)).toContainEqual(
+			expect(await readStopStates(harness)).toContainEqual(
 				expect.objectContaining({
 					count: 1,
 					sessionId: harness.session.sessionId,
@@ -165,7 +162,7 @@ describe("builtin hooks Stop adapter", () => {
 			// Then
 			expect(getUserTexts(harness)).toEqual(["finish normally"]);
 			expect(harness.getPendingResponseCount()).toBe(0);
-			const outputPayload = JSON.stringify(readStopOutputs(harness));
+			const outputPayload = JSON.stringify(await readStopOutputs(harness));
 			expect(outputPayload).toContain("stdout.reason");
 			expect(outputPayload).toContain("stdout.hookSpecificOutput.additionalContext");
 			expect(outputPayload).not.toContain("SECRET_REASON");
@@ -196,13 +193,13 @@ describe("builtin hooks Stop adapter", () => {
 			// Then
 			expect(getUserTexts(harness)).toEqual(["finish once"]);
 			expect(harness.getPendingResponseCount()).toBe(0);
-			expect(readStopStates(harness)).toContainEqual(
+			expect(await readStopStates(harness)).toContainEqual(
 				expect.objectContaining({
 					count: 0,
 					sessionId: harness.session.sessionId,
 				}),
 			);
-			const customPayload = JSON.stringify(readStopDiagnostics(harness));
+			const customPayload = JSON.stringify(await readStopDiagnostics(harness));
 			expect(customPayload).toContain("unsupported_field");
 			expect(customPayload).toContain("stdout.systemMessage");
 			expect(customPayload).toContain("stdout.suppressOutput");
@@ -239,14 +236,14 @@ describe("builtin hooks Stop adapter", () => {
 			// Then
 			expect(getUserTexts(harness)).toEqual(["finish with mismatched stop output"]);
 			expect(harness.getPendingResponseCount()).toBe(0);
-			const diagnosticsPayload = JSON.stringify(readStopDiagnostics(harness));
+			const diagnosticsPayload = JSON.stringify(await readStopDiagnostics(harness));
 			expect(diagnosticsPayload).toContain("invalid_event_config");
 			expect(diagnosticsPayload).toContain("stdout.hookSpecificOutput.hookEventName");
 			expect(diagnosticsPayload).toContain("does not match Stop");
 			expect(diagnosticsPayload).not.toContain("TOP_SECRET_STOP_VALUE");
 			expect(diagnosticsPayload).not.toContain("SECRET_CONTEXT");
-			expect(JSON.stringify(readStopOutputs(harness))).not.toContain("TOP_SECRET_STOP_VALUE");
-			expect(JSON.stringify(readStopOutputs(harness))).not.toContain("SECRET_CONTEXT");
+			expect(JSON.stringify(await readStopOutputs(harness))).not.toContain("TOP_SECRET_STOP_VALUE");
+			expect(JSON.stringify(await readStopOutputs(harness))).not.toContain("SECRET_CONTEXT");
 			expect(getUserTexts(harness).join("\n")).not.toContain("TOP_SECRET_STOP_VALUE");
 			expect(getUserTexts(harness).join("\n")).not.toContain("SECRET_CONTEXT");
 			expect(harness.session.messages.map(getMessageText).join("\n")).not.toContain("TOP_SECRET_STOP_VALUE");
@@ -294,10 +291,10 @@ describe("builtin hooks Stop adapter", () => {
 			const userTexts = getUserTexts(harness);
 			expect(userTexts.filter((text) => text === "loop follow-up")).toHaveLength(9);
 			expect(userTexts).toContain("second user turn");
-			const stopStates = readStopStates(harness);
+			const stopStates = await readStopStates(harness);
 			expect(stopStates).toContainEqual(expect.objectContaining({ count: 8, sessionId: harness.session.sessionId }));
 			expect(stopStates.at(-1)).toEqual(expect.objectContaining({ count: 1 }));
-			const customPayload = JSON.stringify(readStopDiagnostics(harness));
+			const customPayload = JSON.stringify(await readStopDiagnostics(harness));
 			expect(customPayload).toContain("Stop hook reentry limit reached.");
 		} finally {
 			harness.cleanup();

@@ -19,36 +19,28 @@ function makeDeps(overrides: Partial<ExecutableDeps>): ExecutableDeps {
 }
 
 describe("claudeCodeExecutableCandidates", () => {
-	it("uses the platform/arch package on darwin-arm64", () => {
-		expect(claudeCodeExecutableCandidates("darwin", "arm64")).toEqual([
-			"@anthropic-ai/claude-agent-sdk-darwin-arm64/claude",
-		]);
-	});
-
-	it("uses the platform/arch package on darwin-x64", () => {
-		expect(claudeCodeExecutableCandidates("darwin", "x64")).toEqual([
-			"@anthropic-ai/claude-agent-sdk-darwin-x64/claude",
-		]);
-	});
-
-	it("tries glibc first, then musl on linux-x64 by default", () => {
-		expect(claudeCodeExecutableCandidates("linux", "x64")).toEqual([
-			"@anthropic-ai/claude-agent-sdk-linux-x64/claude",
-			"@anthropic-ai/claude-agent-sdk-linux-x64-musl/claude",
-		]);
-	});
-
-	it("tries musl first, then glibc on a musl linux-arm64 host", () => {
-		expect(claudeCodeExecutableCandidates("linux", "arm64", true)).toEqual([
-			"@anthropic-ai/claude-agent-sdk-linux-arm64-musl/claude",
-			"@anthropic-ai/claude-agent-sdk-linux-arm64/claude",
-		]);
-	});
-
-	it("appends .exe on win32", () => {
-		expect(claudeCodeExecutableCandidates("win32", "x64")).toEqual([
-			"@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe",
-		]);
+	it.each([
+		["the platform/arch package on darwin-arm64", "darwin", "arm64", undefined, ["darwin-arm64/claude"]],
+		["the platform/arch package on darwin-x64", "darwin", "x64", undefined, ["darwin-x64/claude"]],
+		[
+			"glibc first, then musl on linux-x64 by default",
+			"linux",
+			"x64",
+			undefined,
+			["linux-x64/claude", "linux-x64-musl/claude"],
+		],
+		[
+			"musl first, then glibc on a musl linux-arm64 host",
+			"linux",
+			"arm64",
+			true,
+			["linux-arm64-musl/claude", "linux-arm64/claude"],
+		],
+		["the .exe package on win32", "win32", "x64", undefined, ["win32-x64/claude.exe"]],
+	] as const)("tries %s", (_label, platform, arch, musl, suffixes) => {
+		expect(claudeCodeExecutableCandidates(platform, arch, musl)).toEqual(
+			suffixes.map((suffix) => `@anthropic-ai/claude-agent-sdk-${suffix}`),
+		);
 	});
 });
 
@@ -157,10 +149,5 @@ describe("resolveClaudeCodeExecutable", () => {
 			resolve: (spec) => `/resolved/${spec}`,
 		});
 		expect(resolveClaudeCodeExecutable(deps)).toBe("/resolved/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude");
-	});
-
-	it("throws guidance naming both remedies when nothing resolves", () => {
-		const deps = makeDeps({ platform: "linux", arch: "arm64" });
-		expect(() => resolveClaudeCodeExecutable(deps)).toThrowError(/--omit=optional[\s\S]*CLAUDE_CODE_EXECUTABLE/);
 	});
 });

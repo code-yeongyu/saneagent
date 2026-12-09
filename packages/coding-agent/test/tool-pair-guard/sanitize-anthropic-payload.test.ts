@@ -2,25 +2,21 @@ import { sanitizeAnthropicToolPairs as sanitizeAnthropicPayload } from "@earendi
 import { describe, expect, it } from "vitest";
 
 describe("sanitizeAnthropicPayload", () => {
-	it("returns same reference for payload without messages", () => {
-		const payload = {};
-		expect(sanitizeAnthropicPayload(payload)).toBe(payload);
-	});
-
-	it("returns same reference for non-object payloads", () => {
-		expect(sanitizeAnthropicPayload(null)).toBeNull();
-		expect(sanitizeAnthropicPayload("text")).toBe("text");
-		expect(sanitizeAnthropicPayload(42)).toBe(42);
-	});
-
-	it("returns same reference when all tool pairs are valid", () => {
-		const payload = {
-			messages: [
-				{ role: "assistant", content: [{ type: "tool_use", id: "toolu-1", name: "ls", input: {} }] },
-				{ role: "user", content: [{ type: "tool_result", tool_use_id: "toolu-1", content: "ok" }] },
-			],
-		};
-
+	it.each([
+		{ name: "a payload without messages", payload: {} },
+		{ name: "a null payload", payload: null },
+		{ name: "a string payload", payload: "text" },
+		{ name: "a number payload", payload: 42 },
+		{
+			name: "a payload whose tool pairs are all valid",
+			payload: {
+				messages: [
+					{ role: "assistant", content: [{ type: "tool_use", id: "toolu-1", name: "ls", input: {} }] },
+					{ role: "user", content: [{ type: "tool_result", tool_use_id: "toolu-1", content: "ok" }] },
+				],
+			},
+		},
+	])("returns the same reference for $name", ({ payload }) => {
 		expect(sanitizeAnthropicPayload(payload)).toBe(payload);
 	});
 

@@ -20,6 +20,7 @@ import type {
 import type { Static, TSchema } from "typebox";
 import type { DurableStore } from "./durable/store.ts";
 import type { ExecutionPipelineWitness, ExecutionScope, ToolHost } from "./execution/tool-host.ts";
+import type { TransportSilenceStatus } from "./transport-silence.ts";
 
 /**
  * Opens a new, empty store for one tool batch, which the batch claims at epoch 1. A batch never reuses another's
@@ -262,6 +263,16 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 */
 	streamKeepAliveTimeoutMs?: number;
 
+	/**
+	 * Ends a provider request that received no bytes at all (no events, no keep-alives) for this long, on routes that
+	 * send keep-alives while the model thinks (`sendsTransportKeepAlives`). Any received byte re-arms it. Unset or
+	 * non-positive values disable it.
+	 */
+	transportSilenceTimeoutMs?: number;
+
+	/** The provider-wait status of the active request, on every route: shown after 15 s without bytes, then cleared. */
+	onTransportSilence?: (status: TransportSilenceStatus) => void;
+
 	/** Provider/SDK timeout override for only the first request in this loop invocation. */
 	initialRequestTimeoutMs?: number;
 
@@ -432,6 +443,12 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	afterToolFreeze?: (prepared: unknown, frozen: unknown) => void;
 	executionScope?: ExecutionScope;
 	onExecutionPipeline?: (witness: ExecutionPipelineWitness) => Promise<void> | void;
+	/**
+	 * Resolves once the session durably recorded `message` (a tool result the loop emitted on `message_end`), rejects
+	 * when it could not. A remote tool host acknowledges a hand's outcome only after this (senpi#5867). Absent: the loop
+	 * has no durable record, and an outcome is acknowledged once its result message was emitted.
+	 */
+	messageRecorded?: (message: ToolResultMessage) => Promise<void>;
 
 	/**
 	 * Optional migration guidance for tool names intentionally removed by an extension.

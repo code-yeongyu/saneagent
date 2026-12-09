@@ -15,17 +15,28 @@ import { readDaemonEnvKeys } from "./host-daemon-env.ts";
 import { createHostDaemonPaths, parseShardSocket, type ShardKind } from "./host-daemon-paths.ts";
 import { readHostRegistration } from "./host-daemon-registration.ts";
 import type { HostProtocolInfo } from "./host-decision.ts";
+import type { HostLifecycle } from "./host-protocol-info.ts";
 import { type HostGenerationRow, pruneDeadGenerations, readGenerationRows } from "./host-generations.ts";
+import { type HostUnit, withHostUnits } from "./host-unit-placement.ts";
 import { OBSERVE_REQUEST_FIELD } from "./host-observe-request.ts";
 import { electPointer, type HostPointerState } from "./host-pointer-election.ts";
 import type { PathIdentityResolverStatus } from "./path-identity-status.ts";
 import { observeProtocolInfo, requestOnSocket } from "./host-probe.ts";
+import { isIdentityRefusal, probeOrIdentityRefusal } from "./host-identity-refusal.ts";
 import { type HostProcessMetrics, readHostProcessMetrics } from "./host-process-metrics.ts";
+import { type HostOwnerSource, resolveHostOwner } from "./host-status-owner.ts";
+import type { SocketHolders } from "./socket-ownership.ts";
 import { type HostPathClaimRow, type HostSessionRow, parseSessionRows, readClaimRows } from "./host-status-rows.ts";
 import { rpcKeyRoot, withRpcKeyRoot } from "./rpc-auth-client.ts";
 import type { RpcLaunchProfile } from "./rpc-types.ts";
+import type { RpcEndpointAuthErrorCode } from "./rpc-auth-proof.ts";
 
 const STATUS_PROBE_TIMEOUT_MS = 10_000;
+/**
+ * A stopping host's listing comes from its supervisor's link to the child, which a live child answers within
+ * milliseconds; only a hung child reaches this bound, and `status` must not spend a second full budget on it.
+ */
+const STOPPING_LISTING_TIMEOUT_MS = 2_000;
 
 /**
  * Sessions the host reports. `foreign_*` is the same count from the point of view of a client that
@@ -42,14 +53,28 @@ export interface HostSessionCounts {
 	readonly foreign_retained: number;
 }
 
-export type { HostGenerationRow } from "./host-generations.ts";
+export type { HostChildRow, HostGenerationRow } from "./host-generations.ts";
+
+/** A generation row as `host status` reports it: plus the cgroup and unit its supervisor runs in (senpi#7099). */
+export interface HostGenerationStatusRow extends HostGenerationRow {
+	readonly unit: HostUnit | null;
+}
 export type { HostPathClaimRow, HostSessionRow } from "./host-status-rows.ts";
 
 export interface HostStatusReport {
 	readonly reachable: boolean;
-	readonly lifecycle: "ready" | "stopping" | null;
+	/** The host answered but could not be proven from the key root: nothing else was read from it (omo#15197). */
+	readonly refusal: { readonly code: RpcEndpointAuthErrorCode; readonly detail: string } | null;
+	readonly lifecycle: HostLifecycle | null;
+	/**
+	 * Set while the supervisor answers for a host child that stopped answering new connections (oh-my-openagent#14659):
+	 * since when, and when the child last answered. The process is alive (`pid`), unlike an endpoint nothing answers.
+	 */
+	readonly unresponsive: HostProtocolInfo["unresponsive"] | null;
 	readonly socket: string;
+	/** The process that owns the endpoint, never a registration the socket contradicts (omo#14725); `pid_source` says how it was proven. */
 	readonly pid: number | null;
+	readonly pid_source: HostOwnerSource;
 	readonly processStartTime: string | null;
 	readonly instanceId: string | null;
 	readonly generation: number | null;
@@ -58,7 +83,11 @@ export interface HostStatusReport {
 	readonly launchProfile: RpcLaunchProfile | null;
 	/** Content digest of the runtime the ANSWERING host loaded at startup; `null` when nothing answers or it predates the field. */
 	readonly runtimeBuildId: string | null;
-	/** The conditional idle handover the answering host holds (`handover_pending`, ...); `null` when it holds none. */
+	/** The runtime root the ANSWERING host runs (senpi#7086); `null` when nothing answers or it predates the field. */
+	readonly binaryPath: string | null;
+	/** Whether that runtime root was still on disk when the host answered; `null` when unknown. */
+	readonly installPresent: boolean | null;
+	/** The conditional idle handover the answering host holds (`handover_switching`, ...); `null` when it holds none. */
 	readonly handover: Readonly<Record<string, unknown>> | null;
 	readonly sessions: HostSessionCounts;
 	readonly zombies: number | null;
@@ -76,7 +105,7 @@ export interface HostStatusReport {
 	readonly path_identity_resolver: PathIdentityResolverStatus | null;
 	/** Environment NAMES the daemon was granted, never values. */
 	readonly env_keys: readonly string[];
-	readonly generations: readonly HostGenerationRow[];
+	readonly generations: readonly HostGenerationStatusRow[];
 	/**
 	 * Which generation the pointer names: `current`, `elected` when this read gave a lost pointer back to
 	 * the one proven live generation (senpi#1911), or `missing` with the `candidates` it saw.
@@ -110,6 +139,8 @@ export interface HostStatusReadOptions {
 	readonly prune?: boolean;
 	/** Budget for each read of the socket, default 10 s. */
 	readonly timeoutMs?: number;
+	/** Who holds the socket entry open, read only when the socket does not name its instance; `lsof` by default. */
+	readonly socketHolders?: SocketHolders;
 }
 
 export async function readHostStatus(
@@ -151,37 +182,48 @@ async function probeHostStatusInKeyRoot(
 	const includeWorkers = options.includeWorkers === true;
 	// Both reads observe: looking at a host must never be what keeps it from idling out.
 	const timeoutMs = read.timeoutMs ?? STATUS_PROBE_TIMEOUT_MS;
-	const host = await observeProtocolInfo(options.socket, timeoutMs);
+	const observed = await probeOrIdentityRefusal(() => observeProtocolInfo(options.socket, timeoutMs));
+	const refused = isIdentityRefusal(observed) ? observed : undefined;
+	const host = refused === undefined && !isIdentityRefusal(observed) ? observed : undefined;
 	// Reading the directory is also when it is cleaned: an operator asking what runs here must not
 	// be shown generations that ended, and the next reader must get the same answer.
 	if (prune) await pruneDeadGenerations(paths);
 	const pointer = await electPointer(paths, { write: prune });
-	const generations = await readGenerationRows(paths, { includeDead: !prune });
-	const current = generations.find((row) => row.current && row.alive);
+	const generations = await withHostUnits(await readGenerationRows(paths, { includeDead: !prune }));
+	const owner = await resolveHostOwner(options.socket, host?.instanceId, generations, read.socketHolders);
+	const current = owner.row;
 	const registered = await readHostRegistration(paths);
-	const metrics = current ? await readHostProcessMetrics(current.pid) : UNOBSERVED_METRICS;
+	const metrics = owner.pid === null ? UNOBSERVED_METRICS : await readHostProcessMetrics(owner.pid);
 	// A socket that did not answer who it is will not answer what it holds: asking again would only
-	// spend a second budget on a hung endpoint.
+	// spend a second budget on a hung endpoint. A draining host still answers its listing (senpi#7132), on a short
+	// budget: its supervisor answers protocol probes itself even when the child behind it hangs.
+	const listingMs =
+		host?.lifecycle === "stopping" || host?.lifecycle === "unresponsive"
+			? Math.min(timeoutMs, STOPPING_LISTING_TIMEOUT_MS)
+			: timeoutMs;
 	const listing: readonly HostSessionRow[] =
-		host === undefined || host.lifecycle === "stopping"
-			? []
-			: await readSessionListing(options.socket, includeWorkers, timeoutMs);
+		host === undefined ? [] : ((await readSessionListing(options.socket, includeWorkers, listingMs)) ?? []);
 	const claims = await readClaimRows(paths, generations);
 	const report: HostStatusReport = {
-		reachable: host !== undefined,
+		reachable: host !== undefined || refused !== undefined,
+		refusal: refused === undefined ? null : { code: refused.refused, detail: refused.detail },
 		lifecycle: host?.lifecycle ?? null,
+		unresponsive: host?.unresponsive ?? null,
 		socket: options.socket,
-		pid: current?.pid ?? null,
+		pid: owner.pid,
+		pid_source: owner.source,
 		processStartTime:
-			registered?.instanceId === current?.instanceId && registered?.record.pid === current?.pid
-				? (registered?.record.processStartTime ?? null)
+			current !== undefined && registered?.instanceId === current.instanceId && registered.record.pid === current.pid
+				? (registered.record.processStartTime ?? null)
 				: null,
-		instanceId: host?.instanceId ?? current?.instanceId ?? null,
+		instanceId: host?.instanceId ?? owner.instanceId,
 		generation: host?.generation ?? current?.generation ?? null,
 		engineVersion: host?.engineVersion ?? current?.engineVersion ?? null,
 		capabilities: host?.capabilities ?? [],
 		launchProfile: host?.launch_profile ?? null,
 		runtimeBuildId: host?.runtimeBuildId ?? null,
+		binaryPath: host?.installPath ?? null,
+		installPresent: host?.installPresent ?? null,
 		handover: host?.handover ?? null,
 		sessions: countSessions(listing),
 		zombies: metrics.zombies,
@@ -204,18 +246,23 @@ async function probeHostStatusInKeyRoot(
 }
 
 /**
- * The occupancy a stop decision is made on. A host that does not answer holds nothing a client can
- * see, and an empty count is what lets a stop proceed against a socket nobody serves.
+ * The occupancy a stop decision is made on, or `undefined` when the host did not answer it. An unanswered
+ * count is never an empty one (senpi#7132): whether it may be stopped anyway is the caller's decision, made
+ * on whether anything answers `get_protocol_info` at all.
  */
-export async function readSessionCounts(socket: string, includeWorkers: boolean): Promise<HostSessionCounts> {
-	return countSessions(await readSessionListing(socket, includeWorkers));
+export async function readSessionCounts(
+	socket: string,
+	includeWorkers: boolean,
+): Promise<HostSessionCounts | undefined> {
+	const listing = await readSessionListing(socket, includeWorkers);
+	return listing === undefined ? undefined : countSessions(listing);
 }
 
 async function readSessionListing(
 	socket: string,
 	includeWorkers: boolean,
 	timeoutMs = STATUS_PROBE_TIMEOUT_MS,
-): Promise<readonly HostSessionRow[]> {
+): Promise<readonly HostSessionRow[] | undefined> {
 	const reply = await requestOnSocket(
 		socket,
 		{ type: "list_sessions", [OBSERVE_REQUEST_FIELD]: true, ...(includeWorkers ? { include_workers: true } : {}) },

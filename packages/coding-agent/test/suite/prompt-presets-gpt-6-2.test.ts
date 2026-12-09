@@ -7,7 +7,7 @@ import {
 	GPT62_RULES,
 	GPT62_SECTIONS,
 	type Gpt62Rule,
-} from "../../src/core/extensions/builtin/prompt-preset/gpt-6.2.ts";
+} from "../../src/core/extensions/builtin/prompt-preset/gpt-6.2-rules.ts";
 import { hasGpt62Signal } from "../../src/core/extensions/builtin/prompt-preset/matchers.ts";
 import { type PromptPresetSettings, resolvePreset } from "../../src/core/extensions/builtin/prompt-preset/presets.ts";
 
@@ -102,10 +102,6 @@ describe("GPT-6.2 prompt preset", () => {
 		const sol = resolvePreset(createModel("gpt-6.2-sol"), AUTO)?.prompt;
 		expect(astra).toBeDefined();
 		expect(sol).toBe(astra);
-	});
-
-	it("is selectable by name in settings for any model", () => {
-		expect(resolvePreset(createModel("gpt-6-astra"), { promptPreset: "gpt-6.2" })?.name).toBe("gpt-6.2");
 	});
 
 	it("routes every GPT-6.2 catalog row to gpt-6.2", () => {

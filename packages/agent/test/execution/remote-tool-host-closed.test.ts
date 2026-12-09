@@ -95,8 +95,8 @@ describe("a remote tool call when the hand link closes", () => {
 
 	it("ends as cancelled when its invoke never went out, and a floor ack after the close never sends it", async () => {
 		const wire = recordingTransport();
-		const closed = createRemoteToolHost({ transport: wire.transport, placement: "cross-machine", epoch: 2 });
-		const open = createRemoteToolHost({ transport: wire.transport, placement: "cross-machine", epoch: 2 });
+		const closed = createRemoteToolHost({ transport: wire.transport, placement: "cross-machine", epoch: () => 2 });
+		const open = createRemoteToolHost({ transport: wire.transport, placement: "cross-machine", epoch: () => 2 });
 		const call = runCall(closed);
 		await wire.sending("floor");
 		// A second, open link waits on its own floor for the same lane, attached after the closed one.
@@ -136,7 +136,7 @@ describe("a remote tool call when the hand link closes", () => {
 
 	it("writes nothing for frames that arrive after close(): no ack, no floor re-send on a hello, no plane.refused (#6791 L1, #6796 L1)", async () => {
 		const wire = recordingTransport();
-		const host = createRemoteToolHost({ transport: wire.transport, placement: "cross-machine", epoch: 2 });
+		const host = createRemoteToolHost({ transport: wire.transport, placement: "cross-machine", epoch: () => 2 });
 		const call = runCall(host);
 		await wire.sending("floor");
 		wire.reply("s", { kind: "floor_ack", floor: 2 });
@@ -190,7 +190,7 @@ describe("a device file operation when the hand link closes (#6778 review L1)", 
 
 	it("is hand_unreachable when it never went out", async () => {
 		const wire = recordingTransport();
-		const host = createRemoteToolHost({ transport: wire.transport, placement: "cross-machine", epoch: 2 });
+		const host = createRemoteToolHost({ transport: wire.transport, placement: "cross-machine", epoch: () => 2 });
 		await announceFiles(wire);
 		const write = host.deviceFiles(scope).write("/w/a.txt", new TextEncoder().encode("x"));
 		await wire.sending("floor");

@@ -22,6 +22,7 @@ export const EXTENSION_EVENT_PLACEMENT = {
 	session_before_fork: "loop",
 	session_before_reload: "runtime",
 	session_before_compact: "loop",
+	session_compact_requested: "loop",
 	session_compact: "loop",
 	session_compact_failed: "loop",
 	session_shutdown: "split",
@@ -29,6 +30,7 @@ export const EXTENSION_EVENT_PLACEMENT = {
 	session_extensions_removed: "runtime",
 	session_move_export: "loop",
 	session_move_import: "loop",
+	session_stop: "split",
 	session_before_tree: "loop",
 	session_tree: "loop",
 	context: "loop",
@@ -43,6 +45,7 @@ export const EXTENSION_EVENT_PLACEMENT = {
 	agent_before_settle: "loop",
 	agent_settled: "split",
 	session_control_wake: "loop",
+	external_message_admitted: "loop",
 	ui_prompt_start: "runtime",
 	ui_prompt_end: "runtime",
 	turn_start: "split",
@@ -62,6 +65,7 @@ export const EXTENSION_EVENT_PLACEMENT = {
 	input: "split",
 	input_disposition: "loop",
 	tool_call: "runtime",
+	tool_call_ready: "runtime",
 	tool_result: "runtime",
 } as const satisfies Record<ExtensionEvent["type"], ExtensionEventPlacement>;
 

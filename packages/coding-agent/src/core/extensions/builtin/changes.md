@@ -1,3 +1,310 @@
+## 2026-12-08 - Skipped project hooks in an untrusted project say why (senpi#8422)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/hooks/untrusted-project-notice.ts` (new): at `session_start`, when the project is not trusted and project hook sources declare handlers, the hooks builtin shows one warning that names the sources and says to use `/trust` or `--approve`.
+- `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`: calls it from the `session_start` handler.
+
+### Why
+
+- An untrusted project's hooks never run, and nothing said so: a skipped hook looked like a broken one.
+
+### Why an extension could not handle it
+
+- It is the hooks builtin's own behavior.
+
+### Expected merge conflict zones
+
+- LOW: the `session_start` handler in `hooks/index.ts`.
+
+## 2026-12-08 - /gpt-account rows and re-login messages (senpi#8386)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/gpt-account.ts`: rows with a state override keep the block, limit and `unused` detail; `add` of a saved account says it "signed in again" and does not ask for a display name.
+
+### Why
+
+- senpi#5107 (from #5080, #5081).
+
+### Why an extension could not handle it
+
+- This is the builtin command itself.
+
+### Expected merge conflict zones
+
+- LOW: `showAccounts` and the `addAccount` notice.
+
+## 2026-12-08 - /gpt-account try names a timed-out usage re-read (senpi#8341)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/gpt-account.ts`: a `timed_out` refresh keeps the block and the notice says the re-read got no answer in time.
+
+### Why
+
+- The notice must not claim the account is still at its limit when no reading arrived.
+
+### Why an extension could not handle it
+
+- This is the builtin extension's own command.
+
+### Expected merge conflict zones
+
+- LOW: the closing notices of `tryAccount`.
+
+## 2026-12-06 - A typed or messenger message answers a waiting blocking question (senpi#8229)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/extension.ts`: an `input` handler settles a waiting blocking question with the submitted message (not for extension input, slash commands or `!`).
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/typed-message.ts` (new): the `typed_message` resolver id, the image-only answer text, the abort reason a question UI receives, and the images side table.
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/tool.ts`, `pending.ts`, `registry.ts`: `answerWithMessage` settles the pending question as `comment-submitted` with `resolvedBy: "typed_message"`, images ride in the tool result; `hasBlockingQuestion` reports whether one waits.
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/format.ts`, `render.ts`: the tool result and the TUI card read "answered with your message" and list no part as unanswered.
+- `packages/coding-agent/src/core/extensions/builtin/handoff-hint/index.ts`, `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`: ignore `session_control` input, which is not a person's own prompt.
+
+### Why
+
+- While a blocking ask-user question waited, a message the user typed or sent through a messenger was queued as a steer behind the blocking tool, so the question waited for its 30-minute timeout and Stop dropped the message (#3774, #3786). Ported from #3777.
+
+### Why an extension could not handle it
+
+- The answer has to settle the builtin's own pending question and tool result, and the other builtins must tell a delivered message from a person's prompt.
+
+### Expected merge conflict zones
+
+- LOW: the ask-user `input` handler and the `comment-submitted` branch of `formatBody`.
+
+## 2026-10-27 - The repetitive-turns activation no longer says output was interrupted (senpi#4537)
+
+### What changed
+
+- `rule-activation/renderer.ts`: a `nudge` activation owned by `repetitive-turns` reads "Reply repeated the previous one; a corrective nudge was queued." Other stream rules keep "Output interrupted; a corrective nudge was queued."
+
+### Why
+
+- repetitive-turns now judges a completed reply and never cuts it off, so "Output interrupted" would be false (senpi#4537).
+
+### Why an extension could not handle it
+
+- The renderer belongs to the built-in rule-activation extension.
+
+### Expected merge conflict zones
+
+- LOW: `summaryLine` in `rule-activation/renderer.ts`.
+
+## 2026-12-05 - Turn-scoped mtime cache and single missing-trust warning for builtin hooks (senpi#8110)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/hooks/hook-state-cache.ts` (new), `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`: cache parsed hook config and trust state by `mtimeMs`/`size` checked once at `turn_start` so `tool_call` and `tool_result` perform zero synchronous filesystem calls within a turn; ignore trust entries whose source file no longer exists on disk and warn at most once per missing source path.
+
+### Why
+
+- senpi#8072 (Wave 2D: L12): eliminates synchronous filesystem sweeps on every `tool_call`/`tool_result` inside a turn and stops stale trust entries from repeatedly warning or polluting active trust state.
+
+### Why an extension could not handle it
+
+- This is the builtin hooks extension itself.
+
+### Expected merge conflict zones
+
+- LOW: handler registration and state-cache wiring in `packages/coding-agent/src/core/extensions/builtin/hooks/index.ts`.
+
+## 2026-11-19 - The stop builtin: /stop all and stop_session (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/stop/index.ts` (new): registers `/stop all` (a person; ends a turn in flight first) and the search-exposed `stop_session` tool (the model). Both call `ctx.stopSession()` and print what each owner stopped, then what could not be stopped and why; an owner is named by its builtin id, its file name, or its folder for an `index` entry file.
+- `packages/coding-agent/src/core/extensions/builtin/index.ts`: registers the `stop` builtin.
+- `packages/coding-agent/src/core/extensions/builtin/command-names.ts`: reserves the `stop` command name.
+- `packages/coding-agent/src/core/extensions/builtin/moved-path-guard/tool-classes.ts`: classifies `stop_session` (it names no path).
+
+### Why
+
+A user who said "do this, then stop" had to know `/goal clear`, `kill_bash` per watch and `/tasks`; one command and one tool now stop everything a session owns.
+
+### Why an extension could not handle it
+
+This is a builtin extension: it adds a command and a tool through the public API and changes no core path.
+
+### Expected merge conflict zones
+
+- LOW: the import block and `builtinExtensions` array in `builtin/index.ts`; the name list in `command-names.ts`; the tool class table in `tool-classes.ts`.
+
+## 2026-11-23 - Job widget state goes to the new subscriber only (senpi#4669)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/job-widgets/extension.ts` answers a new RPC subscriber through the subscription's reply with the current `job_widget_state`, instead of republishing to every subscriber.
+- `packages/coding-agent/src/core/extensions/builtin/job-widgets/session-host.ts` drops `resendJobWidgetState`, which only that republish used.
+
+### Why
+- A republish reached clients that already had the state and every in-process listener; a client that just attached needs it for itself.
+
+### Why an extension could not handle it
+- This is the builtin's own resend path.
+
+### Expected merge conflict zones
+- The job-widgets `session_start` subscription wiring.
+
+## 2026-11-22 - A text-only model is told about look_at, and tool-result images are described for it (senpi#7260)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/look-at/index.ts`: two handlers. Both act only while `look_at` is an active tool, the model has no image input and `images.blockImages` is off. The `tool_result` handler is registered only while `look_at` is active and the model has no image input, re-checked at `session_start`, `model_select` and after `/look-at`: every registered `tool_result` handler adds a PostToolUse `tool_hook_status` start and end to each tool call's event stream, even when it returns at once, so a session that cannot use the description keeps the event stream it had before.
+  - `context_with_system`, registered with `mutatesMessages: false`: replaces the images in user and tool-result messages with placeholders that name `look_at`, through `downgradeUnsupportedImages` in `packages/ai`. Only the request changes; the transcript keeps the images.
+  - `tool_result`: describes up to three images of a tool result through `runLookAt` (the same model chain, credentials, 10 MiB per-image limit, resize, 4096-token output cap and 120 s request deadline as the tool, aborted with the turn) and returns the content with each described image replaced by one text block, `[Image described by <provider/model> because this model cannot see images. For another question about it, call look_at with the file path.]` followed by the description. A call another tool made (`parentToolCallId`) is left alone. A failed description leaves its image in place, shows one warning, and never changes `isError`.
+- `packages/coding-agent/src/core/extensions/builtin/look-at/image-placeholder.ts` (new): the per-message replacement. A replaced message keeps its session entry identity (`inheritSessionContextEntryId`), like the compaction stages that derive messages.
+- `packages/coding-agent/src/core/extensions/builtin/look-at/tool-result-images.ts` (new): the per-result description and its three-image bound.
+- `packages/coding-agent/src/core/extensions/builtin/look-at/prompts.ts`: the goal sent to the vision model for such an image and the label of the description block.
+- `packages/coding-agent/test/suite/regressions/7233-non-vision-image-description.test.ts` (new), `packages/coding-agent/test/suite/look-at-image-placeholder.test.ts` (new).
+
+### Why
+
+- senpi#7233. In a multi-harness build comparison two runs on a text-only model read a screenshot of their own product and got only the placeholder. One guessed `look_at` and used it 12 times. The other never found it, checked the screenshot by pixel statistics and shipped a broken render.
+- The description replaces the image in the stored tool result, so it is requested once and the bytes are not kept in the transcript. After a switch to a model with image input, an earlier described result stays a description; reading the file again shows the pixels. An image that was not described stays in the transcript and such a model sees it.
+- With no image-capable model available `look_at` is not active (unchanged), so nothing is described and the placeholder names no tool.
+
+### Why an extension could not handle it
+
+- It is one. Both handlers use existing extension events, and nothing under `core/` outside this builtin changed.
+
+### Expected merge conflict zones
+
+- NONE upstream: look-at is fork-only. The placeholder handler depends on `downgradeUnsupportedImages` staying exported from `packages/ai/src/api/transform-messages.ts` (tracked in `packages/ai/src/api/changes.md`).
+
+## 2026-11-12 - The schedule runner awaits the boot instant (senpi#3152)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/schedule/runner-lease.ts`: the runner lease, the delivery lock and the orphaned-delivery check await `processBootAtMs()`, which is async now; the lease resolves it before its write.
+
+### Why
+
+- The boot instant is read asynchronously (senpi#3152).
+
+### Why an extension could not handle it
+
+- The builtin schedule extension owns these leases.
+
+### Expected merge conflict zones
+
+- LOW: `runner-lease.ts`.
+
+## 2026-11-19 - A regression test pins the over-budget sentence first for an older hand's result with no text part (senpi#7062)
+
+### What changed
+
+- `packages/coding-agent/test/headless/hand-page-budget.test.ts`: a new case where an older hand (no `details.resultText`) leaves its show_html_page result with only an image part. The over-budget page must come back as `[text, image]` with the over-budget sentence first and `imagesInlined: false`. Test only; no source change.
+
+### Why
+
+- senpi#6939 asked for this test. The behaviour itself already landed on main with senpi#6938 (`applied` in `html-render/hand-page-budget.ts`), so senpi#6943's code change was superseded; this keeps its test.
+
+### Why an extension could not handle it
+
+- It tests the brain-side page budget, which is this builtin's own code.
+
+### Expected merge conflict zones
+
+- LOW: the end of the senpi#6921 describe block in `test/headless/hand-page-budget.test.ts`.
+
+## 2026-11-18 - An older hand's page text is still replaced when its page goes over budget (senpi#6938)
+
+### What changed
+
+- `packages/coding-agent/src/extensions/html-render/hand-page-budget.ts`: when a hand's show_html_page result carries no `details.resultText` (a hand on a release from before senpi#6934), the over-budget downgrade replaces the first text part that names the page's saved copy, else the first text part. The `resultText` rule still decides when the marker is present.
+
+### Why
+
+- senpi#6937. Without the marker nothing was replaced, so the tool's own "Local images were inlined." stayed next to `imagesInlined: false` for every older hand.
+
+### Why an extension could not handle it
+
+- The brain-side page budget is this builtin's own code.
+
+### Expected merge conflict zones
+
+- LOW: `applied` and the new `olderHandOwnText` in `html-render/hand-page-budget.ts`.
+
+## 2026-11-19 - A hand page's own text is found by the resultText show_html_page emits (senpi#6936)
+
+### What changed
+
+- `packages/coding-agent/src/extensions/html-render/tool.ts`: `ShowHtmlPageDetails.resultText` carries the exact text part of the result. `writeHtmlPage` always sets it. The session's over-budget rewrite (`handHtmlPage`) rewrites it the same way as the text part, so it stays equal to that part. A routed host result may omit it, but a non-string value is not accepted as page details.
+- `packages/coding-agent/src/extensions/html-render/hand-page-budget.ts`: the brain-side over-budget downgrade replaces only the text part equal to `details.resultText` and leaves every other part. When no part equals it, nothing is replaced and the over-budget sentence is appended as its own part. A hand result with no `resultText` (a hand on an older version) keeps the first-text-part rule, so its "Local images were inlined." text is still replaced. The downgraded details carry the sentence as their `resultText`.
+
+### Why
+
+- senpi#6934. Matching by position (senpi#6933's first text part) replaced a note that a hand-side `tool_result` handler put in front of the page text. Matching by path (senpi#6931) missed a page text that a handler had rewritten. Either way, a stale "Local images were inlined." could stay next to `imagesInlined: false`.
+
+### Why an extension could not handle it
+
+- show_html_page and the brain-side page budget are this builtin's own code.
+
+### Expected merge conflict zones
+
+- LOW: `ShowHtmlPageDetails`, the end of `writeHtmlPage`, the over-budget `details` in `handHtmlPage` and `isShowHtmlPageDetails` in `html-render/tool.ts`; `applied` and `overBudget` in `html-render/hand-page-budget.ts`.
+
+## 2026-11-19 - The hand link's page ledger empties when a run ends; the page text is found structurally (senpi#6933)
+
+### What changed
+
+- `packages/coding-agent/src/extensions/html-render/hand-page-budget.ts`:
+  - `withHandPageBudget` takes the brain session's agent and empties its ledger of pages it let through on `agent_end`, as the extension's own ledger is emptied. Its new `close()` unsubscribes and closes the wrapped hand link; the hand selection keeps and closes the wrapper, so no listener outlives its link.
+  - An over-budget page replaces the result's first text part, the one text part show_html_page emits, instead of the part that names the saved copy.
+
+### Why
+
+- senpi#6932. Pages an aborted run reserved kept using the budget for the rest of the hand link's life. A page text that a hand-side handler rewrote stayed next to the over-budget sentence and could still claim "Local images were inlined.".
+
+### Why an extension could not handle it
+
+- The brain-side page budget is this builtin's own code.
+
+### Expected merge conflict zones
+
+- LOW: `withHandPageBudget` and `applied` in `html-render/hand-page-budget.ts`; `install` in `modes/headless/hand-selection.ts`.
+
+## 2026-11-18 - show_html_page on a hand: an over-budget page keeps the hand's additions (senpi#6931)
+
+### What changed
+
+- `packages/coding-agent/src/extensions/html-render/hand-page-budget.ts`: `withHandPageBudget` no longer replaces the whole content of an over-budget page's result. Only the page's own text part (the one naming its saved copy, `details.path`) becomes the over-budget sentence; every part a hand-side `tool_result` handler added stays in place, and a result whose page text is gone gets the sentence first. The downgrade is still decided once per call and is now applied to each copy's own content (`tool_execution_end`, the message events, the returned message).
+
+### Why
+
+- senpi#6928 L1. The brain-side downgrade dropped what a hand's `tool_result` handlers added, while a session running the tool itself keeps that output. (L2, the pending-page ledger owned by its session instead of the host, already landed with senpi#6925.)
+
+### Why an extension could not handle it
+
+- The brain-side page budget is this builtin's own code.
+
+### Expected merge conflict zones
+
+- LOW: `html-render/hand-page-budget.ts` (`budgeted`, `overBudget`).
+
+## 2026-11-18 - show_html_page on a hand: the brain's page budget and prompt surface (senpi#6925)
+
+### What changed
+
+- `packages/coding-agent/src/extensions/html-render/handed-pages.ts` (new): the session page-budget accounting (`reserveHandedPage` over a `PendingHandedPages` ledger) and the result text (`handedPageText`, `overSessionBudgetText`) move here from `tool.ts`, together with the per-page and per-session limits.
+- `packages/coding-agent/src/extensions/html-render/hand-page-budget.ts` (new): `withHandPageBudget` wraps a brain's ToolHost for a hand, with its own pending-page ledger. It applies the brain session's page budget to each page the hand hands back, and hands an over-budget page as written, consistently in its `tool_execution_end`, its message events and the returned message.
+- `packages/coding-agent/src/extensions/html-render/tool.ts`: reads the prompt surface from `ctx.promptSurface` (on a hand, the brain session's), and uses `handed-pages.ts` for the limits, the budget reservation and the result text.
+- `packages/coding-agent/src/extensions/html-render/index.ts`: imports `PendingHandedPages` from `handed-pages.ts`.
+
+### Why
+
+- senpi#6921. A hand cannot see the brain's transcript, so its pages skipped the session budget. Its result text came from the hand's own environment, so a desktop session heard "not displayed" for a page it rendered.
+
+### Why an extension could not handle it
+
+- `show_html_page` is this builtin's own code, and builtins are never forwarded between brain and hand.
+
+### Expected merge conflict zones
+
+- LOW: `html-render/tool.ts` (`hostRendersPage`, the end of `execute`); the two new files.
+
 ## 2026-11-17 - show_html_page runs on a hand (senpi#6920)
 
 ### What changed

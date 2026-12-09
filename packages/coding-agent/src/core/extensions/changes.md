@@ -1,3 +1,882 @@
+## 2026-12-08 - A runner without a session is bound to its runtime's trust decision (senpi#8422)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts`: `bindSessionlessFacts` takes a required `isProjectTrusted`, which backs `ctx.isProjectTrusted()` for a runtime that never calls `bindCore`.
+
+### Why
+
+- #8334 made an unbound runner report the project untrusted. A hand's loopless runtime binds only its sessionless facts, so every hand reported its project untrusted, even with a saved trust decision, and the person's trusted project hooks stopped running on the hand.
+
+### Why an extension could not handle it
+
+- The decision backs the runner's own context actions.
+
+### Expected merge conflict zones
+
+- LOW: the `bindSessionlessFacts` parameter type and body.
+
+## 2026-12-08 - An unbound extension runner reports the project untrusted (senpi#8324)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts`: `isProjectTrustedFn` defaults to `() => false` until `bindCore()` binds the session's decision.
+
+### Why
+
+- A context with no bound session has no trust decision; reporting `true` handed trust to every settings manager built from `ctx.isProjectTrusted()`.
+
+### Why an extension could not handle it
+
+- The default lives in the runner's context actions.
+
+### Expected merge conflict zones
+
+- LOW: the `isProjectTrustedFn` field.
+
+## 2026-12-08 - Tool-call extension work is tracked until it settles (senpi#5470)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts`: the runner tracks, per run, every `tool_call`, `tool_call_ready`, `tool_result` and `tool_execution_*` handler run, including ones the host stopped waiting on; `takeRunToolCallWork()` hands the ended run's work to the session and starts a fresh scope for the next run.
+- `packages/coding-agent/src/core/extensions/tool-call-work.ts` (new): `ToolCallWork` with `track()` and the bounded `settled()` wait.
+
+### Why
+
+- The session needs to know which extension work a run's tool calls started, to write custody from it before the run's terminal record.
+
+### Why an extension could not handle it
+
+- Only the runner starts those handlers.
+
+### Expected merge conflict zones
+
+- LOW: the `waitForToolHook` call sites and `dispatchLifecycle` in `runner.ts`.
+
+## 2026-12-08 - `sendUserMessage` can queue ahead of earlier input (senpi#3785)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: the `sendUserMessage` options (`ExtensionAPI`, `ReplacedSessionContext`, `SendUserMessageHandler`) gain `ahead?: boolean`, which queues the message before the input already waiting.
+- `packages/coding-agent/src/core/extensions/builtin/ask-user/tool.ts`: asynchronous and resumed answers are sent with `ahead: true`.
+
+### Why
+
+- An answer the agent asked for (an asynchronous ask-user answer) must reach the model before messages the user queued meanwhile.
+
+### Why an extension could not handle it
+
+- The option is the public surface the ask-user builtin delivers its answer through.
+
+### Expected merge conflict zones
+
+- LOW: three `sendUserMessage` option literals in `types.ts` and the answer delivery in `ask-user/tool.ts`.
+
+## 2026-11-15 - Extensions load by placement and read it as `pi.placement` (senpi#6756)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: new `ExtensionPlacement` (`"fused" | "hand" | "hosted-hand"`). `ExtensionSessionProfile.side?` is replaced by a required `placement`, and `DEFAULT_EXTENSION_SESSION_PROFILE` carries `placement: "fused"`. `ExtensionAPI` gains the read-only `placement`. The `HandlerRegistrationOptions.runs` doc names which placement registers what.
+- `packages/coding-agent/src/core/extensions/loader.ts`: `ExtensionSessionOptions.side?` is replaced by `placement?` (absent: `"fused"`). `sessionProfile()` fills it, `createExtensionAPI` puts it on `pi`, and `pi.on` registers a handler declared `runs` only when `registersSide(placement, runs)` holds. `loadExtensions` takes its options through a generic that types every key it does not name as `never`, so a stray key (the removed `side` included, also from a spread) fails to compile instead of being ignored.
+- `packages/coding-agent/src/core/extensions/placement.ts` (new): `registersSide`, exhaustive over the placements. `"hand"` (a split-local hand) does not register `runs: "brain"`; `"fused"` and `"hosted-hand"` register both sides.
+
+### Why
+
+- No caller set a side, so the `runs` filter was inert, and nothing told an extension where it ran. A hosted hand loaded with a hand side would have dropped every `runs: "brain"` loop hook, although the hosted loop forwards those events to it (the hand is the extensions' home). One placement value, set by the host that builds the runtime, now drives both the filter and what the extension reads.
+
+### Why an extension could not handle it
+
+- The registration filter and the `pi` object are the loader's; an extension cannot learn its own placement or keep the loader from dropping its handlers.
+
+### Expected merge conflict zones
+
+- LOW: `ExtensionSessionProfile`, `DEFAULT_EXTENSION_SESSION_PROFILE`, the Session Context block at the head of `ExtensionAPI` and the `HandlerRegistrationOptions.runs` doc in `types.ts`.
+- LOW: the type import list, `ExtensionSessionOptions`/`sessionProfile()`, the head of the `api` object in `createExtensionAPI`, the `runs` check in `pi.on`, and the `loadExtensions` signature in `loader.ts`.
+
+## 2026-10-30 - Extension failures carry a user-facing contract; the runner logs their stacks (senpi#4990)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionError` gains optional `userFacing` (`UserFacingErrorInfo`: `code`, `message`, `action?`, `docsUrl?`); `stack` stays for programmatic listeners and is documented as never rendered.
+- `packages/coding-agent/src/core/extensions/runner.ts`: every capture site builds its error through `extensionFailureFields` (message, stack, user-facing contract), and `emitError` records each failure in the debug log through `recordExtensionFailure` before notifying listeners.
+- `packages/coding-agent/src/core/extensions/index.ts`: exports `UserFacingError`, `userFacingErrorOf` and `UserFacingErrorInfo`.
+- `packages/coding-agent/src/core/extensions/session-move-emit.ts`: a failed `session_move_export`/`session_move_import` handler is recorded through `extensionFailureFields`, and `SessionMoveFailure` carries `userFacing`.
+
+### Why
+
+- `packages/coding-agent/src/core/extensions/types.ts`: an extension had no typed way to say a failure is meant for the user, so a coded, actionable failure was rendered like a crash.
+- `packages/coding-agent/src/core/extensions/runner.ts`: hosts rendered `err.stack` on screen; it now has one home, the debug log.
+- `packages/coding-agent/src/core/extensions/index.ts`: extensions import the contract from the public package.
+- `packages/coding-agent/src/core/extensions/session-move-emit.ts`: a session-move handler failure is an extension failure like any other.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/core/extensions/types.ts`: the error record and its listeners are the runner's contract with every host.
+- `packages/coding-agent/src/core/extensions/runner.ts`: handler failures are caught inside the runner before any extension sees them.
+- `packages/coding-agent/src/core/extensions/index.ts`: the public export surface is core.
+- `packages/coding-agent/src/core/extensions/session-move-emit.ts`: handler failures are caught inside the emitter.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/core/extensions/types.ts`: the `ExtensionError` interface and the type import block.
+- `packages/coding-agent/src/core/extensions/runner.ts`: the `catch` blocks of the emit helpers (`emitProjectTrustEvent`, provider and virtual-model registration, `reportHandlerFailure`, boundary entries, session-before, model_select, tool_result, user_bash, before_provider_request/headers, input), `emitError`, and the import block.
+- `packages/coding-agent/src/core/extensions/index.ts`: the export list next to `wrapRegisteredTool`.
+- `packages/coding-agent/src/core/extensions/session-move-emit.ts`: the `SessionMoveFailure` interface and the `failed` case.
+
+## 2026-12-07 - The prompt wrapper passes the editor dialog's options through (senpi#8239)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts`: the UI prompt wrapper forwards `editor`'s `opts` (signal, timeout, tool call) to the mode's UI, as it already did for `select`, `confirm` and `input`.
+
+### Why
+
+- The wrapper called `ui.editor(title, prefill)` and dropped the options, so an extension's abort signal or timeout never reached the editor dialog; under RPC it stayed pending until the session closed and rejected it (#5703).
+
+### Why an extension could not handle it
+
+- The wrapper sits between every extension's `ctx.ui` and the mode's UI.
+
+### Expected merge conflict zones
+
+- LOW: the `editor` line of `wrapUIPromptContext`.
+
+## 2026-12-06 - InputSource gains session_control (senpi#8229)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `InputSource` gains `"session_control"`, a delivery offered while a blocking question waits; only `handled` applies to it.
+
+### Why
+
+- While a blocking ask-user question waited, a message the user typed or sent through a messenger was queued as a steer behind the blocking tool, so the question waited for its 30-minute timeout and Stop dropped the message (#3774, #3786). Ported from #3777.
+
+### Why an extension could not handle it
+
+- `InputSource` is the extension API's own type.
+
+### Expected merge conflict zones
+
+- LOW: the `InputSource` declaration.
+
+## 2026-12-05 - Permission prompts carry the request as fields (#8149)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/types.ts`: new `PermissionPromptRequest` and `ExtensionUIDialogOptions.permissionRequest`, the structured request a permission prompt raises.
+- `packages/coding-agent/src/core/extensions/index.ts`: re-exports `PermissionPromptRequest`.
+
+### Why
+- RPC clients had to parse the prompt's prose title to show an approval card (senpi#2710).
+
+### Why an extension could not handle it
+- The dialog options type is the extension UI contract; the RPC frame builders read it, so the field must be declared there.
+
+### Expected merge conflict zones
+- LOW: one optional field and one interface next to `toolCallId` / `parentToolCallId` in `ExtensionUIDialogOptions`; one line in the type re-export list.
+
+## 2026-11-02 - Trust-state reads skip the lock when the state file is absent (senpi#5096)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/hooks/trust-storage.ts`: `FileHookStateStorage.read()` returns the empty trust state without taking the `proper-lockfile` lock when `hooks-state.json` does not exist. The lock-and-re-read path is unchanged for a file that exists but is unparsable, so the ABA revalidation for legacy in-place writers (truncated-then-published snapshots) is preserved. `FileHookStateStorageOptions.acquireLock` (optional; the real `proper-lockfile` lock by default) is the lock that `read()` and `update()` take, so a test can observe which reads lock without replacing the module.
+
+### Why
+
+- In a normal session with no trusted hooks, every read created and removed a `hooks-state.json.lock` directory in the agent directory and in `<cwd>/.senpi`, even though there was nothing to revalidate. That lock churn was the hottest filesystem-event source in the 20-session soak (#4999). Writers publish atomically by rename, so an absent file needs no exclusion and a concurrent publish is picked up by the next read, matching the async `readAsync` path which never locked.
+
+### Why an extension could not handle it
+
+- Hook trust storage is the builtin `hooks` extension's own persistence layer, wired directly into the session's trust checks; no extension hook interposes on its read path.
+
+### Expected merge conflict zones
+
+- LOW: the `read()` method of `FileHookStateStorage` is also touched by neighbouring trust-storage work, but those change the lock/re-read branches for present-but-malformed snapshots, not the absent-file early return added here.
+
+## 2026-11-22 - show_html_page reports an inline display from the client's inline_html capability (senpi#6346)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ExtensionUIContext.capabilities.inlineHtml` and `ExtensionToolContext.inlineHtml` are new; the runner reads the latter from its current UI (live through its prompt wrapper) or, on a runtime without a session, from the brain's call facts (`bindSessionlessFacts({ inlineHtmlOf })`), and exposes `rendersHtmlInline()`.
+
+### Why
+
+- show_html_page read the `app` prompt surface as "this host renders the page inline", but the prompt surface only says how replies are formatted, so a client that opens with `app` and renders no pages got a result claiming the reader saw the page (senpi#6346).
+
+### Why an extension could not handle it
+
+- The tool's result depends on what the connected RPC client declared in the handshake, and only the RPC connection handler, the extension runner's tool context and the brain/hand call wire carry that to the tool.
+
+### Expected merge conflict zones
+
+- LOW: the touched spots are fork-only additions next to the senpi#6921 `promptSurface` plumbing.
+
+## 2026-12-08 - Direct .mjs and .mts extension files load; other direct files get a notice (senpi#4049)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/loader.ts`: `discoverExtensionsInDir` accepts direct files through the shared `isExtensionSource` (`.ts`, `.js`, `.mts`, `.mjs`, from the new fork-only `extension-source.ts`) instead of its own `.ts`/`.js` check, collects every other direct file it passes over, and `discoverAndLoadExtensions` appends one `unsupportedExtensionWarning` per skipped file to the load result's warnings.
+
+### Why
+
+- An ESM extension written as `.mjs` or `.mts` in an extensions directory was silently ignored, while the same file named `.js` loaded. The loader, the package resolver and the reload watcher each kept their own suffix list, so they could also disagree about which files are extensions.
+
+### Why an extension could not handle it
+
+- Directory discovery decides which files ever become extensions; it runs before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the direct-file branch of `discoverExtensionsInDir` and the return of `discoverAndLoadExtensions`.
+
+## 2026-11-03 - ExtensionRunner.getHandlerExtensionPaths (senpi#3121)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts`: new `getHandlerExtensionPaths(eventType)` returns the paths of the extensions that registered a handler for an event, in load order.
+
+### Why
+
+- `packages/coding-agent/src/core/extensions/runner.ts`: resume admission must tell a user's compaction owner apart from the builtin `session_before_compact` handlers, which `hasHandlers()` cannot do.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/core/extensions/runner.ts`: the handler registry is private runner state.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/core/extensions/runner.ts` next to `hasHandlers()`.
+
+## 2026-10-23 - Idle-editor Escape capability (senpi#4050)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: add optional `ExtensionUIContext.onIdleEscape`, a synchronous consuming handler reached only after the TUI's existing focused-surface and running-work controls.
+
+### Why
+
+- `packages/coding-agent/src/core/extensions/types.ts`: a parked goal must not consume raw Escape before a dialog, question, autocomplete or bash control.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/core/extensions/types.ts`: only the host knows when its normal Escape priority chain has reached the idle editor.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/core/extensions/types.ts`: the optional method beside `onTerminalInput`; non-TUI and hand-built contexts may omit it.
+
+## 2026-12-05 - Reset shutdownStarted and reopen handle ledgers when an active runner restarts via session_start (senpi#8095)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts` and `packages/coding-agent/src/core/extensions/extension-handle-ledger.ts`: when an active (non-stale) `ExtensionRunner` dispatches `session_start` (such as failed-reload recovery), reset `shutdownStarted = false` and reopen its non-builtin handle ledgers via `reopenRunnerHandles()` so a subsequent `dispose()` still delivers `session_shutdown { reason: "quit" }` and reclaims recovered resources.
+
+### Why
+
+- senpi#7546 (senpi#8072 K6): `emitSessionShutdownEvent` sets `shutdownStarted = true` and closes handle ledgers on `reason: "reload"`; without resetting on recovery `session_start`, `invalidate()` during a later `dispose()` skipped `startShutdownOnRetirement` and leaked revived kernels and handles.
+
+### Why an extension could not handle it
+
+- `ExtensionRunner.shutdownStarted` and `ExtensionHandleLedger` are private host lifecycle internals.
+
+### Expected merge conflict zones
+
+- LOW: `dispatchEmit` in `packages/coding-agent/src/core/extensions/runner.ts` and `reopenRunnerHandles` in `packages/coding-agent/src/core/extensions/extension-handle-ledger.ts`.
+
+## 2026-12-05 - Session-bound execution attribution (#8086)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/types.ts` describes the optional per-invocation session executor. `packages/coding-agent/src/core/extensions/runner.ts` exposes it with the existing active-runner guard.
+
+### Why
+- A session-wide callback cannot identify which of two overlapping cells requested work.
+
+### Why an extension could not handle it
+- The runner creates trusted invocation contexts; user-supplied arguments must not choose a transcript parent.
+
+### Expected merge conflict zones
+- LOW: tool context construction and its session actions.
+
+## 2026-12-05 - Target tool hook registrations by exact name (#8084)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/types.ts` and `packages/coding-agent/src/core/extensions/loader.ts` accept and retain per-registration tool names. `packages/coding-agent/src/core/extensions/runner.ts` and `packages/coding-agent/src/core/extensions/two-sided-forwarding.ts` select matching handlers before lifecycle, context, or forwarding work.
+
+### Why
+- A handler interested only in writes should incur no hook costs on an unrelated read. Undeclared handlers remain global.
+
+### Why an extension could not handle it
+- A guard inside a handler runs after the host has created its context and announced the handler.
+
+### Expected merge conflict zones
+- LOW: the `pi.on` overloads and loader registration, runner tool dispatch, and forwarding ordinal assignment.
+
+## 2026-11-22 - Let extensions respect defaultTools when enabling tools (senpi#3838)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts` adds the optional `respectDefaultTools` flag to `setActiveTools`. `packages/coding-agent/src/core/extensions/loader.ts` passes it through to the session.
+
+### Why
+
+- An extension restoring a previous toolset needs to respect current settings without changing existing callers of `setActiveTools`.
+
+### Why an extension could not handle it
+
+- The extension API needs to forward the option to the session that owns the effective selection.
+
+### Expected merge conflict zones
+
+- LOW: the `setActiveTools` signature and loader forwarding.
+
+## 2026-12-04 - `ExternalDeliverAs` takes `notice` (senpi#7964)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/session-control-types.ts`: `ExternalDeliverAs` adds `"notice"`, and `isSessionControlDeliveryDetails` accepts it.
+
+### Why
+
+- `pi.session.admitExternalMessage` can deliver a message that never starts or adds a turn.
+
+### Why an extension could not handle it
+
+- The type and predicate are the public admission contract.
+
+### Expected merge conflict zones
+
+- LOW: `ExternalDeliverAs` and `isSessionControlDeliveryDetails`.
+
+## 2026-12-01 - Revert policy `"turn"` on the extension settings surface (senpi#7989)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `RetryFallbackSettings.revertPolicy` and `ExtensionSessionSettings.setFallbackRevertPolicy` accept `"turn"`, the new default; `builtin/model-fallback/ui.ts` offers it in the `/model-fallback` menu.
+
+### Why
+
+- A fallback now ends with its turn unless the settings opt into staying (senpi#7989); extensions that read or set the policy must see the default.
+
+### Why an extension could not handle it
+
+- The type is the public extension contract itself.
+
+### Expected merge conflict zones
+
+- LOW: `types.ts` `RetryFallbackSettings` and `ExtensionSessionSettings`.
+
+## 2026-12-01 - ctx.session.grants and the policySafe declaration (senpi#7944)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionContext.session?: ExtensionSessionFacts` with `grants: ReadonlySet<string> | undefined`; `SystemPromptHandlerOptions.policySafe` (base of `BeforeAgentStartHandlerOptions`, and the `model_select` registration options); `ExtensionContextActions.getSessionGrants`; `Extension.policySafeHandlers`.
+- `packages/coding-agent/src/core/extensions/loader.ts`: records `{ policySafe: true }` registrations of `before_agent_start` and `model_select`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ctx.session` returns a fresh copy of the session's grants on every read; without `extensions.prompt`, `emitBeforeAgentStart` and `emitModelSelect` still run every handler but keep the `systemPrompt` / `message` only of policy-safe ones.
+
+### Why
+
+- Extensions that bind sessions or inject per-user context (memory, instructions) must see the session's policy, and extension prompt text must not reach a session whose policy withholds it.
+
+### Why an extension could not handle it
+
+- The extension context and the composition of handler results belong to the runner.
+
+### Expected merge conflict zones
+
+- LOW: `ExtensionContext` after `sessionEnv`, `BeforeAgentStartHandlerOptions`, the `model_select` overload, `Extension` after `previewSafeHandlers`; the `getSessionEnv` binding and getter in `runner.ts`; the head of `emitModelSelect` and the result branch of `emitBeforeAgentStart`.
+
+## 2026-12-01 - Fill a browser field by secret reference; scrub the resolved value (senpi#7950)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionAPI.registerSecretResolver`, optional `ExtensionContext.resolveSecretForFill` (also in `ExtensionRuntimeContext`), `ExtensionRuntimeState.secretResolvers`, `ExtensionActions.secretScrub`; re-exports of the secret-fill types.
+- `packages/coding-agent/src/core/extensions/loader.ts`: the runtime gets a `SecretResolvers`; `pi.registerSecretResolver` validates at once and stages the registration like providers, so an extension that fails to load leaves no resolver.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `bindCore` copies `secretScrub`; the context's `resolveSecretForFill` resolves through the runtime's resolvers into the session scrub.
+
+### Why
+
+- A local Dori must fill a sign-in form with a mailed one-time code or a vault item without the value entering the model's context (senpi#7945). The model drives the browser from code and could read the field back, so the guarantee needs the session to scrub the value from everything it records.
+
+### Why an extension could not handle it
+
+- It is a new extension API surface: extensions register resolvers, and the eval extension resolves through `ctx`.
+
+### Expected merge conflict zones
+
+- MEDIUM: `types.ts` `ExtensionAPI` (after `registerDeviceMachine`), `ExtensionContext` (after `evalHandleHost`), `ExtensionRuntimeContext` pick list, `ExtensionRuntimeState` head, `ExtensionActions` head. LOW: `loader.ts` runtime literal head and `registerTool` neighbour; `runner.ts` runtime-context member list, `bindCore` head, `evalHandleHost` getter neighbour.
+
+## 2026-11-19 - session_stop: one stop for everything a session owns (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: new `session_stop` event (`SessionStopEvent { requestedBy: "user" | "agent", signal }`), its handler result `SessionStopResult { stopped, failed }` with `SessionStopItem` / `SessionStopFailedItem`, the per-owner `SessionStopOwnerReport` and `SessionStopReport { owners }`, the `pi.on("session_stop", ...)` overload, and the optional `ExtensionContext.stopSession(requestedBy)`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ExtensionRunner.emitSessionStop(requestedBy)` runs every `session_stop` handler through `runSessionStopHandlers` (new `session-stop-emit.ts`) under the `session_shutdown` handler budget and reports a handler that throws, answers something that is not a report (every item is checked, and a check that throws counts as not a report), or runs past the hard cap under `failed`; the extension context's `stopSession` calls it. `session_stop` is excluded from the generic `emit()`, so no caller can bypass the budget and the report.
+- `packages/coding-agent/src/core/extensions/index.ts`: re-exports the new `SessionStop*` types.
+- `packages/coding-agent/src/core/extensions/event-placement.ts`: places `session_stop` as `split`.
+
+### Why
+
+A user who said "do this, then stop" still had a goal continuing, persistent monitors that came back after a restart, and children running: stopping took `/goal clear`, `kill_bash` per watch and `/tasks` separately, and nothing removed a persistent monitor's restore record. One event every owner answers lets one command stop everything, with a report of what stopped and what could not.
+
+### Why an extension could not handle it
+
+The work lives in several extensions (goal, terminal, and outside packages such as a task engine); only the runner can reach every loaded extension's handlers and bound each one, and the context capability that starts the stop is created by the runner.
+
+### Expected merge conflict zones
+
+- LOW: the `SessionMoveImportEvent` neighborhood, the `ExtensionEvent` union and the `on(...)` overload list in `types.ts`; the context object in `runner.ts` next to `registerRunBackgroundJob`; the type export list in `index.ts`.
+
+## 2026-11-30 - an extension can register a handler as an observable read (senpi#7107)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/rpc-context.ts`: `ExtensionRpcObserveScope` (`"device" | "session"`) and `ExtensionRpcHandleOptions` with `observe`.
+- `packages/coding-agent/src/core/extensions/types.ts`: `pi.rpc.handle(name, handler, options?)` takes those options; the `Extension` record gains `rpcObserveScopes`; the two new types are re-exported.
+- `packages/coding-agent/src/core/extensions/loader.ts`: `handle` records the handler's observe scope beside the handler when `options.observe` is set.
+- `packages/coding-agent/src/core/extensions/rpc-request.ts`: `readObservableExtensionState` reaches only a handler registered with `observe` and calls it with no request context; `ObservableReadError` carries `unknown_observable_request` (also for a handler that is not observable) or `ambiguous_observable_request` (a `"session"`-scoped handler read without a named session).
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ExtensionRunner.readObservableState` and the `ObservableReadError` re-export.
+
+### Why
+
+- senpi#7107: a status client could read an extension's state only by attaching to a session, which resumes it and lets the host park it again. The read needs a handler the extension itself declares side-effect free.
+
+### Why an extension could not handle it
+
+- Which handlers a host-level read may reach, and that it never receives a request context, is decided by the extension runner, not by any one extension.
+
+### Expected merge conflict zones
+
+- LOW: the `rpc.handle` signature in `types.ts`; the `rpc.handle` body in `loader.ts`; `requestRpc` in `runner.ts`.
+
+## 2026-11-27 - `ExtensionUIContext.capabilities.answerer` (senpi#7593, senpi#7572)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: optional read-only `capabilities.answerer?: "present" | "absent"`; an RPC session reports `"absent"` while its run asked for a designated answerer and none is attached. Read it at ask time. Absent for every other UI, so an extension that never reads it behaves as before.
+- `packages/coding-agent/src/core/extensions/runner.ts`: the prompt-wrapped UI context reads `capabilities` through instead of copying it once, so a change while the session runs reaches every extension.
+
+### Why
+
+- A prompt raised in a run nobody may answer would wait forever; the permission system needs to know at ask time that nobody can answer.
+
+### Why an extension could not handle it
+
+- Which connections are attached to a run is known only to the RPC host; the UI context is the one channel from host to extensions.
+
+### Expected merge conflict zones
+
+- LOW: the `capabilities` field of `ExtensionUIContext` (one optional member beside `secretInput`); `wrapUIPromptContext` in `runner.ts` (one getter after the spread).
+
+## 2026-11-30 - `pi.session` reserves and restores turn numbers (senpi#7890)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/session-control-types.ts`: `AdmitExternalMessageInput.start_turn_epoch`, admission kind `busy`, `SessionControlActions.reserveTurnsThrough(epoch)` and `restoreTurnEpoch(epoch)`.
+- `packages/coding-agent/src/core/extensions/loader.ts`: `pi.session.reserveTurnsThrough` and `pi.session.restoreTurnEpoch` forward to the bound session.
+
+### Why
+
+- oh-my-openagent#15871: the omo gateway, an extension, reserves turn ids for queued follow-ups and restores the session's issued ids after an engine restart.
+
+### Why an extension could not handle it
+
+- `pi.session` is the engine's own surface; the numbers live in the session's admission.
+
+### Expected merge conflict zones
+
+- LOW: the `session:` block of `loader.ts`'s API object.
+
+## 2026-11-30 - Retiring an extension generation delivers its session_shutdown first (senpi#7785)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ExtensionRunner.invalidate(message, shutdown?)` delivers `session_shutdown` (default `{ reason: "quit" }`) before it retires a generation that never had one dispatched. A host emission (`emitSessionShutdownEvent`, which every runtime dispose, replacement and reload path already does first) marks the generation, so it is never delivered twice. New `whenRetired()` settles once those handlers have settled or used up the `session_shutdown` handler budget; the runner then closes the handles its extension instances still hold (`reclaimRunnerHandles`, senpi#2292), as on the emitted path.
+- `packages/coding-agent/src/core/extensions/retirement-shutdown.ts` (new): starts each handler in order under the shutdown handler budget (`runBudgetedHandler`, with its `signal`) while its ctx is still live, because retirement is synchronous. A handler's synchronous part, where extensions stop their timers, listeners and watchers, runs before the generation goes stale. In its asynchronous remainder `StaleExtensionContextError` and `SessionDisposedError` are dropped (the session it served is gone); any other failure, and a handler past its budget, is reported as an extension error.
+
+### Why
+
+- A bare `AgentSession.dispose()` (an SDK host, an RPC host's own disposal, a test) retired the generation without `session_shutdown`, so every extension teardown kept there was skipped. The handoff-hint prompt-cache timer stayed armed for ~300 s per disposed session holding that session's extension context, then threw `StaleExtensionContextError` into unrelated work (senpi#7785). User extensions' timers and sockets were not reclaimed either.
+
+### Why an extension could not handle it
+
+- Extensions cannot observe a retirement they are never told about; the runner owns the generation's lifecycle.
+
+### Expected merge conflict zones
+
+- LOW: `invalidate()` and the `isSessionShutdown` line in `dispatchEmit` in `runner.ts`.
+
+## 2026-11-29 - resources_discover may return a skill allow-list (senpi#7778)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ResourcesDiscoverResult.skillAllowList?: readonly string[]`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `emitResourcesDiscover` intersects every returned list and returns it as `skillAllowList` when any handler set one.
+
+### Why
+
+- senpi#7777: the one gate for which skills a session lists, settable by an extension (oh-my-openagent's `enabled_skills`).
+
+### Why an extension could not handle it
+
+- The event result type and its aggregation are the extension contract itself.
+
+### Expected merge conflict zones
+
+- LOW: the end of `ResourcesDiscoverResult` in `types.ts`; the accumulator and return of `emitResourcesDiscover` in `runner.ts`.
+
+## 2026-11-28 - ctx.instructionScope (omo#15455, #7665)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionContext.instructionScope?` (read-only) and `ExtensionContextActions.getInstructionScope?`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: the context getter returns the bound action's value; absent where no session backs the runner (meaning the default scope).
+
+### Why
+
+- The rules, nested-agents-md and TTSR builtins read instruction files from disk and must honour `contextFiles.agentDirOnly` / `contextFiles.stopAt` exactly as the context-file loader does.
+
+### Why an extension could not handle it
+
+- The value is resolved from the user's settings layer, which extensions cannot tell apart from a project's through `pi.getSettings()`.
+
+### Expected merge conflict zones
+
+- LOW: the `ExtensionContext` field list and the runner's context getters.
+
+## 2026-11-28 - The extension loader's served-module table is exported for the bundle manifest (senpi#7662)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/loader.ts`: `VIRTUAL_MODULES` is exported. Its entries are unchanged.
+
+### Why
+
+- The bundle build reads the compiled table's keys to write `extensionModules` into `dist/bundle/runtime-manifest.json`, so an embedder (oh-my-openagent's compiled binary) learns which modules the loader serves without parsing `loader.js`. senpi stops shipping that file once its exports point at the bundle.
+
+### Why an extension could not handle it
+
+- The table is the loader's own; only the loader module can expose it.
+
+### Expected merge conflict zones
+
+- LOW: the `VIRTUAL_MODULES` declaration line in `loader.ts`.
+
+## 2026-11-28 - Extensions get the host's own instance of every library subpath (senpi#7657)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/senpi-subpath-modules.ts` (new): `SENPI_SUBPATH_MODULES`, the host's namespace for every `@code-yeongyu/senpi/<subpath>` library export (`config`, `engine`, `engine-trust`, `host-probe`, `kill-guard`, `mcp-env-grants`, `model-coverage`, `pending-input`, `presenter-authority`, `private-fds`, `prompt-presets`, `session-worker-data`, `subscription-egress`, `supervisor-route`, `tools-core`). The programs and launcher entries (`rpc-entry`, `program-resume-startup`, `cli`, `valid-cwd`, `private-fd-startup-release`, `session-worker`, `kill-guard-command`, `bun-runtime`), the unpublished `client` and the `runtime-manifest.json` data export are not listed.
+- `packages/coding-agent/src/core/extensions/loader.ts`: `VIRTUAL_MODULES` spreads `SENPI_SUBPATH_MODULES` in place of its single `session-worker-data` entry.
+
+### Why
+
+- Inside a bundled or compiled senpi, an extension importing any other subpath resolved the package's per-file `dist/` copy. On an installed 2026.11.28-1, an extension importing the library subpaths made the bundled Node CLI read 2070 per-file modules, a second engine graph with its own module state and classes beside the bundle's.
+
+### Why an extension could not handle it
+
+- Which module instance an extension import resolves to is decided by the loader's virtual-module table.
+
+### Expected merge conflict zones
+
+- LOW: the end of the `VIRTUAL_MODULES` table and the import block of `loader.ts`.
+
+## 2026-11-28 - Correction: the runner's project-trust function still defaults to true (senpi#7633)
+
+### What changed
+
+- No code change. Correction to "2026-11-27 - The runner's project-trust function defaults to false (senpi#6362)": as merged, `isProjectTrustedFn` in `packages/coding-agent/src/core/extensions/runner.ts` still defaults to `() => true` until the runtime binds the real decision; the last commit of #7595 restored it.
+
+### Why
+
+- That entry described an earlier revision of #7595 and does not match the merged code.
+
+### Why an extension could not handle it
+
+- This corrects the tracker's record; nothing an extension sees changes.
+
+### Expected merge conflict zones
+
+- None: no code changes.
+
+## 2026-11-28 - admitExternalMessage refuses a full held set; folded entries name their deliveries (senpi#7628)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/session-control-types.ts`: `SessionControlDeliveryDetails` gains `folded_delivery_ids`; `admitExternalMessage` documents that it throws an error whose `code` is `held_deliveries_full` while the session holds `MAX_HELD_PEER_DELIVERIES` peer deliveries. `ExternalAdmissionKind` is unchanged.
+
+### Why
+
+- `pi.session.admitExternalMessage` was not bounded by the held cap, and a folded entry could not say which deliveries it carries.
+
+### Why an extension could not handle it
+
+- These are the types of the engine's own admission call and transcript entry.
+
+### Expected merge conflict zones
+
+- LOW: the `admitExternalMessage` declaration in `SessionControlActions`; the `SessionControlDeliveryDetails` interface.
+
+## 2026-11-28 - external_message_admitted extension event (senpi#7610)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/session-control-types.ts`: `ExternalMessageAdmittedEvent` (`type: "external_message_admitted"`, `delivery_id`, `text`).
+- `packages/coding-agent/src/core/extensions/types.ts`: the event joins the extension event union, with its `pi.on("external_message_admitted", ...)` overload.
+- `packages/coding-agent/src/core/extensions/event-placement.ts`: placed `loop`, as `session_control_wake`.
+
+### Why
+
+- Lets an extension act on a delivery another session sent the moment it is admitted, before any turn takes it (oh-my-openagent#15221 row 25).
+
+### Why an extension could not handle it
+
+- The event is the extension-facing contract itself; it carries only the delivery's id and the text the model reads.
+
+### Expected merge conflict zones
+
+- LOW: the `session_control_wake` neighbours in the event union, the `on()` overloads and the placement table.
+
+## 2026-11-27 - Distinguish queue position from queue depth (senpi#7590)
+
+### What changed
+- `session-control-types.ts`: `ExternalAdmissionResult` includes `queue_position` and the safe hold on pending admission receipts.
+
+### Why
+- A target's total backlog is not evidence of one caller's place in line.
+
+### Why an extension could not handle it
+- The runtime owns these return types.
+
+### Expected merge conflict zones
+- LOW: additive result fields.
+
+## 2026-11-27 - Filesystem policies can prune walked entries; late registration is refused (senpi#7576)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `FilesystemPolicy` gains optional `excludesEntry(canonicalPath, toolName)` and `prunesBelow(canonicalRoot, toolName)`; `FilesystemPolicyChecker` exposes `entryExclusionBelow(root, toolName)`; `registerFilesystemPolicy` returns `FilesystemPolicyRegistration` (`{ applied: true, entryPruning: true }` or `{ applied: false, reason }`); `ExtensionRuntimeState.filesystemPoliciesComposed`.
+- `packages/coding-agent/src/core/extensions/loader.ts`: `registerFilesystemPolicy` refuses, with a warning, a policy registered after the runtime's policies were composed, and answers the registration result.
+
+### Why
+
+- omo#12466: an extension guarding memory identities needs listing and search walks to leave other identities out at the source, including ones created while the walk runs. omo#15251: a policy registered after composition must not look applied.
+
+### Why an extension could not handle it
+
+- The walks run inside the built-in `find`, `ls` and `grep` tools; an extension sees only their finished results.
+
+### Expected merge conflict zones
+
+- MEDIUM: the `FilesystemPolicy` / `FilesystemPolicyChecker` block and `registerFilesystemPolicy` in `types.ts`; `registerFilesystemPolicy` in `loader.ts`.
+
+## 2026-11-28 - The public extension loader resolves generated default shims (#7597)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/generated-default-shim.ts` (new) resolves a generated default-extension shim in any agent dir to this process's in-process builtin factory, skips one whose target is gone, and leaves every other file to the regular import.
+- `packages/coding-agent/src/core/extensions/loader.ts` `discoverAndLoadExtensions` loads with that resolver, as `DefaultResourceLoader` does.
+
+### Why
+
+- Without it, the public loader imported a generated shim's URL, which can be another installation's builtin and its whole module graph.
+
+### Why an extension could not handle it
+
+- The loader picks the module for a discovered extension path before any extension runs.
+
+### Expected merge conflict zones
+
+- The `loadExtensions` call at the end of `discoverAndLoadExtensions` and the loader's import block.
+
+## 2026-11-27 - The runner's project-trust function defaults to false (senpi#6362)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts`: `isProjectTrustedFn` defaults to `() => false` until the runtime binds the real decision.
+
+### Why
+
+- An extension that reads project settings before binding must not see an unbound runner as trusted.
+
+### Why an extension could not handle it
+
+- The default lives in the runner that every extension context reads.
+
+### Expected merge conflict zones
+
+- LOW: the `isProjectTrustedFn` field initializer in `runner.ts`.
+
+## 2026-11-25 - `ctx.telemetryPermitted` (senpi#7446)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionContext.telemetryPermitted` and `ExtensionContextActions.getTelemetryPermitted`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: the getter, `false` on a runner with no session.
+
+### Why
+
+- An exporter has to apply the session's decision when it collects an event and again before it delivers a buffered one, so a revocation also drops what was buffered.
+
+### Why an extension could not handle it
+
+- The decision combines the host's setting with every caller's live answer, which only the host holds.
+
+### Expected merge conflict zones
+
+- LOW: `types.ts` next to `sessionEnv` and `getSessionEnv`; `runner.ts` next to `getSessionEnvFn`.
+
+## 2026-11-25 - ExternalAdmissionResult names the engine-turn cap (senpi#7138)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/session-control-types.ts`: `ExternalAdmissionResult` gains the optional `engine_turn_cap` (`held` only), and the `held` kind's doc covers a delivery the engine-turn cap stopped.
+
+### Why
+
+- `pi.session.admitExternalMessage` answered `started` for a delivery the cap kept from starting a turn (senpi#7138).
+
+### Why an extension could not handle it
+
+- This is the public admission result type itself.
+
+### Expected merge conflict zones
+
+- LOW: the `ExternalAdmissionResult` interface and the `ExternalAdmissionKind` doc comment.
+
+## 2026-11-22 - A tool can run the tool_result handlers for work it already did (senpi#7232)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionToolContext.reportToolResult(report)` runs the session's `tool_result` handlers for a result the calling tool reports (`toolName`, `input`, `content`, optional `details` and `isError`). No tool runs and no `tool_call` handler is asked. The event carries the id `<calling id>/reported-<n>` and `parentToolCallId`; it emits no `tool_execution_*` event and leaves no `nestedCalls` record. It resolves to `{ toolCallId, result, failures }` and never rejects for a handler failure.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `createToolContext()` defines `reportToolResult` and numbers the reports of one call. `emitToolResult()` also hands each handler that threw, timed out or was interrupted to the new dispatch option `onHandlerFailure`, in addition to the extension error listeners.
+- `packages/coding-agent/src/core/extensions/reported-tool-result.ts` (new, fork-only): the `ReportedToolResult`, `ReportedToolResultFailure` and `ReportedToolResultOutcome` types and `emitReportedToolResult()`, which builds the event.
+- `packages/coding-agent/src/core/extensions/two-sided-forwarding.ts` (fork-only): `ToolEventDispatchOptions.onHandlerFailure`.
+- `packages/coding-agent/src/core/extensions/types.ts`: new observe-only event `tool_call_ready` (`ToolCallReadyEvent`: `toolCallId`, `toolName`, optional `parentToolCallId`, `input`) with its `pi.on` overload and `ExtensionEvent` member. `packages/coding-agent/src/core/extensions/runner.ts`: `emitToolCallReady()` fires it with a deep copy of the arguments the call runs with, awaited before the tool runs under the call's and the turn's abort (an abort blocks the call); `emitToolCall()` calls it once the whole chain let the call run, and not when it serves one forwarded handler (`only`), whose chain ends where the call runs. A blocked call gets none. The session and loopless callers that skip `emitToolCall()` without a `tool_call` handler call `emitToolCallReady()` instead (see the core and RPC entries). `packages/coding-agent/src/core/extensions/index.ts` re-exports `ToolCallReadyEvent`. `packages/coding-agent/src/core/extensions/event-placement.ts` (fork-only): `tool_call_ready` is a `runtime` event.
+
+### Why
+
+- A codemode cell writes files without a `write` or `edit` call (its `write()` helper, `fs`, a child process, a Python cell), so those files skipped diagnostics and every other write hook. In a multi-harness build comparison, agents wrote most of their source that way.
+- The existing way to reach the hooks, `ctx.executeTool("write", ...)`, writes the file a second time: it can overwrite a change made in between, asks for permission again for a file that is already on disk, and can be blocked by a `tool_call` guard, which would hide the hook output. Running only the `tool_result` chain for the content on disk has none of those failure modes.
+
+### Why an extension could not handle it
+
+- A `tool_call` handler may redirect a call by mutating `event.input` (`tool_execution_start` is emitted before that chain runs), and handler order across extensions is load order, so no handler can be sure it sees the final arguments. Only the runner knows when the chain ended.
+- `tool_result` dispatch belongs to the runner: an extension can register a handler, but nothing public lets one run the other extensions' handlers, and the per-handler deadline, abort handling and hook lifecycle events live inside `emitToolResult()`.
+
+### Expected merge conflict zones
+
+- LOW: `ExtensionToolContext` in `types.ts` (one method after `executeTool`, one import line).
+- LOW: `createToolContext()` in `runner.ts` (one property, one counter, one import line).
+- LOW: the end of `emitToolCall()` in `runner.ts` (one `emit` call); the `ToolCallEvent` block, the `ExtensionEvent` union and the `pi.on` overloads in `types.ts` (one interface, one member, one overload).
+- MEDIUM: the three failure branches inside the `emitToolResult()` handler loop in `runner.ts` (one added call each), the same lines senpi#7073 and oh-my-openagent#14354 touched.
+
+## 2026-11-22 - Scope snapshot delivery to the subscribing client (senpi#4669)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/runner.ts` supplies a reply function valid only during the subscription notification, and `replayRpcState` runs that same notification for one receiver without a new subscription.
+
+### Why
+- Broadcasting a snapshot would send existing clients a duplicate initial event.
+
+### Why an extension could not handle it
+- Only the runner knows which RPC listener just subscribed.
+
+### Expected merge conflict zones
+- `onRpcEvent` listener registration.
+
+## 2026-11-19 - tool_result handlers still run for a tool an abort cut (senpi#7073)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts`: `emitToolResult()` hands the turn's abort signal to the hook wait only when it is not already aborted, so the `tool_result` handlers of a tool the abort cut run to completion as before; an abort that arrives during the wait still ends it.
+- `packages/coding-agent/src/core/extensions/tool-hook-wait.ts`: `SELF_BOUNDED_TOOL_HOOK_PATH` and `DEFAULT_TOOL_RESULT_HANDLER_TIMEOUT_MS` are module-private.
+
+### Why
+
+- senpi#7069 made the wait answer `aborted` at once for an already-aborted turn, which skipped the PostToolUse handlers after an abort mid-tool (fused equivalence case E09).
+
+### Why an extension could not handle it
+
+- The wait is the runner's own dispatch loop.
+
+### Expected merge conflict zones
+
+- LOW: the `waitForToolHook` call inside `emitToolResult()`.
+
+## 2026-11-19 - A tool hook handler cannot hold the tool loop (oh-my-openagent#14354)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/tool-hook-wait.ts` (new): `waitForToolHook()` waits on one handler until it settles, the turn's abort signal fires or a deadline passes; `toolResultHandlerTimeoutMs()` resolves the `tool_result` deadline (default 120 s, `SENPI_TOOL_RESULT_HANDLER_TIMEOUT_MS` overrides, 0 disables, the builtin hooks extension is exempt because its command hooks carry their own timeout).
+- `packages/coding-agent/src/core/extensions/runner.ts`: `emitToolResult()` waits on each handler through `waitForToolHook()`: past the deadline the handler is abandoned, the tool result continues without it, the hook run ends `failed` and an extension error names the extension and the elapsed time; an abort of the turn ends the wait. `emitToolCall()` has no deadline, and an abort of the turn ends its wait and blocks the call as `Operation aborted`.
+
+### Why
+
+- A `tool_result` handler that never settled held the tool loop forever. The await had no deadline and ignored the turn's abort signal, so Esc and an RPC interrupt did nothing, and an in-process handler leaves no child to kill.
+
+### Why an extension could not handle it
+
+- The wait is the runner's own dispatch loop; an extension cannot bound another extension's handler.
+
+### Expected merge conflict zones
+
+- MEDIUM: the handler call inside the `emitToolResult()` and `emitToolCall()` loops in `runner.ts`, plus one import line.
+
+## 2026-11-19 - session_start says when a host restart continued the session (senpi#7020)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `SessionStartEvent.continued?: boolean`, `true` when a host reopened the session because it was live when the previous host ended.
+
+### Why
+
+- A handler that suppresses work on a cold reopen (the goal extension's continuation-flood guard) must not suppress a session the restart merely interrupted.
+
+### Why an extension could not handle it
+
+- The event is emitted by the host's open; only the host knows why it reopened the session.
+
+### Expected merge conflict zones
+
+- LOW: one optional field on `SessionStartEvent`.
+
+## 2026-11-19 - `session_shutdown.closed` (oh-my-openagent#14313, senpi#7046)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `SessionShutdownEvent` gains `closed?: true`, set when a graceful close ended the session on request. The terminal builtin then records no monitor or background job to restore, loops end `stopped`, and an active goal is paused.
+
+### Why
+
+- oh-my-openagent#14313: a session closed on purpose must reopen with nothing restored and nothing held.
+
+### Why an extension could not handle it
+
+- The field is part of the public event contract that every extension's shutdown handler reads.
+
+### Expected merge conflict zones
+
+- LOW: the `SessionShutdownEvent` interface.
+
+## 2026-11-18 - ExtensionToolContext.promptSurface (senpi#6925)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionToolContext` gains the optional `promptSurface`: the prompt surface of the session the call belongs to. On a hand, that is the brain session's, sent with the call.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `createToolContext` serves `promptSurface`. On a session it comes from `getSystemPromptOptions().surface`; on a runtime without a session, from the new `bindSessionlessFacts({ promptSurfaceOf })`.
+
+### Why
+
+- senpi#6921 L2. A tool on a hand must report what the brain session's host does with its result.
+
+### Why an extension could not handle it
+
+- Only the runtime that runs a call knows the surface of the session the call belongs to.
+
+### Expected merge conflict zones
+
+- LOW: the end of `ExtensionToolContext` in `types.ts`; the tool-context fields and `bindSessionlessFacts` in `runner.ts`.
+
 ## 2026-11-17 - ExtensionToolContext.issuedByModel on hands (senpi#6920)
 
 ### What changed

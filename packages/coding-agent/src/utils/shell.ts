@@ -8,6 +8,7 @@ import {
 import { spawnSync } from "child_process";
 import { getBinDir } from "../config.ts";
 import { withCredentialProxy } from "../core/credential-proxy/runtime.ts";
+import { agentChildEnvironmentOf } from "../core/engine-only-env.ts";
 import { withKillGuardRuntime } from "../core/kill-guard/runtime.ts";
 import { withBundledBunCommands } from "./bundled-bun.ts";
 
@@ -216,8 +217,10 @@ export function getUserShellEnv(): NodeJS.ProcessEnv {
 	const hasBinDir = pathEntries.includes(binDir);
 	const updatedPath = hasBinDir ? currentPath : [binDir, currentPath].filter(Boolean).join(delimiter);
 
+	// An RPC host's supervisor hand-off stays in the host; the shell gets the origin attribution instead (senpi#5635).
+	// The launch's engine-only names stay in the engine too.
 	return withBundledBunCommands({
-		...process.env,
+		...agentChildEnvironmentOf(process.env),
 		[pathKey]: updatedPath,
 	});
 }

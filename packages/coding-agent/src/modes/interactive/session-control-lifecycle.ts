@@ -106,7 +106,11 @@ export function activateControlEndpoint(parts: ActivationParts): ActiveControlEn
 	};
 	return {
 		socket: parts.entry.socket,
-		wake: (reason) => void wake(reason),
+		wake: (reason) => {
+			// A relayed delivery the editor's submission held enters at the same edge (senpi#6258).
+			session.externalAdmission.readmitKept();
+			void wake(reason);
+		},
 		noteState: () => feed.publish("state"),
 		noteQuestions: () => feed.publish("question", { pending: [...surface.pendingQuestionIds()] }),
 		dispose,
@@ -114,9 +118,8 @@ export function activateControlEndpoint(parts: ActivationParts): ActiveControlEn
 }
 
 function editorHold(context: TuiControlContext): EditorHoldState {
-	const hold = context.surface.draftHold();
 	const revision = context.editorRevision();
-	return hold === undefined ? { revision } : { hold_reason: hold, revision };
+	return context.surface.submissionInFlight() ? { hold_reason: "draft", revision } : { revision };
 }
 
 async function sessionReferenced(

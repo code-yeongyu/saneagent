@@ -1,20 +1,20 @@
 /**
  * The host-side wire of the conditional idle handover: the `begin_handover` request a CLI sends,
- * the answers it gets, the refusal new work gets while a handover is pending, the identity fields
- * `get_protocol_info` gains, and the idle judgement over the session registry.
+ * the answers it gets and the identity fields `get_protocol_info` gains.
  *
  * `begin_handover` is answered with `success: true` whatever the verdict, so a client reads one
  * `data` shape: `{ state, operation_id, ... }` for an operation, `{ refused, detail }` for a refusal.
  */
 
+import type { HostInstall } from "./host-install.ts";
+import { type EngineBuildIdentity, engineIdentityOf } from "../../core/engine-build-identity.ts";
 import { writeDaemonEnvKeys } from "./host-daemon-env.ts";
 import { createHostDaemonPaths } from "./host-daemon-paths.ts";
 import { handoffHost } from "./host-handoff.ts";
 import type { HandoverAnswer, HandoverOutcome, HandoverView, IdleHandoverRequest } from "./host-idle-handover.ts";
 import { probeProtocolInfo } from "./host-probe.ts";
+import { parseEngineOrdinal } from "./host-protocol-info.ts";
 import type { RpcResponse } from "./rpc-types.ts";
-import { selectDrainVerdicts } from "./session-drain.ts";
-import type { RpcSessionRegistry } from "./session-registry.ts";
 import type { Duplex } from "node:stream";
 
 export const BEGIN_HANDOVER_COMMAND = "begin_handover";
@@ -44,6 +44,10 @@ export function parseBeginHandover(record: Readonly<Record<string, unknown>>): I
 	if (agent_dir !== undefined && (typeof agent_dir !== "string" || agent_dir === "")) {
 		return "agent_dir must be a non-empty string";
 	}
+	const targetEngine = parseTargetEngine(record.target_engine);
+	if (targetEngine === null) return "target_engine must be { text, ordinal: [y, m, d, n, epoch] }";
+	const allowDowngrade = record.allow_downgrade;
+	if (allowDowngrade !== undefined && typeof allowDowngrade !== "boolean") return "allow_downgrade must be a boolean";
 	return {
 		operationId: operation_id,
 		ifInstanceId: if_instance_id,
@@ -60,7 +64,17 @@ export function parseBeginHandover(record: Readonly<Record<string, unknown>>): I
 		...(mcpPresenterEnforcement !== undefined && { mcpPresenterEnforcement }),
 		...(policy !== undefined && { policy }),
 		...(agent_dir !== undefined && { agentDir: agent_dir }),
+		...(targetEngine !== undefined && { targetEngine }),
+		...(allowDowngrade === true && { allowDowngrade }),
 	};
+}
+
+/** `undefined` when the requester sent none (a CLI before senpi#7018), `null` when what it sent is malformed. */
+function parseTargetEngine(value: unknown): EngineBuildIdentity | undefined | null {
+	if (value === undefined) return undefined;
+	if (!isRecord(value) || typeof value.text !== "string") return null;
+	const ordinal = parseEngineOrdinal(value.ordinal);
+	return ordinal === undefined ? null : engineIdentityOf(value.text, ordinal);
 }
 
 export function beginHandoverResponse(id: unknown, answer: HandoverAnswer | string): Record<string, unknown> {
@@ -79,7 +93,7 @@ export function beginHandoverResponse(id: unknown, answer: HandoverAnswer | stri
 	};
 }
 
-export function handoverWire(view: HandoverView): Record<string, unknown> {
+function handoverWire(view: HandoverView): Record<string, unknown> {
 	return {
 		operation_id: view.operationId,
 		state: view.state,
@@ -89,21 +103,11 @@ export function handoverWire(view: HandoverView): Record<string, unknown> {
 	};
 }
 
-/** What a command carrying new work gets while a handover holds it back. */
-export function handoverRefusal(command: { readonly id?: string; readonly type: string }, view: HandoverView): object {
-	return {
-		...(command.id !== undefined && { id: command.id }),
-		type: "response",
-		command: command.type,
-		success: false,
-		error: `handover_pending: this host is handing over to runtime ${view.targetRuntimeBuildId} (operation ${view.operationId}); new work is admitted by its successor`,
-	};
-}
-
 export function withHostIdentity(
 	response: RpcResponse,
 	runtimeBuildId: string | undefined,
 	handover: HandoverView | undefined,
+	install?: HostInstall,
 ): object {
 	if (response.command !== "get_protocol_info" || !response.success) return response;
 	return {
@@ -111,28 +115,10 @@ export function withHostIdentity(
 		data: {
 			...response.data,
 			...(runtimeBuildId !== undefined && { runtimeBuildId }),
+			...(install !== undefined && { installPath: install.path, installPresent: install.present }),
 			...(handover !== undefined && { handover: handoverWire(handover) }),
 		},
 	};
-}
-
-/**
- * The safe idle point: no session opening (an in-flight request without a session), and every
- * listed session open, without an in-flight request and not busy by its activity snapshot - the
- * same per-session judgement a drain parks by. A retained session with no work is idle.
- */
-export function isHostIdle(
-	registry: Pick<RpcSessionRegistry, "list" | "peek">,
-	inFlight: ReadonlyMap<string | undefined, number>,
-): boolean {
-	if ((inFlight.get(undefined) ?? 0) > 0) return false;
-	const sessions = registry.list();
-	const verdicts = selectDrainVerdicts(
-		registry,
-		(sessionId) => (inFlight.get(sessionId) ?? 0) > 0,
-		() => {},
-	);
-	return verdicts.park.length + verdicts.gone.length === sessions.length;
 }
 
 /**
@@ -162,6 +148,8 @@ export async function performIdleHandover(context: {
 		hostArgs: request.hostArgs,
 		env,
 		expectedRuntimeBuildId: request.targetRuntimeBuildId,
+		...(request.targetEngine !== undefined && { successorEngine: request.targetEngine }),
+		...(request.allowDowngrade === true && { allowDowngrade: true }),
 		...(request.policy !== undefined && { policy: request.policy }),
 		launch: (argv) => ({
 			command: request.launch.command,

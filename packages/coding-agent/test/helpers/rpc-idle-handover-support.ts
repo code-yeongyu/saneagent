@@ -7,9 +7,9 @@
 import { writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { engineBuildIdentity } from "../../src/core/engine-build-identity.ts";
 import { daemonEnvironment } from "../../src/modes/rpc/host-daemon-env.ts";
 import { ensureHost } from "../../src/modes/rpc/host-ensure.ts";
-import { probeHost } from "../../src/modes/rpc/host-probe.ts";
 import { socketHostLaunchProfile } from "../../src/modes/rpc/protocol-identity.ts";
 import { computeRuntimeBuildId } from "../../src/modes/rpc/runtime-build-id.ts";
 import {
@@ -23,6 +23,7 @@ import {
 	type WireRecord,
 } from "./rpc-generation-support.ts";
 import { writeRpcModelsJson } from "./rpc-hermetic.ts";
+import { probeSandboxHost } from "./rpc-sandbox-host.ts";
 
 export interface HandoverBuild {
 	readonly hostArgs: readonly string[];
@@ -50,10 +51,15 @@ async function describeBuild(hostArgs: readonly string[]): Promise<HandoverBuild
 	return { hostArgs, runtimeBuildId: await computeRuntimeBuildId({ profile: profile.core }) };
 }
 
-export async function startHandoverRig(label: string, modelOrigin?: string): Promise<HandoverRig> {
+/** `env` adds to build A's daemon environment (a host tuning variable). */
+export async function startHandoverRig(
+	label: string,
+	modelOrigin?: string,
+	env: Readonly<Record<string, string>> = {},
+): Promise<HandoverRig> {
 	const qa = generationScratch(label);
 	try {
-		return await startRigIn(qa, modelOrigin);
+		return await startRigIn(qa, modelOrigin, env);
 	} catch (error) {
 		await reapProcessesUnder(qa.root);
 		await rm(qa.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
@@ -61,7 +67,11 @@ export async function startHandoverRig(label: string, modelOrigin?: string): Pro
 	}
 }
 
-async function startRigIn(qa: GenerationScratch, modelOrigin: string | undefined): Promise<HandoverRig> {
+async function startRigIn(
+	qa: GenerationScratch,
+	modelOrigin: string | undefined,
+	env: Readonly<Record<string, string>>,
+): Promise<HandoverRig> {
 	writeRpcModelsJson(qa.agentDir, modelOrigin ?? "http://127.0.0.1:1");
 	const buildA = await describeBuild(pluginBuild(qa, "build-a"));
 	const buildB = await describeBuild(pluginBuild(qa, "build-b"));
@@ -70,10 +80,10 @@ async function startRigIn(qa: GenerationScratch, modelOrigin: string | undefined
 		agentDir: qa.agentDir,
 		policy: { idleExitMs: 600_000 },
 		hostArgs: [...buildA.hostArgs],
-		env: generationEnv(qa),
+		env: { ...generationEnv(qa), ...env },
 		_test: { readinessTimeoutMs: 60_000, launch: supervisorLaunch },
 	});
-	const host = await probeHost({ socket: qa.socket });
+	const host = await probeSandboxHost(qa);
 	if (host?.instanceId === undefined || host.generation === undefined) throw new Error("build A did not answer");
 	return { qa, firstPid: ensured.pid, instanceId: host.instanceId, generation: host.generation, buildA, buildB };
 }
@@ -92,6 +102,7 @@ export function beginHandoverCommand(rig: HandoverRig, overrides: WireRecord = {
 		if_instance_id: rig.instanceId,
 		if_generation: rig.generation,
 		target_runtime_build_id: rig.buildB.runtimeBuildId,
+		target_engine: { text: engineBuildIdentity().text, ordinal: engineBuildIdentity().ordinal },
 		launch: { command: launch.command, args: launch.args },
 		host_args: rig.buildB.hostArgs,
 		env,

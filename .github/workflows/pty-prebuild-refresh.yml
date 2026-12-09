@@ -1,0 +1,247 @@
+name: PTY prebuild refresh
+
+# Rebuilds packages/pty's checked-in darwin-arm64 PTY prebuild from an open pull request's head on a hosted macOS
+# arm64 runner and commits it back to that pull request's branch. The checked-in prebuild is what a darwin-arm64
+# checkout loads (packages/pty/src/loader.ts) and what `npm run check:prebuild -w packages/pty` compares byte for
+# byte with a fresh macOS build, so a Rust change under crates/senpi-pty needs these bytes from a real Mac; a Linux
+# cross build cannot stand in. The commit names this run, so the binary's provenance is the run itself.
+#
+# The build job runs the pull request's code and holds no secret. The commit job runs none of it, but the checkout it
+# writes into and the artifact are both the pull request's, so it places and commits through
+# scripts/pty-prebuild-place.sh taken from this workflow's own commit (see that file for the checks), keeps the push
+# token in a push-only step, and pushes without force, so a branch that moved since the build is left untouched.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Number of an open pull request from this repository whose branch gets the rebuilt prebuild'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pty-prebuild-refresh-${{ inputs.pr }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24'
+  PREBUILD_PATH: packages/pty/native/prebuilds/darwin-arm64/senpi_pty.darwin-arm64.node
+
+jobs:
+  build:
+    name: Build darwin-arm64 PTY prebuild
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      ref: ${{ steps.pr.outputs.ref }}
+      sha: ${{ steps.pr.outputs.sha }}
+      sha256: ${{ steps.verify.outputs.sha256 }}
+    steps:
+      - name: Resolve the pull request head
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+
+          [[ "${PR}" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a pull request number, got '${PR}'"; exit 1; }
+          IFS=$'\t' read -r state cross ref sha < <(gh pr view "${PR}" --repo "${GITHUB_REPOSITORY}" \
+            --json state,isCrossRepository,headRefName,headRefOid \
+            --jq '[.state, (.isCrossRepository | tostring), .headRefName, .headRefOid] | @tsv')
+          [[ "${state}" == "OPEN" ]] || { echo "::error::#${PR} is ${state}, not open"; exit 1; }
+          [[ "${cross}" == "false" ]] || { echo "::error::#${PR} comes from a fork; only this repository's branches are refreshed"; exit 1; }
+          [[ "${ref}" != "${DEFAULT_BRANCH}" ]] || { echo "::error::#${PR} heads the default branch"; exit 1; }
+          echo "ref=${ref}" >> "${GITHUB_OUTPUT}"
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+          echo "Building #${PR} at ${ref} ${sha}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pr.outputs.sha }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      # The same toolchain resolution native-prebuilds.yml runs; rust-toolchain.toml selects the channel.
+      - name: Setup Rust
+        run: |
+          set -euo pipefail
+
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin
+          rustc -vV
+
+      - name: Rust lifecycle tests
+        run: cargo test -p senpi-pty --target aarch64-apple-darwin --locked
+
+      - name: Rebuild the checked-in prebuild
+        run: node packages/pty/native/check-prebuild-fresh.mjs --host darwin-arm64 --update
+
+      # A second build compared byte for byte with the file the first one wrote: the freshness gate passes on this head.
+      - name: Check prebuild freshness
+        run: node packages/pty/native/check-prebuild-fresh.mjs --host darwin-arm64
+
+      - name: Verify and probe the prebuild
+        id: verify
+        run: |
+          set -euo pipefail
+
+          description="$(file -b "${PREBUILD_PATH}")"
+          echo "${description}"
+          [[ "${description}" == Mach-O\ 64-bit* && "${description}" == *arm64* ]] || {
+            echo "::error::${PREBUILD_PATH} is not a Mach-O arm64 binary: ${description}"
+            exit 1
+          }
+          node scripts/probe-native-pty-lifecycle.mjs "${PREBUILD_PATH}"
+          sha256="$(shasum -a 256 "${PREBUILD_PATH}" | cut -d ' ' -f 1)"
+          echo "sha256=${sha256}" >> "${GITHUB_OUTPUT}"
+          echo "${PREBUILD_PATH}: ${description}, sha256 ${sha256}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload prebuild
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pty-prebuild-darwin-arm64
+          path: ${{ env.PREBUILD_PATH }}
+          if-no-files-found: error
+          retention-days: 14
+
+  commit:
+    name: Commit prebuild to the pull request branch
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The placement script comes from this workflow's own commit; the pull request's tree is only data here.
+      TRUSTED: ${{ github.workspace }}/trusted
+      CHECKOUT: ${{ github.workspace }}/pr
+    steps:
+      - name: Checkout the placement script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: trusted
+          sparse-checkout: scripts/pty-prebuild-place.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.build.outputs.sha }}
+          path: pr
+
+      # Recorded before the artifact touches anything; the commit and push steps refuse if .git/config differs.
+      - name: Record the checkout's git config
+        id: config
+        run: |
+          set -euo pipefail
+
+          digest="$("${TRUSTED}/scripts/pty-prebuild-place.sh" config-digest "${CHECKOUT}")"
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+
+      - name: Download prebuild
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: pty-prebuild-darwin-arm64
+          path: ${{ runner.temp }}/pty-prebuild
+
+      # The script checks the artifact (Mach-O arm64 dylib, size, sha256), refuses a destination with a symlink or a
+      # .git component anywhere in its path, writes through a temp file and rename(2), and compares object ids with
+      # fsmonitor and hooks off instead of diffing the work tree (senpi#8418 review).
+      - name: Place prebuild
+        id: place
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+
+          downloaded="${RUNNER_TEMP}/pty-prebuild/$(basename "${PREBUILD_PATH}")"
+          result="$("${TRUSTED}/scripts/pty-prebuild-place.sh" place "${CHECKOUT}" "${PREBUILD_PATH}" "${downloaded}" "${SHA256}")"
+          echo "${result}" >> "${GITHUB_OUTPUT}"
+          if [[ "${result}" == "changed=false" ]]; then
+            echo "The checked-in prebuild already matches this build; nothing to commit." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Commit prebuild
+        id: commit
+        if: steps.place.outputs.changed == 'true'
+        env:
+          PR: ${{ inputs.pr }}
+          SHA: ${{ needs.build.outputs.sha }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+          CONFIG_DIGEST: ${{ steps.config.outputs.digest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GIT_AUTHOR_NAME: YeonGyu-Kim
+          GIT_AUTHOR_EMAIL: code.yeon.gyu@gmail.com
+        run: |
+          set -euo pipefail
+
+          message="${RUNNER_TEMP}/pty-prebuild-commit-message"
+          cat > "${message}" <<EOF
+          build(pty): rebuild the darwin-arm64 prebuild on hosted macOS (#${PR})
+
+          Built from ${SHA} by ${RUN_URL}
+          (pty-prebuild-refresh.yml, macos-latest). The run's freshness check
+          rebuilt it and compared the bytes; sha256 ${SHA256}.
+          EOF
+          commit="$("${TRUSTED}/scripts/pty-prebuild-place.sh" commit "${CHECKOUT}" "${PREBUILD_PATH}" "${message}" "${CONFIG_DIGEST}")"
+          echo "sha=${commit}" >> "${GITHUB_OUTPUT}"
+
+      # The only step that holds the push token. It runs one git command, push, with no system or global config,
+      # fsmonitor off and hooks pointed at /dev/null, after checking .git/config still has the recorded digest. It
+      # computes that digest itself rather than running the placement script, so it executes nothing from a path that
+      # only the artifact download's own path checks keep the artifact from overwriting.
+      - name: Push to the pull request branch
+        if: steps.place.outputs.changed == 'true'
+        env:
+          # A PAT is required: a push made with GITHUB_TOKEN does not start the pull request's CI.
+          PUSH_TOKEN: ${{ secrets.UPSTREAM_AUTOMATION_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          REF: ${{ needs.build.outputs.ref }}
+          SHA: ${{ needs.build.outputs.sha }}
+          COMMIT: ${{ steps.commit.outputs.sha }}
+          CONFIG_DIGEST: ${{ steps.config.outputs.digest }}
+        run: |
+          set -euo pipefail
+
+          [[ -n "${PUSH_TOKEN}" ]] || { echo "::error::UPSTREAM_AUTOMATION_TOKEN is required so the pushed commit runs CI."; exit 1; }
+          [[ "${COMMIT}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit step produced no commit"; exit 1; }
+          head="$(gh pr view "${PR}" --repo "${GITHUB_REPOSITORY}" --json headRefOid --jq .headRefOid)"
+          [[ "${head}" == "${SHA}" ]] || { echo "::error::#${PR} moved from ${SHA} to ${head} during the build; dispatch again"; exit 1; }
+          [[ -d "${CHECKOUT}/.git" && ! -L "${CHECKOUT}/.git" && -f "${CHECKOUT}/.git/config" && ! -L "${CHECKOUT}/.git/config" ]] ||
+            { echo "::error::${CHECKOUT}/.git/config is not a regular file in a real .git directory; refusing to push"; exit 1; }
+          digest="$(sha256sum "${CHECKOUT}/.git/config" | cut -d ' ' -f 1)"
+          [[ "${digest}" == "${CONFIG_DIGEST}" ]] || { echo "::error::.git/config changed since checkout; refusing to push"; exit 1; }
+
+          auth="$(printf 'x-access-token:%s' "${PUSH_TOKEN}" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth}"
+          git_args=(-C "${CHECKOUT}" -c core.fsmonitor=false -c core.hooksPath=/dev/null
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}")
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+            git "${git_args[@]}" push "https://github.com/${GITHUB_REPOSITORY}.git" "${COMMIT}:refs/heads/${REF}"
+          echo "Pushed ${COMMIT} to ${REF}" >> "${GITHUB_STEP_SUMMARY}"

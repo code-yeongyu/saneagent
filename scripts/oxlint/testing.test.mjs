@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const sleepCode = "senpi-testing(no-fixed-sleep)";
 const flakeCode = "senpi-testing(no-flake-masking)";
+const mockCode = "senpi-testing(no-module-mock)";
+const catalogCode = "senpi-testing(no-literal-catalog-lookup)";
 
 // Exercise the ratchet configuration (the shipped config that enables these rules), not a
 // test-only visitor: losing its jsPlugins entry must fail too. The fixture tree symlinks the
@@ -20,10 +22,10 @@ const fixtureRoot = () => {
 	return dir;
 };
 
-const lint = (source) => {
+const lint = (source, name = "fixture.test.ts") => {
 	const dir = fixtureRoot();
 	try {
-		const file = join(dir, "fixture.test.ts");
+		const file = join(dir, name);
 		writeFileSync(file, source);
 		const result = spawnSync(
 			process.execPath,
@@ -44,7 +46,7 @@ const lint = (source) => {
 	}
 };
 
-const findings = (source, code) => lint(source).filter((d) => d.code === code);
+const findings = (source, code, name) => lint(source, name).filter((d) => d.code === code);
 
 describe("no-fixed-sleep through the ratchet lint configuration", () => {
 	for (const [name, source] of [
@@ -227,4 +229,92 @@ describe("no-flake-masking through the ratchet lint configuration", () => {
 			assert.deepEqual(findings(source, flakeCode), []);
 		});
 	}
+});
+
+describe("no-module-mock through the ratchet lint configuration", () => {
+	for (const [name, source] of [
+		["bun mock.module", 'import { mock } from "bun:test"; mock.module("./db", () => ({}));'],
+		["an aliased bun mock", 'import { mock as m } from "bun:test"; m.module("./db", () => ({}));'],
+		["a bun namespace import", 'import * as bun from "bun:test"; bun.mock.module("./db", () => ({}));'],
+		["a require-destructured bun mock", 'const { mock } = require("bun:test"); mock.module("./db", () => ({}));'],
+		[
+			"a createRequire-destructured bun mock",
+			'import { createRequire } from "node:module"; const { mock } = createRequire(import.meta.url)("bun:test"); mock.module("./db", () => ({}));',
+		],
+		[
+			"an import()-destructured bun mock",
+			'const { mock } = await import("bun:test"); mock.module("./db", () => ({}));',
+		],
+		["a mock read directly off require", 'require("bun:test").mock.module("./db", () => ({}));'],
+		[
+			"a mock read directly off createRequire",
+			'import { createRequire } from "node:module"; createRequire(import.meta.url)("bun:test").mock.module("./db", () => ({}));',
+		],
+		["a const alias of mock", 'import { mock } from "bun:test"; const m = mock; m.module("./db", () => ({}));'],
+		["a bun:test vi.mock alias", 'import { vi } from "bun:test"; vi.mock("./db", () => ({}));'],
+		["vi.mock", 'vi.mock("./db");'],
+		["vi.mock with a factory", 'import { vi } from "vitest"; vi.mock("./db", () => ({ query: vi.fn() }));'],
+		["vi.doMock", 'vi.doMock("./db");'],
+		["jest.mock", 'jest.mock("./db");'],
+		["jest.unstable_mockModule", 'import { jest } from "@jest/globals"; jest.unstable_mockModule("./db", () => ({}));'],
+	]) {
+		it(`reports ${name}`, () => {
+			const found = findings(source, mockCode);
+			assert.equal(found.length, 1);
+			assert.match(found[0].message, /Inject the dependency instead/);
+		});
+	}
+
+	for (const [name, source] of [
+		["a bun mock() function", 'import { mock } from "bun:test"; const fn = mock(() => 1);'],
+		["vi.fn", "const fn = vi.fn();"],
+		["vi.spyOn", "vi.spyOn(api, 'load');"],
+		["a bun:test vi.fn", 'import { vi } from "bun:test"; const fn = vi.fn(); vi.spyOn(api, "load");'],
+		["bun spyOn", 'import { spyOn } from "bun:test"; spyOn(api, "load");'],
+		["vi.mock with { spy: true }", 'vi.mock("./db", { spy: true });'],
+		["an unrelated .module( call", 'angular.module("app", []);'],
+		["a mock.module whose mock is not from a test framework", 'import { mock } from "./helpers"; mock.module("./db");'],
+		["a local vi that shadows the global", 'import { vi } from "./fake-vi"; vi.mock("./db");'],
+	]) {
+		it(`allows ${name}`, () => {
+			assert.deepEqual(findings(source, mockCode), []);
+		});
+	}
+});
+
+describe("no-literal-catalog-lookup through the ratchet lint configuration", () => {
+	for (const [name, source] of [
+		["getModel", 'const model = getModel("anthropic", "claude-opus-4-5");'],
+		["getBuiltinModel", 'const model = getBuiltinModel("openai", "gpt-5");'],
+		["a template literal id", "const model = getModel(`openrouter`, `openai/gpt-5`);"],
+		["a member getModel", 'const model = compat.getModel("google", "gemini-3.5-flash");'],
+		["a registry find", 'const model = modelRegistry.find("anthropic", "claude-opus-4-5");'],
+		["getImageModel", 'const model = getImageModel("openai", "gpt-image-2");'],
+		["getBuiltinClassifierModel", 'const model = getBuiltinClassifierModel("typesafe", "drex-max");'],
+		["a typed runtime lookup", 'const model = runtime.getModelOfType("image", "openai", "gpt-image-2");'],
+	]) {
+		it(`reports ${name}`, () => {
+			const found = findings(source, catalogCode);
+			assert.equal(found.length, 1);
+			assert.match(found[0].message, /catalogModel\(\)/);
+		});
+	}
+
+	for (const [name, source] of [
+		["a runtime-registered provider", 'const model = getModel("faux", "faux-1");'],
+		["a provider unknown to the catalog", 'const model = getModel("extension-custom", "m-1");'],
+		["a computed id", 'const model = getModel("anthropic", modelId);'],
+		["a computed provider", 'const model = getModel(provider, "claude-opus-4-5");'],
+		["a typed lookup with a computed id", 'const model = runtime.getModelOfType("image", "openai", modelId);'],
+		["an array find", "const hit = models.find((model) => model.reasoning);"],
+		["a capability pick", 'const model = catalogModel("anthropic", "anthropic-messages");'],
+	]) {
+		it(`allows ${name}`, () => {
+			assert.deepEqual(findings(source, catalogCode), []);
+		});
+	}
+
+	it("leaves production sources alone", () => {
+		assert.deepEqual(findings('const model = getModel("anthropic", "claude-opus-4-5");', catalogCode, "defaults.ts"), []);
+	});
 });

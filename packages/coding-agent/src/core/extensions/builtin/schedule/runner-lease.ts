@@ -16,7 +16,12 @@ import {
 	reclaimLockState,
 	unlinkIfPresent,
 } from "../terminal/lease-file.ts";
-import { ownProcessStartedAtMs, processBootAtMs, sameBoot, sameProcessStart } from "../terminal/process-identity.ts";
+import {
+	ownProcessStartedAtMs,
+	processBootAtMs,
+	sameBootAsOwn,
+	sameProcessStart,
+} from "../terminal/process-identity.ts";
 import { readProcessStartMs } from "../terminal/process-start-probe.ts";
 import { type RunnerIdentity, runnersDir } from "./store.ts";
 
@@ -25,7 +30,7 @@ export const RUNNER_HEARTBEAT_STALE_MS = 120_000;
 /** How often a runner refreshes its heartbeat. */
 export const RUNNER_HEARTBEAT_INTERVAL_MS = 30_000;
 /** Assumed delivery time limit when a lock does not state one (the CLI default). */
-export const DEFAULT_MAX_DELIVERY_MS = 900_000;
+const DEFAULT_MAX_DELIVERY_MS = 900_000;
 
 /** Leases carry the `--exec` command and locks the session id: owner-only, like the job files. */
 const PRIVATE = { mode: 0o600 } as const;
@@ -40,14 +45,21 @@ function leasePath(dir: string, pid: number): string {
 
 export async function writeRunnerLease(
 	dir: string,
-	lease: { readonly startedAt: number; readonly watch: boolean; readonly exec: string | null },
+	lease: {
+		readonly startedAt: number;
+		readonly watch: boolean;
+		readonly exec: string | null;
+		/** A live session's lease (senpi#4130): it delivers only its own jobs and beats no heartbeat. */
+		readonly holder?: "session";
+	},
 	now: number,
 ): Promise<void> {
 	await mkdir(runnersDir(dir), { recursive: true, mode: 0o700 });
+	const bootAtMs = await processBootAtMs();
 	const identity = ownRunnerIdentity();
 	await publishReplace(
 		leasePath(dir, identity.pid),
-		JSON.stringify({ ...identity, bootAtMs: processBootAtMs(), beatAt: now, ...lease }),
+		JSON.stringify({ ...identity, bootAtMs, beatAt: now, ...lease }),
 		PRIVATE,
 	);
 }
@@ -62,6 +74,8 @@ export interface LiveRunner {
 	readonly beatAt: number;
 	readonly watch: boolean;
 	readonly exec: string | null;
+	/** `session`: an open session holding the lease while it delivers its own jobs (senpi#4130); else a runner. */
+	readonly holder: "runner" | "session";
 }
 
 function parseLease(raw: string): Omit<LiveRunner, "pid" | "processStartedAtMs"> | undefined {
@@ -72,7 +86,8 @@ function parseLease(raw: string): Omit<LiveRunner, "pid" | "processStartedAtMs">
 		if (typeof beatAt !== "number") return undefined;
 		const watch = "watch" in parsed && parsed.watch === true;
 		const exec = "exec" in parsed && typeof parsed.exec === "string" ? parsed.exec : null;
-		return { beatAt, watch, exec };
+		const holder = "holder" in parsed && parsed.holder === "session" ? "session" : "runner";
+		return { beatAt, watch, exec, holder };
 	} catch {
 		return undefined;
 	}
@@ -131,7 +146,7 @@ export type SessionDeliveryLock =
 	| { readonly acquired: false; readonly heldByPid: number | undefined };
 
 /** Whether any member of the delivery process group (POSIX) or the delivery process (win32) is alive. */
-export function isDeliveryGroupAlive(pid: number): boolean {
+function isDeliveryGroupAlive(pid: number): boolean {
 	try {
 		process.kill(process.platform === "win32" ? pid : -pid, 0);
 		return true;
@@ -171,7 +186,7 @@ async function orphanedDelivery(raw: string, lockAgeMs: number, probes: LockProb
 	if (typeof parsed !== "object" || parsed === null) return undefined;
 	const field = (key: string): unknown => (key in parsed ? Reflect.get(parsed, key) : undefined);
 	const boot = field("bootAtMs");
-	if (typeof boot !== "number" || !sameBoot(boot, processBootAtMs())) return undefined;
+	if (typeof boot !== "number" || !(await sameBootAsOwn(boot))) return undefined;
 	const pid = field("deliveryPid");
 	const startedAt = field("deliveryStartedAtMs");
 	if (typeof pid !== "number" || typeof startedAt !== "number") {
@@ -204,7 +219,7 @@ export async function acquireSessionDeliveryLock(
 	const path = sessionLockPath(dir, sessionId);
 	const identity = {
 		pid: process.pid,
-		bootAtMs: processBootAtMs(),
+		bootAtMs: await processBootAtMs(),
 		processStartedAtMs: ownProcessStartedAtMs(),
 		gated: options.gated ?? process.platform !== "win32",
 		maxDeliveryMs: options.maxDeliveryMs ?? DEFAULT_MAX_DELIVERY_MS,

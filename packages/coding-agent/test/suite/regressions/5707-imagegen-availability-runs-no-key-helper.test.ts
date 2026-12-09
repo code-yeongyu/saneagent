@@ -12,7 +12,7 @@ import {
 	resolveImageGenAuth,
 } from "../../../src/core/extensions/builtin/imagegen/auth.ts";
 import imageGenExtension from "../../../src/core/extensions/builtin/imagegen/index.ts";
-import { setImageGenRegistry, setNativeBypass } from "../../../src/core/extensions/builtin/imagegen/state.ts";
+import { setImageGenRegistry } from "../../../src/core/extensions/builtin/imagegen/state.ts";
 import { type GenerateImageDetails, generateImageTool } from "../../../src/core/extensions/builtin/imagegen/tool.ts";
 import openaiImageGenExtension from "../../../src/core/extensions/builtin/openai-image-gen/index.ts";
 import { ExtensionRunner } from "../../../src/core/extensions/runner.ts";
@@ -25,7 +25,6 @@ const tempDirs: string[] = [];
 
 afterEach(() => {
 	setImageGenRegistry(undefined);
-	setNativeBypass(false);
 	clearConfigValueCache();
 	vi.unstubAllEnvs();
 	while (tempDirs.length > 0) rmSync(tempDirs.pop() ?? "", { recursive: true, force: true });
@@ -221,7 +220,11 @@ describe("senpi#5707: image-generation availability is decided without running c
 		vi.stubEnv("PI_IMAGE_GEN_PROVIDER", "");
 		const { cwd, marker, registry } = fixture();
 		setImageGenRegistry(registry);
-		const ctx = { cwd, modelRegistry: registry } as unknown as Parameters<typeof generateImageTool.execute>[4];
+		const ctx = {
+			cwd,
+			modelRegistry: registry,
+			sessionManager: { getSessionId: () => "session-5707" },
+		} as unknown as Parameters<typeof generateImageTool.execute>[4];
 
 		const result = await generateImageTool.execute("call-1", { prompt: "a red fox" }, undefined, undefined, ctx);
 
@@ -399,7 +402,11 @@ describe("senpi#5707 with senpi#5674: generate_image orders credential_unavailab
 	])("$name", async ({ models, unresolved, reason, unsupported, calls }) => {
 		const registry = staticRegistry(models, unresolved);
 		setImageGenRegistry(registry);
-		const ctx = { cwd, modelRegistry: registry } as unknown as Parameters<typeof generateImageTool.execute>[4];
+		const ctx = {
+			cwd,
+			modelRegistry: registry,
+			sessionManager: { getSessionId: () => "session-5707" },
+		} as unknown as Parameters<typeof generateImageTool.execute>[4];
 
 		const result = await generateImageTool.execute("call-1", { prompt: "a red fox" }, undefined, undefined, ctx);
 

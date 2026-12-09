@@ -1,3 +1,170 @@
+## 2026-12-06 - Goal direct-input tracking ignores a delivered message (senpi#8229)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/direct-input-lifecycle.ts`: `session_control` input is not held as a person's direct input.
+
+### Why
+
+- While a blocking ask-user question waited, a message the user typed or sent through a messenger was queued as a steer behind the blocking tool, so the question waited for its 30-minute timeout and Stop dropped the message (#3774, #3786). Ported from #3777.
+
+### Why an extension could not handle it
+
+- The goal builtin's own input bookkeeping has to skip the new source.
+
+### Expected merge conflict zones
+
+- LOW: the first line of `onInput`.
+
+## 2026-11-22 - Preserve goal limit waits through session reopening and hold release (#6405)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/goal/session-start-continuation.ts` classifies an all-error fallback ladder by its final answer. `packages/coding-agent/src/core/extensions/builtin/goal/index.ts` rechecks the branch when a held wake is released.
+
+### Why
+- `packages/coding-agent/src/core/extensions/builtin/goal/session-start-continuation.ts` mistook an earlier rate limit for the final outcome. `packages/coding-agent/src/core/extensions/builtin/goal/index.ts` lost the pending limit exemption on release.
+
+### Why an extension could not handle it
+- Wake admission is owned by the builtin lifecycle in `packages/coding-agent/src/core/extensions/builtin/goal/index.ts` and the branch reader in `packages/coding-agent/src/core/extensions/builtin/goal/session-start-continuation.ts`.
+
+### Expected merge conflict zones
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: `held_wakes_released`. `packages/coding-agent/src/core/extensions/builtin/goal/session-start-continuation.ts`: `wasRefusedForLimit`.
+
+## 2026-11-22 - Name the ledger hold at turn end (senpi#4014)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/turn-end-liveness-report.ts` reads the pause records after the engine reports a hold.
+
+### Why
+
+- A user Stop and an inherited Stop were both reported as `unattended`.
+
+### Why an extension could not handle it
+
+- The builtin goal extension collects this verdict; a second extension cannot change the reason it publishes.
+
+### Expected merge conflict zones
+
+- LOW: the goal collector's `ledgerHold` input.
+
+## 2026-10-31 - Reworded idle replies pause the goal; the user grace parks on live wake sources (senpi#5160)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/continuation.ts`: new deny reason `idle` after `GOAL_IDLE_REPLY_STREAK` (8) unattended replies in a row that make no progress, on the `immediate` and `userGrace` paths, whatever their wording.
+- `packages/coding-agent/src/core/extensions/builtin/goal/monitor-continuation.ts`: the idle streak reuses the no-progress guard's progress signal (`toolEffectFingerprint`, todo change, human input); `#recordToolEffect` returns `{ progress, newEffect }` so the first-ever tool effect resets the idle streak while the no-progress guard keeps its seeding rule. A user turn that ends with a live wake source parks on `monitor` instead of arming the 10 s grace, and a grace timer that fires while a wake source is live re-parks.
+- `packages/coding-agent/src/core/extensions/builtin/goal/lifecycle-helpers.ts`: an `idle` denial pauses the goal (`continuationStoppedAt`, no blocked reason) with the info notice `GOAL_IDLE_STOP_NOTICE`, the `goal-continuation-stopped` entry and an `engine-paused` entry.
+- `monitor-continuation.ts`: replies to monitor wakes (an admitted backstop or drain-fire continuation, or a turn carrying a monitor notification) hold the idle count instead of adding to it; a wake-source drain and a resume that clears `continuationStoppedAt` (`/goal resume`, an accepted message) reset it. `queueGoalContinuation` reads the monitor's live count instead of a fixed 0.
+- `packages/coding-agent/src/core/extensions/builtin/goal/session-start-continuation.ts`: `SessionStartContinuationOptions` carries `idleReplyStreak`, and `queueGoalContinuation` passes it to the verdict.
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: the startup and resume path passes the monitor's live idle count.
+- `packages/coding-agent/src/core/extensions/builtin/goal/types.ts`, `persistence.ts`: the persisted continuation-stop detail accepts and validates the `idle` reason.
+- `packages/coding-agent/src/core/extensions/builtin/monitor-state-event.ts`: `isMonitorNotification` recognizes any delivered monitor notification; `isHumanInputMonitorNotification` builds on it.
+
+### Why
+
+- The repetition guard only tripped on identical reply hashes and the stale signature hashed the reply text, so a model rewording each "still waiting" reply re-fired the goal about every 10 s with no end. The grace timer also re-prompted while a monitor or background task was already going to wake the goal.
+
+### Why an extension could not handle it
+
+- Continuation admission and its timers are owned by this builtin; another extension cannot see the verdict inputs or the grace timer.
+
+### Expected merge conflict zones
+
+- MEDIUM: `evaluateGoalContinuation` and `isEligibleForGoalContinuation` in `continuation.ts`; `afterAgentEnd`, `syncGoal`, `#continueIfEligible`, `#recordToolEffect`, `#recordIdleReply` and `#setWakeSourceCount` in `monitor-continuation.ts`.
+- LOW: `handleDeniedContinuation` in `lifecycle-helpers.ts`.
+
+## 2026-10-23 - Keep parked goal waits recoverable and interruptible (senpi#4050)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/monitor-continuation.ts`: arm a second deadline callback one second after the primary, cancel both as one generation, and retain scheduling state when a busy session or pending input declines delivery. `afterAgentSettled` retries overdue work without starting a turn over an active run. A clean end discards obsolete non-monitor waits before scheduling the next monitor wait. Direct-input holds, cancellation, drain-fire replacement and disposal retire both callbacks.
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts` and `packages/coding-agent/src/core/extensions/builtin/goal/wait-interrupt.ts`: register through the optional final-idle Escape capability, only for monitor waits. Cancel the wait synchronously, then perform the same goal accounting and pause/block transition as `session_abort`, with `/goal resume` guidance. Focused UI, bash controls, user grace and provider retry retain their own behavior. Unsubscribe on session replacement and shutdown.
+
+### Why
+
+The primary callback used to consume the only scheduling state before checking eligibility, so a declined wake was lost. Keyboard Escape did not reach a goal parked outside a run. A deliberately dropped primary callback also had no independent recovery deadline. The original Windows incident's exact trigger remains unconfirmed; pending-input store recovery is tracked separately in #4045.
+
+### Why an extension could not handle it
+
+Goal policy stays in the builtin, but the host supplies the final-idle Escape seam because only it knows which surface has keyboard priority. The core contract that aborting a truly idle session emits no `session_abort` is preserved.
+
+### Expected merge conflict zones
+
+`packages/coding-agent/src/core/extensions/builtin/goal/monitor-continuation.ts`: scheduling, direct-input holds, settlement and timer cleanup. `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: session-start, user-abort and shutdown lifecycle handlers. `packages/coding-agent/src/core/extensions/builtin/goal/wait-interrupt.ts`: the monitor-only idle handler.
+
+## 2026-12-05 - Declare the target for todo result reminders (#8087)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts` declares the existing tool-name restriction when registering the hook.
+
+### Why
+- Other tools need neither a context nor hook lifecycle events for this handler.
+
+### Why an extension could not handle it
+- The builtin owns this registration; external code cannot safely narrow it.
+
+### Expected merge conflict zones
+- LOW: the registration of the todo result reminders hook.
+
+## 2026-11-19 - A session stop clears the goal (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: answers `session_stop` by cancelling the armed continuation (before its first await, so one falling due meanwhile cannot resume work), then clearing the goal (not pausing it) and its accounting, and reporting it as a `goal` item.
+- `packages/coding-agent/src/core/extensions/builtin/goal/prompt.ts`: both continuation prompt variants tell the model to finish the step and call `stop_session` when the user asked to stop after it.
+
+### Why
+
+After "then stop" the goal kept continuing ("continues in 53m") and came back after a restart.
+
+### Why an extension could not handle it
+
+The goal builtin owns the goal store and its continuation timers.
+
+### Expected merge conflict zones
+
+- LOW: the handler block after `registerGoalCommand` in `goal/index.ts`; the stop guidance lines in `goal/prompt.ts`.
+
+## 2026-11-25 - A restarted goal waits out its provider backoff (senpi#7449)
+
+### What changed
+
+- `index.ts`: on `session_start` with reason `startup` or `resume`, an active goal whose newest run ended on a provider error (`stopReason: "error"`) re-arms its provider-retry wait instead of queueing a continuation during start. Held engine turns (senpi#3853) and `reload` keep their existing paths, and a goal whose newest answer ended cleanly still continues at once.
+- `session-start-continuation.ts`: `readTrailingProviderFailure()` returns that failed answer and the number of runs in a row that ended on a provider error (the retry attempt the backoff had reached), back to the last user message.
+- `monitor-continuation.ts`: `resumeProviderRetryAfterRestart()` arms the `providerRetry` timer with that attempt count and the limit-wait flag, so the wake goes through the normal `providerRecovery` admission and a limit refusal still spends no continuation budget (senpi#4085).
+- `provider-retry.ts`: `restartProviderRetryDelayMs()` measures the backoff the failed run had earned from the failed answer's timestamp (a limit refusal never under `limitWaitFloorMs`), waits the 1 s wake margin when it already ran out, and adds a stable per-session offset under 15 s (FNV-1a over the session id). `providerRetryDelayMs` itself adds no jitter.
+
+### Why
+
+- A session with an active goal whose turn ended on a 429 was waiting on its provider-retry timer when the host stopped. The next host start queued the goal continuation during `session_start`, so the session asked the provider again at once, and every such session on the host did so together.
+
+### Why an extension could not handle it
+
+- This is the builtin goal extension's own session-start policy.
+
+### Expected merge conflict zones
+
+- LOW: the `else` branch at the end of the `session_start` handler in `index.ts`; one new public method on `MonitorAwareGoalContinuation`; one new reader and one new delay helper.
+
+## 2026-11-19 - A continued session keeps its goal streak (senpi#7020)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: the load-time suppression of a goal ending on `GOAL_CONTINUATION_CAP` trailing continuations skips a `session_start` with `continued`.
+
+### Why
+
+- A long-running goal that a host restart interrupted stayed parked until a person wrote, although nothing about it was cold.
+
+### Why an extension could not handle it
+
+- This is the builtin goal extension's own session-start policy.
+
+### Expected merge conflict zones
+
+- LOW: one condition in the `session_start` handler.
+
 ## 2026-11-18 - The audit-free continuation prompt follows the Astra family (senpi#6975)
 
 ### What changed
