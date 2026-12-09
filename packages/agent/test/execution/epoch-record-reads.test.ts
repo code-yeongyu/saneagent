@@ -136,7 +136,7 @@ describe("owner-record reads (senpi#6040)", () => {
 			onFault: (error) => faults.push(error),
 		});
 		await executor.ready;
-		const gate = createEpochGate(2, async (lane, floor) => {
+		const gate = createEpochGate(() => 2, async (lane, floor) => {
 			await link.deliver(floor, lane);
 			const answer = link.sent.at(-1);
 			if (answer?.kind !== "floor_ack" && answer?.kind !== "floor_refused")
