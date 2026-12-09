@@ -52,6 +52,23 @@ describe("private descriptor inherit clearing", () => {
 		}
 	});
 
+	// LEAD read of #7310: under Node there is no `bun:ffi`; every clear must fail closed, never report a cleared handle.
+	it("without bun:ffi (Node) every clear returns false and no library is loaded", async () => {
+		const originalBuiltin = process.getBuiltinModule;
+		const builtin = vi
+			.spyOn(process, "getBuiltinModule")
+			.mockImplementation((name: string) => (name === "bun:ffi" ? undefined : originalBuiltin(name)));
+		const { clearPrivateFdInherit } = await import("../../src/utils/private-fd-inherit.ts");
+		const fd = openSync(import.meta.filename, "r");
+		try {
+			const results = [clearPrivateFdInherit(fd), clearPrivateFdInherit(fd)];
+			const lookups = builtin.mock.calls.filter(([name]) => name === "bun:ffi").length;
+			expect({ results, lookups }).toEqual({ results: [false, false], lookups: 1 });
+		} finally {
+			closeSync(fd);
+		}
+	});
+
 	it("an unopened descriptor returns false without resolving FFI", async () => {
 		const runtime = native();
 		const { clearPrivateFdInherit } = await import("../../src/utils/private-fd-inherit.ts");
