@@ -42,6 +42,7 @@ export type ResolvedRequestAuth =
 			serviceTier?: "auto" | "flex" | "priority" | "ultrafast";
 			env?: Record<string, string>;
 			ambient?: true;
+			requestTimeAuth?: true;
 	  }
 	| { ok: false; error: string };
 export { clearApiKeyCache } from "./provider-composer.ts";
@@ -53,6 +54,7 @@ export { clearApiKeyCache } from "./provider-composer.ts";
 export class ModelRegistry {
 	private readonly runtime: ModelRuntime;
 	readonly authStorage: AuthStorage;
+	private busyRetriedThisTurn = false;
 
 	constructor(runtime: ModelRuntime, authStorage: AuthStorage = AuthStorage.inMemory()) {
 		this.runtime = runtime;
@@ -129,7 +131,15 @@ export class ModelRegistry {
 	 * loaded is re-read the same way, so a repaired auth.json is seen without a restart (#4413).
 	 */
 	private retryBusyCredentialRead(): void {
-		if (this.authStorage.isCredentialStoreBusy() || this.authStorage.getLoadError()) this.authStorage.reload();
+		if (!this.authStorage.isCredentialStoreBusy() && !this.authStorage.getLoadError()) return;
+		// A re-read of a store another process holds blocks for the sync lock budget, and a provider list
+		// re-reads once per row in one synchronous pass: wait once per pass, not once per row (#6841).
+		if (this.busyRetriedThisTurn) return;
+		if (this.authStorage.reload() !== "busy") return;
+		this.busyRetriedThisTurn = true;
+		queueMicrotask(() => {
+			this.busyRetriedThisTurn = false;
+		});
 	}
 
 	getUpstreamModelId(model: Model<Api>): string | undefined {
@@ -169,6 +179,7 @@ export class ModelRegistry {
 				serviceTier: compatibility.serviceTier,
 				env: resolution.env,
 				...(resolution.ambient ? { ambient: true } : {}),
+				...(resolution.requestTimeAuth ? { requestTimeAuth: true } : {}),
 			};
 		} catch (error) {
 			const cause = error instanceof Error ? error.cause : undefined;

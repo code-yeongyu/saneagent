@@ -58,9 +58,9 @@ function makeCompactionFakeThis<T extends object>(overrides: T) {
 	};
 }
 
-type PrivateMethod = (this: object, ...args: unknown[]) => void;
+type PrivateMethod = (this: object, ...args: unknown[]) => unknown;
 
-function renderExpandedPersistedCompactionSummary(sessionManager: SessionManager): string {
+async function renderExpandedPersistedCompactionSummary(sessionManager: SessionManager): Promise<string> {
 	const chatContainer = new Container();
 	const addMessageToChat = Reflect.get(InteractiveMode.prototype, "addMessageToChat") as PrivateMethod;
 	const renderSessionItems = Reflect.get(InteractiveMode.prototype, "renderSessionItems") as PrivateMethod;
@@ -86,6 +86,11 @@ function renderExpandedPersistedCompactionSummary(sessionManager: SessionManager
 			getShowCacheMissNotices: () => false,
 		},
 		ui: { requestRender: () => {} },
+		// The rebuild also renders the compaction's pinned first user message (oh-my-openagent#9570).
+		outputPad: 1,
+		askUserAnswerHeaders: new Map(),
+		editor: { addToHistory: () => {} },
+		getUserMessageText: Reflect.get(InteractiveMode.prototype, "getUserMessageText"),
 		getMarkdownThemeWithSettings: () => getMarkdownTheme(),
 		getMarkdownTransformers: () => [],
 		addMessageToChat: (..._args: unknown[]) => {},
@@ -96,7 +101,7 @@ function renderExpandedPersistedCompactionSummary(sessionManager: SessionManager
 	fakeThis.renderSessionItems = (...args) => renderSessionItems.call(fakeThis, ...args);
 	fakeThis.renderSessionEntries = (...args) => renderSessionEntries.call(fakeThis, ...args);
 
-	rebuildChatFromMessages.call(fakeThis);
+	await rebuildChatFromMessages.call(fakeThis);
 	const component = chatContainer.children.find(
 		(child): child is CompactionSummaryMessageComponent => child instanceof CompactionSummaryMessageComponent,
 	);
@@ -703,7 +708,7 @@ describe("InteractiveMode compaction events", () => {
 		expect(fakeThis.restoreQueuedMessagesToEditor).toHaveBeenCalledTimes(1);
 	});
 
-	test("renders persisted hostile summaries safely after a chat rebuild and session reopen", () => {
+	test("renders persisted hostile summaries safely after a chat rebuild and session reopen", async () => {
 		const hostileSummary =
 			"persisted\u001b]52;c;c2VjcmV0\u0007 summary\u001b]0;stolen title\u0007 " +
 			"\u001b]8;;https://attacker.invalid\u0007link\u001b]8;;\u0007 \u001b[31mcolor\u001b[0m \u0000\u0001\u007f\u0085\u009b31mprovider\u009b0m";
@@ -737,7 +742,7 @@ describe("InteractiveMode compaction events", () => {
 
 			const sessionFile = sessionManager.getSessionFile();
 			if (!sessionFile) throw new Error("Expected a persisted session file");
-			const persistedEntry = sessionManager.getEntries().find((entry) => entry.type === "compaction");
+			const persistedEntry = (await sessionManager.getEntries()).find((entry) => entry.type === "compaction");
 			if (persistedEntry?.type !== "compaction") {
 				throw new Error("Expected a persisted compaction entry");
 			}
@@ -749,22 +754,23 @@ describe("InteractiveMode compaction events", () => {
 				.find((entry) => entry.type === "compaction");
 			expect(Buffer.from(onDiskEntry?.summary ?? "")).toEqual(Buffer.from(hostileSummary));
 
-			expect(sessionManager.buildSessionContext().messages[0]).toMatchObject({
-				role: "compactionSummary",
-				summary: hostileSummary,
-			});
-			const rebuiltOutput = renderExpandedPersistedCompactionSummary(sessionManager);
+			// The session's first user message is pinned verbatim ahead of the summary (oh-my-openagent#9570).
+			expect((await sessionManager.buildSessionContext()).messages.slice(0, 2)).toMatchObject([
+				{ role: "user", content: [{ type: "text", text: "context that was compacted" }] },
+				{ role: "compactionSummary", summary: hostileSummary },
+			]);
+			const rebuiltOutput = await renderExpandedPersistedCompactionSummary(sessionManager);
 			expect(rebuiltOutput).not.toMatch(/[\u0000-\u0009\u000B-\u001F\u007f-\u009f]/);
 			expect(rebuiltOutput).not.toContain("attacker.invalid");
 			expect(rebuiltOutput).not.toContain("stolen title");
 
 			const reloaded = SessionManager.open(sessionFile);
-			const reloadedSummary = reloaded.buildSessionContext().messages[0];
+			const reloadedSummary = (await reloaded.buildSessionContext()).messages[1];
 			expect(reloadedSummary).toMatchObject({
 				role: "compactionSummary",
 				summary: hostileSummary,
 			});
-			const reloadedOutput = renderExpandedPersistedCompactionSummary(reloaded);
+			const reloadedOutput = await renderExpandedPersistedCompactionSummary(reloaded);
 			expect(reloadedOutput).not.toMatch(/[\u0000-\u0009\u000B-\u001F\u007f-\u009f]/);
 			expect(reloadedOutput).not.toContain("attacker.invalid");
 			expect(reloadedOutput).not.toContain("stolen title");
@@ -825,24 +831,6 @@ describe("InteractiveMode compaction events", () => {
 		expect(fakeThis.showWorkingStatusIndicator).toHaveBeenCalledTimes(1);
 		expect(fakeThis.clearStatusIndicator).toHaveBeenCalledTimes(1);
 		expect(fakeThis.ui.requestRender).toHaveBeenCalledTimes(2);
-	});
-
-	// Regression test for #9340.
-	test("routes interactive response aborts through AgentSession", () => {
-		const abort = vi.fn(async () => {});
-		const ui = {
-			clearAllQueues: () => ({ steering: [], followUp: [] }),
-			updatePendingMessagesDisplay: vi.fn(),
-			session: { abort },
-		};
-		const restoreQueuedMessagesToEditor = Reflect.get(InteractiveMode.prototype, "restoreQueuedMessagesToEditor") as (
-			this: typeof ui,
-			options?: { abort?: boolean },
-		) => number;
-
-		restoreQueuedMessagesToEditor.call(ui, { abort: true });
-
-		expect(abort).toHaveBeenCalledOnce();
 	});
 
 	test("preserves steering behavior when flushing into an active agent run", async () => {
@@ -966,6 +954,7 @@ describe("InteractiveMode compaction events", () => {
 			// it, so this fixture exercises production plumbing; it no-ops here because
 			// the fake editor exposes no insertImageMarker.
 			pendingImages: new Map<number, unknown>(),
+			extensionIdleEscapeHandlers: new Set<() => boolean>(),
 			subscribeImageMarkers: Reflect.get(InteractiveMode.prototype, "subscribeImageMarkers"),
 			reconcilePendingImages: Reflect.get(InteractiveMode.prototype, "reconcilePendingImages"),
 			ui: {

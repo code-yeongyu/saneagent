@@ -19,6 +19,7 @@ describe("every extension event has a placement (RT11)", () => {
 				"session_extensions_removed",
 				"tool_activated",
 				"tool_call",
+				"tool_call_ready",
 				"tool_execution_end",
 				"tool_execution_start",
 				"tool_execution_update",
@@ -40,6 +41,7 @@ describe("every extension event has a placement (RT11)", () => {
 				"before_provider_request",
 				"context",
 				"context_with_system",
+				"external_message_admitted",
 				"held_wakes_released",
 				"input_disposition",
 				"message_start",
@@ -52,6 +54,8 @@ describe("every extension event has a placement (RT11)", () => {
 				"session_before_tree",
 				"session_compact",
 				"session_compact_failed",
+				// Asked inside the loop's compaction lifecycle over the transcript branch, like session_before_compact.
+				"session_compact_requested",
 				"session_control_wake",
 				"session_hold_changed",
 				"session_info_changed",
@@ -79,6 +83,7 @@ describe("every extension event has a placement (RT11)", () => {
 				"session_resumed",
 				"session_shutdown",
 				"session_start",
+				"session_stop",
 				"turn_start",
 			].sort(),
 		);

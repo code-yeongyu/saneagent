@@ -54,6 +54,10 @@ export function headlessEndpoint(
 
 export function headlessHostOptions(options: HeadlessHostOptions): MultiSessionHostOptions {
 	const { presence, hands, ...host } = options;
+	// A worker-runtime session lives in its isolate, with no session object here for a hand to take over: list_hands and
+	// select_hand would answer unknown_session for every open session, so the two are refused together (senpi#6026).
+	if (hands !== undefined && host.workerConfiguration !== undefined)
+		throw new Error("headless engine: hands are not supported with the worker session runtime");
 	const runtimes = new Map<string, CreateAgentSessionRuntimeResult>();
 	const handSelection =
 		hands === undefined
@@ -111,7 +115,7 @@ function handRuntime(
 		const { session } = runtime;
 		const sessionId = session.sessionId;
 		runtimes.set(sessionId, runtime);
-		selection.restore(sessionId, session);
+		await selection.restore(sessionId, session, input.launchProfile?.persona !== undefined);
 		// A session that ends releases its link to the hand; a later runtime of the same id starts clean.
 		const dispose = session.dispose.bind(session);
 		session.dispose = () => {

@@ -115,8 +115,8 @@ function captureFaux(harness: ReturnType<typeof createBlockingContext>): () => S
 	return () => sent;
 }
 
-function coreCompactEvent(harness: ReturnType<typeof createBlockingContext>): SessionBeforeCompactEvent {
-	const branchEntries = harness.sessionManager.getBranch();
+async function coreCompactEvent(harness: ReturnType<typeof createBlockingContext>): Promise<SessionBeforeCompactEvent> {
+	const branchEntries = await harness.sessionManager.getBranch();
 	const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings());
 	if (!preparation) throw new Error("fixture is not compactable");
 	return {
@@ -190,7 +190,7 @@ const REQUEST_PATHS: ReadonlyArray<readonly [string, () => Promise<SentSystem>]>
 			const harness = createBlockingContext({ usageTokens: 9_500 });
 			cleanups.push(() => harness.registration.unregister());
 			const sent = captureFaux(harness);
-			await handlers.sessionBeforeCompact(coreCompactEvent(harness), blockingCtx(harness));
+			await handlers.sessionBeforeCompact(await coreCompactEvent(harness), blockingCtx(harness));
 			return { leading: sent(), turnStablePrefix: STABLE };
 		},
 	],
@@ -234,7 +234,7 @@ const REQUEST_PATHS: ReadonlyArray<readonly [string, () => Promise<SentSystem>]>
 					transformHeaders: async (headers: unknown) => headers,
 				}),
 				modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "key", headers: {} }) },
-				sessionManager: { getSessionId: () => "session-1", buildSessionContext: () => ({ messages: [] }) },
+				sessionManager: { getSessionId: () => "session-1", buildSessionContext: async () => ({ messages: [] }) },
 				ui: { notify: vi.fn() },
 			} as unknown as ExtensionContext;
 			const agentEnd = {

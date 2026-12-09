@@ -1,7 +1,7 @@
 /**
  * Collapsed widget for a pending async (waitForAnswer=false) question: it
  * sits above the editor and shows the unanswered count with the idle
- * countdown, the first unanswered question with its options, and every way
+ * countdown, the first unanswered question (wrapped, never cut) with its options, and every way
  * into the full AskUserQuestionComponent. The response-building helpers here
  * are pure so interactive-mode can turn ordinary composer text into the
  * comment answer.
@@ -16,6 +16,7 @@ import {
 	type TuiMouseEventResult,
 	truncateToWidth,
 	visibleWidth,
+	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import type { QuestionRequest, QuestionResponse } from "../../../core/extensions/types.ts";
 import { theme } from "../theme/theme.ts";
@@ -85,7 +86,7 @@ export function buildTimedOutResponse(
 	};
 }
 
-export function renderStatusLine(unanswered: number, countdownLabel: string, pendingCount = 1): string {
+function renderStatusLine(unanswered: number, countdownLabel: string, pendingCount = 1): string {
 	const countdown = countdownLabel === "" ? "" : theme.fg("muted", ` · ${countdownLabel}`);
 	return (
 		theme.fg("accent", theme.bold("?")) +
@@ -97,7 +98,7 @@ export function renderStatusLine(unanswered: number, countdownLabel: string, pen
 	);
 }
 
-export function renderQuestionLine(question: Question): string {
+function renderQuestionLine(question: Question): string {
 	return (
 		INDENT +
 		theme.fg("text", theme.bold(question.header)) +
@@ -106,17 +107,8 @@ export function renderQuestionLine(question: Question): string {
 	);
 }
 
-export function renderOptionsLine(question: Question, remaining: number): string {
-	const parts = question.options.map(
-		(option, index) => theme.fg("dim", `${index + 1}`) + theme.fg("muted", ` ${option.label}`),
-	);
-	parts.push(theme.fg("muted", "own answer"));
-	if (remaining > 0) parts.push(theme.fg("muted", `+${remaining} more question${remaining === 1 ? "" : "s"}`));
-	return INDENT + parts.join(theme.fg("muted", " · "));
-}
-
 /** Hint naming every way into the pending question; the shortcut segment follows the effective binding. */
-export function renderAnswerHint(): string {
+function renderAnswerHint(): string {
 	const shortcut = askUserAnswerKeyHint();
 	const keys = shortcut === "" ? "enter" : `enter or ${shortcut}`;
 	return [
@@ -222,14 +214,12 @@ export class AskUserAsyncWidget implements Component {
 		};
 		addAction(renderStatusLine(pending.length, this.countdownLabel, this.pendingCount), "expand");
 		if (shown) {
-			addAction(
-				renderQuestionLine({
-					...shown,
-					header: sanitizeTerminalLabel(shown.header),
-					question: sanitizeTerminalLabel(shown.question),
-				}),
-				"expand",
-			);
+			const question = renderQuestionLine({
+				...shown,
+				header: sanitizeTerminalLabel(shown.header),
+				question: sanitizeTerminalLabel(shown.question),
+			});
+			for (const row of wrapTextWithAnsi(question, width)) addAction(row, "expand");
 			let line = "";
 			const labels = [...shown.options.map((option) => sanitizeTerminalLabel(option.label)), "own answer…"];
 			for (const [index, label] of labels.entries()) {

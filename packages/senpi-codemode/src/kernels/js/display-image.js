@@ -137,7 +137,7 @@ function wrappedBufferImageOps(value) {
 	}
 }
 
-function isPlausibleBmp(bytes) {
+export function isPlausibleBmp(bytes) {
 	// A BMP header is at least 26 bytes (14 file + 12 info), and its little-endian file-size field must
 	// not exceed the bytes actually present: text after "BM" declares hundreds of MB and stays JSON.
 	if (bytes.length < 26) return false;

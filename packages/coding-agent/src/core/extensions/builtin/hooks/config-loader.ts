@@ -11,8 +11,6 @@ export type HookConfigLoaderOptions = {
 	readonly cwd: string;
 	readonly agentDir: string;
 	readonly fileSystem: HookConfigFileSystem;
-	readonly globalSettingsHooks?: unknown;
-	readonly projectSettingsHooks?: unknown;
 	readonly globalHooksPath?: string;
 	readonly projectHooksPath?: string;
 	readonly globalHookSourcePaths?: readonly string[];
@@ -24,22 +22,11 @@ export type HookConfigLoaderOptions = {
 type SourceScope = HookSourceMetadata["scope"];
 type SourceTiming = HookSourceMetadata["discoveredAt"];
 
-type InlineSource = {
-	readonly kind: "inline";
-	readonly hooks: unknown;
+type SourceCandidate = {
 	readonly scope: SourceScope;
 	readonly sourcePath: string;
 	readonly discoveredAt: SourceTiming;
 };
-
-type FileSource = {
-	readonly kind: "file";
-	readonly scope: SourceScope;
-	readonly sourcePath: string;
-	readonly discoveredAt: SourceTiming;
-};
-
-type SourceCandidate = InlineSource | FileSource;
 
 export function loadHookConfigSources(options: HookConfigLoaderOptions): ParsedHookConfig {
 	const executableHandlers: ParsedHookConfig["executableHandlers"][number][] = [];
@@ -76,7 +63,6 @@ export async function loadHookConfigSourcesAsync(
 	const candidates = createSourceCandidates(options);
 	await Promise.all(
 		candidates.map(async (candidate) => {
-			if (candidate.kind !== "file") return;
 			try {
 				files.set(candidate.sourcePath, { text: await readFile(candidate.sourcePath, "utf8") });
 			} catch (error) {
@@ -98,26 +84,8 @@ export async function loadHookConfigSourcesAsync(
 
 function createSourceCandidates(options: Omit<HookConfigLoaderOptions, "fileSystem">): SourceCandidate[] {
 	const candidates: SourceCandidate[] = [];
-	if (options.globalSettingsHooks !== undefined) {
-		candidates.push({
-			discoveredAt: "pre-session",
-			hooks: options.globalSettingsHooks,
-			kind: "inline",
-			scope: "global",
-			sourcePath: "<global-settings-hooks>",
-		});
-	}
 	candidates.push(fileSource("global", options.globalHooksPath ?? `${options.agentDir}/hooks.json`, "pre-session"));
 	candidates.push(...fileSources("global", options.globalHookSourcePaths, "pre-session"));
-	if (options.projectSettingsHooks !== undefined) {
-		candidates.push({
-			discoveredAt: "pre-session",
-			hooks: options.projectSettingsHooks,
-			kind: "inline",
-			scope: "project",
-			sourcePath: "<project-settings-hooks>",
-		});
-	}
 	candidates.push(
 		fileSource("project", options.projectHooksPath ?? `${options.cwd}/.senpi/hooks.json`, "pre-session"),
 	);
@@ -138,8 +106,8 @@ function fileSources(
 	return paths.map((path) => fileSource(scope, path, discoveredAt));
 }
 
-function fileSource(scope: SourceScope, sourcePath: string, discoveredAt: SourceTiming): FileSource {
-	return { discoveredAt, kind: "file", scope, sourcePath };
+function fileSource(scope: SourceScope, sourcePath: string, discoveredAt: SourceTiming): SourceCandidate {
+	return { discoveredAt, scope, sourcePath };
 }
 
 function loadCandidate(
@@ -147,10 +115,6 @@ function loadCandidate(
 	source: HookSourceMetadata,
 	fileSystem: HookConfigFileSystem,
 ): ParsedHookConfig | undefined {
-	if (candidate.kind === "inline") {
-		return parseHookConfig({ hooks: candidate.hooks }, source);
-	}
-
 	const text = readSourceText(candidate.sourcePath, source, fileSystem);
 	if (text === undefined) {
 		return undefined;

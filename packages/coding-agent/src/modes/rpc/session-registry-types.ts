@@ -1,10 +1,12 @@
 /** The shapes the in-process session registry hands out: entries, launch profiles, rows and its typed error. */
+import type { RetryWait } from "../../core/retry-wait.ts";
 import type { ProviderScope } from "@earendil-works/pi-ai/node/provider-scope";
 import type { AgentSessionLaunchProfile, AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import type { EventLoopSlicer } from "../../core/event-loop-slicer.ts";
 import type { HostMcpRegistry } from "../../core/extensions/builtin/mcp/host-registry.ts";
 import type { SessionContext, SessionKind } from "../../core/extensions/types.ts";
 import { EMPTY_SESSION_CONTEXT } from "../../core/extensions/types.ts";
+import { frozenPersona } from "../../core/session-persona.ts";
 import type { ThreadSettledBy } from "../../core/session-settled.ts";
 import type { SessionPathReservations } from "./host-reservations.ts";
 import type { PreparableRuntimeFactory } from "./host-warm.ts";
@@ -12,10 +14,13 @@ import type { SessionAcceptanceLane } from "./session-acceptance-lane.ts";
 import type { SessionContextOverlay } from "./session-context-patch.ts";
 import type { PublishedSessionContext } from "./session-status.ts";
 import type { SessionWorkerClient } from "./session-worker-client.ts";
+import type { SessionTelemetryState } from "./session-router-telemetry.ts";
 
 /** The immutable flags selected when a routing session is opened. */
 export interface RpcSessionLaunchProfile extends AgentSessionLaunchProfile {
 	attended?: false;
+	/** Host-internal: a successor reopens a session that was live on its predecessor (senpi#7020). */
+	continued?: true;
 	sessionPath?: string;
 	/**
 	 * Durable session id chosen by the caller, applied ONLY when this open creates the session.
@@ -57,6 +62,8 @@ export interface RpcSessionEntry {
 	cwd: string;
 	/** Live attachments (open + later attaches). The runtime is disposed only when the last one closes. */
 	attachments: number;
+	/** The session's telemetry callers and the verdict its session last confirmed (senpi#7446); set by the first caller. */
+	telemetry?: SessionTelemetryState;
 	/**
 	 * Opt-in retention: a dropped connection only DETACHES from this session. The
 	 * entry stays open at zero attachments (still listed, still running its turn,
@@ -66,6 +73,8 @@ export interface RpcSessionEntry {
 	retainOnDisconnect?: boolean;
 	/** The session path this host's handover-parked record entry is keyed by; it follows a transcript switch. */
 	recordedPath?: string;
+	/** The listing fields that record entry was last written with; a change rewrites it (senpi#7609). */
+	recordedListing?: string;
 	/** Timestamp of the last routed command / observed activity; drives idle eviction. */
 	lastCommandAt: number;
 	/**
@@ -99,6 +108,7 @@ export class RpcSessionRegistryError extends Error {
 		| "invalid_path"
 		| "invalid_session_id"
 		| "session_not_held"
+		| "telemetry_update_unconfirmed"
 		| "open_failed";
 	/** Machine-readable context for the wire (`errorData`): who holds a path, when to retry. */
 	readonly detail?: Readonly<Record<string, unknown>>;
@@ -142,12 +152,19 @@ export interface RpcSessionRegistryOptions {
 
 /** Host-side lifecycle policy for one `open_session`, distinct from the session's launch profile. */
 export interface RpcSessionOpenOptions {
+	/** Host-only handle already issued while this file's writer was on a predecessor. */
+	readonly routedHandle?: string;
 	/** Router-owned park construction; never accepted directly from the wire. */
 	speculative?: boolean;
 	/** Refuse unless the registry already owns the path; never prepare or construct a writer. */
 	attachOnly?: boolean;
 	/** Keep the session alive when its last client disconnects (`open_session.retain_on_disconnect`). */
 	retainOnDisconnect?: boolean;
+	/**
+	 * No client asked for this open (a successor restoring its predecessor's sessions, senpi#7020): it counts no
+	 * attachment, since no connection could ever release one, and an attach it lands on is left as it is.
+	 */
+	unattached?: boolean;
 }
 
 /** One `list_sessions` row. `context` is published only to a listing that asked for workers. */
@@ -175,8 +192,18 @@ export interface RpcSessionRow {
 	settledBy?: ThreadSettledBy;
 	/** `running` while a turn is in flight (the `session_status` streaming state), else `idle`. */
 	activity: "running" | "idle";
+	/** senpi#7025: the auto-retry wait a running session sleeps through; absent when it is not waiting. */
+	waiting?: RetryWait;
+	hold?: import("./session-row-hold.ts").SessionRowHold;
 	/** The session's current model; absent while unknown (an opening session). */
 	model?: { provider: string; id: string };
+	/** `none`: a memory-only session (senpi#7567), never the user's conversation; a session list leaves it out. */
+	persistence?: "none";
+	/**
+	 * senpi#7609: a retained session parked on this endpoint and not loaded. Its row has no memory, presence or
+	 * generation; a command that brings work (an attach, a prompt) loads it under this handle first, a read does not.
+	 */
+	dormant?: true;
 }
 
 export interface OpenRpcSession {
@@ -195,6 +222,7 @@ export function frozenProfile(profile: RpcSessionLaunchProfile): Readonly<RpcSes
 		...(profile.creationModel ? { creationModel: Object.freeze({ ...profile.creationModel }) } : {}),
 		...(profile.sessionContext ? { sessionContext: Object.freeze({ ...profile.sessionContext }) } : {}),
 		...(profile.sessionEnv ? { sessionEnv: Object.freeze({ ...profile.sessionEnv }) } : {}),
+		...(profile.persona ? { persona: frozenPersona(profile.persona) } : {}),
 		...(profile.retryFallback
 			? {
 					retryFallback: Object.freeze({

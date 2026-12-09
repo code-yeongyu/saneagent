@@ -11,23 +11,21 @@ import { VERSION } from "../../config.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { engineBuildIdentity } from "../../core/engine-build-identity.ts";
 import { isSessionArchived, setSessionArchived } from "../../core/session-archived.ts";
+import type { SessionEntry } from "../../core/session-manager.ts";
 import {
 	parseSessionSettled,
 	readSessionSettled,
 	setSessionSettled,
 	settledFields,
 } from "../../core/session-settled.ts";
-import type {
-	AdmissionHoldReason,
-	QuestionRequest,
-	QuestionResponse,
-	SessionControlDrainResult,
-} from "../../core/extensions/types.ts";
+import type { QuestionRequest, QuestionResponse, SessionControlDrainResult } from "../../core/extensions/types.ts";
 import {
 	ENTRIES_TAIL_CAPABILITY,
 	OBSERVE_READS_CAPABILITY,
 	SESSION_STATUS_CAPABILITY,
+	STREAM_START_TIMEOUT_STATE_CAPABILITY,
 	TUI_OBSERVER_CAPABILITY,
+	UNLOAD_GRACEFUL_CAPABILITY,
 } from "../rpc/custom-capability.ts";
 import { answerGetEntries } from "../rpc/get-entries-command.ts";
 import { answeredUiRequestId, settledQuestionStatus, unansweredQuestionIds } from "../rpc/extension-ui-response.ts";
@@ -36,9 +34,11 @@ import { RPC_ERROR_INVALID_ARGUMENT } from "../rpc/rpc-error-types.ts";
 import { buildRpcSessionState } from "../rpc/rpc-session-state.ts";
 import { sessionUiAnswerLedger } from "../rpc/ui-answer-ledger.ts";
 import type { ControlAttachments } from "./session-control-attach.ts";
+import { closeTerminalGracefully } from "./session-control-close.ts";
 import type { ControlFeed } from "./session-control-feed.ts";
 import { runTuiRpcCommand, TUI_RPC_COMMANDS } from "./session-control-rpc-commands.ts";
 import { type ControlCommand, type ControlConnection, failure, success } from "./session-control-server.ts";
+import { TERMINAL_PRESENTER_COMMANDS } from "./terminal-presenter-surface.ts";
 import {
 	runSessionControlCommand,
 	SESSION_CONTROL_COMMANDS,
@@ -46,12 +46,17 @@ import {
 } from "./session-control-session-commands.ts";
 
 export interface TuiControlSurface extends TuiSessionControls {
-	draftHold(): AdmissionHoldReason | undefined;
+	/** Input the user submitted that the runtime has not taken yet: it holds admission, so no delivery overtakes it. */
+	submissionInFlight(): boolean;
+	/** Text or attachments in the composer: reported to clients, never a hold on a delivery (senpi#7043). */
+	hasDraft(): boolean;
 	blockingQuestion(): boolean;
 	pendingQuestionIds(): readonly string[];
 	pendingQuestion(requestId: string): Pick<QuestionRequest, "questions"> | undefined;
 	answerQuestion(requestId: string, response: QuestionResponse): boolean;
 	notice(line: string): void;
+	/** A graceful close ended the session (oh-my-openagent#14313): the terminal exits as a person's quit would. */
+	closeSession(): void;
 }
 
 export interface ControlCommandContext {
@@ -63,9 +68,9 @@ export interface ControlCommandContext {
 	readonly attachments: ControlAttachments;
 }
 
-export const TUI_CONTROL_CAPABILITY = "tui_control";
+const TUI_CONTROL_CAPABILITY = "tui_control";
 
-const TUI_CONTROL_COMMANDS = [
+export const TUI_CONTROL_COMMANDS = [
 	"get_protocol_info",
 	"list_sessions",
 	"get_state",
@@ -77,9 +82,14 @@ const TUI_CONTROL_COMMANDS = [
 	"subscribe",
 	"wake",
 	"extension_ui_response",
+	"unload_session",
 	...SESSION_CONTROL_COMMANDS,
 	...TUI_RPC_COMMANDS,
 ];
+
+// The presenter frames are served only when the endpoint has a presenter surface (#5782).
+const PRESENTER_FRAMES = new Set<string>(TERMINAL_PRESENTER_COMMANDS);
+const TUI_CONTROL_COMMANDS_WITHOUT_PRESENTER = TUI_CONTROL_COMMANDS.filter((command) => !PRESENTER_FRAMES.has(command));
 
 export async function runControlCommand(
 	context: ControlCommandContext,
@@ -100,8 +110,10 @@ export async function runControlCommand(
 					TUI_OBSERVER_CAPABILITY,
 					OBSERVE_READS_CAPABILITY,
 					ENTRIES_TAIL_CAPABILITY,
+					STREAM_START_TIMEOUT_STATE_CAPABILITY,
 					"snapshot_cursor",
 					"ui_answer_ledger",
+					UNLOAD_GRACEFUL_CAPABILITY,
 				],
 				mode: "tui",
 				endpoint_kind: "tui",
@@ -109,19 +121,19 @@ export async function runControlCommand(
 				generation: 0,
 				engineVersion: build.text,
 				engineOrdinal: build.ordinal,
-				commands: TUI_CONTROL_COMMANDS,
+				commands: context.attachments.presenters ? TUI_CONTROL_COMMANDS : TUI_CONTROL_COMMANDS_WITHOUT_PRESENTER,
 				method_classes: describeRpcMethodClasses(),
 			});
 		}
 		case "list_sessions":
-			return success(id, type, { sessions: [sessionRow(session)] });
+			return success(id, type, { sessions: [await sessionRow(session)] });
 		case "get_state":
 			return success(id, type, {
 				...buildRpcSessionState(session),
 				turn_epoch: session.externalAdmission.turnEpoch,
 				blocking_question: context.surface.blockingQuestion(),
 				compacting: session.isCompacting,
-				editor_has_draft: context.surface.draftHold() !== undefined,
+				editor_has_draft: context.surface.submissionInFlight() || context.surface.hasDraft(),
 				state_version: context.feed.stateVersion,
 			});
 		case "get_messages":
@@ -164,6 +176,8 @@ export async function runControlCommand(
 		}
 		case "extension_ui_response":
 			return answerQuestion(context, command);
+		case "unload_session":
+			return closeTerminalGracefully(context, connection, command);
 		default: {
 			const rpc = await runTuiRpcCommand(context, connection, command);
 			if (rpc !== undefined) return rpc;
@@ -172,10 +186,12 @@ export async function runControlCommand(
 	}
 }
 
-function sessionRow(session: AgentSession): Readonly<Record<string, unknown>> {
+async function sessionRow(session: AgentSession): Promise<Readonly<Record<string, unknown>>> {
 	const manager = session.sessionManager;
 	const created = manager.getHeader()?.timestamp ?? null;
-	const last = manager.getEntries().at(-1);
+	// The last entry appended, on whatever branch: the leaf can sit on an earlier one after a tree navigation.
+	let last: SessionEntry | undefined;
+	for await (const entry of manager.entries()) last = entry;
 	return {
 		sessionId: session.sessionId,
 		sessionPath: session.sessionFile ?? null,

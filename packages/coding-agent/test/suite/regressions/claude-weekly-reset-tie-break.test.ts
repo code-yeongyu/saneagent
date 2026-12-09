@@ -107,9 +107,15 @@ describe("Claude weekly reset tie-break", () => {
 		expect(selectAccount(accounts, { sessionId: key, now: NOW }).name).toBe(first.name);
 		expect(selectAccount(accounts, { sessionId: key, now: NOW, weeklyResetTieBreak: true }).name).toBe(second.name);
 		expect(
-			preferHeadroom(ordered, "anthropic-subscription", subscriptionLimits.snapshot(), NOW, undefined, true).map(
-				(account) => account.name,
-			),
+			preferHeadroom(
+				ordered,
+				"anthropic-subscription",
+				subscriptionLimits.snapshot(),
+				NOW,
+				undefined,
+				undefined,
+				true,
+			).map((account) => account.name),
 		).toEqual([second.name, first.name, third.name]);
 
 		vi.spyOn(subscriptionLimits, "snapshot").mockReturnValue([

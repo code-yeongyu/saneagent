@@ -37,18 +37,8 @@ import {
 import { renderMonitorCall } from "./render.ts";
 import { spawnCommandSession } from "./spawn.ts";
 
-export {
-	bindTerminalManifestWriter,
-	MAX_PENDING_MONITOR_SPECS,
-	pendingDurableSpecCount,
-	unbindTerminalManifestWriter,
-} from "./monitor-manifest-binding.ts";
-export {
-	DEFAULT_MONITOR_TIMEOUT_MS,
-	MAX_MONITOR_TIMEOUT_MS,
-	type MonitorInput,
-	monitorSchema,
-} from "./monitor-schema.ts";
+export { bindTerminalManifestWriter, unbindTerminalManifestWriter } from "./monitor-manifest-binding.ts";
+export { type MonitorInput, monitorSchema } from "./monitor-schema.ts";
 
 async function createMonitor(
 	ctx: TerminalToolContext,
@@ -75,7 +65,9 @@ async function createMonitor(
 	if (input.persistent === true && terminalDir !== undefined) {
 		envOverrides[MONITOR_ENV_STATE_DIR] = await ensureMonitorStateDir(terminalDir, monitorId);
 	}
+	const sessionId = manifestSessionKey(ctx);
 	const { id, runtime } = await spawnCommandSession(ctx, {
+		...(sessionId === undefined ? {} : { sessionId }),
 		command: input.command,
 		cols: resolveDimension(undefined, ctx.defaultCols || DEFAULT_COLS),
 		rows: resolveDimension(undefined, ctx.defaultRows || DEFAULT_ROWS),

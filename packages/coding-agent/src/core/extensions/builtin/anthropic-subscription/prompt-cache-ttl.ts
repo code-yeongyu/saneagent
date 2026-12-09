@@ -3,9 +3,9 @@ import type { AnthropicSubscriptionAuthLane } from "./options.ts";
 /** Prompt-cache lifetimes Claude Code accepts for `CLAUDE_CODE_PROMPT_CACHE_TTL`. */
 export type PromptCacheTtl = "5m" | "1h";
 
-export const PROMPT_CACHE_TTL_ENV = "CLAUDE_CODE_PROMPT_CACHE_TTL";
+const PROMPT_CACHE_TTL_ENV = "CLAUDE_CODE_PROMPT_CACHE_TTL";
 /** Claude Code reads this before `CLAUDE_CODE_PROMPT_CACHE_TTL`: when set, every lifetime it writes is 5 minutes. */
-export const FORCE_PROMPT_CACHING_5M_ENV = "FORCE_PROMPT_CACHING_5M";
+const FORCE_PROMPT_CACHING_5M_ENV = "FORCE_PROMPT_CACHING_5M";
 
 function isTruthy(value: string | undefined): boolean {
 	return value !== undefined && ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
@@ -16,6 +16,12 @@ function parsePromptCacheTtl(value: string | undefined): PromptCacheTtl | undefi
 }
 
 type QueryEnvironment = { env?: Record<string, string | undefined> };
+
+/** The lifetime Claude Code will write with this child environment, or undefined when it picks one per request. */
+export function pinnedPromptCacheTtl(environment: QueryEnvironment["env"]): PromptCacheTtl | undefined {
+	if (isTruthy(environment?.[FORCE_PROMPT_CACHING_5M_ENV])) return "5m";
+	return parsePromptCacheTtl(environment?.[PROMPT_CACHE_TTL_ENV]);
+}
 
 /**
  * Pin Claude Code's prompt-cache lifetime for a one-shot query and return it, so senpi's history breakpoint uses the

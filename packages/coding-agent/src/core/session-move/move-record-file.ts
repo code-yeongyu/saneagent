@@ -68,11 +68,15 @@ export class MoveRecordFile {
 	}
 
 	/** A commit goes on only for a receiving move whose commit has not begun, into its target; else what the record says. */
-	async assertLandsAt(moveId: MoveId, target: string): Promise<Landing> {
+	async assertLandsAt(
+		moveId: MoveId,
+		target: string,
+		sameTarget: (recorded: string, asked: string) => Promise<boolean>,
+	): Promise<Landing> {
 		// One read: the state and the landing come from the same version of the record, whoever else may be writing it.
 		const stored = await this.raw(moveId);
 		const [record, landing] = [this.recordIn(moveId, stored), parseLanding(stored)];
-		if (!landsAt(record, landing, target))
+		if (!(await landsAt(record, landing, target, sameTarget)))
 			throw new MoveFencedError(moveId, record, landedElsewhere(record, landing));
 		return landing;
 	}

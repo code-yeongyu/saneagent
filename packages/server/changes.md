@@ -1,5 +1,41 @@
 # changes
 
+## 2026-12-08 - A heavy-run worker budget lowers the Vitest worker bound, never raises it (senpi#8011)
+
+### What changed
+
+- `packages/server/vitest.config.ts`: `maxWorkers` comes from `vitestMaxWorkers()` (`scripts/heavy-run-workers.mjs`): the config's own bound lowered to `HEAVY_RUN_WORKERS` when that is set, else unchanged.
+
+### Why
+
+- `scripts/run-tests.mjs` used to pass the budget as `--maxWorkers`, which replaces a config's own bound; an 8-worker budget turned the CI bound of 2 into 8 forks and starved the subprocess-heavy suites (coding-agent shard 2/13 RPC deadline timeouts on E2B whole runs). The budget now applies in the config, where the minimum of both is known.
+
+### Why an extension could not handle it
+
+- Test-runner configuration; no extension surface reaches it.
+
+### Expected merge conflict zones
+
+- LOW: the `maxWorkers` line of the test config; upstream sets no worker bound there.
+
+## 2026-11-21 - Run server tests with native Bun (senpi#4763)
+
+### What changed
+
+- `packages/server/package.json`: select native `bun test --isolate` through the existing temp-owning test launcher.
+
+### Why
+
+- Both runners execute the same 44 cases. The conformance tests retain their bounded assertions without relying on Vitest-only polling or unobserved promise rejections.
+
+### Why an extension could not handle it
+
+- The package manifest selects the runner before extensions load.
+
+### Expected merge conflict zones
+
+- `packages/server/package.json`: preserve the native runner, isolation, and temp-owning launcher.
+
 ## 2026-11-11 - Test alias for the realm-registry helper (omo#12965)
 
 ### What changed

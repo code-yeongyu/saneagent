@@ -103,7 +103,7 @@ describe("SettingsManager retry fallback settings", () => {
 		expect(SettingsManager.create(projectDir, agentDir).getRetryFallbackSettings()).toEqual({
 			modelFallback: true,
 			chains: shipped,
-			revertPolicy: "cooldown-expiry",
+			revertPolicy: "turn",
 		});
 
 		writeFileSync(
@@ -120,7 +120,7 @@ describe("SettingsManager retry fallback settings", () => {
 		expect(SettingsManager.create(projectDir, agentDir).getRetryFallbackSettings()).toEqual({
 			modelFallback: true,
 			chains: shipped,
-			revertPolicy: "cooldown-expiry",
+			revertPolicy: "turn",
 		});
 	});
 

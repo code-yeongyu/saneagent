@@ -13,10 +13,18 @@ import {
 } from "../../src/modes/headless/hand-selection.ts";
 import { cleanupHands, handDirs, openLink, startHand, toolCall } from "../hand/remote-hand-fixture.ts";
 import type { CreateAgentSessionRuntimeFactory } from "../../src/core/agent-session-runtime.ts";
-import { headlessHostOptions } from "../../src/modes/headless/headless-host.ts";
+import { type HeadlessHostOptions, headlessHostOptions } from "../../src/modes/headless/headless-host.ts";
 import { answerSelectHand } from "../../src/modes/rpc/hand-selection-commands.ts";
 import { RpcSessionRegistryError } from "../../src/modes/rpc/session-registry.ts";
+import { noOpUIContext } from "../../src/core/extensions/runner.ts";
 import { type HostRig, startHostRig } from "./headless-host-support.ts";
+
+/** A fake `SessionManager.entries()` over a list the test may still append to. */
+function entriesOf(list: readonly SessionEntry[]): () => AsyncIterableIterator<SessionEntry> {
+	return async function* () {
+		yield* list;
+	};
+}
 
 const rigs: HostRig[] = [];
 afterEach(async () => {
@@ -132,8 +140,7 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 		expect(await runProbe(session.agent.toolHost, rig.root)).toEqual(["hand 7"]);
 		expect(ranOnHand).toEqual(["c1"]);
 		expect(await call(rig, { type: "list_hands", sessionId })).toMatchObject({ data: { selected: "dev-b" } });
-		const recorded = session.sessionManager
-			.getEntries()
+		const recorded = (await session.sessionManager.getEntries())
 			.filter((entry) => entry.type === "custom" && entry.customType === HAND_SELECTION_ENTRY)
 			.map((entry) => (entry.type === "custom" ? entry.data : undefined));
 		expect(recorded).toEqual([{ device: "dev-b" }]);
@@ -170,9 +177,15 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 		// teardown deletes it, so a select answered from peek installed a hand link on a session nothing was
 		// left to close (senpi#5949 review MEDIUM). Every other session command asks the command gate.
 		const closing = {
-			agent: { toolHost: undefined },
+			agent: { toolHost: undefined, subscribe: () => () => {} },
 			isStreaming: false,
-			sessionManager: { getEntries: () => [], appendCustomEntry: () => "unused" },
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
+			sessionManager: {
+				entries: entriesOf([]),
+				appendCustomEntry: () => "unused",
+			},
 			sessionId: "s-closing",
 		};
 		const registry = {
@@ -236,10 +249,16 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 			},
 		});
 
-		selection.restore("durable-1", {
+		await selection.restore("durable-1", {
 			agent,
 			isStreaming: false,
-			sessionManager: { getEntries: () => entries, appendCustomEntry: () => "unused" },
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
+			sessionManager: {
+				entries: entriesOf(entries),
+				appendCustomEntry: () => "unused",
+			},
 		});
 
 		expect(selection.selected("durable-1")).toBe("dev-b");
@@ -289,11 +308,14 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 			},
 		});
 		const session = {
-			agent: { toolHost: own as ToolHost | undefined },
+			agent: { toolHost: own as ToolHost | undefined, subscribe: () => () => {} },
 			isStreaming: false,
-			sessionManager: { getEntries: () => [], appendCustomEntry: () => "e" },
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
+			sessionManager: { entries: entriesOf([]), appendCustomEntry: () => "e" },
 		};
-		selection.restore("s1", session);
+		await selection.restore("s1", session);
 
 		expect(selection.select("s1", session, "dev-b")).toEqual({ ok: true });
 		expect(session.agent.toolHost).toBe(gated[0]);
@@ -305,7 +327,7 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 		const selection = createHandSelection(await handDirectory([ROW]));
 		const entries: SessionEntry[] = [];
 		const manager = {
-			getEntries: () => entries,
+			entries: entriesOf(entries),
 			appendCustomEntry: (customType: string, data?: unknown) => {
 				entries.push({
 					type: "custom",
@@ -321,20 +343,26 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 		const oldHost: ToolHost = { execute: async () => ({ messages: [], terminate: false }) };
 		const newHost: ToolHost = { execute: async () => ({ messages: [], terminate: false }) };
 		const before = {
-			agent: { toolHost: oldHost as ToolHost | undefined },
+			agent: { toolHost: oldHost as ToolHost | undefined, subscribe: () => () => {} },
 			isStreaming: false,
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
 			sessionManager: manager,
 		};
-		selection.restore("s1", before);
+		await selection.restore("s1", before);
 		selection.select("s1", before, "dev-b");
 		selection.release("s1");
 
 		const after = {
-			agent: { toolHost: newHost as ToolHost | undefined },
+			agent: { toolHost: newHost as ToolHost | undefined, subscribe: () => () => {} },
 			isStreaming: false,
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
 			sessionManager: manager,
 		};
-		selection.restore("s1", after);
+		await selection.restore("s1", after);
 		selection.select("s1", after, null);
 
 		expect(after.agent.toolHost).toBe(newHost);
@@ -378,13 +406,19 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 			},
 		];
 
-		expect(() =>
+		await expect(
 			selection.restore("s1", {
 				agent,
 				isStreaming: false,
-				sessionManager: { getEntries: () => entries, appendCustomEntry: () => "e" },
+				promptSurface: "terminal" as const,
+				rendersHtmlInline: false,
+				extensionRunner: { getUIContext: () => noOpUIContext },
+				sessionManager: {
+					entries: entriesOf(entries),
+					appendCustomEntry: () => "e",
+				},
 			}),
-		).not.toThrow();
+		).resolves.toBeUndefined();
 		const texts = await runProbe(agent.toolHost, "/");
 		expect(texts[0]).toContain("unreachable");
 		expect(ranLocally).toEqual([]);
@@ -396,10 +430,13 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 		const entries: SessionEntry[] = [];
 		const session = {
 			sessionId: "s-ending",
-			agent: { toolHost: undefined as ToolHost | undefined },
+			agent: { toolHost: undefined as ToolHost | undefined, subscribe: () => () => {} },
 			isStreaming: false,
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
 			sessionManager: {
-				getEntries: () => entries,
+				entries: entriesOf(entries),
 				appendCustomEntry: () => "e",
 			},
 			dispose: () => {
@@ -441,11 +478,17 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 			},
 		];
 		const session = {
-			agent: { toolHost: undefined as ToolHost | undefined },
+			agent: { toolHost: undefined as ToolHost | undefined, subscribe: () => () => {} },
 			isStreaming: false,
-			sessionManager: { getEntries: () => entries, appendCustomEntry: () => "e" },
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
+			sessionManager: {
+				entries: entriesOf(entries),
+				appendCustomEntry: () => "e",
+			},
 		};
-		selection.restore("s-back", session);
+		await selection.restore("s-back", session);
 		expect(links).toBe(0);
 
 		rows[0] = ROW;
@@ -453,6 +496,122 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 
 		expect(links).toBe(1);
 		expect(await runProbe(session.agent.toolHost, "/")).toEqual(["hand 7"]);
+	});
+
+	// senpi#6026 item 1: a hand gone at reopen came back; the session resumes on it without the user choosing it again.
+	it("a recorded hand that was gone at reopen runs the next batch once it is reachable again, with no new choice", async () => {
+		ranOnHand.length = 0;
+		const rows: HandRow[] = [{ ...ROW, reachable: false }];
+		const selection = createHandSelection(await handDirectory(rows));
+		const entries: SessionEntry[] = [
+			{
+				type: "custom",
+				id: "e1",
+				parentId: null,
+				timestamp: "0",
+				customType: HAND_SELECTION_ENTRY,
+				data: { device: "dev-b" },
+			},
+		];
+		const session = {
+			agent: { toolHost: undefined as ToolHost | undefined, subscribe: () => () => {} },
+			isStreaming: false,
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
+			sessionManager: { entries: entriesOf(entries), appendCustomEntry: () => "e" },
+		};
+		await selection.restore("s-returns", session);
+		const [gone] = await runProbe(session.agent.toolHost, "/");
+		expect(gone).toContain("unreachable");
+		expect(links).toBe(0);
+
+		rows[0] = ROW;
+		expect(await runProbe(session.agent.toolHost, "/")).toEqual(["hand 7"]);
+		expect(await runProbe(session.agent.toolHost, "/")).toEqual(["hand 7"]);
+		expect([links, ranOnHand.length, selection.selected("s-returns")]).toEqual([1, 2, "dev-b"]);
+		// The session is on its hand now: choosing it again opens no second link.
+		expect(selection.select("s-returns", session, "dev-b")).toEqual({ ok: true });
+		expect(links).toBe(1);
+	});
+
+	function recordedHandSession() {
+		const entries: SessionEntry[] = [
+			{
+				type: "custom",
+				id: "e1",
+				parentId: null,
+				timestamp: "0",
+				customType: HAND_SELECTION_ENTRY,
+				data: { device: "dev-b" },
+			},
+		];
+		return {
+			agent: { toolHost: undefined as ToolHost | undefined, subscribe: () => () => {} },
+			isStreaming: false,
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
+			sessionManager: { entries: entriesOf(entries), appendCustomEntry: () => "e" },
+		};
+	}
+
+	// An extension can read ctx.deviceFiles before any tool batch runs; a returned hand serves it then too.
+	it("links a returned hand when its device files are read before the next tool batch", async () => {
+		const rows: HandRow[] = [{ ...ROW, reachable: false }];
+		const selection = createHandSelection(await handDirectory(rows));
+		const session = recordedHandSession();
+		await selection.restore("s-files", session);
+		const host = session.agent.toolHost;
+		if (host?.deviceFiles === undefined) throw new Error("the restored hand host reads no device files");
+
+		rows[0] = ROW;
+		host.deviceFiles({ id: "scope-files", root: "/" });
+
+		expect(links).toBe(1);
+		expect(selection.selected("s-files")).toBe("dev-b");
+		expect(await runProbe(session.agent.toolHost, "/")).toEqual(["hand 7"]);
+		expect(links).toBe(1);
+	});
+
+	// A hand listed reachable at reopen can still fail to link (a carrier mid-reconnect); the next batch links it.
+	it("relinks at the next batch when a hand listed reachable at reopen fails to link then", async () => {
+		const base = await handDirectory([ROW]);
+		let failNext = true;
+		const directory: HandDirectory = {
+			list: base.list,
+			link: (device) => {
+				if (failNext) {
+					failNext = false;
+					throw new Error("carrier reconnecting");
+				}
+				return base.link(device);
+			},
+		};
+		const selection = createHandSelection(directory);
+		const session = recordedHandSession();
+		await selection.restore("s-transient", session);
+
+		expect(await runProbe(session.agent.toolHost, "/")).toEqual(["hand 7"]);
+		expect([links, selection.selected("s-transient")]).toEqual([1, "dev-b"]);
+	});
+
+	// senpi#6026 item 2: a worker session has no runtime session here, so list_hands/select_hand could only answer
+	// unknown_session for it.
+	it("refuses a hand directory on a host that runs the worker session runtime", async () => {
+		const hands = await handDirectory([ROW]);
+		const createRuntime: CreateAgentSessionRuntimeFactory = async () => {
+			throw new Error("no session is opened in this case");
+		};
+		expect(() =>
+			headlessHostOptions({
+				agentDir: "/agent",
+				cwd: "/work",
+				createRuntime,
+				workerConfiguration: {} as NonNullable<HeadlessHostOptions["workerConfiguration"]>,
+				hands,
+			}),
+		).toThrow("hands are not supported with the worker session runtime");
 	});
 
 	it("a tool batch after a choice waits for presence to track the chosen hand before asking presence", async () => {
@@ -481,9 +640,15 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 		};
 		const session = {
 			sessionId: "s-gated",
-			agent: { toolHost: undefined as ToolHost | undefined },
+			agent: { toolHost: undefined as ToolHost | undefined, subscribe: () => () => {} },
 			isStreaming: false,
-			sessionManager: { getEntries: () => [] as SessionEntry[], appendCustomEntry: () => "e" },
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
+			sessionManager: {
+				entries: entriesOf([]),
+				appendCustomEntry: () => "e",
+			},
 			dispose: () => {},
 		};
 		const options = headlessHostOptions({
@@ -510,11 +675,17 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 		const entries: SessionEntry[] = [];
 		const own: ToolHost = { execute: async () => ({ messages: [], terminate: false }) };
 		const session = {
-			agent: { toolHost: own as ToolHost | undefined },
+			agent: { toolHost: own as ToolHost | undefined, subscribe: () => () => {} },
 			isStreaming: true,
-			sessionManager: { getEntries: () => entries, appendCustomEntry: () => "e" },
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
+			sessionManager: {
+				entries: entriesOf(entries),
+				appendCustomEntry: () => "e",
+			},
 		};
-		selection.restore("s-busy", session);
+		await selection.restore("s-busy", session);
 
 		expect(selection.select("s-busy", session, "dev-b")).toEqual({ ok: false, refusal: "session_busy" });
 		expect(session.agent.toolHost).toBe(own);
@@ -522,7 +693,7 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 		expect(links).toBe(0);
 	});
 
-	it("a choice whose link cannot be made is refused as unreachable and records nothing", () => {
+	it("a choice whose link cannot be made is refused as unreachable and records nothing", async () => {
 		const appended: unknown[] = [];
 		const selection = createHandSelection({
 			list: () => [ROW],
@@ -532,21 +703,112 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 		});
 		const own: ToolHost = { execute: async () => ({ messages: [], terminate: false }) };
 		const session = {
-			agent: { toolHost: own as ToolHost | undefined },
+			agent: { toolHost: own as ToolHost | undefined, subscribe: () => () => {} },
 			isStreaming: false,
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
 			sessionManager: {
-				getEntries: () => [] as SessionEntry[],
+				entries: entriesOf([]),
 				appendCustomEntry: (_type: string, data?: unknown) => {
 					appended.push(data);
 					return "e";
 				},
 			},
 		};
-		selection.restore("s-nolink", session);
+		await selection.restore("s-nolink", session);
 
 		expect(selection.select("s-nolink", session, "dev-b")).toEqual({ ok: false, refusal: "hand_unreachable" });
 		expect(appended).toEqual([]);
 		expect(session.agent.toolHost).toBe(own);
 		expect(selection.selected("s-nolink")).toBeNull();
+	});
+});
+
+// omo#13057 review M1: a hand runs every call, and every nested call its tools make, on a runtime of its own that never
+// receives the session's open_session.persona, so a persona session never runs on a hand.
+describe("a persona session and hands (omo#13057)", () => {
+	const recorded: SessionEntry[] = [
+		{
+			type: "custom",
+			id: "e1",
+			parentId: null,
+			timestamp: new Date(0).toISOString(),
+			customType: HAND_SELECTION_ENTRY,
+			data: { device: "dev-b" },
+		},
+	];
+	const sessionWith = (entries: SessionEntry[]) => {
+		const own: ToolHost = { execute: async () => ({ messages: [], terminate: false }) };
+		return {
+			own,
+			session: {
+				agent: { toolHost: own as ToolHost | undefined, subscribe: () => () => {} },
+				isStreaming: false,
+				promptSurface: "terminal" as const,
+				rendersHtmlInline: false,
+				extensionRunner: { getUIContext: () => noOpUIContext },
+				sessionManager: { entries: entriesOf(entries), appendCustomEntry: () => "e" },
+			},
+		};
+	};
+
+	it("select_hand on a persona session is refused, opens no link and keeps the session's own host", async () => {
+		const selection = createHandSelection(await handDirectory([ROW]));
+		const { own, session } = sessionWith([]);
+		await selection.restore("p1", session, true);
+
+		expect(selection.select("p1", session, "dev-b", true)).toEqual({
+			ok: false,
+			refusal: "persona_not_supported_on_hand",
+		});
+		expect(links).toBe(0);
+		expect(session.agent.toolHost).toBe(own);
+		expect(selection.select("p1", session, null, true)).toEqual({ ok: true });
+	});
+
+	it("the select_hand command reads the persona from the session's open profile", async () => {
+		const selection = createHandSelection(await handDirectory([ROW]));
+		const { session } = sessionWith([]);
+		const host = {
+			registry: {
+				peek: () => undefined,
+				getForCommand: () => ({
+					runtime: { session: { ...session, sessionId: "p2" } },
+					profile: { persona: { excludeTools: ["write"] } },
+				}),
+			},
+			defaults: { handSelection: selection },
+		};
+
+		const answer = answerSelectHand(host, { id: "s", type: "select_hand", sessionId: "p2", device: "dev-b" });
+
+		expect(answer).toMatchObject({ success: false, error: "persona_not_supported_on_hand" });
+		expect(links).toBe(0);
+	});
+
+	it("a persona session reopened on a file that recorded a reachable hand never links it: its calls fail visibly", async () => {
+		ranOnHand.length = 0;
+		const selection = createHandSelection(await handDirectory([ROW]));
+		const { own, session } = sessionWith(recorded);
+
+		await selection.restore("p3", session, true);
+
+		expect(links).toBe(0);
+		expect(session.agent.toolHost).not.toBe(own);
+		const texts = await runProbe(session.agent.toolHost, "/");
+		expect(texts[0]).toContain("unreachable");
+		expect(ranOnHand).toEqual([]);
+	});
+
+	it("the same reopen without a persona still links its recorded hand (control)", async () => {
+		ranOnHand.length = 0;
+		const selection = createHandSelection(await handDirectory([ROW]));
+		const { session } = sessionWith(recorded);
+
+		await selection.restore("p4", session, false);
+
+		expect(links).toBe(1);
+		expect(selection.selected("p4")).toBe("dev-b");
 	});
 });

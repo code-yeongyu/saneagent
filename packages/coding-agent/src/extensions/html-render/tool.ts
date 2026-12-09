@@ -1,31 +1,25 @@
+import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
-import { resolvePromptSurface } from "../../core/dynamic-prompt/build.ts";
 import { defineTool, type ExtensionToolContext, type ToolDefinition } from "../../core/extensions/types.ts";
-import { rootToolCallId } from "../../core/nested-tool-calls.ts";
 import { injectHtmlRenderBootstrap } from "./bootstrap.ts";
+import {
+	handedPageText,
+	IMAGES_INLINED,
+	MAX_HANDED_PAGE_CHARACTERS,
+	overSessionBudgetText,
+	type PendingHandedPages,
+	reserveHandedPage,
+	SHOW_HTML_PAGE_NAME,
+} from "./handed-pages.ts";
 import { HtmlRenderImagesNotFoundError, inlineLocalImages } from "./images.ts";
 
 // The same input limit as the desktop's html_render. Images belong as absolute
 // file paths, which are inlined after the check, so the document the agent
 // writes stays small in the tool call; the result details carry it inlined.
 const MAX_HTML_CHARACTERS = 512_000;
-
-// The page handed to the host travels in `details` on every RPC record that carries this result
-// (tool_execution_end, message_end, entry_appended), and every handed page travels together in the
-// records that carry the transcript (get_messages, get_tree, agent_end). An RPC record is at most
-// MAX_RPC_LINE_CHARACTERS (16 Mi); a longer one drops an attach connection. So one page carries its
-// images inlined only up to MAX_HANDED_PAGE_CHARACTERS, and a session's image-inlined pages together only
-// up to MAX_HANDED_PAGES_CHARACTERS, which leaves room for JSON escaping and the rest of the transcript.
-// Past either, the page is handed as written, and its images reach only a host that has this disk.
-// A page handed as written (`imagesInlined: false`) is not counted: it carries at most MAX_HTML_CHARACTERS,
-// in `details.html` and again in the call's arguments, so those pages are bounded per page, not per session. A call another tool makes through
-// ctx.executeTool() (id `<parent>/<n>`) is never recorded in the transcript, so its page only rides its own
-// tool_execution_end and is held to the per-page cap alone.
-export const MAX_HANDED_PAGE_CHARACTERS = 2 * 1024 * 1024;
-export const MAX_HANDED_PAGES_CHARACTERS = 6 * 1024 * 1024;
 
 const Params = Type.Object({
 	html: Type.String({
@@ -41,8 +35,6 @@ const Params = Type.Object({
 });
 
 const OUTPUT_DIR = ".senpi/html-pages";
-
-const showHtmlPageName = "show_html_page";
 
 const BASE64_IMAGE = /data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=\s]+/gi;
 
@@ -77,59 +69,52 @@ export interface ShowHtmlPageDetails {
 	 */
 	html: string;
 	imagesInlined: boolean;
+	/**
+	 * The exact text part this call's result carries, so a later step that rewrites the result (the brain's page
+	 * budget for a hand) finds the page's own text whatever a `tool_result` handler added around it (senpi#6934).
+	 * writeHtmlPage always sets it; a result a host route produced elsewhere may lack it.
+	 */
+	resultText?: string;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
-/**
- * Pages handed but not yet in the session's entries, by tool call id: calls in one turn run concurrently,
- * and each result is recorded only after it returns. One ledger belongs to one extension instance, so it is
- * released with the session that loaded it, and the extension clears it when a run ends (index.ts). Only
- * model-issued calls are held: a call another tool makes through ctx.executeTool() is never recorded in the transcript.
- */
-export type PendingHandedPages = Map<string, number>;
-
-/** Characters of inlined pages this session already hands to the host, across every branch. */
-function inlinedPageCharacters(ctx: ExtensionToolContext, pending: PendingHandedPages): number {
-	let total = 0;
-	const recorded = new Set<string>();
-	for (const entry of ctx.sessionManager.getEntries()) {
-		if (entry.type !== "message" || entry.message.role !== "toolResult") continue;
-		if (entry.message.toolName !== showHtmlPageName) continue;
-		recorded.add(entry.message.toolCallId);
-		const details: unknown = entry.message.details;
-		if (isRecord(details) && details.imagesInlined === true && typeof details.html === "string")
-			total += details.html.length;
-	}
-	for (const [toolCallId, characters] of pending) {
-		if (recorded.has(toolCallId)) pending.delete(toolCallId);
-		else total += characters;
-	}
-	return total;
-}
-
 const clampHeight = (height: number | undefined) =>
 	height === undefined ? undefined : Math.min(2000, Math.max(80, Math.round(height)));
 
 /**
- * Whether this session's host shows the page. The OmO desktop opens every session it renders with
- * `open_session.promptSurface: "app"` and publishes a completed call from its details; every other
- * surface (terminal, chat bridge, or none named) only gets the file. The result states which happened,
- * because the model trusts it in later turns too (senpi#6273).
+ * Whether this session's client shows the page: its UI declared `inline_html` (the OmO desktop publishes a completed
+ * call from its details). The prompt surface only says how replies are formatted, so it never implies this (senpi#6346);
+ * every other client only gets the file. The result states which happened, because the model trusts it in later turns
+ * too (senpi#6273). On a hand (brain/hand split) `ctx.inlineHtml` is the brain session's, sent with the call.
  */
-const hostRendersPage = (ctx: ExtensionToolContext): boolean =>
-	(ctx.getSystemPromptOptions?.().surface ?? resolvePromptSurface(process.env)) === "app";
+const hostRendersPage = (ctx: ExtensionToolContext): boolean => ctx.inlineHtml === true;
 
 type ShowHtmlPageResult = Awaited<ReturnType<ToolDefinition<typeof Params, ShowHtmlPageDetails>["execute"]>>;
 
-const IMAGES_INLINED = "Local images were inlined.";
+/**
+ * Writes the prepared page under a name no concurrent call shares (senpi#2840): a random suffix plus
+ * flag "wx", so two same-title pages written in the same millisecond land in two files instead of
+ * the later write replacing the earlier one. An EEXIST collision retries with fresh entropy.
+ */
+async function writePageExclusively(dir: string, safeName: string, prepared: string): Promise<string> {
+	for (let attempt = 0; ; attempt++) {
+		const path = join(dir, `${safeName}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}.html`);
+		try {
+			await writeFile(path, prepared, { encoding: "utf8", flag: "wx" });
+			return path;
+		} catch (error) {
+			if ((error as { code?: string }).code !== "EEXIST" || attempt >= 8) throw error;
+		}
+	}
+}
 
 /**
  * The standalone file producer, shared by CLI and desktop host attachments. `shownInline` says whether
  * the host shows the page to the reader; the result states which happened, because the model trusts
  * it in later turns too (senpi#6273). A host attachment serves its own renderer (the OmO desktop shows
- * the page inline), so it defaults to true; the standalone tool passes what its session's surface does.
+ * the page inline), so it defaults to true; the standalone tool passes whether its session's client does.
  * The page is handed with its images inlined when it fits MAX_HANDED_PAGE_CHARACTERS; the session's
  * budget across pages is applied by handHtmlPage, which sees the session.
  */
@@ -153,22 +138,18 @@ export async function writeHtmlPage(
 			.replace(/\s+/g, " ")
 			.trim()
 			.slice(0, 60) || "page";
-	const path = join(dir, `${safeName}-${Date.now().toString(36)}.html`);
-	await writeFile(path, prepared, "utf8");
+	const path = await writePageExclusively(dir, safeName, prepared);
 	const imagesInlined = inlined.html.length <= MAX_HANDED_PAGE_CHARACTERS;
+	const resultText = handedPageText({
+		path,
+		shown: shownInline,
+		imagesInlined,
+		fitsPage: imagesInlined,
+		alreadyHanded: 0,
+		inlinedLength: inlined.html.length,
+	});
 	return {
-		content: [
-			{
-				type: "text",
-				text:
-					(shownInline
-						? `The page was shown to the reader inline above your reply. A copy is saved at ${path}. `
-						: `Wrote the page to ${path}. It was not displayed in this interface. `) +
-					(imagesInlined
-						? IMAGES_INLINED
-						: `Local images were inlined into the saved copy, but with them the page is ${inlined.html.length} characters, over the ${MAX_HANDED_PAGE_CHARACTERS} a page can carry to a viewer, so a viewer on another machine will not see the images. Use smaller images to show them everywhere.`),
-			},
-		],
+		content: [{ type: "text", text: resultText }],
 		details: {
 			path,
 			title: params.title,
@@ -176,6 +157,7 @@ export async function writeHtmlPage(
 			prepared: true,
 			html: imagesInlined ? inlined.html : params.html,
 			imagesInlined,
+			resultText,
 		},
 	};
 }
@@ -186,27 +168,38 @@ export async function writeHtmlPage(
  * every show_html_page result, whether the standalone writer or a host route produced it, because the
  * session's transcript carries both.
  */
-function handHtmlPage(
+async function handHtmlPage(
 	toolCallId: string,
 	params: Static<typeof Params>,
 	ctx: ExtensionToolContext,
 	pending: PendingHandedPages,
 	result: ShowHtmlPageResult,
-): ShowHtmlPageResult {
+): Promise<ShowHtmlPageResult> {
 	const { details } = result;
-	if (!details.imagesInlined || rootToolCallId(toolCallId) !== toolCallId) return result;
-	const alreadyHanded = inlinedPageCharacters(ctx, pending);
-	if (alreadyHanded + details.html.length <= MAX_HANDED_PAGES_CHARACTERS) {
-		pending.set(toolCallId, details.html.length);
-		return result;
-	}
-	const overBudget = `Local images were inlined into the saved copy, but this session's pages already carry ${alreadyHanded} of the ${MAX_HANDED_PAGES_CHARACTERS} characters of images a session can carry to a viewer, so a viewer on another machine will not see this page's images.`;
+	// A hand (brain/hand split) has no session: the transcript its page joins is the brain's, which counts the page
+	// when the result arrives (`withHandPageBudget`, senpi#6921); here it is held to the per-page cap alone.
+	if (!details.imagesInlined || !ctx.issuedByModel || ctx.sessionManager === undefined) return result;
+	const { inlined, alreadyHanded } = await reserveHandedPage(
+		ctx.sessionManager,
+		pending,
+		toolCallId,
+		details.html.length,
+	);
+	if (inlined) return result;
+	const overBudget = overSessionBudgetText(alreadyHanded);
 	return {
 		...result,
 		content: result.content.map((part) =>
 			part.type === "text" ? { ...part, text: part.text.replace(IMAGES_INLINED, overBudget) } : part,
 		),
-		details: { ...details, html: params.html, imagesInlined: false },
+		details: {
+			...details,
+			html: params.html,
+			imagesInlined: false,
+			...(details.resultText === undefined
+				? {}
+				: { resultText: details.resultText.replace(IMAGES_INLINED, overBudget) }),
+		},
 	};
 }
 
@@ -217,19 +210,20 @@ const isShowHtmlPageDetails = (details: unknown): details is ShowHtmlPageDetails
 	(details.height === undefined || typeof details.height === "number") &&
 	typeof details.prepared === "boolean" &&
 	typeof details.html === "string" &&
-	typeof details.imagesInlined === "boolean";
+	typeof details.imagesInlined === "boolean" &&
+	(details.resultText === undefined || typeof details.resultText === "string");
 
 /**
  * handHtmlPage for a result a host route produced in another process: its params and details are checked
  * here, and a result of another shape is recorded as the host returned it.
  */
-export function handRoutedHtmlPage(
+export async function handRoutedHtmlPage(
 	toolCallId: string,
 	params: unknown,
 	ctx: ExtensionToolContext,
 	pending: PendingHandedPages,
 	result: Awaited<ReturnType<ToolDefinition["execute"]>>,
-): Awaited<ReturnType<ToolDefinition["execute"]>> {
+): Promise<Awaited<ReturnType<ToolDefinition["execute"]>>> {
 	const { details } = result;
 	if (!Check(Params, params) || !isShowHtmlPageDetails(details)) return result;
 	return handHtmlPage(toolCallId, params, ctx, pending, { ...result, details });
@@ -237,7 +231,7 @@ export function handRoutedHtmlPage(
 
 export function createShowHtmlPageTool(pending: PendingHandedPages) {
 	return defineTool<typeof Params, ShowHtmlPageDetails>({
-		name: showHtmlPageName,
+		name: SHOW_HTML_PAGE_NAME,
 		label: "Show HTML Page",
 		description:
 			"Show a finished self-contained HTML page (chart, table, diagram, mockup) to the reader. " +

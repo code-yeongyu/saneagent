@@ -55,10 +55,10 @@ function engineTurns(harness: Harness, customType: string): number {
 		.length;
 }
 
-function limitEntries(harness: Harness): unknown[] {
-	return harness.sessionManager
-		.getEntries()
-		.filter((entry) => entry.type === "custom" && entry.customType === ENGINE_TURN_LIMIT_ENTRY_TYPE);
+async function limitEntries(harness: Harness): Promise<unknown[]> {
+	return (await harness.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom" && entry.customType === ENGINE_TURN_LIMIT_ENTRY_TYPE,
+	);
 }
 
 async function drain(harness: Harness): Promise<void> {
@@ -92,12 +92,12 @@ describe("senpi#2967 engine-originated turns are bounded for every source", () =
 
 			// then the engine started no more than 12 turns on its own, said why it stopped, and kept the refused message
 			expect(harness.faux.getCallLog().length).toBe(1 + 12);
-			expect(limitEntries(harness)).toHaveLength(1);
+			expect(await limitEntries(harness)).toHaveLength(1);
 			expect(engineTurns(harness, customType)).toBe(13);
 			expect(
-				harness.sessionManager
-					.getEntries()
-					.filter((entry) => entry.type === "custom" && entry.customType === "engine-turn-start"),
+				(await harness.sessionManager.getEntries()).filter(
+					(entry) => entry.type === "custom" && entry.customType === "engine-turn-start",
+				),
 			).toHaveLength(12);
 		},
 	);
@@ -120,7 +120,7 @@ describe("senpi#2967 engine-originated turns are bounded for every source", () =
 
 		// then every continuation ran and the limit never tripped
 		expect(engineTurns(harness, "goal-continuation")).toBe(AUTO_TURN_ATTEMPTS);
-		expect(limitEntries(harness)).toEqual([]);
+		expect(await limitEntries(harness)).toEqual([]);
 	});
 
 	it("lets the next user message lift a pause at once", async () => {
@@ -133,7 +133,7 @@ describe("senpi#2967 engine-originated turns are bounded for every source", () =
 		);
 		await harness.session.prompt("start");
 		await drain(harness);
-		expect(limitEntries(harness)).toHaveLength(1);
+		expect(await limitEntries(harness)).toHaveLength(1);
 		const callsAtStop = harness.faux.getCallLog().length;
 
 		// when the user sends any message within the same minute
@@ -162,7 +162,7 @@ describe("senpi#2967 engine-originated turns are bounded for every source", () =
 
 		// then the continue runs instead of being refused as an automatic turn
 		expect(harness.faux.getCallLog().length).toBeGreaterThan(callsAtStop);
-		expect(limitEntries(harness)).toHaveLength(1);
+		expect(await limitEntries(harness)).toHaveLength(1);
 	});
 
 	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
@@ -197,7 +197,18 @@ describe("senpi#2967 engine-originated turns are bounded for every source", () =
 			try {
 				await expect(harness.session.prompt("go")).rejects.toThrow(/EACCES/);
 				await drain(harness);
-				harness.session.externalAdmission.admit({ delivery_id: "dx", text: "DELIVERY dx", deliverAs: "followUp" });
+				const delivery = { delivery_id: "dx", text: "DELIVERY dx", deliverAs: "followUp" } as const;
+				const admission = harness.session.externalAdmission;
+				expect(() => admission.admit(delivery)).toThrow(/Could not retain delivery dx: .*EACCES/);
+				expect(admission.list()).toEqual({ pending: [], emitted: [] });
+
+				// Let the synchronous custody write succeed; the cap is already known at admission (senpi#7138).
+				chmodSync(sessionFile, 0o644);
+				expect(admission.admit(delivery)).toMatchObject({
+					kind: "held",
+					engine_turn_cap: { reason: "cap-per-minute" },
+				});
+				lockSessionFile();
 				await drain(harness);
 			} finally {
 				chmodSync(sessionFile, 0o644);
@@ -236,10 +247,10 @@ describe("senpi#2967 engine-originated turns are bounded for every source", () =
 		);
 		await harness.session.prompt("start");
 		await drain(harness);
-		expect(limitEntries(harness)).toHaveLength(1);
-		const userEntry = harness.sessionManager
-			.getEntries()
-			.find((entry) => entry.type === "message" && entry.message.role === "user");
+		expect(await limitEntries(harness)).toHaveLength(1);
+		const userEntry = (await harness.sessionManager.getEntries()).find(
+			(entry) => entry.type === "message" && entry.message.role === "user",
+		);
 		if (userEntry === undefined || api === undefined)
 			throw new Error("expected the user entry and the extension api");
 		const callsAtStop = harness.faux.getCallLog().length;

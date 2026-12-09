@@ -34,8 +34,8 @@ function ownDeliveryWaits(h: Harness): string[] {
 		.filter((source) => source.startsWith(ENGINE_DELIVERY_KEY_PREFIX));
 }
 
-function publishedOwnDeliveryWaits(h: Harness): string[] {
-	return h.sessionManager.getEntries().flatMap((entry) => {
+async function publishedOwnDeliveryWaits(h: Harness): Promise<string[]> {
+	return (await h.sessionManager.getEntries()).flatMap((entry) => {
 		if (entry.type !== "custom" || entry.customType !== "session-lifecycle") return [];
 		const data = entry.data as { waitingOn?: { background?: readonly { source: string }[] } } | undefined;
 		return (data?.waitingOn?.background ?? [])
@@ -44,14 +44,12 @@ function publishedOwnDeliveryWaits(h: Harness): string[] {
 	});
 }
 
-function writtenDeliveries(h: Harness): string[] {
-	return h.sessionManager
-		.getEntries()
-		.flatMap((entry) =>
-			entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE
-				? [String((entry.details as { delivery_id?: unknown } | undefined)?.delivery_id)]
-				: [],
-		);
+async function writtenDeliveries(h: Harness): Promise<string[]> {
+	return (await h.sessionManager.getEntries()).flatMap((entry) =>
+		entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE
+			? [String((entry.details as { delivery_id?: unknown } | undefined)?.delivery_id)]
+			: [],
+	);
 }
 
 // senpi#6810 (reported downstream in code-yeongyu/oh-my-openagent#13716): a delivery's own engine custody is the
@@ -76,7 +74,7 @@ describe("a delivery never counts its own custody as background work (senpi#6810
 		const idle = nextSessionEvent(h, (event) => event.type === "agent_idle");
 		gate.release();
 		await idle;
-		expect(writtenDeliveries(h)).toEqual(["d1"]);
+		expect(await writtenDeliveries(h)).toEqual(["d1"]);
 		expect(h.session.workObligations.active).toEqual([]);
 		expect(h.session.lifecycle.state).toBe("done");
 	});
@@ -92,8 +90,8 @@ describe("a delivery never counts its own custody as background work (senpi#6810
 		h.session.externalAdmission.admit({ delivery_id: "d1", text: "peer", deliverAs: "followUp" });
 		await idle;
 
-		expect(writtenDeliveries(h)).toEqual(["d1"]);
-		expect(publishedOwnDeliveryWaits(h)).toEqual([]);
+		expect(await writtenDeliveries(h)).toEqual(["d1"]);
+		expect(await publishedOwnDeliveryWaits(h)).toEqual([]);
 		expect(h.session.lifecycle.state).toBe("done");
 	});
 
@@ -127,15 +125,15 @@ describe("a delivery never counts its own custody as background work (senpi#6810
 
 		// The publish landed inside the window: the delivery had ended and its custody was consumed but not yet settled.
 		expect(custodyAtPublish).toEqual([{ key: ownDeliveryCustody, state: "consumed" }]);
-		expect(writtenDeliveries(h)).toEqual(["d1"]);
-		expect(publishedOwnDeliveryWaits(h)).toEqual([]);
+		expect(await writtenDeliveries(h)).toEqual(["d1"]);
+		expect(await publishedOwnDeliveryWaits(h)).toEqual([]);
 		expect(h.session.workObligations.active).toEqual([]);
 		expect(h.session.lifecycle.state).toBe("done");
 	});
 
 	// A guard, not a #6810 regression proof (it passes on the pre-fix code too): counting the in-flight start as running
-	// must never strand a follow-up queued behind it.
-	it("starts a follow-up queued behind the in-flight delivery start once the session goes idle", async () => {
+	// must never strand a delivery admitted behind it (it joins that start, omo#14972).
+	it("writes a delivery admitted behind the in-flight delivery start before the session goes idle", async () => {
 		const gate = holdFirstTurnStart();
 		const h = await createBoundLifecycleHarness({ persistSession: true, extensionFactories: [gate.extension] });
 		harnesses.push(h);
@@ -143,14 +141,14 @@ describe("a delivery never counts its own custody as background work (senpi#6810
 
 		h.session.externalAdmission.admit({ delivery_id: "d1", text: "first", deliverAs: "followUp" });
 		await gate.entered;
-		const queued = h.session.externalAdmission.admit({ delivery_id: "d2", text: "second", deliverAs: "followUp" });
-		expect(queued.kind).toBe("queued");
+		const joined = h.session.externalAdmission.admit({ delivery_id: "d2", text: "second", deliverAs: "followUp" });
+		expect(joined.kind).toBe("steered");
 
 		const idle = nextSessionEvent(h, (event) => event.type === "agent_idle");
 		gate.release();
 		await idle;
 
-		expect(writtenDeliveries(h)).toEqual(["d1", "d2"]);
+		expect(await writtenDeliveries(h)).toEqual(["d1", "d2"]);
 		expect(h.session.externalAdmission.list()).toEqual({ pending: [], emitted: ["d1", "d2"] });
 		expect(h.session.agent.hasQueuedMessages()).toBe(false);
 		expect(h.session.lifecycle.state).toBe("done");

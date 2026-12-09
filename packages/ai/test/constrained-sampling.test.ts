@@ -13,6 +13,7 @@ import {
 } from "../src/api/openai-responses-shared.ts";
 import type { AssistantMessage, Model, Tool, ToolCall } from "../src/types.ts";
 import { AssistantMessageEventStream } from "../src/utils/event-stream.ts";
+import { normalizeToolParametersForObjectRoot } from "../src/utils/tool-schema-compat.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 
 function makeModel(): Model<"openai-responses"> {
@@ -188,14 +189,80 @@ describe("constrained tool sampling", () => {
 
 			expect(() => makeStrictJsonSchema(parameters)).toThrow(error);
 			expect(resolveJsonSchemaStrictSampling(tool, true)).toBeUndefined();
-			expect(convertResponsesTools([tool], { supportsStrictMode: true })[0]).toMatchObject({
-				strict: false,
-				parameters,
-			});
+			expect(convertResponsesTools([tool], { supportsStrictMode: true })[0]).toMatchObject({ strict: false });
 
 			tool.constrainedSampling = { type: "json_schema", strict: "require" };
 			expect(() => resolveJsonSchemaStrictSampling(tool, true)).toThrow(error);
 		}
+	});
+
+	// #7092: a root union with a boolean branch is valid JSON Schema, but Responses rejects any root combinator.
+	it("sends a plain object root for root unions with boolean or impossible branches", () => {
+		const branchesOf = (anyOf: unknown[]): Record<string, unknown> => {
+			const [converted] = convertResponsesTools([
+				makeTool({
+					parameters: {
+						type: "object",
+						properties: { code: { type: "string" }, cell_id: { type: "string" } },
+						anyOf,
+					} as Tool["parameters"],
+				}),
+			]);
+			if (converted?.type !== "function") throw new Error("expected a function tool");
+			return converted.parameters ?? {};
+		};
+
+		// `true` accepts anything, so no branch name becomes required.
+		const open = branchesOf([{ required: ["code"] }, true]);
+		expect(open).toMatchObject({ type: "object", properties: { code: { type: "string" } } });
+		expect(open).not.toHaveProperty("anyOf");
+		expect(open.required ?? []).toEqual([]);
+
+		// `false` matches nothing, so the remaining branch decides what is required.
+		const closed = branchesOf([{ required: ["code"] }, false]);
+		expect(closed).not.toHaveProperty("anyOf");
+		expect(closed.required).toEqual(["code"]);
+
+		// A scalar-typed branch can never match an object input, so it is pruned like `false`.
+		for (const impossible of [{ type: "string" }, { type: "null" }, { type: ["array", "number"] }]) {
+			const pruned = branchesOf([{ required: ["code"] }, impossible]);
+			expect(pruned, JSON.stringify(impossible)).not.toHaveProperty("anyOf");
+			expect(pruned.required).toEqual(["code"]);
+		}
+	});
+
+	// #7092: a root branch typed ["object", "null"] admits the object every call carries; it must merge, not survive.
+	it.each(["anyOf", "oneOf", "allOf"] as const)(
+		"flattens a root %s whose branch admits an object through a type list",
+		(combiner) => {
+			const [converted] = convertResponsesTools([
+				makeTool({
+					parameters: {
+						[combiner]: [{ type: ["object", "null"], properties: { path: { type: "string" } } }],
+					} as unknown as Tool["parameters"],
+				}),
+			]);
+			if (converted?.type !== "function") throw new Error("expected a function tool");
+			const parameters = converted.parameters ?? {};
+			expect(parameters).not.toHaveProperty(combiner);
+			expect(parameters).toMatchObject({ type: "object", properties: { path: { type: "string" } } });
+		},
+	);
+
+	it("keeps a nested property's nullable object type when it flattens an object-admitting root branch", () => {
+		const flattened = normalizeToolParametersForObjectRoot({
+			anyOf: [
+				{
+					type: ["object", "null"],
+					properties: { options: { type: ["object", "null"], properties: { depth: { type: "integer" } } } },
+				},
+			],
+		});
+		expect(flattened).not.toHaveProperty("anyOf");
+		expect(flattened.type).toBe("object");
+		expect(flattened.properties).toEqual({
+			options: { type: ["object", "null"], properties: { depth: { type: "integer" } } },
+		});
 	});
 
 	it("replays grammar calls as custom Responses items", () => {

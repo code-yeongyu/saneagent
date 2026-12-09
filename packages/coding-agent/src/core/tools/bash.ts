@@ -12,6 +12,7 @@ import {
 	trackDetachedChildPid,
 } from "../../utils/shell.ts";
 import type { ToolDefinition } from "../extensions/types.ts";
+import { attestSessionSpawn } from "../session-spawn-attestation.ts";
 import { createShellToolCore } from "./bash-core.ts";
 import {
 	type BashSpawnHook,
@@ -22,6 +23,7 @@ import {
 } from "./bash-schema.ts";
 import { defaultToolMachine, type ToolMachine } from "./machine.ts";
 import { createTempFileSpill } from "./output-accumulator.ts";
+import { commandForShell } from "./windows-nul-redirect.ts";
 import { createShellRenderers } from "./renderers/bash.ts";
 import { type BashOperations, createShellOperations } from "./shell-operations.ts";
 import { wrapToolDefinition } from "./tool-definition-wrapper.ts";
@@ -63,6 +65,7 @@ export function createLocalShellOperations(
 		// is released only once that group is empty (senpi#1697).
 		onSpawn: trackDetachedChildPid,
 		onExit: noteDetachedChildExited,
+		attestSessionSpawn,
 		// Groups kept past their shell's exit must not accumulate across a session.
 		afterExec: pruneTrackedDetachedChildren,
 	});
@@ -75,7 +78,19 @@ export function createLocalShellOperations(
  * standard local shell behavior while wrapping or rewriting commands.
  */
 export function createLocalBashOperations(options?: { shellPath?: string; machine?: ToolMachine }): BashOperations {
-	return createLocalShellOperations("bash", () => getShellConfig(options?.shellPath), options?.machine);
+	const resolveShell = () => getShellConfig(options?.shellPath);
+	const machine = options?.machine ?? defaultToolMachine();
+	const operations = createLocalShellOperations("bash", resolveShell, machine);
+	// The machine that runs the shell decides, so a session's device on Windows gets the mapping (senpi#3765).
+	return {
+		...operations,
+		exec: async (command, cwd, execOptions) =>
+			operations.exec(
+				commandForShell(command, () => machine.ops.info.host().os, resolveShell),
+				cwd,
+				execOptions,
+			),
+	};
 }
 
 /** A tool routed to the session's device by OMO_TOOLS_VIA_DAEMON found no device to run on; it never falls back to local. */

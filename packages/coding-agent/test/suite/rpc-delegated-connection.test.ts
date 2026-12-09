@@ -1,3 +1,4 @@
+// allow: SIZE_OK - One exhaustive method/grant corpus compares delegated replies against the same local baseline.
 /**
  * senpi#5632: a connection that proved the endpoint's launch key may declare, before its first ordinary record, that
  * it acts for a principal with a set of granted method classes (`declare_delegation`). From then on the ENGINE checks
@@ -42,7 +43,14 @@ import {
 // senpi#6485 adds get_project_mcp_servers, set_project_mcp_servers, read_project_skill_file and write_project_skill_file (device_admin).
 // set_session_archived (drive) writes a session's archived flag; set_session_settled (drive) its Done flag.
 // omo-desktop-app#7981 adds read_user_skill_file and write_user_skill_file (device_admin).
-const DIGEST_ON_BASE = "c477a16606e8f83cd6b93d4641116109f37fc4b54c3e8467171ea1defef5c215";
+// senpi#6429 adds one device_admin command to the table, find_session, which moves the digest.
+// senpi#7446 adds one thread command, set_telemetry_consent, which moves the digest.
+// oh-my-openagent#15268 adds one thread command, retire_session, which moves the digest.
+// senpi#6819 adds drain_if_idle (device_admin).
+// senpi#7085 moves open_session's rule to version 3 (forkFrom makes an open device_admin), which moves it again.
+// senpi#7107 adds one observe command, read_extension_state, which moves the digest.
+// senpi#7862 adds one observe command, list_background, which moves the digest.
+const DIGEST_ON_BASE = "f277c98063a8749d039ea2a94d881ca2b57b6acd8f41ab714e687b8ac3837c7f";
 const FORWARDABLE = [
 	"observe",
 	"drive",
@@ -53,6 +61,7 @@ const FORWARDABLE = [
 /** The `connection_local` methods that reach beyond the asking connection: they need `device_admin`. */
 /** DS2b section 2c: the `connection_local` records that need a grant on a delegated connection; the rest act on it alone. */
 const CONNECTION_LOCAL_NEEDS: Partial<Record<RpcMethodType, RpcMethodClass>> = {
+	drain_if_idle: "device_admin",
 	subscribe_sessions: "observe",
 	record_user_activity: "drive",
 	release_session: "device_admin",
@@ -63,10 +72,11 @@ const CONNECTION_LOCAL_NEEDS: Partial<Record<RpcMethodType, RpcMethodClass>> = {
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
 /**
- * The three inbound types that are not `RpcCommand`s answer a request by its `id`; each gets a record here, typed so a
+ * Inbound types outside `RpcCommand` each get a record here, typed so a
  * new non-command inbound type fails tsc until it has one.
  */
 const NON_COMMAND: { readonly [K in Exclude<RpcMethodType, RpcCommand["type"]>]: (sessionId: string) => WireRecord } = {
+	drain_if_idle: () => ({ instanceId: NO_ID }),
 	extension_ui_response: (sessionId) => ({ sessionId, uiRequestId: NO_ID, value: "x" }),
 	extension_ui_progress: (sessionId) => ({ sessionId, answers: {} }),
 	host_response: (sessionId) => ({ sessionId, data: {} }),
@@ -132,11 +142,10 @@ async function recordFor(type: RpcMethodType): Promise<WireRecord> {
 }
 
 // vitest restores stubbed env before every test (`unstubEnvs`), so the host behaviour this suite compares against X14
-// is pinned per test: attach grace (not SENPI_RPC_REQUIRE_ATTACH), no ambient socket, memory reports off.
+// is pinned per test: no ambient socket, memory reports off.
 beforeEach(() => {
 	for (const name of ["OMO_RPC_SOCKET_PATH", "OMO_RPC_SOCKET", "SENPI_RPC_SOCKET", "PI_RPC_SOCKET"])
 		vi.stubEnv(name, undefined);
-	vi.stubEnv("SENPI_RPC_REQUIRE_ATTACH", undefined);
 	for (const brand of ["SENPI", "OMO", "PI"])
 		for (const name of ["MEMORY_REPORT", "MEMORY_REPORT_SNAPSHOT"]) vi.stubEnv(`${brand}_${name}`, "0");
 });
@@ -355,6 +364,10 @@ describe("senpi#5632: delegated connections are decided by the engine's own clas
 		const request = await asked;
 		const delegated = await host.proven();
 		expect(await declare(delegated, FORWARDABLE)).toMatchObject({ success: true });
+		// senpi#6245: attached, so the refusal below is the secret rule's, not the attachment gate's.
+		expect(await delegated.send({ type: "open_session", sessionPath: opened.state.sessionFile })).toMatchObject({
+			success: true,
+		});
 		const answer = {
 			type: "extension_ui_response",
 			sessionId,
@@ -374,6 +387,19 @@ describe("senpi#5632: delegated connections are decided by the engine's own clas
 			success: true,
 			data: { class: "device_admin", version: 1, digest: RPC_METHOD_CLASSES_DIGEST },
 		});
+		// senpi#6318: a single-field rule is answered as data a forwarder can apply itself; any other rule is not.
+		const setModel = await peer.send({ type: "classify_record", record: { type: "set_model", scope: "session" } });
+		expect(setModel).toMatchObject({
+			success: true,
+			data: {
+				class: "drive",
+				static: false,
+				rule: 1,
+				rule_data: { version: 1, field: "scope", map: { session: "drive" }, default: "device_admin" },
+			},
+		});
+		const prompt = await peer.send({ type: "classify_record", record: { type: "prompt", message: "hi" } });
+		expect(prompt.data).not.toHaveProperty("rule_data");
 		expect(await peer.send({ type: "classify_record", record: { type: "x5632_not_a_method" } })).toMatchObject({
 			success: true,
 			data: { class: null },

@@ -1,3 +1,5 @@
+import { readdirSync } from "node:fs";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { TerminalSession } from "@earendil-works/pi-pty";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBuiltinParserRegistry } from "../../src/core/extensions/builtin/permission-system/parsers.ts";
@@ -15,7 +17,8 @@ import type {
 import { createKillBashTool } from "../../src/core/extensions/builtin/terminal/tools/kill-bash.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../src/core/extensions/types.ts";
 import type { Harness } from "./harness.ts";
-import { createHarness } from "./harness.ts";
+import { createHarness, getMessageText } from "./harness.ts";
+import { processBootAtMs } from "../../src/core/extensions/builtin/terminal/process-identity.ts";
 
 const autoDetachSpawn = vi.hoisted(() => ({
 	enabled: false,
@@ -93,6 +96,31 @@ describe("terminal builtin extension — tool surface & mutual exclusion", () =>
 		await harness.session.setModel(harness.getModel("claude-test-2")!);
 		const active = harness.session.getActiveToolNames();
 		for (const companion of COMPANIONS) expect(active).toContain(companion);
+	});
+});
+
+// senpi#3765: the session's bash on Windows is this PTY bash running Git Bash, where a cmd.exe-style `2>nul`
+// created a literal `nul` file git cannot index. Runs only where Git Bash is the shell (the Windows CI job).
+describe.runIf(process.platform === "win32")("terminal bash in a real Windows session (#3765)", () => {
+	it("runs the model's redirects to nul without creating a nul file", async () => {
+		const harness = await createHarness({ extensionFactories: [registerTerminalExtension] });
+		try {
+			await harness.session.bindExtensions({});
+			harness.setResponses([
+				fauxAssistantMessage([fauxToolCall("bash", { command: "dir 2>nul; echo hidden >NUL; echo kept-3765" })], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("done"),
+			]);
+
+			await harness.session.prompt("Run the probe.");
+
+			const result = harness.session.messages.find((message) => message.role === "toolResult");
+			expect(result === undefined ? "" : getMessageText(result)).toContain("kept-3765");
+			expect(readdirSync(harness.tempDir).map((name) => name.toLowerCase())).not.toContain("nul");
+		} finally {
+			harness.cleanup();
+		}
 	});
 });
 
@@ -194,7 +222,7 @@ describe("terminal builtin extension — real session execution (pipe fallback)"
 });
 
 describe("terminal runtime session startup ordering", () => {
-	it("subscribes to output before starting a fast session", () => {
+	it("subscribes to output before starting a fast session", async () => {
 		const calls: string[] = [];
 		const start = vi.spyOn(TerminalSession.prototype, "start").mockImplementation(function (this: TerminalSession) {
 			calls.push("start");
@@ -206,7 +234,7 @@ describe("terminal runtime session startup ordering", () => {
 		});
 		const onExit = vi.spyOn(TerminalSession.prototype, "onExit").mockReturnValue(() => {});
 
-		const runtime = new TerminalRuntimeSession("fast-exit", { command: "true" });
+		const runtime = new TerminalRuntimeSession("fast-exit", { command: "true" }, await processBootAtMs());
 		try {
 			expect(calls).toEqual(["onData", "start"]);
 		} finally {

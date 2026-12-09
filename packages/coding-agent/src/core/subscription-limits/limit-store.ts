@@ -313,9 +313,15 @@ function canonical(value: unknown): string {
 /** The process's store. */
 export const subscriptionLimits = new SubscriptionLimitStore();
 
-/** The account a request ran under, as the store names it. */
-export function limitAccountOf(slotAuth: { apiKey?: string; slotName?: string } | undefined): string {
+/**
+ * The account a request ran under, as the store names it: a stored slot by its name, an environment slot by its own
+ * slot name (`env`, `env-2`, ...), so each slot's readings stay its own.
+ */
+export function limitAccountOf(
+	slotAuth: { apiKey?: string; slotName?: string; envSlotName?: string } | undefined,
+): string {
 	if (slotAuth?.slotName !== undefined) return slotAuth.slotName;
+	if (slotAuth?.envSlotName !== undefined) return slotAuth.envSlotName;
 	return slotAuth?.apiKey !== undefined ? "env" : "default";
 }
 

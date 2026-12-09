@@ -1,5 +1,5 @@
 {
-	"source": "packages/coding-agent/src/core/egress/classify.ts at 920a085089",
+	"source": "packages/coding-agent/src/core/egress/classify.ts at 920a085089, plus discoveredContextWindow (senpi#3824) and mixedStrictTools (senpi#6286)",
 	"fieldClasses": {
 		"disabledProviders[]": "public",
 		"providers.*.api": "public",
@@ -28,6 +28,7 @@
 		"providers.*.compat.deferredToolsMode": "public",
 		"providers.*.compat.forceAdaptiveThinking": "public",
 		"providers.*.compat.maxTokensField": "public",
+		"providers.*.compat.mixedStrictTools": "public",
 		"providers.*.compat.openRouterRouting.allow_fallbacks": "public",
 		"providers.*.compat.openRouterRouting.data_collection": "public",
 		"providers.*.compat.openRouterRouting.enforce_distillable_text": "public",
@@ -121,6 +122,7 @@
 		"providers.*.modelOverrides.*.compat.deferredToolsMode": "public",
 		"providers.*.modelOverrides.*.compat.forceAdaptiveThinking": "public",
 		"providers.*.modelOverrides.*.compat.maxTokensField": "public",
+		"providers.*.modelOverrides.*.compat.mixedStrictTools": "public",
 		"providers.*.modelOverrides.*.compat.openRouterRouting.allow_fallbacks": "public",
 		"providers.*.modelOverrides.*.compat.openRouterRouting.data_collection": "public",
 		"providers.*.modelOverrides.*.compat.openRouterRouting.enforce_distillable_text": "public",
@@ -240,6 +242,7 @@
 		"providers.*.models[].compat.deferredToolsMode": "public",
 		"providers.*.models[].compat.forceAdaptiveThinking": "public",
 		"providers.*.models[].compat.maxTokensField": "public",
+		"providers.*.models[].compat.mixedStrictTools": "public",
 		"providers.*.models[].compat.openRouterRouting.allow_fallbacks": "public",
 		"providers.*.models[].compat.openRouterRouting.data_collection": "public",
 		"providers.*.models[].compat.openRouterRouting.enforce_distillable_text": "public",
@@ -309,6 +312,7 @@
 		"providers.*.models[].cost.tiers[].inputTokensAbove": "public",
 		"providers.*.models[].cost.tiers[].output": "public",
 		"providers.*.models[].defaultThinkingLevel": "public",
+		"providers.*.models[].discoveredContextWindow": "public",
 		"providers.*.models[].extraBody.*": "forces-device",
 		"providers.*.models[].extraBody.{key}": "public",
 		"providers.*.models[].headers.*": "sealed",

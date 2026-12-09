@@ -60,9 +60,9 @@ describe("native search failure in a real AgentSession", () => {
 		expect(h.faux.state.callCount).toBe(3);
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		expect(
-			h.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "custom" && entry.customType === "websearch-native-fallback"),
+			(await h.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "custom" && entry.customType === "websearch-native-fallback",
+			),
 		).toHaveLength(1);
 		const final = h.session.messages.at(-1);
 		expect(final?.role).toBe("assistant");

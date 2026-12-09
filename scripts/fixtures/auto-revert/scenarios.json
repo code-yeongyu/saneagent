@@ -1,0 +1,292 @@
+[
+	{
+		"name": "one merge since the last green run is the culprit",
+		"history": [
+			{
+				"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #101 from code-yeongyu/fix/x"
+			},
+			{
+				"sha": "1111111111111111111111111111111111111111",
+				"parents": [
+					"0000000000000000000000000000000000000000"
+				],
+				"subject": "Merge pull request #100 from code-yeongyu/fix/green"
+			}
+		],
+		"conclusions": {
+			"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "failure",
+			"1111111111111111111111111111111111111111": "success"
+		},
+		"expect": {
+			"action": "revert",
+			"pr": 101,
+			"others": [],
+			"range": [
+				"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			]
+		}
+	},
+	{
+		"name": "commits without a settled run join the range; the newest of several merges is reverted",
+		"history": [
+			{
+				"sha": "cccccccccccccccccccccccccccccccccccccccc",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #103 from code-yeongyu/fix/x"
+			},
+			{
+				"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #102 from code-yeongyu/fix/x"
+			},
+			{
+				"sha": "dddddddddddddddddddddddddddddddddddddddd",
+				"parents": [
+					"0000000000000000000000000000000000000000"
+				],
+				"subject": "release: v2026.12.1-3"
+			},
+			{
+				"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #101 from code-yeongyu/fix/x"
+			},
+			{
+				"sha": "1111111111111111111111111111111111111111",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #100 from code-yeongyu/fix/x"
+			}
+		],
+		"conclusions": {
+			"cccccccccccccccccccccccccccccccccccccccc": "failure",
+			"1111111111111111111111111111111111111111": "success"
+		},
+		"expect": {
+			"action": "revert",
+			"pr": 103,
+			"others": [
+				102,
+				101
+			],
+			"range": [
+				"cccccccccccccccccccccccccccccccccccccccc",
+				"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				"dddddddddddddddddddddddddddddddddddddddd",
+				"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			]
+		}
+	},
+	{
+		"name": "main already red before the range: that red run owns the revert",
+		"history": [
+			{
+				"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #102 from code-yeongyu/fix/x"
+			},
+			{
+				"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #101 from code-yeongyu/fix/x"
+			},
+			{
+				"sha": "1111111111111111111111111111111111111111",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #100 from code-yeongyu/fix/x"
+			}
+		],
+		"conclusions": {
+			"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "failure",
+			"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "failure",
+			"1111111111111111111111111111111111111111": "success"
+		},
+		"expect": {
+			"action": "skip",
+			"reason": "already red"
+		}
+	},
+	{
+		"name": "never reverts a revert merge",
+		"history": [
+			{
+				"sha": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #110 from code-yeongyu/auto-revert/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			},
+			{
+				"sha": "1111111111111111111111111111111111111111",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #100 from code-yeongyu/fix/x"
+			}
+		],
+		"conclusions": {
+			"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr": "failure",
+			"1111111111111111111111111111111111111111": "success"
+		},
+		"expect": {
+			"action": "skip",
+			"reason": "only reverts"
+		}
+	},
+	{
+		"name": "a revert in range is passed over for the pull request merged before it",
+		"history": [
+			{
+				"sha": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+				"parents": [
+					"0000000000000000000000000000000000000000"
+				],
+				"subject": "Revert \"Merge pull request #99 from code-yeongyu/fix/y\" (#111)"
+			},
+			{
+				"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #101 from code-yeongyu/fix/x"
+			},
+			{
+				"sha": "1111111111111111111111111111111111111111",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #100 from code-yeongyu/fix/x"
+			}
+		],
+		"conclusions": {
+			"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr": "failure",
+			"1111111111111111111111111111111111111111": "success"
+		},
+		"expect": {
+			"action": "revert",
+			"pr": 101,
+			"others": [],
+			"range": [
+				"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+				"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			]
+		}
+	},
+	{
+		"name": "a release commit alone is not a pull request merge",
+		"history": [
+			{
+				"sha": "dddddddddddddddddddddddddddddddddddddddd",
+				"parents": [
+					"0000000000000000000000000000000000000000"
+				],
+				"subject": "release: v2026.12.1-3"
+			},
+			{
+				"sha": "1111111111111111111111111111111111111111",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #100 from code-yeongyu/fix/x"
+			}
+		],
+		"conclusions": {
+			"dddddddddddddddddddddddddddddddddddddddd": "failure",
+			"1111111111111111111111111111111111111111": "success"
+		},
+		"expect": {
+			"action": "skip",
+			"reason": "no pull request merge"
+		}
+	},
+	{
+		"name": "a squash merge names its pull request in the subject",
+		"history": [
+			{
+				"sha": "ssssssssssssssssssssssssssssssssssssssss",
+				"parents": [
+					"0000000000000000000000000000000000000000"
+				],
+				"subject": "fix(ai): handle empty deltas (#120)"
+			},
+			{
+				"sha": "1111111111111111111111111111111111111111",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #100 from code-yeongyu/fix/x"
+			}
+		],
+		"conclusions": {
+			"ssssssssssssssssssssssssssssssssssssssss": "failure",
+			"1111111111111111111111111111111111111111": "success"
+		},
+		"expect": {
+			"action": "revert",
+			"pr": 120,
+			"others": [],
+			"range": [
+				"ssssssssssssssssssssssssssssssssssssssss"
+			]
+		}
+	},
+	{
+		"name": "no green run within the walked history",
+		"history": [
+			{
+				"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #102 from code-yeongyu/fix/x"
+			},
+			{
+				"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"parents": [
+					"0000000000000000000000000000000000000000",
+					"9999999999999999999999999999999999999999"
+				],
+				"subject": "Merge pull request #101 from code-yeongyu/fix/x"
+			}
+		],
+		"conclusions": {
+			"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "failure"
+		},
+		"expect": {
+			"action": "skip",
+			"reason": "no green CI run"
+		}
+	}
+]

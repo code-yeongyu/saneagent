@@ -35,7 +35,7 @@ describe("quiet takeover on a headless engine (R21)", () => {
 				expect(await takeovers()).toEqual(["device-b@1"]);
 				rig.releaseTurn();
 				await reservationStep("takeover-turn-finished", turn);
-				expect(SessionManager.open(session.file).getEntries()).toContainEqual(
+				expect(await SessionManager.open(session.file).getEntries()).toContainEqual(
 					expect.objectContaining({ type: "custom", customType: OWNED_TURN_ENTRY }),
 				);
 				expect(lifecycle("a")).toEqual([released(session.sessionId)]);
@@ -90,7 +90,7 @@ describe("quiet takeover on a headless engine (R21)", () => {
 
 				rig.releaseTurn();
 				await reservationStep("multi-turn-finished", turn);
-				expect(SessionManager.open(second.file).getEntries()).toContainEqual(
+				expect(await SessionManager.open(second.file).getEntries()).toContainEqual(
 					expect.objectContaining({ type: "custom", customType: OWNED_TURN_ENTRY }),
 				);
 				expect(lifecycle("a").filter((record) => record.sessionId === second.sessionId)).toEqual([]);

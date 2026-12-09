@@ -1,90 +1,101 @@
-// GPT-6.2 Astra and GPT-6.2 Sol preset (senpi#6942). Both models share one prompting guide
-// (developers.openai.com/api/docs/guides/latest-model, read 2026-11-17) and openai/codex ships one
-// byte-identical instructions template for both (codex-rs/models-manager/models.json at 5916098d02),
-// so one preset renders both. It is the tuned gpt-6-astra core (gpt-6-astra.ts) with five texts
-// replaced at the sentence that owns each rule; every other sentence is shared, and the GPT-6, 6.1
-// and older ids keep rendering gpt-6-astra byte for byte.
+// GPT-6.2 Astra and GPT-6.2 Sol preset: one standalone core (senpi#6979), second edition (senpi#7101).
+// Both models share one prompting guide (developers.openai.com/api/docs/guides/latest-model, read
+// 2026-11-18) and openai/codex ships one instructions template for both (codex-rs/models-manager/
+// models.json at 5916098d02), so one preset renders both.
 //
-// What 6.2 changes, each against the existing rule that owns it:
-// - Writing: codex replaced the 6-astra "Writing style" section that `## Writing` carried verbatim.
-//   The 6.2 section keeps technical detail where it adds precision (the old text said to include it
-//   only when it helps) and adds bans on invented terms and working shorthand, restated points,
-//   self-announcing sentences, unsolicited recommendations and disclaimers, and prose semicolons and
-//   explanatory colons. `## Writing` carries the 6.2 section verbatim except for two edits from the
-//   contradiction audit below.
-// - Final answer: OpenAI's launch post says both 6.2 models "were more likely to omit mentioning
-//   obstacles that blocked their work, such as a missing file or unavailable search tool", and the
-//   guide says working shorthand can leak into the final answer. Codex answers both in its "Final
-//   answer" section. `final-message-shape` names obstacles and unguided decisions in the You need
-//   slot and makes the final message self-contained, free of shorthand built while working.
-// - Self-imposed requirements: codex 6.2 adds "Do not invent requirements, rules or policies that
-//   block or delay work". `initiative-bias` owns scope, so it carries that sentence.
-// - Earlier refusals: codex 6.2 adds "Do not let an earlier refusal or blocker ... decide how you
-//   handle later requests". `unbounded-retry` owns what follows a failure, so it carries it.
-// - Follow-ups and corrections: the guide says that with unclear intent 6.2 "may propose a next step
-//   and wait for confirmation", and codex 6.2 adds that a follow-up, a challenge to the approach, or a
-//   reported mistake asks for the work carried through. `steering` owns mid-task messages, so it
-//   carries it.
+// History. The first 6.2 preset (senpi#6942) was the gpt-6-astra core with five texts replaced: long
+// (3,466 o200k tokens on the terminal surface) and at odds with itself for a model the guide calls
+// sensitive to conflicting instructions. senpi#6979 rewrote it from the guide's four demands: name the
+// outcome and the decisions that are the user's, do the work rather than propose it, check the whole
+// request before calling it done, and make the final answer stand alone.
 //
-// The guide's "more concise and direct by default; revisit instructions like 'be concise'" needs no
-// edit: the core holds no generic brevity directive, and "Deliver the full artifact asked for" stays.
-// The guide's append-only advice (the API drops reasoning items when the prefix is edited) is a
-// transport concern owned by the catalog and the request builder, not the prompt.
+// The second edition answers what nine real sessions did under that core (senpi#7101): a todo list and
+// often a goal before anything was read, an opener that restated the request, lists left stale for more
+// than a hundred tool calls, text for the user on 12 to 20 percent of turns, "read it all" done through
+// filtered slices, and subagents started before the session had opened the sources. The first core left
+// the goal, the todo list and delegation to the tool descriptions and shared blocks, which disagree with
+// each other, so this core states them itself.
 //
-// Contradiction audit of the composed prompt (every surface), each pair resolved at its source:
-// - Codex 6.2's apology paragraph would repeat `no-reflexive-apology` in `## Reporting`; the Reporting
-//   sentence stays and the Writing copy drops the paragraph.
-// - The 6.2 colon rule ("Do not use colons to introduce explanations or examples, including after list
-//   labels") collides with the handoff block, whose labels end in colons. The Writing copy keeps a reply
-//   template's labels as written; it names no handoff block because the chat surface renders none.
-// - "Do not provide unsolicited recommendations" against `no-unsolicited-caution` ("When the user's plan
-//   is flawed, say once what breaks"): no conflict, the Initiative rule names the one case where the
-//   model speaks up (a flaw in the plan it is executing) and forbids everything else, which is the
-//   codex rule.
-// - Codex's "Never ... state what something is not" against `final-message-shape` asking for what is
-//   unverified and what blocked the work: no conflict, those are disclosures the user needs, which codex
-//   itself requires in its Final answer section.
-// - Codex's commentary-channel cadence, frontend fonts, coding-style list and permission section are
-//   left out for the reasons gpt-6-astra.ts already records (no commentary channel; the Scope and
-//   Recovery paragraph and `approval-last` own the same rules).
+// Shape:
+// - Every sentence is rule data (`GPT62_RULES` in gpt-6.2-rules.ts): an id, the section that owns it,
+//   the tools and surfaces it needs. The core renders each rule once, in table order, under its section.
+// - One home per rule. A turn ends early only to wait for a wake or in the cases `user-stops` lists, and
+//   every other section points there. There is no attempt cap: three failed approaches trigger a re-read.
+// - The order is part of the instruction. Intent Gate asks for the situation behind the request first,
+//   then an opener with two slots (what the user wants, what it is for), said after the first look when
+//   the request's meaning sits in what it points at. The terminal gets it as the "I read this as" line;
+//   the app surface carries no reply template (senpi#2377), so it asks for the same content in plain
+//   sentences, and chat replies carry none. "Goal and plan" follows,
+//   so a registered goal and the todo list are written from that understanding. The harness does not
+//   force a first-turn todo call under this preset and does not append Task_Management after it
+//   (`presetFirstTurnPlanDefault`, `presetOwnsTodoRules` in contract.ts).
+// - Asking and choosing do not overlap. `user-stops` asks when the outcome itself is unclear and the
+//   candidates call for materially different work; `no-early-stop` chooses, as this user would, when the
+//   outcome is clear and only the way to it is open.
+// - A continuation prompt, reminder or notification the harness injects is not a new request
+//   (`whole-request`), so the opener is said once per request.
+// - The todo rules use the tool's own terms. The tool keeps one item in progress (a cursor), so
+//   `todo-fresh` describes a cursor, and `todo-plan` sizes both the threshold and an item in tool calls.
+// - Depth is a condition: edit when you can explain the mechanism and why the change produces the
+//   result, ask why the cause is there, and let the goal decide how far down to go.
+// - Reading belongs to the session. What the user names is read in full, and a subagent takes only a
+//   side task stated after looking, or one the user, their instruction files or a workflow they started
+//   (a skill, ultrawork) asks for. That is all the delegation guidance the core carries.
+// - Reporting names its moments (an item closes, a finding, a decision of the session's own, an
+//   obstacle) and an update never ends the turn, so the core needs no handoff block and no
+//   stop-condition template.
+// - The user's instruction files count as standing authorization for commits and the other gated actions:
+//   a file that permits commits is enough, it does not have to ask for one.
+// - No capitalized or bold emphasis: "Never" opens only the limits and the refusal rule (the guide's
+//   predecessor: absolutes for true invariants only).
+// - Harness facts the model cannot derive are short sentences bound to the tools they describe
+//   (`background-runs`). Tool schemas and the eval and terminal descriptions carry eval routing and
+//   symbol lookups, so the core does not restate them.
+//
+// Left out on purpose, so a later edit does not re-add them: codex's Writing style list (the 6.2 guide
+// says the model is concise and direct by default and asks to revisit style rules; `reader-first` keeps
+// the sentences that change behavior), the code-review and formatting conventions, and the persona lines
+// the older GPT cores share.
 
-import type { BuildDynamicSystemPromptOptions } from "../../../dynamic-prompt/build.ts";
-import { buildGpt6FamilyPrompt, GPT6_ASTRA_TEXT, type Gpt6CoreText } from "./gpt-6-astra.ts";
+import { APP_NAME } from "../../../../config.ts";
+import {
+	type BuildDynamicSystemPromptOptions,
+	buildDynamicSystemPrompt,
+	type DynamicPromptCoreContext,
+	type PromptSurface,
+} from "../../../dynamic-prompt/build.ts";
+import { GPT62_RULES, GPT62_SECTIONS, type Gpt62Rule, type Gpt62Section } from "./gpt-6.2-rules.ts";
 
-const NO_INVENTED_REQUIREMENTS =
-	" Invent no requirement, rule, or policy that blocks, delays, or narrows the work: a precaution you chose, an example you followed, or a rule from an earlier task binds only when the user, an applicable policy, or a real technical dependency requires it, and one that gets in the way is corrected at its source.";
+const LIST_SECTIONS: readonly Gpt62Section[] = ["Code", "Limits"];
 
-const CARRY_FOLLOW_UPS =
-	"; a follow-up question, a challenge to your approach, or a mistake the user points out asks you to carry the work through and make the fix, unless the user asks only for an explanation or tells you to stop";
-const STEERING_TAIL = "; drop the task only when the user cancels it or asks for something incompatible.";
+function activeGpt62Rules(toolNames: readonly string[], surface: PromptSurface): readonly Gpt62Rule[] {
+	return GPT62_RULES.filter((rule: Gpt62Rule) => {
+		const hasTool = rule.requiresTool === undefined || rule.requiresTool.some((name) => toolNames.includes(name));
+		return hasTool && (rule.surfaces === undefined || rule.surfaces.includes(surface));
+	});
+}
 
-const EARLIER_REFUSALS =
-	" An earlier refusal or blocker does not decide a later request: before ruling an action out, asking again, or narrowing the work, name the permission rule or technical failure that still applies, and proceed once the user has clarified or approved or new evidence opens a permitted way.";
+function buildGpt62Core(context: DynamicPromptCoreContext): string {
+	const rules = activeGpt62Rules(
+		context.tools.map((tool) => tool.name),
+		context.surface,
+	);
+	const sections = GPT62_SECTIONS.flatMap((section) => {
+		const directives = rules.filter((rule) => rule.section === section).map((rule) => rule.directive);
+		// A section whose rules are all bound to tools the session lacks renders nothing.
+		if (directives.length === 0) return [];
+		const body = LIST_SECTIONS.includes(section)
+			? directives.map((directive) => `- ${directive}`).join("\n")
+			: directives.join("\n\n");
+		return [`## ${section}\n\n${body}`];
+	});
+	// Only the guidelines: the provider request carries every tool schema, so the core renders no tool list.
+	const guidelinesAt = context.toolSection.indexOf("## Tool Guidelines");
+	if (guidelinesAt !== -1) sections.push(context.toolSection.slice(guidelinesAt));
 
-// openai/codex gpt-6.2-astra / gpt-6.2-sol instructions, "Writing style" section (5916098d02), verbatim
-// except: the apology paragraph is left to `no-reflexive-apology`, the colon rule keeps a reply
-// template's labels, and "X—not Y" is written "X - not Y" for the repo's no-em-dash copy lint.
-const CODEX_62_WRITING_STYLE = [
-	"Write as a user's colleague would: clear, professional, and using terminology the user and sources use. Keep technical details and use domain-specific language when they make the explanation more precise. Use the active voice and keep closely related details together. Give the user enough context to follow your reasoning.",
-	"Do not invent jargon, new terms, or metaphors. Use established names or a short explanation instead. Do not invent shorthand naming, internal implementation labels, and unnecessary process narration.",
-	"Do not repeat a previous point or insight with a declarative sentence, and never state a takeaway that the user is able to already infer. Do not declare what you're about to explain or praise the strength of your available evidence. Never announce that a finding or explanation is useful, compelling, or well supported. Don't use lead-in phrases or sentences that label a paragraph or announce your next point. Each sentence should progress the user's task. Do not use slogan-like summaries, and prefer concrete explanations instead.",
-	'Do not provide unsolicited recommendations or invent concerns or misconceptions unless explicitly called for. Do not provide preemptive disclaimers, e.g. "this doesn\'t mean ..", "the key is...", "this is why I...".',
-	'Never add what you won\'t do, state what something is not, what will remain unchanged, or how you\'ll separate or categorize results. Never use contrastive framing such as "X, not Y", "These are X, not Y", "I\'ll do X rather than Y", "it is about X, not about Y", and "X - not Y". Do not compare to an unsolicited alternative that the user did not directly ask about. Avoid invented compound labels like "exact-head checks" and "editorial-row layouts", vague qualifiers, and canned transitions. Carefully follow these instructions when writing in documents, slides or other artifacts as well.',
-	"In prose, do not use semicolons. Do not use colons to introduce explanations or examples, including after list labels; a reply template this prompt gives keeps its labels as written. Avoid replacing colons directly with a period, instead rephrase the thought.",
-	"Place source links at the end of each bullet or paragraph and keep explanatory text and prose free of inline links unless absolutely necessary.",
-].join("\n\n");
-
-const DISCLOSING_FINAL_MESSAGE =
-	"The final message of a change is the handoff block and stands alone: the outcome first, then in its You need slot what a reader needs to trust it - the checks that ran, summarized, anything left unverified, every obstacle that blocked or narrowed the work (a missing file, an unavailable tool or source), the decisions you made without the user's guidance, and any pre-existing problem left in place - ordered so the conclusion is easiest to check. It reads without the earlier updates, in the user's terms, with none of the shorthand built up while working. Deliver the full artifact asked for; when something must shrink, cut repetition and background first.";
-
-export const GPT62_TEXT: Gpt6CoreText = {
-	initiativeBias: `${GPT6_ASTRA_TEXT.initiativeBias}${NO_INVENTED_REQUIREMENTS}`,
-	steering: GPT6_ASTRA_TEXT.steering.replace(STEERING_TAIL, `${CARRY_FOLLOW_UPS}${STEERING_TAIL}`),
-	unboundedRetry: `${GPT6_ASTRA_TEXT.unboundedRetry}${EARLIER_REFUSALS}`,
-	writingStyle: CODEX_62_WRITING_STYLE,
-	finalMessageShape: DISCLOSING_FINAL_MESSAGE,
-};
+	return `You are ${context.appName ?? APP_NAME}, a coding agent working in the user's workspace. You carry the user's goal to a finished, verified result: they hand you a problem and come back to find it solved.\n\n${sections.join("\n\n")}`;
+}
 
 export function buildGpt62Prompt(options: BuildDynamicSystemPromptOptions): string {
-	return buildGpt6FamilyPrompt(options, GPT62_TEXT);
+	return buildDynamicSystemPrompt({ ...options, corePrompt: buildGpt62Core, workstationDialect: "codex" });
 }

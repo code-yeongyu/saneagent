@@ -11,6 +11,42 @@ export const SOCKET_SECRET_SUFFIX = ".secret";
 export const SOCKET_SECRET_FILE_ENV = "SENPI_RPC_SOCKET_SECRET_FILE";
 export const SOCKET_HANDSHAKE_TIMEOUT_MS = 2_000;
 
+/** Arms a timer and returns its cancel; injected so tests fire supervisor timers by explicit steps. */
+export type Schedule = (ms: number, fire: () => void) => () => void;
+
+export const timerSchedule: Schedule = (ms, fire) => {
+	const timer = setTimeout(fire, ms);
+	return () => clearTimeout(timer);
+};
+
+/**
+ * The supervisor's bound on its engine answering a client's challenge (senpi#7055). The supervisor's loop stays idle
+ * while the engine's is busy, so this fires on time and the client hears a typed `host_overloaded` before its own
+ * handshake deadline, never a silent timeout.
+ */
+export const CHALLENGE_BUDGET_MS = SOCKET_HANDSHAKE_TIMEOUT_MS - 500;
+
+export interface ChallengeBudget {
+	readonly ms: number;
+	readonly schedule: Schedule;
+}
+
+/**
+ * A pre-auth deadline that judges the client's lateness, not this process's (omo#15004). After a stall (a starved event
+ * loop on a loaded host) the runtime runs due timers before it reads the sockets, so a frame the client sent in time may
+ * still be unread when an ordinary timer fires. A fire later than half a window past its due time therefore grants the
+ * client a fresh window instead of expiring it; an on-time fire expires as before. The answer cancels the deadline.
+ */
+export function preAuthDeadline(onExpired: () => void, windowMs = SOCKET_HANDSHAKE_TIMEOUT_MS): () => void {
+	let timer: ReturnType<typeof setTimeout>;
+	const arm = (): void => {
+		const due = Date.now() + windowMs;
+		timer = setTimeout(() => (Date.now() - due > windowMs / 2 ? arm() : onExpired()), windowMs);
+	};
+	arm();
+	return () => clearTimeout(timer);
+}
+
 export function socketSecretPath(logicalPath: string): string {
 	if (logicalPath.toLowerCase().startsWith("\\\\.\\pipe\\")) {
 		throw new Error(
@@ -197,7 +233,7 @@ function stagingPath(path: string): string {
 }
 
 async function writeSocketSecretInPlace(path: string): Promise<Buffer> {
-	await mkdir(dirname(path), { recursive: true });
+	await mkdir(dirname(path), { recursive: true, mode: 0o700 });
 	const secret = randomBytes(SOCKET_SECRET_BYTES);
 	await writeFile(path, secret, { mode: 0o600 });
 	await chmod(path, 0o600);
@@ -229,7 +265,7 @@ export function resolveSocketTransportAddress(
 export function authenticateSocket(socket: Socket, secret: Uint8Array, onAuthenticated: () => void): void {
 	let received = Buffer.alloc(0);
 	const finish = (): void => {
-		clearTimeout(timer);
+		cancelDeadline();
 		socket.off("data", onData);
 		socket.off("error", onError);
 	};
@@ -237,10 +273,10 @@ export function authenticateSocket(socket: Socket, secret: Uint8Array, onAuthent
 		finish();
 		socket.destroy();
 	};
-	const timer = setTimeout(() => {
+	const cancelDeadline = preAuthDeadline(() => {
 		finish();
 		socket.destroy();
-	}, SOCKET_HANDSHAKE_TIMEOUT_MS);
+	});
 	const onData = (chunk: Buffer): void => {
 		received = Buffer.concat([received, chunk]);
 		if (received.length < secret.length) return;
