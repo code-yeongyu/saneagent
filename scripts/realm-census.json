@@ -6894,6 +6894,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/model-runtime.ts#exactWindows": {
+			"class": "per-copy-safe",
+			"reason": "derived-value cache; a split only recomputes or misses"
+		},
 		"packages/coding-agent/src/core/models-store.ts#sharedModelsFileReadState": {
 			"class": "per-copy-safe",
 			"reason": "credential-bearing client or read cache of the copy that makes the call; each copy re-reads and re-validates from the store"
@@ -6994,6 +6998,10 @@
 		"packages/coding-agent/src/core/provider-composer.ts#clearApiKeyCache": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
+		},
+		"packages/coding-agent/src/core/provider-composer.ts#unknownContextWindow": {
+			"class": "constant",
+			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
 		},
 		"packages/coding-agent/src/core/provider-default-selection.ts#SUBSCRIPTION_LANES": {
 			"class": "constant",
