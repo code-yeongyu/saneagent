@@ -29,7 +29,11 @@ export async function connectedProjectServer(extraArgs: readonly string[] = []):
 	writeProjectConfig(folder.cwd, {
 		fx: { ...stdioServer(["--request-log", requests, ...extraArgs]), exposure: "direct" },
 	});
-	const settings = SettingsManager.create(folder.cwd, folder.agentDir, { projectTrusted: true });
+	// Opened like a session's gate: the opener read nothing saved for the folder and trusted it.
+	const settings = SettingsManager.create(folder.cwd, folder.agentDir, {
+		projectTrusted: true,
+		projectTrustBasis: null,
+	});
 	const service = getMcpService();
 	await service.attachSession(
 		{ type: "session_start", reason: "startup" },

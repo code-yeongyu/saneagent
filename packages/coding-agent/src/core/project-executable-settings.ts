@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { resolvePath } from "../utils/paths.ts";
-import { ProjectTrustStore } from "./trust-manager.ts";
+import { type ProjectTrustDecision, ProjectTrustStore } from "./trust-manager.ts";
 
 /**
  * Settings that name an executable or a command line, or enable a provider that runs one a project can choose (senpi#6362). They are honoured
@@ -20,13 +20,18 @@ export function projectTrustFilePath(agentDir: string): string {
 	return join(resolvePath(agentDir), "trust.json");
 }
 
+/** The decision the person saved for `cwd` (or the nearest folder above it; `null`: none); `undefined` when the store cannot be read. */
+export function readSavedProjectTrust(cwd: string, agentDir: string): ProjectTrustDecision | undefined {
+	try {
+		return new ProjectTrustStore(agentDir).getNearestEntry(cwd)?.decision ?? null;
+	} catch {
+		return undefined;
+	}
+}
+
 /** The decision the person saved for `cwd` (or the nearest folder above it); anything else is not trust. */
 export function savedProjectTrusted(cwd: string, agentDir: string): boolean {
-	try {
-		return new ProjectTrustStore(agentDir).getNearestEntry(cwd)?.decision === true;
-	} catch {
-		return false;
-	}
+	return readSavedProjectTrust(cwd, agentDir) === true;
 }
 
 function hasPath(value: unknown, path: string): boolean {

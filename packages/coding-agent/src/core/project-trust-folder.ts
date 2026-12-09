@@ -12,6 +12,12 @@ interface StoreLook {
 }
 
 /**
+ * What the store held for the folder when the session's trust was decided: the nearest decision (`null`: none),
+ * `"unreadable"` (that read failed), or `undefined` (not read: the first look is the basis, and withdraws nothing).
+ */
+export type ProjectTrustBasis = ProjectTrustDecision | "unreadable" | undefined;
+
+/**
  * The folder a settings manager decides trust for, and the cached facts that can withdraw that trust. Reading the cache
  * never touches the disk; `probe()` refreshes it asynchronously, and every gated action awaits a probe first.
  */
@@ -25,8 +31,11 @@ export class ProjectTrustFolder {
 	/** The folder as the trust store keys it, fixed at open so the first read already matches a saved decision. */
 	readonly #key: string;
 	readonly #store: ProjectTrustStore;
-	/** The latest successful look at the store; the first is the decision the session's trust was read at. */
-	#storeLook: StoreLook;
+	/**
+	 * The latest successful look at the store; the first is the decision the session's trust was read at, or nothing when
+	 * that decision is not known (the first look becomes it).
+	 */
+	#storeLook: StoreLook | undefined;
 	/** The look in progress; every `refreshStore()` runs after the one before it. */
 	#looking: Promise<void> = Promise.resolve();
 	/** The last look at the store failed: no saved decision is known, so nothing it decides is trusted until one succeeds. */
@@ -35,28 +44,19 @@ export class ProjectTrustFolder {
 	#storeWithdrawn = false;
 
 	/**
-	 * `basis` is what the store held for the folder when the session's trust was decided (`null`: nothing). Without one,
-	 * the store is read now, before anything else reads it for this session: a "Do not trust" saved after that point
-	 * withdraws the trust at the next look, while one already saved does not (a trust given for the session over it).
+	 * A "Do not trust" saved after `basis` withdraws the trust at the next look, while one already in it does not (a trust
+	 * given for the session over it). Nothing is read here: the folder only compares later, asynchronous looks with it.
 	 */
-	constructor(cwd: string, agentDir: string, implicit: boolean, basis?: ProjectTrustDecision) {
+	constructor(cwd: string, agentDir: string, implicit: boolean, basis: ProjectTrustBasis) {
 		this.cwd = cwd;
 		this.#key = projectTrustKey(cwd);
 		this.agentDir = agentDir;
 		this.#implicit = implicit;
 		this.#store = new ProjectTrustStore(agentDir);
-		this.#storeLook = { revision: undefined, decision: basis === undefined ? this.#readBasis() : basis };
-	}
-
-	/** The store's nearest decision for the folder, read with the same read `SettingsManager.create()` makes for it. */
-	#readBasis(): ProjectTrustDecision {
-		try {
-			return this.#store.getNearestEntry(this.cwd)?.decision ?? null;
-		} catch {
-			// An unreadable store decides nothing: untrusted until a look reads it.
-			this.#unreadable = true;
-			return null;
-		}
+		// An unreadable store decides nothing: untrusted until a look reads it.
+		this.#unreadable = basis === "unreadable";
+		this.#storeLook =
+			basis === undefined ? undefined : { revision: undefined, decision: basis === "unreadable" ? null : basis };
 	}
 
 	get implicit(): boolean {
@@ -116,11 +116,11 @@ export class ProjectTrustFolder {
 	}
 
 	/** The store as it is now, compared with `previous`: a "Do not trust" that was not there withdraws the trust. */
-	async #lookAtStore(previous: StoreLook): Promise<StoreLook> {
-		if (previous.revision !== undefined && previous.revision === (await this.#store.revision())) return previous;
+	async #lookAtStore(previous: StoreLook | undefined): Promise<StoreLook> {
+		if (previous?.revision !== undefined && previous.revision === (await this.#store.revision())) return previous;
 		const { revision, entry } = await this.#store.readNearestEntry(this.#key);
 		const decision = entry?.decision ?? null;
-		if (decision === false && previous.decision !== false) this.#storeWithdrawn = true;
+		if (decision === false && previous !== undefined && previous.decision !== false) this.#storeWithdrawn = true;
 		return { revision, decision };
 	}
 

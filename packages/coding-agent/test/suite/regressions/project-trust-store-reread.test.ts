@@ -7,7 +7,7 @@
 import { existsSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getMcpService, resetMcpServiceForTests } from "../../../src/core/extensions/builtin/mcp/service.ts";
 import { SettingsManager } from "../../../src/core/settings-manager.ts";
 import { ProjectTrustStore } from "../../../src/core/trust-manager.ts";
@@ -25,11 +25,13 @@ afterEach(async () => {
 const trustFile = (folder: Folder) => join(folder.agentDir, "trust.json");
 
 /** What another program editing trust.json leaves there: a decision for the folder, or a file that does not parse. */
-function writeTrustFile(folder: Folder, content: "Do not trust" | "nothing" | "torn"): void {
+function writeTrustFile(folder: Folder, content: "Trust" | "Do not trust" | "nothing" | "torn"): void {
+	const decisions = {
+		Trust: { [projectTrustKey(folder.cwd)]: true },
+		"Do not trust": { [projectTrustKey(folder.cwd)]: false },
+	};
 	const text =
-		content === "torn"
-			? '{"' + folder.cwd
-			: JSON.stringify(content === "Do not trust" ? { [projectTrustKey(folder.cwd)]: false } : {});
+		content === "torn" ? '{"' + folder.cwd : JSON.stringify(content === "nothing" ? {} : decisions[content]);
 	writeFileSync(trustFile(folder), text);
 }
 
@@ -61,7 +63,11 @@ async function connectProjectServer(
 describe("a Do not trust saved right after the session's trust was decided withdraws it", () => {
 	it("refuses the next gated action when the store is written the instant the session opens", async () => {
 		const folder = emptyRepo();
-		const settings = SettingsManager.create(folder.cwd, folder.agentDir, { projectTrusted: true });
+		// Opened like a session's gate: the opener read nothing saved and trusted the folder.
+		const settings = SettingsManager.create(folder.cwd, folder.agentDir, {
+			projectTrusted: true,
+			projectTrustBasis: null,
+		});
 		// Written by another program before the session's first look at the store can run.
 		writeTrustFile(folder, "Do not trust");
 		expect({ ...(await connectProjectServer(folder, settings)), trusted: settings.isProjectTrusted() }).toEqual({
@@ -82,8 +88,17 @@ describe("a Do not trust saved right after the session's trust was decided withd
 		expect(await settings.refreshProjectTrust()).toBe(false);
 	});
 
+	it("withdraws a saved trust a reader without a decision was opened on, from the read that decided it", async () => {
+		const folder = emptyRepo();
+		writeTrustFile(folder, "Trust");
+		const settings = SettingsManager.create(folder.cwd, folder.agentDir);
+		const opened = settings.isProjectTrusted();
+		writeTrustFile(folder, "Do not trust");
+		expect({ opened, refreshed: await settings.refreshProjectTrust() }).toEqual({ opened: true, refreshed: false });
+	});
+
 	it.each([
-		["read at creation", undefined],
+		["none given: the first look is the basis", undefined],
 		["named by the opener", false],
 	] as const)(
 		"keeps a session-only trust given over a Do not trust saved before the session opened (%s)",
@@ -97,6 +112,28 @@ describe("a Do not trust saved right after the session's trust was decided withd
 			expect(await settings.refreshProjectTrust()).toBe(true);
 		},
 	);
+});
+
+describe("creating a settings manager reads the trust store synchronously at most once", () => {
+	it("reads it once without a decision, and never with one", () => {
+		const folder = emptyRepo();
+		const reads = vi.spyOn(ProjectTrustStore.prototype, "getNearestEntry");
+		const readsFor = (options?: Parameters<typeof SettingsManager.create>[2]): number => {
+			reads.mockClear();
+			SettingsManager.create(folder.cwd, folder.agentDir, options);
+			return reads.mock.calls.length;
+		};
+		try {
+			expect({
+				noDecision: readsFor(),
+				trusted: readsFor({ projectTrusted: true }),
+				declined: readsFor({ projectTrusted: false }),
+				withBasis: readsFor({ projectTrusted: true, projectTrustBasis: null }),
+			}).toEqual({ noDecision: 1, trusted: 0, declined: 0, withBasis: 0 });
+		} finally {
+			reads.mockRestore();
+		}
+	});
 });
 
 describe("a trust store that cannot be read leaves the project untrusted until it can", () => {

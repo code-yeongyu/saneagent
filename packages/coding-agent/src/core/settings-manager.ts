@@ -71,7 +71,12 @@ import {
 	resolveHintPolicySettings,
 	resolveRetryFallbackSettings,
 } from "./retry-fallback/settings.ts";
-import { executableSettingPathsIn, savedProjectTrusted, withoutSettingPaths } from "./project-executable-settings.ts";
+import {
+	executableSettingPathsIn,
+	readSavedProjectTrust,
+	savedProjectTrusted,
+	withoutSettingPaths,
+} from "./project-executable-settings.ts";
 import { ProjectTrustFolder } from "./project-trust-folder.ts";
 import type { ProjectTrustDecision } from "./trust-manager.ts";
 import { parseSettingsJson } from "./settings-json.ts";
@@ -568,8 +573,9 @@ export interface SettingsManagerCreateOptions {
 	trustLapsesWithProjectResources?: boolean;
 	/**
 	 * What the trust store held for the folder when `projectTrusted` was decided (`null`: nothing saved). A "Do not trust"
-	 * saved after that withdraws the trust at the next gated action; one already saved then does not. Without it, the
-	 * store is read when the manager is created, before anything else reads it.
+	 * saved after that withdraws the trust at the next gated action; one already saved then does not. A manager given no
+	 * `projectTrusted` takes the read that decides its saved trust as the basis. One given a decision without a basis
+	 * reads nothing at creation (a throwaway reader, not a session's gate): its first look at the store is the basis.
 	 */
 	projectTrustBasis?: ProjectTrustDecision;
 }
@@ -938,19 +944,23 @@ export class SettingsManager {
 		// senpi#6362: settings that name an executable or a command line are honoured only from global settings or a
 		// trusted project. A reader that passes no trust decision gets the one the person saved for this folder, each
 		// time the project file is read (senpi#7635).
-		// Takes its basis before `build` reads the saved decision, so a "Do not trust" saved after that read is seen.
-		const trustFolder = new ProjectTrustFolder(
-			cwd,
-			agentDir,
-			options.trustLapsesWithProjectResources === true,
-			options.projectTrustBasis,
-		);
+		// One synchronous read at most: a reader without a decision reads the saved one, and that read is also the basis a
+		// later "Do not trust" is compared with. A given decision reads nothing here: per-turn readers create one.
+		const savedTrustFolder = options.projectTrusted === undefined ? { cwd, agentDir } : undefined;
+		const saved = savedTrustFolder === undefined ? undefined : readSavedProjectTrust(cwd, agentDir);
 		const manager = SettingsManager.build(
 			new FileSettingsStorage(cwd, agentDir),
 			options,
-			options.projectTrusted === undefined ? { cwd, agentDir } : undefined,
+			savedTrustFolder,
+			saved === true,
 		);
-		manager.trustFolder = trustFolder;
+		const readBasis = savedTrustFolder === undefined ? undefined : (saved ?? "unreadable");
+		manager.trustFolder = new ProjectTrustFolder(
+			cwd,
+			agentDir,
+			options.trustLapsesWithProjectResources === true,
+			options.projectTrustBasis === undefined ? readBasis : options.projectTrustBasis,
+		);
 		return manager;
 	}
 
@@ -963,6 +973,7 @@ export class SettingsManager {
 		storage: SettingsStorage,
 		options: SettingsManagerCreateOptions,
 		savedTrustFolder: SettingsManager["savedTrustFolder"],
+		saved?: boolean,
 	): SettingsManager {
 		const projectTrusted = options.projectTrusted;
 		const initialSources: SettingsSourceSelection[] = [];
@@ -1006,7 +1017,7 @@ export class SettingsManager {
 		manager.trustFromFullAccess = options.trustFromFullAccess === true;
 		manager.projectTrustLocked = options.projectTrustLocked === true;
 		manager.savedTrustFolder = savedTrustFolder;
-		if (manager.dropUntrustedProjectKeys())
+		if (manager.dropUntrustedProjectKeys(saved))
 			manager.settings = deepMergeSettings(manager.globalSettings, manager.projectSettings);
 		return manager;
 	}
