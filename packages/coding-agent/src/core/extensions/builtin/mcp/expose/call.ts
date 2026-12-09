@@ -35,6 +35,8 @@ export async function callMcpTool(
 	| { kind: "refused"; error: McpInvocationError }
 > {
 	try {
+		// A project server's trust is read fresh at every call: one withdrawn after it connected refuses the call.
+		await entry.connection.admitRequest();
 		return await runMcpConnectionLifecycleCall(entry.connection, () =>
 			withMcpSessionExpiryRetry(entry.connection, async () => {
 				if (entry.invocation === undefined) {

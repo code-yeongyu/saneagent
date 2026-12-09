@@ -90,6 +90,11 @@ export interface ResourceExtensionPaths {
 export interface ResourceLoaderReloadOptions {
 	resolveProjectTrust?: (input: { extensionsResult: LoadExtensionsResult }) => Promise<boolean>;
 	/**
+	 * Asks for the trust decision a session needs once its implicit trust lapses (`needsProjectTrustDecision`): kept by
+	 * the loader and run on every later load that finds the decision still needed, whoever starts that load.
+	 */
+	resolveLapsedProjectTrust?: (input: { extensionsResult: LoadExtensionsResult }) => Promise<boolean>;
+	/**
 	 * The SettingsManager the caller already reloaded immediately before this call.
 	 * The reload is skipped only when it is the very manager this loader owns, so a
 	 * caller holding a different manager (SDK callers may supply either
@@ -415,6 +420,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 	private preSessionHookSourcePaths: string[];
 	private loadedHookSources: LoadedHookSources;
 	private loaded: boolean;
+	private resolveLapsedProjectTrust: ResourceLoaderReloadOptions["resolveLapsedProjectTrust"];
 	private deniedSeedWarnings: Array<{ path: string; warning: string }> = [];
 
 	constructor(options: DefaultResourceLoaderOptions) {
@@ -618,16 +624,20 @@ export class DefaultResourceLoader implements ResourceLoader {
 		// clearing it here compiled an unevictable module graph on every reload.
 		const refresh = this.loaded;
 		this.ensureGlobalDefaultExtensions();
+		if (options?.resolveLapsedProjectTrust) this.resolveLapsedProjectTrust = options.resolveLapsedProjectTrust;
+		const resolveProjectTrust =
+			options?.resolveProjectTrust ??
+			((await this.settingsManager.needsProjectTrustDecision()) ? this.resolveLapsedProjectTrust : undefined);
 		let preTrustExtensions: LoadExtensionsResult | undefined;
-		if (options?.resolveProjectTrust) {
+		if (resolveProjectTrust) {
 			preTrustExtensions = await this.loadProjectTrustExtensions({ refresh });
-			const projectTrusted = await options.resolveProjectTrust({ extensionsResult: preTrustExtensions });
+			const projectTrusted = await resolveProjectTrust({ extensionsResult: preTrustExtensions });
 			this.settingsManager.setProjectTrusted(projectTrusted);
 		}
 
 		// reload() preserves SettingsManager.projectTrusted and reloads settings for that trust state.
 		const settingsAreFresh =
-			options?.settingsAlreadyReloadedFor === this.settingsManager && options?.resolveProjectTrust === undefined;
+			options?.settingsAlreadyReloadedFor === this.settingsManager && resolveProjectTrust === undefined;
 		if (!settingsAreFresh) {
 			await this.settingsManager.reload();
 		}

@@ -1,7 +1,11 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { Container, Text } from "@earendil-works/pi-tui";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentSessionEvent } from "../../../src/core/agent-session.ts";
+import { ProjectTrustStore } from "../../../src/core/trust-manager.ts";
 import { InteractiveMode } from "../../../src/modes/interactive/interactive-mode.ts";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.ts";
 import { createHarness, createTestUiContext } from "../harness.ts";
@@ -60,6 +64,7 @@ type ReloadCommandContext = {
 		resourceLoader: { getThemes: () => { themes: [] } };
 		extensionRunner: unknown;
 		modelRegistry: { getError: () => string | undefined };
+		modelRuntime: { getError: () => string | undefined };
 	};
 	settingsManager: {
 		getHttpIdleTimeoutMs: () => number;
@@ -69,6 +74,7 @@ type ReloadCommandContext = {
 		getAutocompleteMaxVisible: () => number;
 		getShowHardwareCursor: () => boolean;
 		getClearOnShrink: () => boolean;
+		needsProjectTrustDecision: () => boolean;
 	};
 	keybindings: { reload: () => void };
 	customHeader?: unknown;
@@ -84,14 +90,15 @@ type ReloadCommandContext = {
 	defaultEditor: { setPaddingX: (padding: number) => void; setAutocompleteMaxVisible: (maxVisible: number) => void };
 	themeController: { applyFromSettings: () => Promise<void> };
 	resetExtensionUI: () => void;
+	applyRuntimeSettings: () => void;
 	rebuildChatFromMessages: () => void;
 	setupAutocompleteProvider: () => void;
 	setupExtensionShortcuts: (runner: unknown) => void;
 	showLoadedResources: (options: unknown) => void;
-	maybeSaveImplicitProjectTrustAfterReload: () => boolean;
 	showStatus: (message: string) => void;
 	showWarning: (message: string) => void;
 	showError: (message: string) => void;
+	askForProjectTrustAfterReload: (trustNeededDecision: boolean) => void;
 };
 
 type InteractiveModePrototype = {
@@ -101,6 +108,14 @@ type InteractiveModePrototype = {
 	): void;
 	rebindCurrentSession(this: RebindContext, options?: { renderBeforeBind?: boolean }): Promise<void>;
 	handleReloadCommand(this: ReloadCommandContext): Promise<void>;
+	askForProjectTrustAfterReload(this: TrustAfterReloadContext, trustNeededDecision: boolean): void;
+};
+
+type TrustAfterReloadContext = {
+	settingsManager: { isProjectTrusted: () => boolean };
+	runtimeHost: { services: { agentDir: string } };
+	sessionManager: { getCwd: () => string };
+	showTrustSelector: () => void;
 };
 
 const interactiveModePrototype = InteractiveMode.prototype as unknown as InteractiveModePrototype;
@@ -133,6 +148,7 @@ function createReloadCommandContext(overrides: ReloadCommandContextOverrides = {
 			resourceLoader: { getThemes: () => ({ themes: [] }) },
 			extensionRunner: {},
 			modelRegistry: { getError: () => undefined },
+			modelRuntime: { getError: () => undefined },
 			...overrides.session,
 		},
 		settingsManager: {
@@ -143,6 +159,7 @@ function createReloadCommandContext(overrides: ReloadCommandContextOverrides = {
 			getAutocompleteMaxVisible: () => 10,
 			getShowHardwareCursor: () => false,
 			getClearOnShrink: () => false,
+			needsProjectTrustDecision: () => false,
 			...overrides.settingsManager,
 		},
 		keybindings: { reload: () => {}, ...overrides.keybindings },
@@ -160,14 +177,15 @@ function createReloadCommandContext(overrides: ReloadCommandContextOverrides = {
 		customHeader: overrides.customHeader,
 		builtInHeader: overrides.builtInHeader,
 		resetExtensionUI: overrides.resetExtensionUI ?? (() => {}),
+		applyRuntimeSettings: overrides.applyRuntimeSettings ?? (() => {}),
 		rebuildChatFromMessages: overrides.rebuildChatFromMessages ?? (() => {}),
 		setupAutocompleteProvider: overrides.setupAutocompleteProvider ?? (() => {}),
 		setupExtensionShortcuts: overrides.setupExtensionShortcuts ?? (() => {}),
 		showLoadedResources: overrides.showLoadedResources ?? (() => {}),
-		maybeSaveImplicitProjectTrustAfterReload: overrides.maybeSaveImplicitProjectTrustAfterReload ?? (() => false),
 		showStatus: overrides.showStatus ?? (() => {}),
 		showWarning: overrides.showWarning ?? (() => {}),
 		showError: overrides.showError ?? (() => {}),
+		askForProjectTrustAfterReload: overrides.askForProjectTrustAfterReload ?? (() => {}),
 	};
 }
 
@@ -485,5 +503,77 @@ describe("regression #5943: session_start transient UI", () => {
 		await reloadPromise;
 
 		expect(focused).toBe(editor);
+	});
+});
+
+describe("a reload that lapses a trust nobody decided asks with the /trust selector", () => {
+	it("samples the lapse before the reload, which records the undecided folder as untrusted, and asks after it", async () => {
+		let lapsed = true;
+		const asked: boolean[] = [];
+		const errors: string[] = [];
+		const context = createReloadCommandContext({
+			session: {
+				reload: async () => {
+					lapsed = false;
+					return { cancelled: false };
+				},
+			},
+			settingsManager: { needsProjectTrustDecision: () => lapsed },
+			askForProjectTrustAfterReload: (trustNeededDecision) => asked.push(trustNeededDecision),
+			showError: (message) => errors.push(message),
+		});
+		await interactiveModePrototype.handleReloadCommand.call(context);
+		expect({ asked, errors }).toEqual({ asked: [true], errors: [] });
+	});
+
+	it("passes no lapse when the folder still needs no decision", async () => {
+		const asked: boolean[] = [];
+		const errors: string[] = [];
+		const context = createReloadCommandContext({
+			askForProjectTrustAfterReload: (trustNeededDecision) => asked.push(trustNeededDecision),
+			showError: (message) => errors.push(message),
+		});
+		await interactiveModePrototype.handleReloadCommand.call(context);
+		expect({ asked, errors }).toEqual({ asked: [false], errors: [] });
+	});
+
+	it.each([
+		{
+			name: "opens the selector for a lapsed, undecided folder",
+			lapsed: true,
+			trusted: false,
+			saved: false,
+			opens: 1,
+		},
+		{
+			name: "stays quiet when the person already saved a decision",
+			lapsed: true,
+			trusted: false,
+			saved: true,
+			opens: 0,
+		},
+		{ name: "stays quiet when the session is trusted", lapsed: true, trusted: true, saved: false, opens: 0 },
+		{ name: "stays quiet when nothing lapsed", lapsed: false, trusted: false, saved: false, opens: 0 },
+	])("$name", async ({ lapsed, trusted, saved, opens }) => {
+		const agentDir = mkdtempSync(join(tmpdir(), "s5943-trust-"));
+		try {
+			const cwd = join(agentDir, "project");
+			if (saved) await new ProjectTrustStore(agentDir).set(cwd, false);
+			let opened = 0;
+			interactiveModePrototype.askForProjectTrustAfterReload.call(
+				{
+					settingsManager: { isProjectTrusted: () => trusted },
+					runtimeHost: { services: { agentDir } },
+					sessionManager: { getCwd: () => cwd },
+					showTrustSelector: () => {
+						opened += 1;
+					},
+				},
+				lapsed,
+			);
+			expect(opened).toBe(opens);
+		} finally {
+			rmSync(agentDir, { recursive: true, force: true });
+		}
 	});
 });

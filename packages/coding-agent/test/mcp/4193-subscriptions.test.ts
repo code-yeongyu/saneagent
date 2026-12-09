@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { openFixture, type WireRequest } from "./fixtures/subscriptions-http.ts";
+import { holdTimers, openFixture, type WireRequest } from "./fixtures/subscriptions-http.ts";
 import { waitForCondition } from "./fixtures/service-lifecycle.ts";
 import { textContent } from "./fixtures/register-call.ts";
 import {
@@ -8,40 +8,11 @@ import {
 	readMcpResourceAsText,
 } from "../../src/core/extensions/builtin/mcp/resources.ts";
 import { collectServerCatalogForCache } from "../../src/core/extensions/builtin/mcp/catalog-cache.ts";
-import { mcpElapsedClock } from "../../src/core/extensions/builtin/mcp/wrap.ts";
 import type { ExtensionToolContext } from "../../src/core/extensions/types.ts";
 
 afterEach(() => {
 	vi.restoreAllMocks();
 });
-
-/** Holds the connection's timers of one delay so the test steps them; every other delay runs as usual. */
-function holdTimers(delay: number) {
-	const { schedule, cancel } = mcpElapsedClock;
-	const held = new Map<ReturnType<typeof setTimeout>, () => void>();
-	vi.spyOn(mcpElapsedClock, "schedule").mockImplementation((callback, ms) => {
-		if (ms !== delay) return schedule(callback, ms);
-		const timer = schedule(() => undefined, 2 ** 31 - 1);
-		timer.unref?.();
-		held.set(timer, callback);
-		return timer;
-	});
-	vi.spyOn(mcpElapsedClock, "cancel").mockImplementation((timer) => {
-		held.delete(timer);
-		cancel(timer);
-	});
-	return {
-		pending: () => held.size,
-		fire() {
-			const due = [...held];
-			held.clear();
-			for (const [timer, callback] of due) {
-				cancel(timer);
-				callback();
-			}
-		},
-	};
-}
 
 type Fixture = Awaited<ReturnType<typeof openFixture>>;
 const listenRequests = (fixture: Fixture) =>

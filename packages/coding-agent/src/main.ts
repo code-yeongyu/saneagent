@@ -928,7 +928,7 @@ export function createCliRuntimeFactory(
 	}) => {
 		const timer = startOpenTimer("runtime-services");
 		const projectTrustDiagnostics: AgentSessionRuntimeDiagnostic[] = [];
-		const hasTrustRequiringResources = hasTrustRequiringProjectResources(cwd);
+		const hasTrustRequiringResources = hasTrustRequiringProjectResources(cwd, agentDir);
 		// The saved decision, including the one a linked git worktree inherits from its main checkout (senpi#4388).
 		const savedState = await getSavedProjectTrustState(trustStore, cwd);
 		const savedProjectTrust = savedState === "no_inherit" ? null : savedState;
@@ -971,10 +971,20 @@ export function createCliRuntimeFactory(
 			cachedProjectTrust === undefined &&
 			parsed.projectTrustOverride === undefined &&
 			savedProjectTrust !== true;
+		// Trusted only because nothing in the folder asked for a decision: content that does withdraws it, and the next
+		// load asks for a decision.
+		const trustLapsesWithProjectResources =
+			!hasTrustRequiringResources &&
+			cachedProjectTrust === undefined &&
+			parsed.projectTrustOverride === undefined &&
+			!fullAccessTrust &&
+			savedProjectTrust !== true;
 		const runtimeSettingsManager = SettingsManager.create(cwd, agentDir, {
 			projectTrusted,
 			trustFromFullAccess,
 			projectTrustLocked: parsed.projectTrustOverride !== undefined,
+			trustLapsesWithProjectResources,
+			projectTrustBasis: savedProjectTrust,
 		});
 		// The opener's per-session fallback policy is an in-memory override: never saved, never shared.
 		if (launchProfile?.retryFallback) applyRetryFallbackProfile(runtimeSettingsManager, launchProfile.retryFallback);
@@ -991,6 +1001,7 @@ export function createCliRuntimeFactory(
 						resolveProjectTrust: async ({ extensionsResult }) => {
 							const trusted = await resolveProjectTrusted({
 								cwd,
+								agentDir,
 								trustStore,
 								trustOverride: parsed.projectTrustOverride,
 								defaultProjectTrust: startupSettingsManager.getDefaultProjectTrust(),
@@ -1013,7 +1024,29 @@ export function createCliRuntimeFactory(
 							return trusted;
 						},
 					}
-				: undefined,
+				: trustLapsesWithProjectResources
+					? {
+							// Asks through the opener's trust UI (desktop, RPC). The terminal's startup prompt cannot draw over a
+							// running TUI, so without one this stays untrusted and interactive mode asks with its /trust selector.
+							resolveLapsedProjectTrust: ({ extensionsResult }) =>
+								resolveProjectTrusted({
+									cwd,
+									agentDir,
+									trustStore,
+									defaultProjectTrust: startupSettingsManager.getDefaultProjectTrust(),
+									extensionsResult,
+									projectTrustContext:
+										projectTrustContext ??
+										createProjectTrustContext({
+											cwd,
+											mode: appMode,
+											settingsManager: startupSettingsManager,
+											hasUI: false,
+										}),
+									onExtensionError: (message) => projectTrustDiagnostics.push({ type: "warning", message }),
+								}),
+						}
+					: undefined,
 			resourceLoaderOptions: {
 				// Per-session identity reaches the extensions this session loads and stops
 				// there: it is deliberately NOT merged into `parsed`, so it can never move
@@ -1601,12 +1634,6 @@ export async function main(args: string[], options?: MainOptions) {
 	}
 	time("createSessionManager");
 
-	const sessionCwd = sessionManager.getCwd();
-	const autoTrustOnReloadCwd =
-		parsed.projectTrustOverride === undefined && !hasTrustRequiringProjectResources(sessionCwd)
-			? sessionCwd
-			: undefined;
-
 	// Immediate feedback while the heavy runtime (extensions, models, trust) is
 	// created; without it the terminal stays blank and looks stuck (codex-style
 	// UI-first startup). Stopped before any other surface writes to stdout.
@@ -1807,7 +1834,6 @@ export async function main(args: string[], options?: MainOptions) {
 			authNotices: await interactiveAuthNotices(services.authStorage),
 			legacyPiEditNotice: legacyPiEditStartupNotice(),
 			modelFallbackMessage,
-			autoTrustOnReloadCwd,
 			initialMessage,
 			initialImages,
 			initialTitlePrompt,

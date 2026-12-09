@@ -88,6 +88,7 @@ describe("MCP session isolation", () => {
 
 		const sharedPromptServer = {
 			connection: {
+				admitRequest: async () => {},
 				client: {
 					getPrompt: async ({ arguments: args }: { arguments?: Record<string, string> }) => ({
 						messages: [{ content: { text: `Hello ${args?.name ?? ""}`, type: "text" }, role: "user" }],

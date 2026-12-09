@@ -27,6 +27,8 @@ export function presetTrustsProject(presetFlag: boolean | string | undefined, gl
 
 export interface ResolveProjectTrustedOptions {
 	cwd: string;
+	/** The agent dir whose MCP settings decide whether a root `.mcp.json` is loaded. */
+	agentDir: string;
 	trustStore: ProjectTrustStore;
 	trustOverride?: boolean;
 	defaultProjectTrust?: DefaultProjectTrust;
@@ -61,7 +63,7 @@ export async function resolveProjectTrusted(options: ResolveProjectTrustedOption
 	if (options.trustOverride !== undefined) {
 		return options.trustOverride;
 	}
-	if (!hasTrustRequiringProjectResources(options.cwd)) {
+	if (!hasTrustRequiringProjectResources(options.cwd, options.agentDir)) {
 		return true;
 	}
 

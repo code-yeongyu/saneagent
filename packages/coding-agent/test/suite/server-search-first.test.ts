@@ -47,7 +47,13 @@ function harness(cwd: string) {
 		sendMessage,
 		appendEntry,
 	} as unknown as ExtensionAPI);
-	const ctx = { cwd, model, hasUI: false, sessionManager: {} } as unknown as ExtensionContext;
+	const ctx = {
+		cwd,
+		model,
+		hasUI: false,
+		sessionManager: {},
+		isProjectTrusted: () => true,
+	} as unknown as ExtensionContext;
 	return {
 		sendMessage,
 		appendEntry,

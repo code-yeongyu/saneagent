@@ -24,7 +24,7 @@ export function cliTrustDecider(scope: {
 		const diagnostics: EngineDiagnostic[] = [];
 		const warn = (message: string) => diagnostics.push({ kind: "project_trust", message });
 		const appMode = commandAppMode();
-		const extensionsResult = hasTrustRequiringProjectResources(scope.cwd)
+		const extensionsResult = hasTrustRequiringProjectResources(scope.cwd, scope.agentDir)
 			? await new DefaultResourceLoader({
 					cwd: scope.cwd,
 					agentDir: scope.agentDir,
@@ -36,6 +36,7 @@ export function cliTrustDecider(scope: {
 			warn(`Failed to load extension "${error.path}": ${error.error}`);
 		const trusted = await resolveProjectTrusted({
 			cwd: scope.cwd,
+			agentDir: scope.agentDir,
 			trustStore: new ProjectTrustStore(scope.agentDir),
 			trustOverride: undefined,
 			defaultProjectTrust: settingsManager.getDefaultProjectTrust(),

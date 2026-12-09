@@ -77,6 +77,11 @@ export interface FixtureOptions {
 	noLogging: boolean;
 	/** Before answering tools/call, send notifications/resources/updated for every subscribed URI. */
 	emitResourceUpdated: boolean;
+	/**
+	 * stdio only: on a client notification `notifications/fixture/ask_client` with `{ requests: [{ method, params }] }`,
+	 * send each request to the client, then report every answer in one `notifications/fixture/client_answers`.
+	 */
+	askClient: boolean;
 }
 
 export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
@@ -133,6 +138,7 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 		refTools: argv.includes("--ref-tools"),
 		noLogging: argv.includes("--no-logging"),
 		emitResourceUpdated: argv.includes("--emit-resource-updated"),
+		askClient: argv.includes("--ask-client"),
 	};
 	validateArgs(argv, options);
 	return options;
@@ -266,6 +272,7 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--ref-tools",
 		"--no-logging",
 		"--emit-resource-updated",
+		"--ask-client",
 	]);
 	for (let index = 0; index < argv.length; index++) {
 		const arg = argv[index];

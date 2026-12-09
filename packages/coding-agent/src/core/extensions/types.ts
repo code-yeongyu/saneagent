@@ -731,8 +731,14 @@ export interface ExtensionContext {
 	 * returns each owner's report. Safe to call with nothing armed.
 	 */
 	stopSession?(requestedBy: SessionStopEvent["requestedBy"]): Promise<SessionStopReport>;
-	/** Whether project-local trust is active for this context. */
+	/** Whether project-local trust is active for this context, from the session's cached decision. */
 	isProjectTrusted(): boolean;
+	/**
+	 * The session's trust decision read fresh, so a trust withdrawn mid-turn is seen at once. Every action project trust
+	 * gates (a hook dispatch, an MCP connect, a project config load) awaits it before acting. Optional for contexts built
+	 * outside a session runner; every runner-built context has it.
+	 */
+	refreshProjectTrust?(): Promise<boolean>;
 	/** The current abort signal, or undefined when the agent is not streaming. */
 	signal: AbortSignal | undefined;
 	/**
@@ -905,6 +911,7 @@ export type ExtensionRuntimeContext = Pick<
 	| "loadedExtensionPaths"
 	| "modelRegistry"
 	| "isProjectTrusted"
+	| "refreshProjectTrust"
 	| "kernelTools"
 	| "evalHandleHost"
 	| "resolveSecretForFill"
@@ -4241,6 +4248,8 @@ export interface ExtensionContextActions {
 	/** Internal delivery for a human-settled builtin question, never exposed on ExtensionAPI. */
 	questionInput?: () => void;
 	isProjectTrusted: () => boolean;
+	/** Backs `ctx.refreshProjectTrust()`; without it the context answers from `isProjectTrusted`. */
+	refreshProjectTrust?: () => Promise<boolean>;
 	getSignal: () => AbortSignal | undefined;
 	abort: (source?: "user" | "system") => void;
 	hasPendingMessages: () => boolean;

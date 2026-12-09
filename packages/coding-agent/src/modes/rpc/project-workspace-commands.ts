@@ -91,7 +91,7 @@ export async function readProjectTrust(session: AgentSession): Promise<RpcProjec
 	return {
 		cwd,
 		projectTrusted: session.settingsManager.isProjectTrusted(),
-		requiresTrust: await hasTrustRequiringProjectResourcesAsync(cwd),
+		requiresTrust: await hasTrustRequiringProjectResourcesAsync(cwd, session.agentDir),
 		saved: entry === null ? null : { path: entry.path, trusted: entry.decision },
 		locked: session.settingsManager.isProjectTrustLocked(),
 		choices: trustChoices(cwd).map(({ choice, option }) => ({
@@ -148,7 +148,7 @@ export async function writeProjectTrust(
 	}
 	return inTrustChangeOrder(async (): Promise<ProjectCommandResult<RpcProjectTrust>> => {
 		// As resolveProjectTrusted: a folder with nothing trust gates is trusted whatever is saved or decided.
-		const requiresTrust = await hasTrustRequiringProjectResourcesAsync(cwd);
+		const requiresTrust = await hasTrustRequiringProjectResourcesAsync(cwd, session.agentDir);
 		const decided = requiresTrust ? await extensionTrustDecision(session, cwd) : undefined;
 		const noInherit = selected.choice === "no_inherit";
 		// no_inherit saves no decision, so a handler's decision does not contradict it: the handler keeps deciding.
@@ -159,10 +159,12 @@ export async function writeProjectTrust(
 				errorCode: RPC_ERROR_PROJECT_TRUST_EXTENSION_DECIDED,
 			};
 		}
+		// Read before the save: a saved "Do not trust" withdraws the cached trust itself, which must still count as a change.
+		const wasTrusted = settings.isProjectTrusted();
 		await new ProjectTrustStore(session.agentDir).setMany(selected.option.updates);
 		const trusted =
 			!requiresTrust || (decided ?? (noInherit ? settings.isTrustFromFullAccess() : selected.option.trusted));
-		if (settings.isProjectTrusted() !== trusted) {
+		if (wasTrusted !== trusted || settings.isProjectTrusted() !== trusted) {
 			settings.setProjectTrusted(trusted);
 			await session.applyProjectTrustChange();
 		}
@@ -198,7 +200,7 @@ export async function writeProjectSetting(
 		};
 	}
 	const settings = session.settingsManager;
-	if (!settings.isProjectTrusted()) {
+	if (!(await settings.refreshProjectTrust())) {
 		return {
 			ok: false,
 			message: "Project is not trusted; refusing to write project settings. Trust it with set_project_trust first.",

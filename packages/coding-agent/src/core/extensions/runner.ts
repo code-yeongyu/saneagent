@@ -175,6 +175,7 @@ const RUNTIME_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<keyof ExtensionRunt
 	"loadedExtensionPaths",
 	"modelRegistry",
 	"isProjectTrusted",
+	"refreshProjectTrust",
 	"kernelTools",
 	"evalHandleHost",
 	"resolveSecretForFill",
@@ -713,6 +714,7 @@ export class ExtensionRunner {
 	private personAnswerPending = false;
 	// No bound session means no trust decision, which is untrusted (senpi#8324).
 	private isProjectTrustedFn: () => boolean = () => false;
+	private refreshProjectTrustFn: (() => Promise<boolean>) | undefined;
 	private getSignalFn: () => AbortSignal | undefined = () => undefined;
 	private waitForIdleFn: () => Promise<void> = async () => {};
 	private abortFn: ExtensionContextActions["abort"] = () => {};
@@ -853,6 +855,8 @@ export class ExtensionRunner {
 		readonly getAllTools: GetAllToolsHandler;
 		/** The runtime's own project trust decision: a runtime without a session never calls `bindCore` (senpi#8422). */
 		readonly isProjectTrusted: () => boolean;
+		/** The runtime's trust decision read fresh (`ctx.refreshProjectTrust`). */
+		readonly refreshProjectTrust?: () => Promise<boolean>;
 		/** Runs when an extension registers a tool after the runtime was built, so its registry takes the tool in. */
 		readonly refreshTools?: RefreshToolsHandler;
 		readonly getLoadedHookSources?: ExtensionContextActions["getLoadedHookSources"];
@@ -883,6 +887,7 @@ export class ExtensionRunner {
 		this.runtime.getAllTools = facts.getAllTools;
 		if (facts.getAgentDir !== undefined) this.getAgentDirFn = facts.getAgentDir;
 		this.isProjectTrustedFn = facts.isProjectTrusted;
+		this.refreshProjectTrustFn = facts.refreshProjectTrust;
 		if (facts.refreshTools !== undefined) this.runtime.refreshTools = facts.refreshTools;
 		if (facts.isModelIssuedToolCall !== undefined) this.isModelIssuedToolCallFn = facts.isModelIssuedToolCall;
 		if (facts.promptSurfaceOf !== undefined) this.promptSurfaceOfFn = facts.promptSurfaceOf;
@@ -997,6 +1002,7 @@ export class ExtensionRunner {
 		this.registerRunBackgroundJobFn = contextActions.registerRunBackgroundJob;
 		this.questionInput = contextActions.questionInput;
 		this.isProjectTrustedFn = contextActions.isProjectTrusted;
+		this.refreshProjectTrustFn = contextActions.refreshProjectTrust;
 		this.getSignalFn = contextActions.getSignal;
 		this.abortFn = contextActions.abort;
 		this.hasPendingMessagesFn = contextActions.hasPendingMessages;
@@ -2030,6 +2036,10 @@ export class ExtensionRunner {
 			isProjectTrusted: () => {
 				runner.assertActive();
 				return runner.isProjectTrustedFn();
+			},
+			refreshProjectTrust: async () => {
+				runner.assertActive();
+				return runner.refreshProjectTrustFn ? await runner.refreshProjectTrustFn() : runner.isProjectTrustedFn();
 			},
 			get signal() {
 				runner.assertActive();

@@ -15,7 +15,7 @@ export function isPlainHelpRequest(parsed: Args): boolean {
  */
 export function resolveHelpProjectTrust(parsed: Args, cwd: string, agentDir: string): boolean {
 	if (parsed.projectTrustOverride !== undefined) return parsed.projectTrustOverride;
-	if (!hasTrustRequiringProjectResources(cwd)) return true;
+	if (!hasTrustRequiringProjectResources(cwd, agentDir)) return true;
 	return new ProjectTrustStore(agentDir).get(cwd) === true;
 }
 

@@ -7771,6 +7771,10 @@
 			"class": "realm-registry",
 			"reason": "trust-store-writers/v1: trust store writes of every copy take turns per file, and a synchronous reader in any copy must see that a writer of the realm holds the store lock, or it spins on a lock only the blocked event loop can release. Copies older than this registry do not consult it and wait out the lock's 200 ms budget while such a write holds it"
 		},
+		"packages/coding-agent/src/core/trust-store-write-log.ts#writeLog": {
+			"class": "realm-registry",
+			"reason": "trust-store-write-log/v1: a Do not trust saved by any copy must withdraw the cached project trust of every copy's settings managers of that folder at their next read. Copies older than this registry neither record into it nor read it, and keep a trust until their own next decision or reload"
+		},
 		"packages/coding-agent/src/core/turn-origin.ts#continuingTurns": {
 			"class": "per-copy-safe",
 			"reason": "keyed by message or session-manager objects only the owning session's copy writes and reads (design 3.2)"

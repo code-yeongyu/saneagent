@@ -20,6 +20,7 @@ it("separates identical transports by authority and aborts pending shared materi
 		policyDigest: "synthetic-policy",
 		provenanceDigest: "synthetic-provenance",
 		initial: { config, env: {}, grantedNames: [] },
+		admit: async () => {},
 		resolve: async () => {
 			entered.resolve();
 			await release.promise;

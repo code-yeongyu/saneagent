@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
-import { CONFIG_DIR_NAME } from "../config.ts";
+import { CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
 import { canonicalizePath, resolvePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
 import { bundledBuiltinExtensions } from "./bundled-resources.ts";
@@ -18,9 +18,18 @@ type Probe = { readonly kind: "exists"; readonly path: string } | { readonly kin
 type Answer = boolean | string | undefined;
 type Walk<T> = Generator<Probe, T, Answer>;
 
+/**
+ * Project config entries that load code or grant authority: their presence alone asks for a trust decision. The hooks
+ * files are here because a project `hooks.json` names shell commands and a project `hooks-state.json` marks them
+ * trusted; both are read once the folder counts as trusted.
+ */
 const TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES = [
 	"settings.json",
+	"settings.jsonc",
 	"mcp.json",
+	"hooks.json",
+	"hooks-state.json",
+	"websearch.json",
 	"extensions",
 	"skills",
 	"prompts",
@@ -30,6 +39,9 @@ const TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES = [
 ] as const;
 
 const LEGACY_PROJECT_CONFIG_DIR_NAME = ".pi";
+
+/** The project-root MCP file the user's MCP settings import when `importConfigs` names `"claude"`. */
+const CLAUDE_MCP_FILE = ".mcp.json";
 
 function* exists(path: string): Walk<boolean> {
 	return (yield { kind: "exists", path }) === true;
@@ -90,6 +102,24 @@ function* projectCodemodeNamesExecutable(configDir: string): Walk<boolean> {
 	return executableSettings.some((settingPath) => valueAtPath(parsed.value, settingPath) !== undefined);
 }
 
+/**
+ * True when the user's MCP settings (`<agentDir>/mcp.json`) import Claude configs, so the MCP loader reads a project's
+ * root `.mcp.json`. Mirrors the loader's `settings.importConfigs` schema (an array of `"claude"` only; any other value
+ * is dropped to the default, which imports nothing). A file the loader cannot read imports nothing either. A project
+ * `<cfg>/mcp.json` that sets the import asks for a decision on its own.
+ */
+function* importsClaudeMcpConfig(agentDir: string): Walk<boolean> {
+	const text = yield* readText(join(agentDir, "mcp.json"));
+	const parsed = text === undefined ? { ok: false as const } : parseJson(text);
+	if (!parsed.ok) return false;
+	const importConfigs = valueAtPath(parsed.value, "settings.importConfigs");
+	return (
+		Array.isArray(importConfigs) &&
+		importConfigs.length > 0 &&
+		importConfigs.every((entry: unknown) => entry === "claude")
+	);
+}
+
 /** True when `dir` is the user's home or a folder above it: never a project (#2465). */
 function isHomeOrAboveDir(dir: string, homeDir: string): boolean {
 	return dir === homeDir || homeDir.startsWith(dir.endsWith(sep) ? dir : `${dir}${sep}`);
@@ -127,7 +157,7 @@ function* agentsSkillDirs(cwd: string, stopAt?: string): Walk<string[]> {
 	return dirs;
 }
 
-function* trustRequiringResources(cwd: string): Walk<boolean> {
+function* trustRequiringResources(cwd: string, agentDir: string): Walk<boolean> {
 	const homeDir = homeDirectory();
 	const currentDir = canonicalizePath(resolvePath(cwd));
 	if (!isHomeOrAboveDir(currentDir, homeDir)) {
@@ -136,6 +166,7 @@ function* trustRequiringResources(cwd: string): Walk<boolean> {
 				if (yield* exists(join(configDir, entry))) return true;
 			}
 		}
+		if ((yield* exists(join(currentDir, CLAUDE_MCP_FILE))) && (yield* importsClaudeMcpConfig(agentDir))) return true;
 		if (yield* projectCodemodeNamesExecutable(join(currentDir, CONFIG_DIR_NAME))) return true;
 	}
 	for (const dir of yield* agentsSkillDirs(cwd)) {
@@ -191,15 +222,19 @@ export function projectAgentsSkillDirs(cwd: string, stopAt?: string): string[] {
  * Returns true when cwd has project-local resources that must be gated by
  * project trust: trust-requiring entries under the project config dir or the
  * legacy cwd/.pi dir (whose resources are also discovered), or a project
- * `.agents/skills` (`projectAgentsSkillDirs`, the same walk the loader uses).
+ * `.agents/skills` (`projectAgentsSkillDirs`, the same walk the loader uses),
+ * or a root `.mcp.json` while `agentDir`'s MCP settings import Claude configs.
  * The user's home and every folder above it are never a project: their config
  * dirs and .agents/skills are the user's own global resources (#2465).
  */
-export function hasTrustRequiringProjectResources(cwd: string): boolean {
-	return runSync(trustRequiringResources(cwd));
+export function hasTrustRequiringProjectResources(cwd: string, agentDir: string = getAgentDir()): boolean {
+	return runSync(trustRequiringResources(cwd, agentDir));
 }
 
 /** `hasTrustRequiringProjectResources` without blocking: the same walk, answered through `node:fs/promises`. */
-export function hasTrustRequiringProjectResourcesAsync(cwd: string): Promise<boolean> {
-	return runAsync(trustRequiringResources(cwd));
+export function hasTrustRequiringProjectResourcesAsync(
+	cwd: string,
+	agentDir: string = getAgentDir(),
+): Promise<boolean> {
+	return runAsync(trustRequiringResources(cwd, agentDir));
 }

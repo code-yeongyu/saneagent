@@ -36,7 +36,7 @@ export async function resolveLooplessSettings(
 	const { cwd, launchProfile } = profile;
 	const trustStore = new ProjectTrustStore(agentDir);
 	const flagValues = sessionExtensionFlagValues(parsed.unknownFlags, launchProfile);
-	const hasTrustRequiringResources = hasTrustRequiringProjectResources(cwd);
+	const hasTrustRequiringResources = hasTrustRequiringProjectResources(cwd, agentDir);
 	const savedProjectTrust = await getSavedProjectTrust(trustStore, cwd);
 	const globalPreset = (startupSettingsManager.getGlobalSettings() as { readonly permissionPreset?: unknown })
 		.permissionPreset;
@@ -52,30 +52,41 @@ export async function resolveLooplessSettings(
 		hasTrustRequiringResources &&
 		parsed.projectTrustOverride === undefined &&
 		savedProjectTrust !== true;
+	// Trusted only because nothing in the folder asked for a decision: content that does withdraws it, and the next load
+	// asks for a decision.
+	const trustLapsesWithProjectResources =
+		!hasTrustRequiringResources &&
+		parsed.projectTrustOverride === undefined &&
+		!fullAccessTrust &&
+		savedProjectTrust !== true;
 	const settingsManager = SettingsManager.create(cwd, agentDir, {
 		projectTrusted,
 		trustFromFullAccess,
 		projectTrustLocked: parsed.projectTrustOverride !== undefined,
+		trustLapsesWithProjectResources,
+		projectTrustBasis: savedProjectTrust,
 	});
+	const askProjectTrust: NonNullable<ResourceLoaderReloadOptions["resolveProjectTrust"]> = ({ extensionsResult }) =>
+		resolveProjectTrusted({
+			cwd,
+			agentDir,
+			trustStore,
+			trustOverride: parsed.projectTrustOverride,
+			defaultProjectTrust: startupSettingsManager.getDefaultProjectTrust(),
+			extensionsResult,
+			projectTrustContext: createProjectTrustContext({
+				cwd,
+				mode: appMode,
+				settingsManager: startupSettingsManager,
+				hasUI: false,
+			}),
+			onExtensionError: (message) => diagnostics.push({ type: "warning", message }),
+		});
 	const reloadOptions: ResourceLoaderReloadOptions | undefined = shouldResolveProjectTrust
-		? {
-				resolveProjectTrust: ({ extensionsResult }) =>
-					resolveProjectTrusted({
-						cwd,
-						trustStore,
-						trustOverride: parsed.projectTrustOverride,
-						defaultProjectTrust: startupSettingsManager.getDefaultProjectTrust(),
-						extensionsResult,
-						projectTrustContext: createProjectTrustContext({
-							cwd,
-							mode: appMode,
-							settingsManager: startupSettingsManager,
-							hasUI: false,
-						}),
-						onExtensionError: (message) => diagnostics.push({ type: "warning", message }),
-					}),
-			}
-		: undefined;
+		? { resolveProjectTrust: askProjectTrust }
+		: trustLapsesWithProjectResources
+			? { resolveLapsedProjectTrust: askProjectTrust }
+			: undefined;
 	return { settingsManager, flagValues, reloadOptions };
 }
 

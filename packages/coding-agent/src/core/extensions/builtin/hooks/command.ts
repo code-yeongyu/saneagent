@@ -33,7 +33,7 @@ type HookCommand =
 
 export function registerHooksCommand(
 	pi: ExtensionAPI,
-	refreshState: (ctx: ExtensionContext) => HookCommandRuntimeState,
+	refreshState: (ctx: ExtensionContext) => Promise<HookCommandRuntimeState>,
 	onMutate?: () => void,
 ): void {
 	pi.registerCommand("hooks", {
@@ -48,11 +48,11 @@ export function registerHooksCommand(
 
 			if (command.kind === "reload") {
 				await ctx.reload();
-				ctx.ui.notify(`Reloaded hooks.\n${formatHookStatus(refreshState(ctx))}`);
+				ctx.ui.notify(`Reloaded hooks.\n${formatHookStatus(await refreshState(ctx))}`);
 				return;
 			}
 
-			const state = refreshState(ctx);
+			const state = await refreshState(ctx);
 			switch (command.kind) {
 				case "list":
 					ctx.ui.notify(formatHookStatus(state));
