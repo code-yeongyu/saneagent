@@ -13,12 +13,13 @@
  * clean exit removes its whole directory.
  */
 import { createHash } from "node:crypto";
-import { rmSync } from "node:fs";
-import { chmod, lstat, mkdir, realpath, rm } from "node:fs/promises";
+import { constants, rmSync } from "node:fs";
+import { chmod, mkdir, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { engineBuildIdentity } from "../../core/engine-build-identity.ts";
 import { createDaemonDirectories, createHostDaemonPaths, type HostDaemonPaths } from "../rpc/host-daemon-paths.ts";
+import { isNodeErrorCode } from "../rpc/host-ensure-stop.ts";
 import { thisProcessStartTime, writeHostRegistration } from "../rpc/host-daemon-registration.ts";
 import { acquireHostEnsureLock } from "../rpc/host-ensure-lock.ts";
 import { type TuiEndpointSession, writeTuiSessionRecord } from "../rpc/host-tui-session-record.ts";
@@ -35,7 +36,9 @@ const REGISTRY_LOCK_WAIT_MS = 5_000;
  * even that is too long. The directory holds only TUI sockets and their secrets, so it has no `tui/` level: every
  * byte it saves keeps the socket inside an owned temp root a little longer (senpi#3758). The fallback root is
  * predictable, so it is used only when it is a real directory owned by this user with no group or
- * other access; anything else fails the registration instead of binding into it. On win32 the path is only the
+ * other access; anything else fails the registration instead of binding into it. The trust decision never follows a
+ * symlink: the final component is opened with O_NOFOLLOW and judged by fstat on that descriptor, and its mode is never
+ * changed through the path, so a name another local user planted in a shared temp directory is refused. On win32 the path is only the
  * logical address (the listener binds a named pipe hashed from it), so it never moves (senpi#4267).
  */
 export async function resolveTuiSocket(agentDir: string, instanceId: string): Promise<string> {
@@ -51,8 +54,7 @@ export async function resolveTuiSocket(agentDir: string, instanceId: string): Pr
 	// still needs the original short system fallback to fit sun_path.
 	const root =
 		Buffer.byteLength(join(scopedRoot, name)) <= MAX_SOCKET_PATH_BYTES ? scopedRoot : join("/tmp", fallbackName);
-	await makePrivateDirectory(root);
-	await assertPrivateDirectory(root);
+	await ensureOwnedFallbackRoot(root);
 	const fallback = join(root, name);
 	if (Buffer.byteLength(fallback) > MAX_SOCKET_PATH_BYTES) {
 		throw new Error(`socket path ${fallback} exceeds ${MAX_SOCKET_PATH_BYTES} bytes`);
@@ -65,11 +67,25 @@ async function makePrivateDirectory(directory: string): Promise<void> {
 	await chmod(directory, PRIVATE_DIRECTORY_MODE);
 }
 
-async function assertPrivateDirectory(directory: string): Promise<void> {
-	const stat = await lstat(await realpath(directory));
-	const ownedByUs = process.getuid === undefined || stat.uid === process.getuid();
-	if (!stat.isDirectory() || !ownedByUs || (stat.mode & 0o077) !== 0) {
-		throw new Error(`alt_root_unsafe: ${directory} is not a private directory of this user`);
+async function ensureOwnedFallbackRoot(directory: string): Promise<void> {
+	const unsafe = new Error(`alt_root_unsafe: ${directory} is not a private directory of this user`);
+	try {
+		await mkdir(directory, { mode: PRIVATE_DIRECTORY_MODE });
+	} catch (error) {
+		if (!isNodeErrorCode(error, "EEXIST")) throw error;
+	}
+	const handle = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW).catch(
+		(error: unknown) => {
+			// ELOOP: the final component is a symlink (EMLINK on FreeBSD); ENOTDIR: it is not a directory.
+			if (["ELOOP", "EMLINK", "ENOTDIR"].some((code) => isNodeErrorCode(error, code))) throw unsafe;
+			throw error;
+		},
+	);
+	try {
+		const stat = await handle.stat();
+		if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) throw unsafe;
+	} finally {
+		await handle.close();
 	}
 }
 

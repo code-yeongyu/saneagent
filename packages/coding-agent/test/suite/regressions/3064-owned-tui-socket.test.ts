@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, rm, stat, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolveTuiSocket } from "../../../src/modes/interactive/session-control-registry.ts";
@@ -21,6 +21,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
 	for (const path of cleanups.splice(0)) await rm(path, { recursive: true, force: true });
 	await rm(base, { recursive: true, force: true });
 });
@@ -42,6 +43,48 @@ it.skipIf(process.platform === "win32")(
 		expect(Buffer.byteLength(socket)).toBe(MAX_SOCKET_PATH_BYTES);
 	},
 );
+
+function fallbackRoot(root: string, agentDir: string): string {
+	return join(root, `senpi-rpc-${createHash("sha256").update(agentDir).digest("hex").slice(0, 8)}`);
+}
+
+it.skipIf(process.platform === "win32")(
+	"refuses a fallback root planted as a symlink, even to a private directory of this user",
+	async () => {
+		const root = await tempRootOfBytes(LONGEST_OWNED_ROOT_BYTES);
+		const agentDir = join(root, "deep-".repeat(40));
+		const target = join(base, "target");
+		// A private directory of this user, so only refusing to follow the link can reject it.
+		await mkdir(target, { mode: 0o700 });
+		await chmod(target, 0o700);
+		await symlink(target, fallbackRoot(root, agentDir));
+		await expect(resolveTuiSocket(agentDir, crypto.randomUUID())).rejects.toThrow(/alt_root_unsafe/);
+		expect((await stat(target)).mode & 0o777).toBe(0o700);
+	},
+);
+
+it.skipIf(process.platform === "win32")(
+	"refuses an existing fallback root that grants group or other access",
+	async () => {
+		const root = await tempRootOfBytes(LONGEST_OWNED_ROOT_BYTES);
+		const agentDir = join(root, "deep-".repeat(40));
+		const shared = fallbackRoot(root, agentDir);
+		await mkdir(shared);
+		await chmod(shared, 0o777);
+		await expect(resolveTuiSocket(agentDir, crypto.randomUUID())).rejects.toThrow(/alt_root_unsafe/);
+		expect((await lstat(shared)).mode & 0o777).toBe(0o777);
+	},
+);
+
+it.skipIf(process.platform === "win32")("refuses a private fallback root owned by another user", async () => {
+	const root = await tempRootOfBytes(LONGEST_OWNED_ROOT_BYTES);
+	const agentDir = join(root, "deep-".repeat(40));
+	await mkdir(fallbackRoot(root, agentDir), { mode: 0o700 });
+	// The directory is a real 0700 directory; only its owner differs from the uid this process claims.
+	const uid = process.getuid?.() ?? 0;
+	vi.spyOn(process, "getuid").mockReturnValue(uid + 1);
+	await expect(resolveTuiSocket(agentDir, crypto.randomUUID())).rejects.toThrow(/alt_root_unsafe/);
+});
 
 it.skipIf(process.platform === "win32")(
 	"moves the fallback socket to a private /tmp directory only when no owned path fits (#3758)",
