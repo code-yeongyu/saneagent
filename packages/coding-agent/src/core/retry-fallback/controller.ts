@@ -62,7 +62,7 @@ export class RetryFallbackController {
 	constructor(deps: RetryFallbackControllerDeps) {
 		this.deps = deps;
 		this.probes = new CircuitProbes(deps.circuits);
-		this.unusable = new UnusableEntries(deps.cooldowns);
+		this.unusable = new UnusableEntries(deps.cooldowns, deps.registry);
 	}
 
 	get activeState(): Readonly<ActiveFallbackState> | undefined {
@@ -93,6 +93,16 @@ export class RetryFallbackController {
 
 	accountError(provider: string): string | undefined {
 		return this.unusable.accountError(provider);
+	}
+
+	/** Whether `model`'s account, or the upstream serving it, is held by a usage limit or billing failure. */
+	isSpent(model: Pick<Model<Api>, "provider" | "id">): boolean {
+		return this.unusable.isSpent(model);
+	}
+
+	/** The failure text of the hold that rules `model` out, if one does. */
+	spentError(model: Pick<Model<Api>, "provider" | "id">): string | undefined {
+		return this.unusable.spentError(model);
 	}
 
 	accountResetAt(provider: string): number | undefined {
@@ -274,7 +284,10 @@ export class RetryFallbackController {
 		this.unusable.clearProvider(provider, this.deps.registry.getAll());
 	}
 
-	/** A response this session got from `selector` succeeded: the entry serves it again (senpi#3467). */
+	/**
+	 * A response this session got from `selector` succeeded: the entry serves it again (senpi#3467),
+	 * and the usage-limit holds that response disproves are released (senpi#4577).
+	 */
 	noteServed(selector: string): void {
 		this.ownFailures.delete(selector);
 		this.probes.accept(selector);
@@ -366,7 +379,9 @@ export class RetryFallbackController {
 		if (failureObserved && current) this.emitScopeProbe(this.unusable.note(current.model, failure));
 		// A weekly limit that named no family held only the failing family (senpi#5596): report it as that model's
 		// limit, so the switch never claims the account's other models were skipped.
-		const scopeOfText = usageLimitScope(failure.errorMessage);
+		const scopeOfText = current
+			? this.unusable.scope(current.model, failure.errorMessage)
+			: usageLimitScope(failure.errorMessage);
 		const limit =
 			scopeOfText === "account" &&
 			current &&
@@ -503,7 +518,7 @@ export class RetryFallbackController {
 			isSuppressed: (base) => this.deps.cooldowns.isSuppressed(base),
 			isAuthAvailable: (provider) => this.deps.isAuthAvailable(provider),
 			isCircuitOpen: (base) => this.deps.circuits?.isOpen(base) ?? false,
-			isProviderSpent: (provider) => this.unusable.isProviderSpent(provider),
+			isSpent: (selector) => this.unusable.isSpent(selector),
 			isProviderRefused: (provider) => provider === refusedProvider || this.refusedProviders.has(provider),
 			isModelSkipped: (base) => base === this.blipModel,
 			skip: (raw, skipReason) => this.skip(raw, skipReason),

@@ -1,4 +1,5 @@
 import type { Credential } from "@earendil-works/pi-ai";
+import { formatAccountRetryTime } from "../../../credential-account-status.ts";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -219,7 +220,7 @@ export function renderCursorCliStatus(report: CursorCliStatusReport): string {
 			lines.push(
 				window.blockedUntil === undefined
 					? `    ${window.account}: ${window.reason}, until re-login`
-					: `    ${window.account}: ${window.reason}, expires ${new Date(window.blockedUntil).toISOString()}`,
+					: `    ${window.account}: ${window.reason}, retry ${formatAccountRetryTime(window.blockedUntil)}`,
 			);
 		}
 	}

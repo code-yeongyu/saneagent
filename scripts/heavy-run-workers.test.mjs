@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { cappedRunnerArguments, workerBudget } from "./heavy-run-workers.mjs";
+import { cappedRunnerArguments, vitestMaxWorkers, workerBudget } from "./heavy-run-workers.mjs";
 import { MIN_PARALLELISM_FOR_SECOND_LANE } from "./run-workspaces-lanes.mjs";
 import { createFixture, driverPath, writeManifest } from "./run-workspaces.test-support.mjs";
 
@@ -47,8 +47,17 @@ describe("heavy-run worker budget", () => {
 		}
 	});
 
+	it("lowers a Vitest config's own bound to the budget and never raises it", () => {
+		assert.equal(vitestMaxWorkers(2, { HEAVY_RUN_WORKERS: "8" }), 2);
+		assert.equal(vitestMaxWorkers(2, { HEAVY_RUN_WORKERS: "1" }), 1);
+		assert.equal(vitestMaxWorkers(undefined, { HEAVY_RUN_WORKERS: "3" }), 3);
+		assert.equal(vitestMaxWorkers(2, {}), 2);
+		assert.equal(vitestMaxWorkers(undefined, {}), undefined);
+	});
+
 	it("adds each runner's own worker cap and leaves runners unchanged without a budget", () => {
-		assert.deepEqual(cappedRunnerArguments("vitest", ["--run"], 2), ["--run", "--maxWorkers=2"]);
+		// Vitest gets no inserted flag: a CLI --maxWorkers replaces the config's own bound (senpi#8011).
+		assert.deepEqual(cappedRunnerArguments("vitest", ["--run"], 2), ["--run"]);
 		assert.deepEqual(cappedRunnerArguments("node", ["--test", "--import", "tsx", "a.test.ts"], 3), [
 			"--test",
 			"--test-concurrency=3",

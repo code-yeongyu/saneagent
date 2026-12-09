@@ -1,3 +1,115 @@
+## 2026-12-08 - Typed refresh errors keep the endpoint response (senpi#8386)
+
+### What changed
+
+- `packages/ai/src/utils/oauth-refresh-error.ts`: `OAuthTokenEndpointError` accepts a `cause`; `OAuthReauthorizationRequiredError` and `OAuthClientConfigurationError` pass theirs.
+
+### Why
+
+- `packages/ai/src/utils/oauth-refresh-error.ts`: the endpoint's diagnostic text was lost from typed errors (senpi#5107, from #5033).
+
+### Why an extension could not handle it
+
+- `packages/ai/src/utils/oauth-refresh-error.ts` holds the shared refresh error types.
+
+### Expected merge conflict zones
+
+- LOW: the three constructors in `packages/ai/src/utils/oauth-refresh-error.ts`.
+
+## 2026-12-07 - Record each event's usage at push time (senpi#4054)
+
+### What changed
+
+- `packages/ai/src/utils/event-stream.ts`: `AssistantMessageEventStream.push` stores a clone of `partial.usage` per event (first push wins, so a wrapper that re-pushes an event cannot move it forward), read through the new `usageAtPush(event)`.
+
+### Why
+
+Providers mutate one shared partial and push events that reference it. A consumer that reads `event.partial.usage` after awaiting anything can see a later chunk's usage. The fused-equivalence goldens had recorded exactly that race (usage 2 on content events pushed before the usage chunk) and #4080's timing change surfaced it (senpi#8230).
+
+### Why an extension could not handle it
+
+The value has to be captured at the moment of the push, inside the stream primitive every provider uses.
+
+### Expected merge conflict zones
+
+`AssistantMessageEventStream.push` in `event-stream.ts`.
+
+## 2026-12-06 - Transport-silence stall wording (senpi#4608)
+
+### What changed
+
+- `packages/ai/src/utils/retry.ts`: `PROVIDER_STREAM_STALL_ERROR_PATTERN` and `PROVIDER_STALL_PHASES` recognise "Provider transport went silent and timed out after Nms", so the attempt is a retryable provider stall and `describeProviderStallForUser` words it ("sent no bytes at all (not even keep-alives)", setting `retry.provider.transportSilenceTimeoutMs`).
+- `packages/ai/src/utils/transport-keep-alive-routes.ts` (new): `sendsTransportKeepAlives(model)`: Anthropic Messages and OpenAI Codex Responses always; OpenAI Responses and Completions only on `api.openai.com` hosts.
+
+### Why
+
+- The new bound must go through the existing provider-timeout retry, which keeps queued steering deferred, and must be explained like the other stall bounds.
+
+### Why an extension could not handle it
+
+- Stall classification is the shared retry classifier every provider and the session retry use.
+
+### Expected merge conflict zones
+
+- LOW: the stall pattern alternation and the phase table in `retry.ts`.
+
+## 2026-11-19 - Root-combinator normalizer renamed for its second wire (senpi#7092)
+
+### What changed
+
+- `packages/ai/src/utils/tool-schema-compat.ts`: `normalizeToolParametersForBedrock` is now `normalizeToolParametersForObjectRoot`, and the doc names every wire that needs it (Bedrock #1947, Devin, OpenAI Responses #7092). Two root-branch rules change: a `true` branch becomes the empty object schema instead of being dropped, so it no longer turns the other branches' fields required, and a branch whose `type` list includes `"object"` (for example `["object", "null"]`) is kept instead of dropped as non-object.
+
+### Why
+
+- The OpenAI Responses path needs the same root-union merge, including the #5150 branch-required hints, and a Bedrock-named helper on the OpenAI path would mislead readers.
+- `true` accepts every input, so dropping it narrowed the merged schema (`anyOf: [{ required: ["code"] }, true]` made `code` required), and a type list that admits an object can match a tool call.
+
+### Why an extension could not handle it
+
+- This is the shared wire normalizer used by provider builders inside `packages/ai`.
+
+### Expected merge conflict zones
+
+- LOW: open branches that import `normalizeToolParametersForBedrock` (for example #5539) need the new name.
+
+## 2026-12-05 - Bedrock/Devin tool schemas drop non-object root branches (senpi#8104)
+
+### What changed
+
+- `packages/ai/src/utils/tool-schema-compat.ts`: `normalizeToolParametersForBedrock` drops root `anyOf`/`oneOf`/`allOf` branches that cannot describe a JSON object (non-object `type`, boolean schemas) before merging the root union, and removes a root combinator left with no branch (including an empty array). The OpenAI-compatible `ensureRootObjectSchema` path is unchanged.
+
+### Why
+
+- senpi#8103: Bedrock Converse (#1947) and Devin's Cascade (#3119) reject any root combinator. `mergeRootObjectUnion` refuses a union with a non-object branch or no branch, so a nullable root schema still reached the wire with its root `anyOf` and broke every request. Tool arguments are always a JSON object, so those branches never match a call.
+
+### Why an extension could not handle it
+
+- The normalizer runs inside the Bedrock and Devin request builders in `@earendil-works/pi-ai`, after extensions supply their tool definitions.
+
+### Expected merge conflict zones
+
+- LOW: the body of `normalizeToolParametersForBedrock` in `packages/ai/src/utils/tool-schema-compat.ts`.
+
+## 2026-12-05 - Non-recoverable fixed-overhead overflow guard, tool schema estimation, and Prompt is too long description (senpi#8093)
+
+### What changed
+
+- `packages/ai/src/utils/overflow.ts`: added `isNonRecoverableFixedOverheadOverflow` so callers can distinguish fixed-overhead overflows that compaction cannot shrink from recoverable conversation-history overflows.
+- `packages/ai/src/utils/estimate.ts`: `estimateContextTokens` includes `context.tools` and `context.systemPrompt` when estimating context without prior billed assistant usage and without explicit system-message tool declarations.
+- `packages/ai/src/utils/provider-failure-description.ts`: `describeProviderFailureForUser` surfaces fixed-overhead overflow messages verbatim and classifies `Prompt is too long` as a context-window overflow instead of falling back to generic unknown-reason copy.
+
+### Why
+
+- senpi#8071 / senpi#8072 (C9): prevents generic "returned an error without saying why" copy on `Prompt is too long`, counts tool schema tokens in pre-usage context estimates, and lets session orchestration avoid futile compaction retries when fixed request overhead alone exceeds the model context window.
+
+### Why an extension could not handle it
+
+- Overflow detection, context token estimation, and user-facing failure descriptions live in `@earendil-works/pi-ai` utilities shared across all providers and UI surfaces.
+
+### Expected merge conflict zones
+
+- LOW: additive helpers and regex branches in `packages/ai/src/utils/overflow.ts`, `packages/ai/src/utils/estimate.ts`, and `packages/ai/src/utils/provider-failure-description.ts`.
+
 ## 2026-11-30 - ModelsErrorCode linked_signin (senpi#7815)
 
 ### What changed

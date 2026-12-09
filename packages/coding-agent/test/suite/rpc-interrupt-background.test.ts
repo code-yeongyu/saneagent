@@ -129,6 +129,24 @@ function countAgentStarts(fixture: Fixture): { readonly count: () => number } {
 }
 
 describe("stopping an interrupted turn's background jobs", () => {
+	it("retries only a failed stop, without double-stopping a job still settling (#6712)", async () => {
+		const jobs = new RunBackgroundJobs();
+		const first = Promise.withResolvers<void>();
+		const stop = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(undefined);
+		jobs.register("7", { kind: "bash", id: "retry", stop });
+		jobs.register("7", { kind: "bash", id: "done", stop: async () => {} });
+		const pending = jobs.stop("7");
+		expect(await jobs.stop("7")).toEqual({ stopped: [], failed: [] });
+		first.reject(new Error("still running"));
+		expect(await pending).toEqual({
+			stopped: [{ kind: "bash", id: "done" }],
+			failed: [{ kind: "bash", id: "retry", reason: "still running" }],
+		});
+		expect(await jobs.stop("7")).toEqual({ stopped: [{ kind: "bash", id: "retry" }], failed: [] });
+		expect(await jobs.stop("7")).toEqual({ stopped: [], failed: [] });
+		expect(stop).toHaveBeenCalledTimes(2);
+	});
+
 	it("stops every job at once, so jobs that ignore TERM cost one grace period, not one each", async () => {
 		vi.useFakeTimers();
 		cleanups.push(() => {
@@ -269,6 +287,42 @@ describe.skipIf(process.platform === "win32")("RPC interrupt stops the interrupt
 			success: true,
 			data: { interrupted: false, background: { stopped: [], failed: [] } },
 		});
+	});
+
+	// senpi#6712: a job whose stop failed when its turn was interrupted stays recorded, and an interrupt sent once the
+	// session went idle still reaches the registry and retries it.
+	it("retries a job whose stop failed on the turn's interrupt once the session is idle", async () => {
+		const { fixture } = await setup();
+		const rpc = fixture.bind();
+		fixture.harness.setResponses([fauxAssistantMessage("first"), fauxAssistantMessage("held")]);
+		const held = holdSecondCallUntilAbort(fixture);
+		await fixture.session.prompt("first");
+		await rpc.send({ type: "prompt", message: "hold", clientMessageId: "hold" });
+		await withTimeout(held, "the held model call");
+		const turnId = fixture.session.currentTurnId;
+		expect(turnId).toBeDefined();
+		const stop = vi.fn().mockRejectedValueOnce(new Error("still running")).mockResolvedValue(undefined);
+		fixture.session.registerRunBackgroundJob({ kind: "bash", id: "stubborn", stop });
+
+		expect(await rpc.send({ type: "interrupt", background: "stop" })).toMatchObject({
+			success: true,
+			data: {
+				interrupted: true,
+				turnId,
+				background: { stopped: [], failed: [{ kind: "bash", id: "stubborn", reason: "still running" }] },
+			},
+		});
+		await withTimeout(fixture.session.waitForSettledSessionWork(), "the session settling");
+		expect(fixture.session.isIdle).toBe(true);
+
+		expect(await rpc.send({ type: "interrupt", background: "stop" })).toMatchObject({
+			success: true,
+			data: { interrupted: false, background: { stopped: [{ kind: "bash", id: "stubborn" }], failed: [] } },
+		});
+		expect(await rpc.send({ type: "interrupt", background: "stop" })).toMatchObject({
+			data: { interrupted: false, background: { stopped: [], failed: [] } },
+		});
+		expect(stop).toHaveBeenCalledTimes(2);
 	});
 
 	it("leaves background jobs alone and answers as before without the field", async () => {

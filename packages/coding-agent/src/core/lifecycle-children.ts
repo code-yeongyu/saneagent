@@ -146,9 +146,17 @@ export function readWaits(value: unknown): LifecycleWaits | undefined {
 		value.childReportsOmitted > 0
 			? value.childReportsOmitted
 			: 0);
+	const backgroundOmitted =
+		Math.max(0, background.length - 32) +
+		(typeof value.backgroundOmitted === "number" &&
+		Number.isSafeInteger(value.backgroundOmitted) &&
+		value.backgroundOmitted > 0
+			? value.backgroundOmitted
+			: 0);
 	return {
 		children: value.children,
-		background,
+		background: background.slice(0, 32),
+		...(backgroundOmitted ? { backgroundOmitted } : {}),
 		human,
 		...(childSources.length ? { childSources } : {}),
 		...(reports.length ? { childReports: reports.slice(0, 32) } : {}),

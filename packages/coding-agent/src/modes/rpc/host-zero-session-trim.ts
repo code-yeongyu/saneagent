@@ -11,8 +11,12 @@
  * A busy shard (a parent's task DAG) may never reach zero while it runs: its footprint stayed at
  * 40-60 GB while about 30 children came and went, almost all of it freed heap pages, because a host
  * whose other sessions keep allocating never goes idle long enough to return them (senpi#3218). So a
- * drop in the session count also trims, but only once the footprint is at least
- * {@link DECLINE_TRIM_FLOOR_BYTES}: a small host never pays the collection pause. With sessions still
+ * drop in the session count also trims, and so does a footprint reading (the host memory sampler's, every 30 s), but
+ * only once the footprint has grown {@link TRIM_GROWTH_BYTES} past what the last collection left (or past the first
+ * reading): a small host never pays the collection pause, and memory a collection could not return - live retention -
+ * is not collected again until it grows by as much again. A host whose session count only rose or held still (one that
+ * restored hundreds of parked sessions) used to be compared with an absolute floor on a count drop that never came,
+ * and held its growth for its whole life (senpi#8168). With sessions still
  * running, the pause blocks them, so each collection is timed and the next busy-host trim waits at
  * least {@link DECLINE_TRIM_PAUSE_FACTOR} times that pause, which keeps collection near 1% of a busy
  * host's loop in steady state. A drop that lands inside that wait is kept and answered when it ends.
@@ -26,8 +30,8 @@ import type { RpcHostTrimmedEvent } from "./rpc-host-lifecycle-types.ts";
 
 export const ZERO_SESSION_TRIM_TICK_MS = 1_000;
 export const ZERO_SESSION_TRIM_MIN_INTERVAL_MS = 60_000;
-/** Below this footprint a session-count drop with sessions still open does not collect. */
-export const DECLINE_TRIM_FLOOR_BYTES = 2 * 1024 * 1024 * 1024;
+/** With sessions still open, a collection runs only once the footprint grew this much past the last one's result. */
+export const TRIM_GROWTH_BYTES = 2 * 1024 * 1024 * 1024;
 /** A busy-host trim waits at least this many times the previous collection's pause. */
 const DECLINE_TRIM_PAUSE_FACTOR = 100;
 
@@ -69,12 +73,15 @@ export class ZeroSessionTrimmer {
 	/** A collection that ran on the previous tick; its record waits for the allocator to return the pages. */
 	private pending: PendingTrim | undefined;
 	private lastPauseMs = 0;
+	/** The footprint a busy-host trim is measured against: the last collection's result, or the host's at start. */
+	private baselineBytes: number;
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private started = false;
 
 	constructor(options: ZeroSessionTrimmerOptions) {
 		this.options = options;
 		this.now = options.now ?? Date.now;
+		this.baselineBytes = this.readFootprint().bytes;
 	}
 
 	/**
@@ -103,6 +110,15 @@ export class ZeroSessionTrimmer {
 
 	check(): void {
 		this.evaluate();
+		this.arm();
+	}
+
+	/** A periodic footprint reading: a host that grew enough since the last collection trims whatever its session count did. */
+	sampled(footprintBytes: number): void {
+		if (this.pending !== undefined) return;
+		const sessions = this.options.sessions();
+		if (sessions === 0 || !this.grown(footprintBytes) || !this.busyIntervalElapsed()) return;
+		this.trim(sessions);
 		this.arm();
 	}
 
@@ -136,7 +152,7 @@ export class ZeroSessionTrimmer {
 			this.zeroPending = false;
 			if (!this.declined || !this.busyIntervalElapsed()) return;
 			this.declined = false;
-			if (this.readFootprint().bytes >= DECLINE_TRIM_FLOOR_BYTES) this.trim(sessions);
+			if (this.grown(this.readFootprint().bytes)) this.trim(sessions);
 			return;
 		}
 		this.declined = false;
@@ -148,6 +164,10 @@ export class ZeroSessionTrimmer {
 		}
 		this.zeroPending = false;
 		this.trim(0);
+	}
+
+	private grown(footprintBytes: number): boolean {
+		return footprintBytes - this.baselineBytes >= TRIM_GROWTH_BYTES;
 	}
 
 	private intervalElapsed(minimumMs: number): boolean {
@@ -174,6 +194,7 @@ export class ZeroSessionTrimmer {
 	private report(pending: PendingTrim): void {
 		this.pending = undefined;
 		const after = this.readFootprint();
+		this.baselineBytes = after.bytes;
 		this.options.emit({
 			type: "host_trimmed",
 			footprintBeforeMb: Math.round(pending.beforeBytes / BYTES_PER_MEGABYTE),

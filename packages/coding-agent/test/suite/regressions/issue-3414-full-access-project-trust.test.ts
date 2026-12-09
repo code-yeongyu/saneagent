@@ -405,7 +405,8 @@ describe("Full access trusts the project without asking (#3414)", { timeout: 120
 		await mkdir(join(cwd, ".agents", "skills", "project-skill"), { recursive: true });
 		await writeFile(
 			join(cwd, ".agents", "skills", "project-skill", "SKILL.md"),
-			"---\nname: project-skill\ndescription: probe\n---\nbody\n",
+			// allowed-tools makes it a skill that waits for trust; a text-only skill loads untrusted (senpi#8422).
+			"---\nname: project-skill\ndescription: probe\nallowed-tools: Bash\n---\nbody\n",
 		);
 		const runtime = runtimeOf(await open("full-access"));
 		const projectExtensions = (): string[] =>

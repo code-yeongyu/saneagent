@@ -1,7 +1,12 @@
-import type { SessionLifecycle } from "../../core/session-lifecycle-types.ts";
+import type { SessionLifecycle, SessionLifecycleEvent } from "../../core/session-lifecycle-types.ts";
 
 /** Additive wire metadata; older peers may omit it. Never part of the durable snapshot. */
 export type RpcSessionLifecycle = SessionLifecycle & { readonly observedAt?: string };
+
+/** The `session_lifecycle` push as a client receives it: the host stamps `observedAt` on each delivery (senpi#4286). */
+export type RpcSessionLifecycleEvent = Omit<SessionLifecycleEvent, "lifecycle"> & {
+	readonly lifecycle: RpcSessionLifecycle;
+};
 
 /** A delivery timestamp describes this copy, not engine progress or liveness. */
 export function observeLifecycle<T extends object>(lifecycle: T): T & { readonly observedAt: string } {
