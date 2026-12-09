@@ -132,7 +132,8 @@ export async function predecessorStallReport(host: HandoverRig): Promise<string>
 			.filter((name) => name.endsWith(".log"))
 			.map(async (name) => `--- ${name}\n${(await readFile(join(dir, name), "utf8").catch(String)).slice(-8_000)}`),
 	);
-	return [`predecessor supervisor ${host.firstPid} still alive`, "--- processes", header, ...related, ...logs].join("\n");
+	const title = `predecessor supervisor ${host.firstPid} still alive`;
+	return [title, "--- processes", header, ...related, ...logs].join("\n");
 }
 
 /**
