@@ -8,9 +8,9 @@
  * the host serving the socket is the named generation, and it advertises the handover - and then
  * hands the operation to the HOST (`begin_handover`), which owns it from there (`host-idle-handover.ts`).
  *
- * Answers, exit 0: `handover_completed` (the host was idle and the successor now serves, or the target
- * already serves the socket - a repeated request after completion), `handover_pending` (the host is
- * waiting for its running work; `host status` shows the operation). Exit 3: `stale_generation`,
+ * Answers, exit 0: `handover_completed` (the successor now serves, or the target already serves the
+ * socket - a repeated request after completion), `handover_pending` (a host before senpi#8345, which
+ * waits for its running work before it starts the successor; `host status` shows the operation). Exit 3: `stale_generation`,
  * `handover_blocked`, `handover_in_progress`, `target_build_mismatch`, `handover_unsupported`, `no_host`.
  * Exit 1 `handover_reply_lost`: the host did not answer and the socket does not serve the target, so
  * the operation's fate is unknown until `host status` is read again.
@@ -20,7 +20,8 @@ import { daemonEnvironment, daemonEnvOverrides } from "./host-daemon-env.ts";
 import { createHostDaemonPaths } from "./host-daemon-paths.ts";
 import { readHostRegistration } from "./host-daemon-registration.ts";
 import type { HostProtocolInfo } from "./host-decision.ts";
-import { foreignAgentDirRefusal } from "./host-handoff-agent-dir.ts";
+import { foreignAgentDirRefusal, localForeignAgentDirRefusal } from "./host-handoff-agent-dir.ts";
+import { installGoneReplaces } from "./host-install-rule.ts";
 import { BEGIN_HANDOVER_COMMAND } from "./host-handover-wire.ts";
 import { defaultHostLaunch } from "./host-launch.ts";
 import type { ResolvedHostLaunchSpec } from "./host-launch-spec.ts";
@@ -33,6 +34,7 @@ import {
 	refusal,
 } from "./host-outcome.ts";
 import { probeProtocolInfo, requestOnSocket } from "./host-probe.ts";
+import { isIdentityRefusal, probeOrIdentityRefusal } from "./host-identity-refusal.ts";
 import { childStalledStopMaxMs } from "./host-stalled-evidence.ts";
 import { startupEnvelope } from "./host-startup-policy.ts";
 import { RUNTIME_IDENTITY_HANDOVER_CAPABILITY } from "./runtime-build-id.ts";
@@ -58,7 +60,23 @@ export async function idleHandoverOutcome(
 	if (process.platform === "win32") {
 		return refusal("refuse", undefined, { reason: "upgrade_unsupported", socket, operationId: terms.operationId });
 	}
-	const before = await probeProtocolInfo(socket, PROBE_TIMEOUT_MS);
+	const local = await localForeignAgentDirRefusal(socket, target.agentDir);
+	if (local)
+		return refusal("refuse", undefined, {
+			reason: local.reason,
+			socket,
+			operationId: terms.operationId,
+			detail: local.detail,
+		});
+	const probed = await probeOrIdentityRefusal(() => probeProtocolInfo(socket, PROBE_TIMEOUT_MS));
+	if (isIdentityRefusal(probed))
+		return refusal("refuse", undefined, {
+			reason: probed.refused,
+			socket,
+			operationId: terms.operationId,
+			detail: probed.detail,
+		});
+	const before = probed;
 	const refuse = (reason: string, extra: Record<string, unknown> = {}) =>
 		refusal("refuse", before, { reason, socket, operationId: terms.operationId, ...extra });
 	const foreign = before === undefined ? undefined : await foreignAgentDirRefusal(socket, target.agentDir, before);
@@ -71,10 +89,15 @@ export async function idleHandoverOutcome(
 		});
 	}
 	if (before === undefined) return refuse("no_host");
+	const namedGeneration = before.instanceId === terms.ifInstanceId && before.generation === terms.ifGeneration;
 	if (before.runtimeBuildId === terms.targetRuntimeBuildId) {
-		return answered(target, "handover_completed", before, terms, null);
+		// Another generation already serves the target: a repeated request after the handover completed.
+		if (!namedGeneration) return answered(target, "handover_completed", before, terms, null);
+		// The named generation runs the target build itself: nothing to hand over while its install is present (senpi#7086).
+		if (!installGoneReplaces(before.installPresent))
+			return refuse("already_current", { detail: before.runtimeBuildId ?? null });
 	}
-	if (before.instanceId !== terms.ifInstanceId || before.generation !== terms.ifGeneration) {
+	if (!namedGeneration) {
 		return refuse("stale_generation", {
 			detail: `the socket is served by ${before.instanceId ?? "an unnamed host"} generation ${before.generation ?? "?"}`,
 		});

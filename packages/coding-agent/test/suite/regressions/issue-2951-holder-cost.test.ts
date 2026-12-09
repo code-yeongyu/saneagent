@@ -1,5 +1,5 @@
 import * as childProcess from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -56,6 +56,8 @@ async function snapshot(pids: readonly number[]): Promise<void> {
 it.each([1, 10, 30])(
 	"spawns no processes for a writing command with %s own claims and no foreign holder",
 	async (count) => {
+		// An endpoint exists before any claim: only the identity writer creates one (senpi#7564).
+		await mkdir(join(root, "daemon"), { recursive: true, mode: 0o700 });
 		const reservations = createSessionPathReservations({ daemonDir: join(root, "daemon"), instanceId: "current" });
 		for (let index = 0; index < count; index++) await reservations.claim(join(root, `own-${index}.jsonl`));
 		const delivered: string[] = [];
@@ -91,6 +93,8 @@ it("resolves a foreign-looking daemon once, deduplicates its claims and never pr
 	if (!sessionId) throw new Error("Session did not open");
 	await using holder = await startSessionHolder(file, durableId, root);
 	const daemonDir = join(root, "daemon");
+	// An endpoint exists before any claim: only the identity writer creates one (senpi#7564).
+	await mkdir(daemonDir, { recursive: true, mode: 0o700 });
 	const predecessor = createSessionPathReservations({ daemonDir, instanceId: "previous", pid: holder.pid });
 	await predecessor.claim(file);
 	for (let index = 0; index < 10; index++) await predecessor.claim(join(root, `previous-${index}.jsonl`));
@@ -152,6 +156,8 @@ it("reuses the open snapshot and probes a late foreign pid before refusing its p
 	await rig.open("client", { sessionPath: file });
 	await using daemonHolder = await startSessionHolder(file, durableId, root);
 	const daemonDir = join(root, "daemon");
+	// An endpoint exists before any claim: only the identity writer creates one (senpi#7564).
+	await mkdir(daemonDir, { recursive: true, mode: 0o700 });
 	const previous = createSessionPathReservations({ daemonDir, instanceId: "previous", pid: daemonHolder.pid });
 	await previous.claim(file);
 	const current = createSessionPathReservations({ daemonDir, instanceId: "current" });

@@ -1,3 +1,96 @@
+## 2026-12-08 - Rotation skips plan-usage-off accounts (senpi#8386)
+
+### What changed
+
+- `packages/coding-agent/src/core/credential-pool/rotation-slots.ts`: a stored slot with `planUsageEnabled: false` is skipped like a signed-out one.
+
+### Why
+
+- senpi#5107 (from #5081): such an account refuses request auth, so a session must never be handed it.
+
+### Why an extension could not handle it
+
+- Rotation slot listing is the pool's own selection input.
+
+### Expected merge conflict zones
+
+- LOW: the stored-slot loop in `listRotationSlots`.
+
+## 2026-12-08 - A newer usage reading lifts a stale pool rate-limit block (senpi#3803)
+
+### What changed
+
+- `packages/coding-agent/src/core/credential-pool/state-store.ts`: optional `blockedAt` (epoch ms an account-level rate-limit block was recorded).
+- `packages/coding-agent/src/core/credential-pool/rotation-stream.ts`: `blockPatch` writes `blockedAt` with an account-level rate-limit block; a success clears it.
+- `packages/coding-agent/src/core/credential-pool/usage-lift.ts` (new): `usageLiftsPoolBlock` / `withoutUsageLiftedBlock`, the #6540 rule for pool slots: a live `rate_limit` block with `blockedAt` lifts when the account's usage, reported after it, is under every limit.
+- `packages/coding-agent/src/core/credential-pool/rotation-slots.ts`: the stored lane selects through `withoutUsageLiftedBlock`.
+- `packages/coding-agent/src/core/credential-accounts.ts` and `credential-account-unblock.ts`: the listing applies the same lift; a manual lift clears `blockedAt` too. `unblockPooledAccount` takes an optional `covers` predicate that it evaluates inside each source's locked write, so an evidence-backed lift clears only the block its evidence covers.
+- `packages/coding-agent/src/core/extensions/builtin/gpt-account.ts`: `/gpt-account try <id>` re-reads usage and clears the stored block only when the reading shows capacity, decided against the block inside the locked write: a block another request records after the reading survives, and the notice says so (review of #8276).
+- `packages/coding-agent/src/core/subscription-limits/usage-poller.ts`: `refreshSubscriptionUsage` returns `refreshed | unavailable`; a process without a poller serves it through `serveSubscriptionUsageRefresh`. `src/modes/rpc/session-worker*.ts`: a session isolate forwards the refresh to its host (`usage_refresh` / `usage_refreshed`), whose reading reaches the isolate through the limit mirror before the answer.
+
+### Why
+
+- A ChatGPT account whose limit the user reset early stayed blocked until the stated reset, days later; the usage poller already had the evidence.
+
+### Why an extension could not handle it
+
+- Pool health, selection and listing are core.
+
+### Expected merge conflict zones
+
+- LOW: the slot schema and type in `state-store.ts`; the rate-limit branch of `blockPatch` and the success patch in `rotation-stream.ts`; the stored-lane `applicable` line in `rotation-slots.ts` and `credential-accounts.ts`; the action table in `gpt-account.ts`.
+
+## 2026-12-05 - Unattempted probe leases are handed back; the PoolState busy contract is stated (#8144)
+
+### What changed
+- `packages/coding-agent/src/core/credential-pool/failover.ts`: after `select()` picks a slot, every other slot from that listing is passed to `releaseSlot`, so a half-open probe lease the listing took on a slot this request never tries is handed back at once instead of being held for the lease TTL (30 s).
+- `packages/coding-agent/src/core/egress/pool-state.ts`: the `PoolState` port documents its error contract: a transient store outage rejects with `CredentialStoreBusyError` (the health write is skipped and the request carries on); any other rejection fails the request.
+
+### Why
+- senpi#5894: once cooldowns elapsed, a listing leased every expired slot, and only the attempted one was released, so other requests saw the rest as `probe_in_flight` for 30 s. A non-file `PoolState` had no stated way to report a transient outage without failing requests.
+
+### Why an extension could not handle it
+- The attempt loop and the pool-state port are core credential-pool machinery that every pooled provider request runs through; no extension hook sees the listing's leases.
+
+### Expected merge conflict zones
+- LOW: `packages/coding-agent/src/core/credential-pool/failover.ts` (the select step of `runCredentialFailover`), `packages/coding-agent/src/core/egress/pool-state.ts` (doc comments only).
+
+## 2026-12-05 - The all-cooling probe reaches only a block ending within the hour (senpi#5963)
+
+### What changed
+
+- `packages/coding-agent/src/core/credential-pool/all-blocked.ts` (new): `COOLING_PROBE_HORIZON_MS` (one hour); `coolingProbe` sends the request to the rate-limited slot due back first only when its block ends within the horizon; the all-blocked refusal text (`noSlotsMessage`, `soonestRetryAt`) moved here from `failover.ts`, and when the horizon held the probe back it adds the `/account <provider> reset <id>` step for the account due back first.
+- `packages/coding-agent/src/core/credential-pool/failover.ts`: uses `all-blocked.ts`; `RunCredentialFailoverOptions.providerId` and `noSlotsError(slots, now, providerId?)` let the refusal name the provider's reset step; when the pool waits only on rate limits, `noSlotsError` ends its message with the `(retry-after-ms: N)` marker for the soonest reset, so the session's hint policy reads a reset over an hour away as `tier3-fallback-only` (fall back or end the turn) instead of retrying a local refusal on its backoff (as senpi#6727).
+- `packages/coding-agent/src/core/credential-pool/rotation-stream.ts`: passes `sources.providerId` to the failover engine.
+- `packages/coding-agent/src/core/credential-pool/session-slot.ts`: `selectSessionSlot` takes the provider id for the same refusal.
+
+### Why
+
+- A new process does not have the in-memory pooled-account hold, so the probe sent one request against a weekly or 5-hour limit whose reset was hours away on every process start (senpi#3131), and its failed answer replaced the refusal naming the accounts. A limit the provider lifts early is now redeemed by the user's explicit `/account <provider> reset <id>`.
+- Without a retry hint, the session treated the new local refusal as a rate limit with no hint and spent its whole retry budget on refusals that sent nothing and could not change before the reset.
+
+### Why an extension could not handle it
+
+- The probe decides which slot a pooled request is sent to inside the pool engine, before any extension hook runs.
+
+### Expected merge conflict zones
+
+- LOW: the imports and `attemptCandidates`/`noSlotsError` in `failover.ts`; the `runCredentialFailover` options object in `rotation-stream.ts`; `selectSessionSlot`'s signature.
+
+## 2026-11-22 - Stop re-probing a refused refresh grant (senpi#5351)
+
+### What changed
+- Generic pool rotation keeps a token-endpoint refusal with an explicit refused-grant code out of timed probes. Other auth failures retain their existing timer.
+
+### Why
+- Waiting cannot renew a grant the endpoint has declared invalid. The block belongs to that slot's material, not its siblings.
+
+### Why an extension could not handle it
+- The generic pool owns classification, persisted slot health and probe selection.
+
+### Expected merge conflict zones
+- `credential-pool/classify.ts` and the rotation health writer.
+
 ## 2026-11-13 - A ChatGPT sign-in without Responses access fails the request instead of blocking the slot (senpi#6643)
 
 ### What changed

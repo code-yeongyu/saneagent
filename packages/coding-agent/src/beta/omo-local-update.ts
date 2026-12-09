@@ -23,6 +23,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import chalk from "chalk";
 import type { PackageSource } from "../core/settings-manager.ts";
 import { spawnProcess, waitForChildProcess } from "../utils/child-process.ts";
+import { ensureAgentDir } from "../utils/ensure-agent-dir.ts";
 import { canonicalizePath, isLocalPath, resolvePath } from "../utils/paths.ts";
 import { killProcessTree } from "../utils/shell.ts";
 import {
@@ -267,7 +268,7 @@ export function readStamp(agentDir: string): OmoLocalUpdateStamp | undefined {
 
 /** exported for tests only */
 export function writeStamp(agentDir: string, stamp: OmoLocalUpdateStamp): void {
-	mkdirSync(agentDir, { recursive: true });
+	ensureAgentDir(agentDir);
 	writeFileSync(omoLocalUpdateStampPath(agentDir), `${JSON.stringify(stamp, null, 2)}\n`, "utf-8");
 }
 
@@ -439,7 +440,7 @@ function pidIsAlive(pid: number): boolean {
  * throughout, so in-process contenders cannot interleave mid-check.
  */
 function acquireOmoLocalLock(agentDir: string, log: (message: string) => void): OmoLocalLock | undefined {
-	mkdirSync(agentDir, { recursive: true });
+	ensureAgentDir(agentDir);
 	const path = omoLocalUpdateLockPath(agentDir);
 	const lock: OmoLocalLock = { path, pid: process.pid, nonce: randomUUID() };
 	const payload = JSON.stringify({ pid: lock.pid, nonce: lock.nonce, startedAt: new Date().toISOString() });
@@ -560,7 +561,7 @@ export interface EnsureBuildWorktreeOptions {
  * These are the ONLY git mutations in the module besides `git fetch`, and they touch only
  * the feature-owned worktree registration - never the user's checkout state.
  */
-export async function ensureBuildWorktree(options: EnsureBuildWorktreeOptions): Promise<void> {
+async function ensureBuildWorktree(options: EnsureBuildWorktreeOptions): Promise<void> {
 	const { worktree, repoRoot, sha, run } = options;
 	if (existsSync(worktree)) {
 		const commonDir = await run("git", ["-C", worktree, "rev-parse", "--git-common-dir"], {});

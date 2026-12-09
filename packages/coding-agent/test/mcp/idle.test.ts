@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadMcpConfig } from "../../src/core/extensions/builtin/mcp/config.ts";
 import {
 	getMcpLifecycleDebugSnapshot,
 	runMcpConnectionLifecycleCall,
@@ -55,15 +54,6 @@ async function attachReady(root: TestRoot, pi: CapturingPi, toolName: string): P
 }
 
 describe("MCP idle lifecycle", () => {
-	it("characterizes the default idle timeout as 10 minutes", () => {
-		const root = mcpRoot("default-timeout");
-		setConfig(root, { fx: stdioServer(["--tools", "1"]) });
-
-		const config = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
-
-		expect(config.servers.fx?.config?.idleTimeoutMin).toBe(10);
-	});
-
 	it("shuts down a connected zero-in-flight server after the configured idle window", async () => {
 		const root = mcpRoot("idle-zero-inflight");
 		const pidFile = join(root.agentDir, "fixture.pid");

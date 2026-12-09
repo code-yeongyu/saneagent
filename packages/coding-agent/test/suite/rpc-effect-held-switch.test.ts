@@ -44,6 +44,14 @@ describe("RPC held model effect settlement", () => {
 			],
 		});
 		harnesses.push(harness);
+		// A small first turn: every compaction pins the session's first user message (oh-my-openagent#9570), so the
+		// oversized context must be later history a compaction can summarize, not the brief itself.
+		harness.sessionManager.appendMessage({
+			role: "user",
+			content: [{ type: "text", text: "brief" }],
+			timestamp: Date.now() - 3,
+		});
+		harness.sessionManager.appendMessage(fauxAssistantMessage("ok"));
 		harness.sessionManager.appendMessage({
 			role: "user",
 			content: [{ type: "text", text: "large live context ".repeat(30_000) }],
@@ -54,7 +62,7 @@ describe("RPC held model effect settlement", () => {
 			...earlier,
 			usage: { ...earlier.usage, input: 320_000, output: 1_000, totalTokens: 321_000 },
 		});
-		harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		return harness;
 	};
 	const switchTo = (harness: Harness, modelId: string, effectId: string) => {
@@ -127,9 +135,9 @@ describe("RPC held model effect settlement", () => {
 				await switchTo(harness, "372k", "held");
 				const ledger = EffectLedger.forSession(harness.session);
 				expect(ledger.status("held")).toMatchObject({ state: "accepted" });
-				const user = harness.sessionManager
-					.getEntries()
-					.find((entry) => entry.type === "message" && entry.message.role === "user");
+				const user = (await harness.sessionManager.getEntries()).find(
+					(entry) => entry.type === "message" && entry.message.role === "user",
+				);
 				if (!user) throw new Error("missing fork entry");
 
 				if (path === "new_session") await runtime.newSession();

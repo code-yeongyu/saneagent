@@ -6,6 +6,7 @@
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { OAuthAuthorizationError } from "../../utils/oauth-authorization-error.ts";
 import { oauthErrorHtml, oauthSuccessHtml } from "../../utils/oauth-page.ts";
 import type { ProviderAuthInteraction } from "../types.ts";
 
@@ -128,11 +129,10 @@ export async function startOAuthCallbackServer<T>(
 				sendPage(response, 409, oauthErrorHtml("This sign-in has already been handled."));
 				return;
 			}
-			const error = url.searchParams.get("error");
-			if (error) {
-				const description = url.searchParams.get("error_description") ?? error;
-				sendPage(response, 400, oauthErrorHtml(`${providerName} authorization failed.`, description));
-				finish({ error: new Error(`${providerName} authorization failed: ${description}`) });
+			if (url.searchParams.get("error")) {
+				const refusal = new OAuthAuthorizationError(providerName, url.searchParams);
+				sendPage(response, 400, oauthErrorHtml(`${providerName} authorization failed.`, refusal.message));
+				finish({ error: refusal });
 				return;
 			}
 			const code = url.searchParams.get("code");

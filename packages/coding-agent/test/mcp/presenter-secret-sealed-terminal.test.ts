@@ -149,6 +149,66 @@ it("a rejecting local input cancels the sealed race immediately and dismisses th
 	});
 });
 
+// senpi#5990 item 3: the presenter control can be disposed while the terminal's own input is open.
+it("disposing the presenter control withdraws the sealed offer and leaves the terminal's input to its own answer", async () => {
+	const { t, secret } = await sealedTerminal();
+	const { desktop } = await holder(t, secret);
+	const sealed = await hostTokenReady(t);
+	const local = localInput();
+	const result = raceTerminalSecretInput(sealed, local.input, "API key", undefined, { secret: true });
+	await desktop.waitFor((record) => record.type === "mcp_presenter_secret_request");
+	const withdrawn = desktop.waitFor((record) => record.type === "mcp_presenter_secret_settled");
+	sealed.dispose();
+	expect(await withdrawn).toMatchObject({ outcome: "cancelled" });
+	expect(local.seen.signal?.aborted).toBe(false);
+	local.answer.resolve("typed-after-dispose");
+	expect(await result).toBe("typed-after-dispose");
+});
+
+// The presenter control can be disposed after a holder's answer settled the latch and before the race reads it.
+it("a sealed answer that settled before the presenter control is disposed still wins and dismisses the local input", async () => {
+	const { t, secret } = await sealedTerminal();
+	const { desktop, enrolled } = await holder(t, secret);
+	const sealed = await hostTokenReady(t);
+	const source = Reflect.get(sealed, "source") as { settle: (...args: unknown[]) => void };
+	const settle = source.settle.bind(source);
+	source.settle = (...args: unknown[]) => {
+		settle(...args);
+		// Synchronously after the latch settled with the holder's answer: before any continuation of the race runs.
+		if (args[2] === "answered") sealed.dispose();
+	};
+	const local = localInput();
+	const result = raceTerminalSecretInput(sealed, local.input, "API key", undefined, { secret: true });
+	const request = await desktop.waitFor((record) => record.type === "mcp_presenter_secret_request");
+	const req = requestHash(request, hostJktOf(request));
+	const frame = valueAnswer(
+		ids(enrolled, request, req),
+		request,
+		secret.stepUp(enrolled.device.publicKey, req, { dev: "device-a" }),
+		"sealed-before-dispose",
+		enrolled.device.privateKey,
+	);
+	const reply = desktop.waitFor((record) => record.type === "mcp_presenter_secret_reply");
+	await desktop.request(frame);
+	expect(await reply).toMatchObject({ disposition: "applied" });
+	expect(await result).toBe("sealed-before-dispose");
+	expect(local.seen.signal?.aborted).toBe(true);
+});
+
+it("a prompt raised after the presenter control is disposed is not offered to holders", async () => {
+	const { t, secret } = await sealedTerminal();
+	await holder(t, secret);
+	const sealed = await hostTokenReady(t);
+	sealed.dispose();
+	const local = localInput();
+	const opts = { secret: true };
+	const result = raceTerminalSecretInput(sealed, local.input, "API key", undefined, opts);
+	// No sealed request: the local input runs alone, with the caller's own options and no race signal.
+	expect(local.seen.signal).toBeUndefined();
+	local.answer.resolve("typed-after-dispose");
+	expect(await result).toBe("typed-after-dispose");
+});
+
 it("a sealed answer from a connection that is not a holder is refused, and the reply reaches that connection only", async () => {
 	const { t, secret } = await sealedTerminal();
 	const { desktop, enrolled } = await holder(t, secret);

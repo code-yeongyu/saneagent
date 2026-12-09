@@ -339,7 +339,7 @@ export function registerTodoTool(pi: ExtensionAPI, accessors: TodoAccessors): vo
 			const createsList =
 				entry.op === "init" || (entry.op === "append" && previousPhases.every((phase) => phase.tasks.length === 0));
 			const ask = createsList
-				? (captureListAsk(ctx.sessionManager.getBranch(), Date.now()) ?? previousAsk)
+				? (captureListAsk(await ctx.sessionManager.getBranch(), Date.now()) ?? previousAsk)
 				: previousAsk;
 			if (!readOnly) {
 				pi.appendEntry(TODO_STATE_ENTRY_TYPE, {

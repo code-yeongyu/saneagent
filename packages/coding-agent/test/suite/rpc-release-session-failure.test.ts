@@ -31,8 +31,8 @@ function failReleasedEntryWrite(
 	return { restore: () => spy.mockRestore() };
 }
 
-function unchainedEntries(sessionPath: string): string[] {
-	const entries = SessionManager.open(sessionPath).getEntries();
+async function unchainedEntries(sessionPath: string): Promise<string[]> {
+	const entries = await SessionManager.open(sessionPath).getEntries();
 	const ids = new Set(entries.map((entry) => entry.id));
 	return entries.filter((entry) => entry.parentId !== null && !ids.has(entry.parentId)).map((entry) => entry.id);
 }
@@ -52,9 +52,9 @@ describe("release_session when its entry cannot be written (real host)", () => {
 
 		// Then: a refusal naming the failure, and the session keeps working as hosted.
 		expect(reply).toMatchObject({ success: false, error: "release_failed", errorData: { detail: WRITE_FAILURE } });
-		const releasedInMemory = session.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE);
+		const releasedInMemory = (await session.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
+		);
 		expect(releasedInMemory).toEqual([]);
 		const settled = nextEvent(session, "agent_settled");
 		expect(await host.send({ type: "wake", id: "w", sessionId, delivery_ids: ["after-failure"] })).toMatchObject({
@@ -63,7 +63,7 @@ describe("release_session when its entry cannot be written (real host)", () => {
 		});
 		await settled;
 		expect(readFileSync(sessionPath, "utf8")).toContain("DELIVERY after-failure");
-		expect(unchainedEntries(sessionPath)).toEqual([]);
+		expect(await unchainedEntries(sessionPath)).toEqual([]);
 		expect(readFileSync(sessionPath, "utf8")).not.toContain(SESSION_RELEASED_ENTRY_TYPE);
 	});
 
@@ -91,6 +91,7 @@ describe("release_session when its entry cannot be written (real host)", () => {
 				detail: WRITE_FAILURE,
 				interrupted: true,
 				dropped: { deliveries: [], user_messages: ["USER FOLLOW TEXT"] },
+				taken_from: session.sessionId,
 			},
 		});
 		// The text was handed back: no message entry stores it, and its durable admission record (which keeps
@@ -156,6 +157,7 @@ describe("release_session when its entry cannot be written (real host)", () => {
 			errorData: {
 				interrupted: true,
 				dropped: { deliveries: [], user_messages: ["USER FOLLOW TEXT"] },
+				taken_from: session.sessionId,
 			},
 		});
 	});

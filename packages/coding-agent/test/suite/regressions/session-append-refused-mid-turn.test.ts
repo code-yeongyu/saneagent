@@ -106,7 +106,9 @@ describe("a turn whose session writes are refused", () => {
 		// And every parent named in the file is in the file, with memory matching it exactly
 		const diskIds = new Set(onDisk.map((entry) => entry.id));
 		expect(onDisk.filter((entry) => entry.parentId && !diskIds.has(entry.parentId))).toEqual([]);
-		expect(harness.sessionManager.getEntries().map((entry) => entry.id)).toEqual(onDisk.map((entry) => entry.id));
+		expect((await harness.sessionManager.getEntries()).map((entry) => entry.id)).toEqual(
+			onDisk.map((entry) => entry.id),
+		);
 	});
 
 	it("sends the next turn the model context a reload of the file shows", async () => {
@@ -122,7 +124,7 @@ describe("a turn whose session writes are refused", () => {
 		lockFile(file);
 		await harness.session.prompt("second").catch(() => undefined);
 		unlockFile(file);
-		const reloaded = SessionManager.open(file).buildSessionContext().messages.map(roleAndText);
+		const reloaded = (await SessionManager.open(file).buildSessionContext()).messages.map(roleAndText);
 
 		// When the next turn runs
 		await harness.session.prompt("third");

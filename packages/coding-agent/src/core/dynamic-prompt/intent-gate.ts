@@ -11,7 +11,7 @@ function buildKeyTriggers(tools: AvailableTool[]): string {
 	return `\nSpecialized search available this turn: ${triggerTools}. Prefer them for locating symbols, files, and patterns; never mention a tool this turn does not have.\n`;
 }
 
-export const DEFAULT_ROUTING_LINE_RULE = "Line keeps your reading transparent";
+const DEFAULT_ROUTING_LINE_RULE = "Line keeps your reading transparent";
 const FULL_ROUTING_LINE_RULE = "The line keeps your reading transparent";
 
 const terminalRouting = (routingLineRule: string): string => `Open every turn with one short routing line:

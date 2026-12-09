@@ -16,6 +16,7 @@ import type { CompactionResult } from "../../core/compaction/index.ts";
 import type { ServiceTier } from "../../core/extensions/builtin/service-tier.ts";
 import type { ResolvedMessagePath } from "../../core/message-path-resolution.ts";
 import { MissingSessionCwdError } from "../../core/session-cwd.ts";
+import type { TelemetryConsent } from "../../core/telemetry-consent.ts";
 import { unknownCommandErrorFromWire } from "../../core/unknown-command.ts";
 import { signalSpawnedChild } from "../../utils/child-signal.ts";
 import { DETACH_CONNECTION_CAPABILITY } from "./custom-capability.ts";
@@ -55,6 +56,8 @@ import type {
 	EditAssistantMessageResult,
 	EditUserMessageResult,
 	RpcCommand,
+	RpcBackgroundSet,
+	RpcDetachDeferredReason,
 	RpcEvalCell,
 	RpcEvalCellSnapshot,
 	RpcExtensionUIProgress,
@@ -149,6 +152,10 @@ export type RpcAbortAnswer = Extract<RpcResponse, { command: "abort"; success: t
 export type RpcEffectStatusAnswer = Extract<RpcResponse, { command: "get_effect_status"; success: true }>["data"];
 /** `get_pending_inputs`: pending inputs in durable custody, and an outcome for each known id. */
 export type RpcPendingInputsAnswer = Extract<RpcResponse, { command: "get_pending_inputs"; success: true }>["data"];
+/** `get_auth_providers`: one row per provider (auth status, `loginId`), never a credential. */
+export type RpcAuthProvidersAnswer = Extract<RpcResponse, { command: "get_auth_providers"; success: true }>["data"];
+/** `logout`: user-facing notices and a remote revocation status; absent when there is nothing to say. */
+export type RpcLogoutAnswer = Extract<RpcResponse, { command: "logout"; success: true }>["data"];
 
 export class RpcClientOpenInFlightError extends Error {
 	readonly code = "open_session_in_flight" as const;
@@ -196,6 +203,7 @@ export class RpcClient {
 	private pendingSessionEventBytes = 0;
 	private stderr = "";
 	private exitError: Error | null = null;
+	private requestExpired = false;
 	private disconnectNotified = false;
 	private stopping = false;
 	private options: RpcClientOptions;
@@ -241,6 +249,7 @@ export class RpcClient {
 		this.compactions.clear();
 		this.stopping = false;
 		this.disconnectNotified = false;
+		this.requestExpired = false;
 		if (this.options.socketPath) {
 			await this.startSocket(this.options.socketPath);
 			return;
@@ -418,8 +427,12 @@ export class RpcClient {
 	// Command Methods
 	// =========================================================================
 
-	async setClientInfo(width: number, capabilities?: string[]): Promise<void> {
-		await this.send({ type: "set_client_info", width, capabilities }, this.sessionId !== undefined);
+	/** `clientId` names this client on every connection it opens (capability `client_identity`); send it each time. */
+	async setClientInfo(width: number, capabilities?: string[], clientId?: string): Promise<void> {
+		await this.send(
+			{ type: "set_client_info", width, capabilities, ...(clientId !== undefined && { client_id: clientId }) },
+			this.sessionId !== undefined,
+		);
 	}
 
 	async openSession(options: RpcOpenOptions & { admissionId: string }): Promise<CompactOpenResult>;
@@ -518,6 +531,25 @@ export class RpcClient {
 		this.getData(await this.send({ type: "set_session_context", sessionId, patch }, false));
 	}
 
+	/**
+	 * Change this connection's live telemetry answer for an attached session (`set_telemetry_consent`, senpi#7446):
+	 * the host collects and delivers the session's telemetry only while it permits it AND every caller granted.
+	 * Requires the host capability `telemetry_consent`; rejects with {@link RpcCommandError} (`session_not_attached`).
+	 */
+	async setTelemetryConsent(consent: TelemetryConsent, sessionId = this.sessionId): Promise<void> {
+		if (!sessionId) {
+			throw new RpcCommandError(
+				`${RPC_ERROR_SESSION_NOT_ATTACHED}: set_telemetry_consent needs a session`,
+				RPC_ERROR_SESSION_NOT_ATTACHED,
+				{
+					reason: "this client has no attached session",
+					action: "attach with openSession first, or pass a sessionId",
+				},
+			);
+		}
+		this.getData(await this.send({ type: "set_telemetry_consent", sessionId, consent }, false));
+	}
+
 	async closeSession(sessionId = this.sessionId): Promise<void> {
 		if (!sessionId) return;
 		try {
@@ -532,19 +564,48 @@ export class RpcClient {
 	}
 
 	/**
+	 * True once any request on this client passed its deadline: the host stopped answering on this connection, even
+	 * when the caller caught that timeout and returned a value of its own (senpi#3283).
+	 */
+	get hasExpiredRequest(): boolean {
+		return this.requestExpired;
+	}
+
+	/**
 	 * Drop this connection's session attachments and wait until the host confirms they are gone (senpi#3238).
 	 * A host without `detach_connection` is left to today's release on socket close: `"unsupported"`.
-	 * Otherwise `deferred` names the sessions that still count this connection (see `detach_connection`).
+	 * Otherwise `deferred` names the sessions that still count this connection and `deferredReasons` why each one does
+	 * (see `detach_connection`); an older host names no reasons.
 	 */
-	async detachConnection(): Promise<{ readonly deferred: readonly string[] } | "unsupported"> {
+	async detachConnection(): Promise<
+		| {
+				readonly deferred: readonly string[];
+				readonly deferredReasons: Readonly<Record<string, RpcDetachDeferredReason>>;
+		  }
+		| "unsupported"
+	> {
 		const info = this.getData<{ capabilities?: unknown }>(await this.send({ type: "get_protocol_info" }, false));
 		if (!Array.isArray(info.capabilities) || !info.capabilities.includes(DETACH_CONNECTION_CAPABILITY))
 			return "unsupported";
-		const data = this.getData<{ deferred?: unknown }>(await this.send({ type: "detach_connection" }, false));
+		const data = this.getData<{ deferred?: unknown; deferredReasons?: unknown }>(
+			await this.send({ type: "detach_connection" }, false),
+		);
 		const deferred = Array.isArray(data?.deferred)
 			? data.deferred.filter((id): id is string => typeof id === "string")
 			: [];
-		return { deferred };
+		const reasons =
+			typeof data?.deferredReasons === "object" &&
+			data.deferredReasons !== null &&
+			!Array.isArray(data.deferredReasons)
+				? data.deferredReasons
+				: {};
+		const deferredReasons = Object.fromEntries(
+			Object.entries(reasons).filter(
+				(entry): entry is [string, RpcDetachDeferredReason] =>
+					entry[1] === "turn_running" || entry[1] === "host_draining",
+			),
+		);
+		return { deferred, deferredReasons };
 	}
 
 	async listSessions(options?: { observe?: boolean; include_workers?: boolean }): Promise<
@@ -1224,6 +1285,29 @@ export class RpcClient {
 		return this.getData<T>(response);
 	}
 
+	/** Read the session's live background set: detached eval cells and background bash sessions (senpi#7862). */
+	async listBackground(): Promise<RpcBackgroundSet> {
+		return this.getData<RpcBackgroundSet>(await this.send({ type: "list_background" }));
+	}
+
+	/**
+	 * Read an extension's observable state without attaching (senpi#7107). Without `sessionId` the host's oldest loaded
+	 * session answers, and only a handler registered with `observe: "device"` may.
+	 */
+	async readExtensionState<T = unknown>(
+		name: string,
+		options: { data?: unknown; sessionId?: string } = {},
+	): Promise<T> {
+		const response = await this.send({
+			type: "read_extension_state",
+			name,
+			observe: true,
+			...(options.data === undefined ? {} : { data: options.data }),
+			...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+		});
+		return this.getData<T>(response);
+	}
+
 	/** Read live and recently settled eval cells without a model tool call. */
 	async listEvalCells(): Promise<RpcEvalCell[]> {
 		return this.getData<RpcEvalCell[]>(await this.send({ type: "eval_cells.list" }));
@@ -1239,6 +1323,22 @@ export class RpcClient {
 	/** Stop a session-owned cell and return its confirmed terminal snapshot. */
 	async stopEvalCell(cellId: string): Promise<RpcEvalCellSnapshot> {
 		return this.getData<RpcEvalCellSnapshot>(await this.send({ type: "eval_cells.stop", cellId }));
+	}
+
+	/** Every provider the session can sign in to, with its auth status and stored sign-in `loginId`; never a credential. */
+	async getAuthProviders(): Promise<RpcAuthProvidersAnswer> {
+		return this.getData<RpcAuthProvidersAnswer>(await this.send({ type: "get_auth_providers" }));
+	}
+
+	/**
+	 * Sign the provider (or its one `slotId` account) out. With `expectedLoginId` the engine refuses `stale_login` unless
+	 * the stored sign-in still carries that id; a linked sign-in store refuses `linked_signin`.
+	 */
+	async logout(
+		provider: string,
+		options: { slotId?: string; expectedLoginId?: string } = {},
+	): Promise<RpcLogoutAnswer> {
+		return this.getData<RpcLogoutAnswer>(await this.send({ type: "logout", provider, ...options }));
 	}
 
 	/** List safe metadata for the named provider's configured account slots. */
@@ -1270,11 +1370,17 @@ export class RpcClient {
 	 * Remove a persisted provider account slot. Environment slots are read-only. `notice` is set when the account was
 	 * removed but something could not be cleaned up (a Claude CLI sign-out that could not run, a malformed slot).
 	 */
-	async removeProviderAccount(provider: string, name: string): Promise<{ notice?: string }> {
-		const data = this.getData<{ notice: string } | undefined>(
+	async removeProviderAccount(
+		provider: string,
+		name: string,
+	): Promise<{ notice?: string; next?: { name: string } | null }> {
+		const data = this.getData<{ notice?: string; next?: { name: string } | null } | undefined>(
 			await this.send({ type: "account_remove", provider, name }),
 		);
-		return data === undefined ? {} : { notice: data.notice };
+		return {
+			...(data?.notice === undefined ? {} : { notice: data.notice }),
+			...(data?.next === undefined ? {} : { next: data.next }),
+		};
 	}
 
 	/** Reset one account's local health on a host advertising `account_reset`; rejects with RpcCommandError on failure. */
@@ -1475,6 +1581,7 @@ export class RpcClient {
 			let promptCap: ReturnType<typeof setTimeout> | undefined;
 			let promptReceived = false;
 			const expire = (timeoutError: Error) => {
+				this.requestExpired = true;
 				clearTimeout(promptCap);
 				const pending = this.pendingRequests.get(id);
 				this.pendingRequests.delete(id);
