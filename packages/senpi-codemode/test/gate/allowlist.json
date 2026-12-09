@@ -8544,6 +8544,16 @@
 			],
 			"reason": "senpi#8364 (Fixes #4507): every enforced Python decision compares the whole module registry with what the import machinery built; adds the synthetic contract file test/py-kernel-permission-registry.test.ts (added, laundered, replaced and removed entries refused with ImportRegistryTamperError; first-use spawns and imports admitted; an unenforced period re-recorded).; adds test/py-kernel-permission-registry-integrity.test.ts (a rebound _find_and_load, the ledger wrapper's loader, ledger and code, and planted meta_path/path_hooks finders refused at every later decision; a finder planted for every path entry never serves a guarded path). No prompt, schema or import changes.",
 			"changes": []
+		},
+		"senpi#8461": {
+			"additions": [
+				"legacyContracts/test/py-kernel-permission-kill-guard.test.ts/Python permission core with the kill guard on (senpi#8460) an authorized spawn runs instead of reading the guard's own wrappers as a rebinding",
+				"legacyContracts/test/py-kernel-permission-kill-guard.test.ts/Python permission core with the kill guard on (senpi#8460) an import that writes its bytecode runs instead of reading the guard's own wrappers as a rebinding",
+				"legacyContracts/test/py-kernel-permission-kill-guard.test.ts/Python permission core with the kill guard on (senpi#8460) an import's bytecode lands where the authorized writer puts it",
+				"legacyContracts/test/py-kernel-permission-kill-guard.test.ts/Python permission core with the kill guard on (senpi#8460) a helper the cell rebinds is still refused inside the authorized region"
+			],
+			"reason": "senpi#8461 (Fixes #8460): with the permission core and the kill guard both on, the kill guard installs before the trusted region records its bindings, so authorized spawns and bytecode writes no longer read the guard's own wrappers as a rebinding. Adds four regression contracts in test/py-kernel-permission-kill-guard.test.ts (authorized spawn, bytecode-writing import, bytecode placement, a cell-rebound helper still refused). No prompt, schema or import changes.",
+			"changes": []
 		}
 	}
 }
