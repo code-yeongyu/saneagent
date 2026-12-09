@@ -155,6 +155,7 @@ function ctx(sessionManager: SessionManager, question?: ExtensionContext["ui"]["
 		getAskUserSettings: () => ({ enabled: true, timeoutMinutes: 30 }),
 		mode: "tui",
 		hasUI: question !== undefined,
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 

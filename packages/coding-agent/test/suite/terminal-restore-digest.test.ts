@@ -142,6 +142,7 @@ function createGeneration(cwd: string, sessionId: string, sessionDir: string): G
 			getSessionFile: () => join(sessionDir, `${sessionId}.jsonl`),
 			getSessionDir: () => sessionDir,
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 	return {
 		pi,

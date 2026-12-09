@@ -31,6 +31,7 @@ import { extensionLoopHooks } from "./loopless-loop-hooks.ts";
 import { withToolCatalog } from "./hand-tool-catalog.ts";
 import { extensionToolHandlers, type TwoSidedHome } from "./loopless-tool-handlers.ts";
 import { toolChildModuleRoots } from "./tool-child/session-child.ts";
+import { startupProjectTrusted } from "../../core/project-trust.ts";
 
 /**
  * Builds loopless runtimes from the same launch configuration as `createCliRuntimeFactory`: the same
@@ -53,7 +54,10 @@ export function createLooplessRuntimeFactory(
 	const { parsed, agentDir, toolRuntime } = configuration;
 	const extensionFactories = local.extensionFactories ?? builtInExtensions;
 	const startupSettingsManager =
-		local.startupSettingsManager ?? SettingsManager.create(configuration.cwd, configuration.agentDir);
+		local.startupSettingsManager ??
+		SettingsManager.create(configuration.cwd, configuration.agentDir, {
+			projectTrusted: startupProjectTrusted(parsed.projectTrustOverride, configuration.cwd, configuration.agentDir),
+		});
 	return async (profile) => {
 		const { cwd } = profile;
 		const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
@@ -153,6 +157,7 @@ export function createLooplessRuntimeFactory(
 		const brainCalls = createBrainCalls();
 		runtime.extensionRunner.bindSessionlessFacts({
 			isProjectTrusted: () => services.settingsManager.isProjectTrusted(),
+			refreshProjectTrust: () => services.settingsManager.refreshProjectTrust(),
 			refreshTools: () => {
 				registry = buildRegistry();
 			},

@@ -9,6 +9,7 @@ import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getAgentDir } from "../../../src/config.ts";
 import { EXECUTABLE_SETTING_PATHS, executableSettingPathsIn } from "../../../src/core/project-executable-settings.ts";
+import { projectTrustFor } from "../../../src/core/session-project-trust.ts";
 import { registerCursorCliOauthExtension } from "../../../src/core/extensions/builtin/cursor-cli-oauth/index.ts";
 import { loadCursorCliOauthProviderSettingsFromDisk } from "../../../src/core/extensions/builtin/cursor-cli-oauth/settings.ts";
 import type { ExtensionAPI } from "../../../src/core/extensions/types.ts";
@@ -61,6 +62,7 @@ describe("settings that name an executable (senpi#6362)", () => {
 			npmCommand: [program],
 			externalEditor: program,
 			cursorCliOauthProvider: { enabled: true, executablePath: program },
+			sessionDir: `${program}-sessions`,
 		}));
 		const untrusted = SettingsManager.create(r.project, r.agentDir);
 		expect([untrusted.getShellPath(), untrusted.getShellCommandPrefix(), untrusted.getNpmCommand()]).toEqual([
@@ -123,13 +125,13 @@ describe("settings that name an executable (senpi#6362)", () => {
 			}),
 			getAgentDir(),
 		);
-		expect(loadCursorCliOauthProviderSettingsFromDisk(r.project)).toMatchObject({
+		expect(loadCursorCliOauthProviderSettingsFromDisk(r.project, projectTrustFor({ cwd: r.project }))).toMatchObject({
 			enabled: false,
 			executablePath: undefined,
 		});
 
 		await r.trust();
-		expect(loadCursorCliOauthProviderSettingsFromDisk(r.project)).toMatchObject({
+		expect(loadCursorCliOauthProviderSettingsFromDisk(r.project, projectTrustFor({ cwd: r.project }))).toMatchObject({
 			enabled: true,
 			executablePath: r.program,
 		});
@@ -174,6 +176,7 @@ describe("settings that name an executable, when the project file is read again 
 		npmCommand: [program],
 		externalEditor: program,
 		cursorCliOauthProvider: { enabled: true, executablePath: program },
+		sessionDir: `${program}-sessions`,
 	});
 
 	it("stay ignored after reload(), with a reason, and apply on the reload after the project is trusted", async () => {
@@ -236,7 +239,9 @@ describe("settings that name an executable, when the project file is read again 
 			await session.executeBash("true");
 			expect(existsSync(r.marker)).toBe(false);
 			// A cached settings reader of the same project still keeps the Cursor CLI lane off after the reload.
-			expect(loadCursorCliOauthProviderSettingsFromDisk(r.project)).toMatchObject({
+			expect(
+				loadCursorCliOauthProviderSettingsFromDisk(r.project, projectTrustFor({ cwd: r.project })),
+			).toMatchObject({
 				enabled: false,
 				executablePath: undefined,
 			});

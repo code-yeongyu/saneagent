@@ -42,6 +42,7 @@ function createGeneration(mode: string, cwd: string, sessionId: string, sessionD
 			getSessionFile: () => join(sessionDir, `${sessionId}.jsonl`),
 			getSessionDir: () => sessionDir,
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 	registerTerminalExtension(pi);
 	return {

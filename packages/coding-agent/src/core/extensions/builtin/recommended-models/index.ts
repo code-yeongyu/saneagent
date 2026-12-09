@@ -139,7 +139,7 @@ export default function recommendedModelsExtension(pi: ExtensionAPI): void {
 		}
 		initialized = true;
 
-		const settingsManager = SettingsManager.create(ctx.cwd);
+		const settingsManager = SettingsManager.create(ctx.cwd, undefined, { projectTrusted: ctx.isProjectTrusted() });
 		disabled = pi.getFlag(FLAG_NAME) === true || settingsManager.getWarnings().offRecommendedModel === true;
 		recommendations = recommendationsFor(settingsManager.getRecommendedModels());
 		canAutoSwitch =

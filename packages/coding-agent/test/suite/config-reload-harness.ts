@@ -14,12 +14,13 @@ type ConfigReloadHarness = {
 export async function createConfigReloadHarness(
 	agentDir: string,
 	extension?: ExtensionFactory,
-	harnessOptions: Pick<HarnessOptions, "api"> = {},
+	harnessOptions: Pick<HarnessOptions, "api"> & { readonly projectTrusted?: boolean } = {},
 ): Promise<ConfigReloadHarness> {
 	const listeners = new Map<string, Set<WatchEventListener>>();
 	const reloads: boolean[] = [];
+	const { projectTrusted = true, ...createOptions } = harnessOptions;
 	const harness = await createHarness({
-		...harnessOptions,
+		...createOptions,
 		extensionFactories: [
 			(pi) =>
 				configReloadExtension(pi, {
@@ -36,6 +37,7 @@ export async function createConfigReloadHarness(
 			...(extension ? [extension] : []),
 		],
 	});
+	harness.session.settingsManager.setProjectTrusted(projectTrusted);
 	await harness.session.bindExtensions({
 		mode: "tui",
 		commandContextActions: {

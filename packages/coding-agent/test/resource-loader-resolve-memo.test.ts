@@ -196,7 +196,13 @@ describe("DefaultResourceLoader package resolution memo", () => {
 			const loader = makeTrustLoader(false);
 			await loader.reload({
 				resolveProjectTrust: ({ extensionsResult }) =>
-					resolveProjectTrusted({ cwd, trustStore, extensionsResult, projectTrustContext: noPromptContext }),
+					resolveProjectTrusted({
+						cwd,
+						agentDir,
+						trustStore,
+						extensionsResult,
+						projectTrustContext: noPromptContext,
+					}),
 			});
 			const prompt = buildSystemPrompt({ cwd, skills: loader.getSkills().skills });
 			return { resources: projectResources(loader), prompt };

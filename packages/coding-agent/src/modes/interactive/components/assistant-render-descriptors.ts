@@ -4,6 +4,7 @@ import {
 	SERVER_FALLBACK_ABORTED_DIAGNOSTIC,
 	stripTurnRetrySuppressionPrefix,
 } from "@earendil-works/pi-ai";
+import { type HandoffSegment, splitHandoffBlocks } from "../../../core/handoff-block.ts";
 import { usageLimitScope } from "../../../core/retry-fallback/usage-limit.ts";
 import { formatDuration } from "../../../utils/duration.ts";
 import { formatProviderNativeBody, formatProviderNativeSummary } from "../../provider-native-rendering.ts";
@@ -11,7 +12,6 @@ import { describedProviderError } from "../provider-error-description.ts";
 import { interactiveErrorText } from "../required-compaction-wording.ts";
 import { theme } from "../theme/theme.ts";
 import { accountPoolNoticeText } from "./account-pool-notice.ts";
-import { type HandoffSegment, splitHandoffBlocks } from "./handoff-fold.ts";
 
 type MarkdownDescriptorKind = "text-md" | "thinking-md";
 type TextDescriptorKind =

@@ -588,6 +588,8 @@ import {
 	type VirtualModelStateData,
 } from "./virtual-models.ts";
 import { CustodyViolation, DeliveryTicketRefused, ENGINE_DELIVERY_KEY_PREFIX } from "./work-obligations.ts";
+import { projectHooksFallbackPath } from "./trust-gated-content.ts";
+import { registerSessionProjectTrust } from "./session-project-trust.ts";
 
 /** Sample eval-cell call for an eval-only tool, using the argument name that tool actually takes. */
 function evalHelperCall(name: string): string {
@@ -2119,6 +2121,9 @@ export class AgentSession {
 		return new AgentSession(config);
 	}
 
+	/** Removes this session from the decided-trust lookup readers outside the session use. */
+	private readonly _unregisterProjectTrust: () => void;
+
 	constructor(config: AgentSessionConfig) {
 		this._promptSurface = config.promptSurface;
 		this._browserEngine = config.browserEngine;
@@ -2196,6 +2201,9 @@ export class AgentSession {
 		this._modelRuntime = modelRuntime;
 		this._modelRegistry = config.modelRegistry ?? new ModelRegistry(modelRuntime);
 		this._agentDir = config.agentDir ?? getAgentDir();
+		this._unregisterProjectTrust = registerSessionProjectTrust(this.sessionManager.getSessionId(), () =>
+			this.settingsManager.isProjectTrusted(),
+		);
 		const fallbackLogger = createFallbackLogger(this._agentDir);
 		this._fallbackLog = fallbackLogger;
 		this._fallbackLogSettled = fallbackLogger.settled();
@@ -5252,6 +5260,12 @@ export class AgentSession {
 				this._abortProvenance.endAgentEnd(extensionEvent);
 			}
 		} else if (event.type === "turn_start") {
+			// Every turn starts a fresh trust read without holding the turn's events; each gated action awaits its own.
+			void this.settingsManager.refreshProjectTrust().catch((error: unknown) => {
+				this._sessionLogger.warn("project_trust_refresh_failed", {
+					error: error instanceof Error ? error.message : String(error),
+				});
+			});
 			const extensionEvent: TurnStartEvent = {
 				type: "turn_start",
 				turnIndex: this._turnIndex,
@@ -5393,6 +5407,7 @@ export class AgentSession {
 	 */
 	dispose(): void {
 		this._disposed = true;
+		this._unregisterProjectTrust();
 		releaseDecisionPreset(this.sessionManager);
 		this._unsubscribeSecurityNotices?.();
 		this._unfollowProviderAccountChanges();
@@ -13849,6 +13864,7 @@ export class AgentSession {
 				getAgentDir: () => this._agentDir,
 				getInstructionScope: () => this.settingsManager.getInstructionScope(this._agentDir),
 				isProjectTrusted: () => this.settingsManager.isProjectTrusted(),
+				refreshProjectTrust: () => this.settingsManager.refreshProjectTrust(),
 				getSignal: () => this._extensionEventSignal ?? this.agent.signal,
 				abort: (source = "user") => {
 					if (source === "system") return void this._abortActiveAgentAndRetry("system");
@@ -14034,7 +14050,7 @@ export class AgentSession {
 						globalHooksPath: `${this._cwd}/hooks.json`,
 						preSessionHookSourcePaths: [],
 						projectHookSourcePaths: [],
-						projectHooksPath: `${this._cwd}/.senpi/hooks.json`,
+						projectHooksPath: projectHooksFallbackPath(this._cwd),
 						runtimeHookSourcePaths: [],
 					},
 				getSystemPromptOptions: () => this._baseSystemPromptOptions,

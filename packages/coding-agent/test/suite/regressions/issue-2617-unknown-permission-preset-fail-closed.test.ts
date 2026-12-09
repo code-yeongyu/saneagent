@@ -81,6 +81,15 @@ describe("a broken permission setup fails closed (#2617)", () => {
 		expect(after).toBe(original);
 	});
 
+	it("an untrusted project's misspelled preset fails closed: the call is refused and nothing is written", async () => {
+		const { result, original, after } = await overwriteOutside(
+			{ projectSettings: { permissionPreset: "workspce" }, projectTrusted: false },
+			"ask",
+		);
+		expect(result.isError).toBe(true);
+		expect(after).toBe(original);
+	});
+
 	it.each(["workspace", "accept-edits", "read-only", "ask"])(
 		"keeps checking normally with the valid preset %s",
 		async (preset) => {

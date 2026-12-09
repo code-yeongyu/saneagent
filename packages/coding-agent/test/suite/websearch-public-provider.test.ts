@@ -126,7 +126,7 @@ describe("public provider configuration", () => {
 		expect(validateProviderConfig({ provider: "public", baseUrl: "https://search.example.com" }).ok).toBe(false);
 
 		const empty = mkdtempSync(join(tmpdir(), "websearch-public-"));
-		const loaded = await loadWebsearchConfig({ cwd: empty, homeDir: empty });
+		const loaded = await loadWebsearchConfig({ projectTrusted: true, cwd: empty, homeDir: empty });
 		expect(loaded.ok && loaded.source).toBe("default:free-engines");
 		if (loaded.ok) expect(loaded.config.providers.map((entry) => entry.provider)).not.toContain("public");
 	});

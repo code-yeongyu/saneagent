@@ -164,7 +164,7 @@ describe("cursor-cli-oauth ambient opt-in", () => {
 
 		expect(parseCursorCliOauthProviderSettings({}, { SENPI_CURSOR_CLI_OAUTH_ENABLED: "1" }).enabled).toBe(true);
 		vi.stubEnv("SENPI_CURSOR_CLI_OAUTH_ENABLED", "1");
-		const fromDisk = loadCursorCliOauthProviderSettingsFromDisk(cwd);
+		const fromDisk = loadCursorCliOauthProviderSettingsFromDisk(cwd, true);
 		expect(fromDisk.enabled).toBe(true);
 
 		const config = createCursorCliOauthConfig(
@@ -183,10 +183,10 @@ describe("cursor-cli-oauth ambient opt-in", () => {
 		process.env.SENPI_CODING_AGENT_DIR = agentDir;
 		mkdirSync(agentDir, { recursive: true });
 
-		expect(loadCursorCliOauthProviderSettingsFromDisk(cwd).enabled).toBe(false);
+		expect(loadCursorCliOauthProviderSettingsFromDisk(cwd, true).enabled).toBe(false);
 		persistCursorCliOauthEnabled(cwd, true);
 
-		const afterLogin = loadCursorCliOauthProviderSettingsFromDisk(cwd);
+		const afterLogin = loadCursorCliOauthProviderSettingsFromDisk(cwd, true);
 		expect(afterLogin.enabled).toBe(true);
 		expect(afterLogin.explicitlyDisabled).toBe(false);
 	});

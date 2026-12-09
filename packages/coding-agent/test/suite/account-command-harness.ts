@@ -54,6 +54,7 @@ export function createAccountCommandContext(
 			hasUI: true,
 			mode: options.mode ?? "tui",
 			cwd,
+			isProjectTrusted: () => false,
 			signal: options.signal,
 			sessionManager: { getSessionId: () => "session-01" },
 			modelRegistry: { authStorage: storage },

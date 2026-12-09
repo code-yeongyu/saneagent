@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { diagnostic } from "./diagnostics.ts";
 import { parseHookConfig } from "./schema.ts";
 import type { HookDiagnostic, HookSourceMetadata, ParsedHookConfig } from "./types.ts";
+import { projectHooksFallbackPath } from "../../../trust-gated-content.ts";
 
 export type HookConfigFileSystem = {
 	readonly readTextFile: (path: string) => string | undefined;
@@ -87,7 +88,7 @@ function createSourceCandidates(options: Omit<HookConfigLoaderOptions, "fileSyst
 	candidates.push(fileSource("global", options.globalHooksPath ?? `${options.agentDir}/hooks.json`, "pre-session"));
 	candidates.push(...fileSources("global", options.globalHookSourcePaths, "pre-session"));
 	candidates.push(
-		fileSource("project", options.projectHooksPath ?? `${options.cwd}/.senpi/hooks.json`, "pre-session"),
+		fileSource("project", options.projectHooksPath ?? projectHooksFallbackPath(options.cwd), "pre-session"),
 	);
 	candidates.push(...fileSources("project", options.projectHookSourcePaths, "pre-session"));
 	candidates.push(...fileSources("plugin", options.preSessionHookSourcePaths, "pre-session"));

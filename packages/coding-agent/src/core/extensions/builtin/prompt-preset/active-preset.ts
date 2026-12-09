@@ -5,7 +5,7 @@ import { presetSharedSections, type ResolvedPresetName } from "./contract.ts";
 import { resolvePresetName } from "./presets.ts";
 import { loadPromptPresetSettings } from "./settings.ts";
 
-type PresetContext = Pick<ExtensionContext, "cwd" | "model" | "getSystemPromptOptions">;
+type PresetContext = Pick<ExtensionContext, "cwd" | "model" | "getSystemPromptOptions" | "isProjectTrusted">;
 
 /**
  * The preset this extension renders for `model` (default: the context's model), or undefined when none
@@ -17,7 +17,10 @@ export function resolveActivePresetName(
 ): ResolvedPresetName | undefined {
 	if (!model) return undefined;
 	if (ctx.getSystemPromptOptions?.()?.customPrompt) return undefined;
-	return resolvePresetName(model, loadPromptPresetSettings(SettingsManager.create(ctx.cwd)));
+	return resolvePresetName(
+		model,
+		loadPromptPresetSettings(SettingsManager.create(ctx.cwd, undefined, { projectTrusted: ctx.isProjectTrusted() })),
+	);
 }
 
 /**

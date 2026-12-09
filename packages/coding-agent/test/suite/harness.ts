@@ -231,9 +231,11 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 			options.settingsContent ?? JSON.stringify(options.settings ?? {}, null, 2),
 		);
 	}
+	// The harness stands for a session in a folder the user trusted; a test of the untrusted path passes false.
+	const projectTrusted = options.projectTrusted ?? true;
 	const settingsManager = options.fileSettings
-		? SettingsManager.create(tempDir, agentDir, { projectTrusted: options.projectTrusted ?? true })
-		: SettingsManager.inMemory(options.settings, { projectTrusted: options.projectTrusted ?? true });
+		? SettingsManager.create(tempDir, agentDir, { projectTrusted })
+		: SettingsManager.inMemory(options.settings, { projectTrusted });
 
 	const authStorage = sibling?.authStorage ?? options.authStorage ?? AuthStorage.inMemory();
 	if (withConfiguredAuth && !sibling && !options.authStorage) {

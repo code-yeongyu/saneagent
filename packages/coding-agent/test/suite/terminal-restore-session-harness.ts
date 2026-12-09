@@ -78,6 +78,7 @@ export function createSessionGeneration(options: GenerationOptions): SessionGene
 			getSessionFile: () => join(options.sessionDir, `${options.sessionId}.jsonl`),
 			getSessionDir: () => options.sessionDir,
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext & { model: unknown };
 	return {
 		pi,

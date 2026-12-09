@@ -810,8 +810,12 @@
       "includeEntryExports": true,
     },
     "packages/pty": {
-      // Run by path from package.json scripts (scripts/knip-entry-exports.test.mjs fails when one is missing).
-      "entry": ["native/check-prebuild-fresh.mjs"],
+      "entry": [
+        // Run by path from package.json scripts (scripts/knip-entry-exports.test.mjs fails when one is missing).
+        "native/check-prebuild-fresh.mjs",
+        // These sidecars type an .mjs module for its importers and tests.
+        "runtime/*.d.mts",
+      ],
       "includeEntryExports": true,
     },
     "packages/senpi-codemode": {

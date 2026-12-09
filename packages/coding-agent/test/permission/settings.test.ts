@@ -138,7 +138,7 @@ describe("permission settings", () => {
 			mkdirSync(agentDir, { recursive: true });
 			mkdirSync(join(projectDir, ".senpi"), { recursive: true });
 			writeSettings(join(projectDir, ".senpi", "settings.json"), { permissionPreset: "dangerous" });
-			const settingsManager = SettingsManager.create(projectDir, agentDir);
+			const settingsManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			// when/then
 			expect(() => loadPermissionSettings(settingsManager, [], projectDir)).toThrow(Error);

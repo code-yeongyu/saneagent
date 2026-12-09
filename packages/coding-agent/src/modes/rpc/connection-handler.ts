@@ -9,6 +9,7 @@ import { messagePathProjectRoot, resolveMessagePath } from "../../core/message-p
 import { startOpenTimer } from "../../core/open-timing.ts";
 import { SessionDisposedError } from "../../core/session-read-errors.ts";
 import { admitExternalMessage } from "./admit-external-message-command.ts";
+import { commandErrorFields } from "./command-error-fields.ts";
 import { apiKeyLoginCredential } from "./api-key-login-credential.ts";
 import { verifyApiKeyRegionBaseUrl } from "./verify-api-key-region.ts";
 import { clientFacingIdentity } from "./client-admission-record.ts";
@@ -2713,6 +2714,7 @@ export function createRpcConnectionHandler(
 						provider: command.provider,
 						name: command.name,
 						cwd: session.cwd,
+						projectTrusted: await session.settingsManager.refreshProjectTrust(),
 						store: session.modelRegistry.authStorage,
 					});
 					return success(id, "test_provider_account", { check });
@@ -2853,15 +2855,14 @@ export function createRpcConnectionHandler(
 				await waitForRpcBackpressure();
 			}
 		} catch (commandError: unknown) {
-			const missingCwd =
-				commandError instanceof Error && commandError.name === "MissingSessionCwdError" && "issue" in commandError;
+			const { errorCode, errorData } = commandErrorFields(commandError);
 			output(
 				error(
 					command.id,
 					command.type,
 					commandError instanceof Error ? commandError.message : String(commandError),
-					missingCwd ? "missing_session_cwd" : undefined,
-					missingCwd ? commandError.issue : undefined,
+					errorCode,
+					errorData,
 				),
 			);
 			await waitForRpcBackpressure();

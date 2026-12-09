@@ -71,6 +71,7 @@ function makeSession(dir: string, onSelect: (options: string[]) => string | unde
 					timestamp: new Date().toISOString(),
 				})),
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 	const fire = async (event: string, payload: unknown): Promise<void> => {
 		for (const handler of handlers.get(event) ?? []) await handler(payload, ctx);

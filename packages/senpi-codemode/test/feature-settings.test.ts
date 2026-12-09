@@ -19,7 +19,7 @@ async function loadFile(contents: unknown): Promise<Awaited<ReturnType<typeof lo
 	try {
 		await mkdir(join(root, ".senpi"), { recursive: true });
 		await writeFile(join(root, ".senpi", "codemode.json"), JSON.stringify(contents));
-		return await loadCodemodeSettings({ cwd: root, homeDir: root });
+		return await loadCodemodeSettings({ projectTrusted: true, cwd: root, homeDir: root });
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

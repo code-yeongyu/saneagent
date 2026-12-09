@@ -155,6 +155,7 @@ export async function readMcpResourceAsText(
 ): Promise<string> {
 	let contents: Awaited<ReturnType<Client["readResource"]>>["contents"];
 	try {
+		await server.connection.admitRequest();
 		if (server.requestOrigin) await ensureMcpToolCallConnection(server.connection, server.ensureFresh);
 		const result = await server.connection.client.readResource(
 			{ uri },

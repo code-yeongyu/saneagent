@@ -649,6 +649,7 @@ function withHeader(parentSession: string): ExtensionContext {
 	return {
 		...predicateCtxBase(),
 		sessionManager: { getHeader: () => ({ parentSession }) },
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 

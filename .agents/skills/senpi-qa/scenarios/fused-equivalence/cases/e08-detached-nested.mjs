@@ -27,6 +27,8 @@ export default {
 	observables: WITHOUT_O8,
 	spec: {
 		extensions: [join(FIXTURES, "task-tool.mjs")],
+		// The project ships its own codemode settings (the detach point), so the folder needs the person's trust first.
+		extraArgs: ["--approve"],
 		turns: [
 			{
 				toolCalls: [

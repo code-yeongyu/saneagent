@@ -59,12 +59,19 @@ function perCallMaxResults(value: number): number {
 	return Math.min(MAX_MAX_RESULTS, Math.max(MIN_MAX_RESULTS, Math.trunc(value)));
 }
 
-export type ConfigProvider = () => ConfigLoadResult;
+/** The config a search runs on, asked at each search so the provider can gate it on the context's fresh trust. */
+export type ConfigProvider = (ctx: ExtensionContext | undefined) => ConfigLoadResult | Promise<ConfigLoadResult>;
 type WebSearchTool = ReturnType<typeof defineTool<typeof Params, SearchRenderDetails>>;
 
 async function configWithNativeRoute(
 	config: WebsearchConfig,
-	ctx: { model: NativeModelInfo | undefined; modelRegistry: NativeModelRegistry } | undefined,
+	ctx:
+		| {
+				model: NativeModelInfo | undefined;
+				modelRegistry: NativeModelRegistry;
+				sessionManager?: { getSessionId(): string };
+		  }
+		| undefined,
 	signal: AbortSignal | undefined,
 ): Promise<WebsearchConfig> {
 	if (!config.auto) return config;
@@ -72,7 +79,13 @@ async function configWithNativeRoute(
 	const searchModel = choice?.fallbackModel
 		? { model: choice.model, fallbackModel: choice.fallbackModel }
 		: choice && { model: choice.model };
-	const nativeEntries = await buildNativeEntries(ctx?.model, ctx?.modelRegistry, signal, searchModel);
+	const nativeEntries = await buildNativeEntries(
+		ctx?.model,
+		ctx?.modelRegistry,
+		signal,
+		searchModel,
+		ctx?.sessionManager?.getSessionId(),
+	);
 	return nativeEntries.length > 0 ? { ...config, providers: [...nativeEntries, ...config.providers] } : config;
 }
 
@@ -117,7 +130,7 @@ export function createWebSearchTool(getConfig: ConfigProvider, options: WebSearc
 				return { content: [{ type: "text", text: message }], details };
 			}
 
-			const loaded = getConfig();
+			const loaded = await getConfig(ctx);
 			if (!loaded.ok) {
 				const details = searchErrorDetails(params.query, loaded.message, loaded.reason);
 				return { content: [{ type: "text", text: loaded.message }], details };
@@ -195,7 +208,7 @@ export function createWebSearchTool(getConfig: ConfigProvider, options: WebSearc
 function withFreeChainGuidance(text: string, details: SearchDetails, ctx: ExtensionContext): string {
 	const blocked = (details.attempts ?? []).filter((attempt) => attempt.blocked || attempt.skipped);
 	if (blocked.length === 0 || !details.error) return text;
-	const paths = websearchConfigPaths(ctx.cwd ?? process.cwd(), homedir());
+	const paths = websearchConfigPaths(ctx.cwd ?? process.cwd(), homedir(), ctx.isProjectTrusted());
 	return [
 		text,
 		"",

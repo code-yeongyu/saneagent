@@ -160,6 +160,7 @@ import {
 	createCompactionSummaryMessage,
 	createCustomMessage,
 } from "./messages.ts";
+import { annotateCompactionUserLanguage, compactionReplyLanguageFields } from "./compaction-reply-language.ts";
 
 /**
  * Whether `value` is plain JSON: null, booleans, finite numbers, strings, arrays of those, and objects
@@ -366,6 +367,10 @@ export interface CompactionEntry<T = unknown> extends SessionEntryBase {
 	fromHook?: boolean;
 	/** Complete prompt and tool state at this compaction boundary. */
 	systemMessage?: SystemMessage;
+	/** The reply language of the context this compaction replaced (omo#11527, omo#12625). */
+	userLanguage?: string;
+	/** Whether the user explicitly asked for userLanguage, rather than writing in it. */
+	userLanguageRequested?: boolean;
 	/** The session's first user message, when it lies before the kept window (oh-my-openagent#9570). */
 	firstUserMessage?: SessionBrief;
 }
@@ -979,6 +984,7 @@ function projectSession(
 					: projectContextEntry(sourceEntry, edits.get(sourceEntry.id)),
 		}),
 	);
+	annotateCompactionUserLanguage(projectedEntries[0], path);
 	const recoveryIndex = path.findLastIndex(
 		(entry) =>
 			entry.type === "compaction" &&
@@ -2700,6 +2706,7 @@ export class SessionManager {
 			usage,
 			fromHook,
 			...(systemMessage ? { systemMessage: { ...systemMessage, timestamp: new Date(timestamp).getTime() } } : {}),
+			...compactionReplyLanguageFields(this._replyLanguageContext()),
 			...(firstUserMessage ? { firstUserMessage } : {}),
 		};
 		this._appendEntry(entry, undefined, undefined, () =>
@@ -3097,6 +3104,18 @@ export class SessionManager {
 	 */
 	private _structuralProjection(): SessionProjection {
 		return projectSession(this._tokenEntries(), this.leafId, undefined, this._structuralBranch()).projection;
+	}
+
+	/**
+	 * The leaf path's context with the user's own words in it, for reading the reply language a compaction records
+	 * (omo#11527): a loaded entry is a skeleton whose user content is a page token, and a live entry's long text is a
+	 * resident-store token, so the structural projection alone reads no language from either.
+	 */
+	private _replyLanguageContext(): AgentMessage[] {
+		const branch = this._hydrate(this._structuralBranch());
+		return projectSession(branch, this.leafId, undefined, branch).projection.messages.map((message) =>
+			message.role === "user" ? this.residentStore.materialize(message) : message,
+		);
 	}
 
 	/** The leaf path's projection with its bodies, for a journaled branch move's installed messages (senpi#7775). */

@@ -72,6 +72,7 @@ function createCommandFixture(initialPhases: TodoPhase[] = [], options: { editor
 			},
 			editor: vi.fn(async () => options.editorText),
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionCommandContext;
 
 	const handler = commands.get("todo");

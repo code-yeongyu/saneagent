@@ -445,8 +445,20 @@ if (process.platform !== "win32") fs.chmodSync(piPath, 0o755);
 		}
 	});
 
-	it("allows local package install to initialize fresh project settings", async () => {
-		await main(["install", "-l", packageDir]);
+	it("refuses a local package install in a fresh folder that nobody trusted", async () => {
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			await expect(main(["install", "-l", packageDir])).resolves.toBeUndefined();
+			const stderr = errorSpy.mock.calls.map(([message]) => String(message)).join("\n");
+			expect(stderr).toContain("Project is not trusted. Use --approve to modify local package config.");
+			expect(existsSync(join(projectDir, CONFIG_DIR_NAME, "settings.json"))).toBe(false);
+		} finally {
+			errorSpy.mockRestore();
+		}
+	});
+
+	it("allows a trusted local package install to initialize fresh project settings", async () => {
+		await main(["install", "-l", packageDir, "--approve"]);
 
 		const settingsPath = join(projectDir, CONFIG_DIR_NAME, "settings.json");
 		const settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as { packages?: string[] };
