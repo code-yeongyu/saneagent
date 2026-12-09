@@ -82,6 +82,13 @@ describe("project content is read only on a decided trust", () => {
 		expect(existsSync(join(cwd, CONFIG_DIR_NAME, "settings.json"))).toBe(false);
 	});
 
+	it("a 'do not trust' saved after a clean folder opened is the basis read first, before any trust read", async () => {
+		const cwd = folder("clean-then-no");
+		const settings = await open(cwd);
+		await new ProjectTrustStore(agentDir).set(cwd, false);
+		expect(settings.getProjectTrustBasis()).toBe("untrusted");
+	});
+
 	it("a saved 'do not trust' wins even when nothing is gated", async () => {
 		const cwd = folder("saved-no");
 		await new ProjectTrustStore(agentDir).set(cwd, false);
