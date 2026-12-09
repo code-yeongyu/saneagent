@@ -38,6 +38,47 @@ test("a digit-less hex id seen under an id key is masked where it is embedded; s
 	assert.deepEqual(out, [{ id: "<id:1>" }, { turnKey: "1:<id:1>" }, { id: "<id:2>" }, { text: "a facade" }]);
 });
 
+// omo#12204: entry ids are random hex, so about 1 in 2600 has no digit; it must get its token where it is embedded too.
+test("a digit-less 8-hex id under an id key gets the same token where it is embedded as an id with a digit", () => {
+	const normalize = createNormalizer();
+	const out = normalize([
+		{ id: "d1303e80" },
+		{ turnKey: "1:d1303e80" },
+		{ id: "afcecdff" },
+		{ turnKey: "1:afcecdff" },
+		{ parentId: "deadbeef" },
+		{ ref: "entry/deadbeef" },
+		{ toolCallId: "cafebabe" },
+		{ text: "result of cafebabe" },
+	]);
+	assert.deepEqual(out, [
+		{ id: "<id:1>" },
+		{ turnKey: "1:<id:1>" },
+		{ id: "<id:2>" },
+		{ turnKey: "1:<id:2>" },
+		{ parentId: "<id:3>" },
+		{ ref: "entry/<id:3>" },
+		{ toolCallId: "<id:4>" },
+		{ text: "result of <id:4>" },
+	]);
+});
+
+test("hex-letter words stay prose: short keyed words and unkeyed 8-hex words are never rewritten in text", () => {
+	const normalize = createNormalizer();
+	const out = normalize([
+		{ id: "facade" },
+		{ id: "deface" },
+		{ text: "they deface the facade" },
+		{ text: "a baddecaf note" },
+	]);
+	assert.deepEqual(out, [
+		{ id: "<id:1>" },
+		{ id: "<id:2>" },
+		{ text: "they deface the facade" },
+		{ text: "a baddecaf note" },
+	]);
+});
+
 test("a value under an id key that is not a bare uuid is one id, owner ids with a pid prefix included", () => {
 	const normalize = createNormalizer();
 	const out = normalize([{ ownerId: `47635:${U1}` }, { ownerId: `55542:${U1}` }, { sessionId: U1 }]);
