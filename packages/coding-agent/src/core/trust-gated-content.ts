@@ -2,11 +2,21 @@ import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { CONFIG_DIR_NAME } from "../config.ts";
 import { MAX_PARENT_CONFIG_SEARCH_DEPTH } from "../nearest-parent-config.ts";
-import { canonicalizePath, resolvePath } from "../utils/paths.ts";
-import { resolveInstructionScope } from "./instruction-scope.ts";
+import { resolvePath } from "../utils/paths.ts";
+import { configuredInstructionStopAt, instructionKeyOf } from "./instruction-scope.ts";
 import { stripBom } from "../utils/text.ts";
 import { PROJECT_RULE_SUBDIRS, RULE_FILE_EXTENSIONS } from "./extensions/builtin/rules/rules/constants.ts";
-import { exists, lstatEntry, readText, runAsync, runSync, type Walk } from "./trust-walk.ts";
+import {
+	exists,
+	type FolderProbe,
+	lstatEntry,
+	readText,
+	realPath,
+	runAsync,
+	runReadingSync,
+	runSync,
+	type Walk,
+} from "./trust-walk.ts";
 
 /**
  * The ONE definition of project content that asks for a trust decision, shared by the trust check, the settings
@@ -45,8 +55,8 @@ function projectConfigDirNames(): string[] {
 	return [...new Set([CONFIG_DIR_NAME, ...TRUST_GATED_PROJECT_CONTENT.configDirs])];
 }
 
-function homeDirectory(home?: string): string {
-	return canonicalizePath(resolvePath(home ?? (process.env.HOME || homedir())));
+function* homeDirectory(home?: string): Walk<string, FolderProbe> {
+	return yield* realPath(resolvePath(home ?? (process.env.HOME || homedir())));
 }
 
 /** True when `dir` (canonical) is the user's home or a folder above it: never a project (#2465). */
@@ -61,12 +71,13 @@ const WORLD_WRITABLE = 0o002;
  * `<cfg>` is a real directory (a symlinked `<cfg>` is skipped). An ancestor `<cfg>` inside a world-writable folder
  * (such as `/tmp`) is ignored, since any local user can create it; cwd's own `<cfg>` always counts.
  */
-function* projectSettingsDirectory(cwd: string, home: string, stopAt: string | undefined): Walk<string> {
+function* projectSettingsDirectory(cwd: string, home: string, stopAt: string | undefined): Walk<string, FolderProbe> {
 	const startDir = resolvePath(cwd);
 	const canWriteCheck = process.platform !== "win32";
 	let currentDir = startDir;
 	for (let depth = 0; depth <= MAX_PARENT_CONFIG_SEARCH_DEPTH; depth += 1) {
-		if (canonicalizePath(currentDir) === home) break;
+		const realDir = yield* realPath(currentDir);
+		if (realDir === home) break;
 		const configDir = join(currentDir, CONFIG_DIR_NAME);
 		const configStat = yield* lstatEntry(configDir);
 		if (configStat?.isDirectory === true) {
@@ -76,7 +87,7 @@ function* projectSettingsDirectory(cwd: string, home: string, stopAt: string | u
 		}
 		const parentDir = dirname(currentDir);
 		// omo#15455: `stopAt` is the last folder the walk reads (inclusive, canonical); nothing above it is a project.
-		if (parentDir === currentDir || (stopAt !== undefined && canonicalizePath(currentDir) === stopAt)) break;
+		if (parentDir === currentDir || (stopAt !== undefined && realDir === stopAt)) break;
 		currentDir = parentDir;
 	}
 	return join(startDir, CONFIG_DIR_NAME);
@@ -87,8 +98,8 @@ function* projectSettingsSource(
 	cwd: string,
 	homeDir: string | undefined,
 	stopAt: string | undefined,
-): Walk<ProjectSettingsSource | undefined> {
-	const directory = yield* projectSettingsDirectory(cwd, homeDirectory(homeDir), stopAt);
+): Walk<ProjectSettingsSource | undefined, FolderProbe> {
+	const directory = yield* projectSettingsDirectoryFrom(cwd, homeDir, stopAt);
 	const jsoncPath = join(directory, "settings.jsonc");
 	if (yield* exists(jsoncPath))
 		return { path: jsoncPath, format: "jsonc", reason: "explicit-jsonc", scope: "project" };
@@ -97,8 +108,17 @@ function* projectSettingsSource(
 	return undefined;
 }
 
+/** `projectSettingsDirectory` below `homeDir` (the user's home when absent), resolved to its real path first. */
+function* projectSettingsDirectoryFrom(
+	cwd: string,
+	homeDir: string | undefined,
+	stopAt: string | undefined,
+): Walk<string, FolderProbe> {
+	return yield* projectSettingsDirectory(cwd, yield* homeDirectory(homeDir), stopAt);
+}
+
 export function resolveProjectSettingsDirectory(cwd: string, homeDir?: string, stopAt?: string): string {
-	return runSync(projectSettingsDirectory(cwd, homeDirectory(homeDir), stopAt));
+	return runSync(projectSettingsDirectoryFrom(cwd, homeDir, stopAt));
 }
 
 export function resolveProjectSettingsSource(
@@ -110,7 +130,7 @@ export function resolveProjectSettingsSource(
 }
 
 /** The nearest folder at or above `dir` that holds `.git`, as spelled; undefined outside a repository. */
-function* findGitRepoRoot(dir: string): Walk<string | undefined> {
+function* findGitRepoRoot(dir: string): Walk<string | undefined, FolderProbe> {
 	let currentDir = dir;
 	while (!(yield* exists(join(currentDir, ".git")))) {
 		const parentDir = dirname(currentDir);
@@ -125,16 +145,18 @@ function* findGitRepoRoot(dir: string): Walk<string | undefined> {
  * the filesystem root), stopping below the user's home. The ONE walk both the trust check and the loader use (#3420
  * review): paths stay as spelled, and each folder's real path decides whether it is home or above.
  */
-export function* agentsSkillDirs(cwd: string, stopAt?: string): Walk<string[]> {
-	const homeDir = homeDirectory();
+export function* agentsSkillDirs(cwd: string, stopAt?: string): Walk<string[], FolderProbe> {
+	const homeDir = yield* homeDirectory();
 	const startDir = resolvePath(cwd);
 	const gitRepoRoot = yield* findGitRepoRoot(startDir);
 	const dirs: string[] = [];
 	let currentDir = startDir;
-	while (!isHomeOrAboveDir(canonicalizePath(currentDir), homeDir)) {
+	for (;;) {
+		const realDir = yield* realPath(currentDir);
+		if (isHomeOrAboveDir(realDir, homeDir)) break;
 		dirs.push(join(currentDir, ".agents", "skills"));
 		if (currentDir === gitRepoRoot) break;
-		if (stopAt !== undefined && canonicalizePath(currentDir) === stopAt) break;
+		if (stopAt !== undefined && realDir === stopAt) break;
 		const parentDir = dirname(currentDir);
 		if (parentDir === currentDir) break;
 		currentDir = parentDir;
@@ -168,10 +190,11 @@ function* importsClaudeMcpConfig(agentDir: string): Walk<boolean> {
 
 function* trustGatedContent(cwd: string, agentDir: string): Walk<string[]> {
 	const found = new Set<string>();
-	const currentDir = canonicalizePath(resolvePath(cwd));
-	if (!isHomeOrAboveDir(currentDir, homeDirectory())) {
+	const currentDir = yield* realPath(resolvePath(cwd));
+	if (!isHomeOrAboveDir(currentDir, yield* homeDirectory())) {
 		const home = process.env.HOME || homedir();
-		const stopAt = resolveInstructionScope({ agentDir, env: process.env, homeDir: home }).stopAt;
+		const stopAtPath = configuredInstructionStopAt({ agentDir, env: process.env });
+		const stopAt = stopAtPath === undefined ? undefined : instructionKeyOf(yield* realPath(stopAtPath));
 		const settings = yield* projectSettingsSource(cwd, home, stopAt);
 		if (settings !== undefined) found.add(settings.path);
 		const names = [...TRUST_GATED_PROJECT_CONTENT.files, ...TRUST_GATED_PROJECT_CONTENT.directories];
@@ -195,7 +218,7 @@ function* trustGatedContent(cwd: string, agentDir: string): Walk<string[]> {
  * whether a root `.mcp.json` is loaded, so a probe must name the session's own, never the process default.
  */
 export function listTrustGatedProjectContent(cwd: string, agentDir: string): string[] {
-	return runSync(trustGatedContent(cwd, agentDir));
+	return runReadingSync(trustGatedContent(cwd, agentDir));
 }
 
 export function listTrustGatedProjectContentAsync(cwd: string, agentDir: string): Promise<string[]> {

@@ -83,7 +83,7 @@ import { parseSettingsJson } from "./settings-json.ts";
 import { withoutOverride } from "./settings-overrides.ts";
 import { misplacedSettingsKeyWarnings } from "./settings-misplaced-keys.ts";
 import { removeRetiredSettingsKeys, writeRawScopedSettings } from "./settings-retired-keys.ts";
-import { exists, runSync, type Walk } from "./trust-walk.ts";
+import { exists, type FolderProbe, runSync, type Walk } from "./trust-walk.ts";
 import {
 	ASK_USER_DEFAULT_TIMEOUT_MINUTES,
 	ASK_USER_MAX_TIMEOUT_MINUTES,
@@ -519,7 +519,10 @@ export function resolveSettingsSource(
 }
 
 /** The settings file one folder selects: `settings.jsonc` wins over `settings.json`. */
-function* settingsSourceIn(directory: string, scope: SettingsScope): Walk<SettingsSourceSelection | undefined> {
+function* settingsSourceIn(
+	directory: string,
+	scope: SettingsScope,
+): Walk<SettingsSourceSelection | undefined, FolderProbe> {
 	const jsoncPath = join(directory, "settings.jsonc");
 	if (yield* exists(jsoncPath)) return { path: jsoncPath, format: "jsonc", reason: "explicit-jsonc", scope };
 	const jsonPath = join(directory, "settings.json");

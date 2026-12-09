@@ -37,8 +37,26 @@ const STOP_AT_ENV_SUFFIX = "CONTEXT_FILES_STOP_AT";
 
 /** Compares directories by their real path, ignoring case where the filesystem does (Windows). */
 export function instructionPathKey(path: string): string {
-	const real = canonicalizePath(resolvePath(path));
+	return instructionKeyOf(canonicalizePath(resolvePath(path)));
+}
+
+/** The key of a path that is already real: lowercased where the filesystem ignores case (Windows). */
+export function instructionKeyOf(real: string): string {
 	return process.platform === "win32" ? real.toLowerCase() : real;
+}
+
+/**
+ * The last directory an upward walk reads, as the environment (over the settings) names it, resolved against the agent
+ * dir but not yet real; undefined when none is named. `resolveInstructionScope` keys it with `instructionPathKey`.
+ */
+export function configuredInstructionStopAt(input: {
+	settings?: InstructionScopeSettings;
+	agentDir: string;
+	env?: NodeJS.ProcessEnv;
+}): string | undefined {
+	const envStopAt = envValue(STOP_AT_ENV_SUFFIX, input.env ?? process.env)?.trim();
+	const configured = envStopAt ? envStopAt : input.settings?.stopAt?.trim();
+	return configured ? resolvePath(configured, input.agentDir) : undefined;
 }
 
 function envFlag(value: string | undefined): boolean | undefined {
@@ -71,12 +89,11 @@ export function resolveInstructionScope(input: {
 }): InstructionScope {
 	const env = input.env ?? process.env;
 	const agentDirOnly = envFlag(envValue(AGENT_DIR_ONLY_ENV_SUFFIX, env)) ?? input.settings?.agentDirOnly === true;
-	const envStopAt = envValue(STOP_AT_ENV_SUFFIX, env)?.trim();
-	const configuredStopAt = envStopAt ? envStopAt : input.settings?.stopAt?.trim();
+	const stopAt = configuredInstructionStopAt({ ...input, env });
 	const homeDir = input.homeDir ?? homedir();
 	return {
 		agentDirOnly,
-		...(configuredStopAt ? { stopAt: instructionPathKey(resolvePath(configuredStopAt, input.agentDir)) } : {}),
+		...(stopAt === undefined ? {} : { stopAt: instructionPathKey(stopAt) }),
 		homeDir,
 	};
 }

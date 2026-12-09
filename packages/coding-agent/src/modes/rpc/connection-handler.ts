@@ -2711,6 +2711,7 @@ export function createRpcConnectionHandler(
 						provider: command.provider,
 						name: command.name,
 						cwd: session.cwd,
+						projectTrusted: await session.settingsManager.refreshProjectTrust(),
 						store: session.modelRegistry.authStorage,
 					});
 					return success(id, "test_provider_account", { check });
