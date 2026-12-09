@@ -1,3 +1,96 @@
+## 2026-12-08 - Project trust covers what a project actually loads
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/interactive-mode.ts`: `maybeSaveImplicitProjectTrustAfterReload` and the `autoTrustOnReloadCwd` option are removed: a reload never saves a trust decision. A reload that found trust-requiring content in a folder the session trusted only implicitly opens the `/trust` selector (`askForProjectTrustAfterReload`) unless a decision is saved for the folder. The trust warning passes the session's agent dir to `hasTrustRequiringProjectResources`.
+
+### Why
+
+- Project content that appears during a session must wait for the person's decision; the terminal's startup prompt cannot draw over the running TUI, so the TUI asks with its own selector.
+
+### Why an extension could not handle it
+
+- These are the interactive mode's own trust checks and reload flow.
+
+### Expected merge conflict zones
+
+- LOW: `handleReloadCommand`, `askForProjectTrustAfterReload` (replacing `maybeSaveImplicitProjectTrustAfterReload`), `renderProjectTrustWarningIfNeeded` and the `InteractiveModeOptions` interface in `interactive-mode.ts`.
+
+## 2026-11-24 - A terminal's fallback control socket stays in the temp directory 4 bytes longer (senpi#3758)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/session-control-registry.ts`: when `<agentDir>/rpc/tui/t-<16hex>.sock` is too long for `sun_path`, `resolveTuiSocket` now puts the socket directly in `<tmpdir>/senpi-rpc-<8hex>/` (no `tui/` level), falling back to `/tmp/senpi-rpc-<8hex>/` only when that is too long as well. A temp directory of up to 60 bytes (was 56) now holds the socket. The directory is still checked to be a private 0700 directory of this user.
+- `scripts/run-tests.mjs`: the run-scoped temp root is sized against the same layout without the `tui/` level.
+
+### Why
+
+- The `tui/` level added 4 bytes and no isolation, because the per-agent directory holds only TUI sockets and their secrets. Leaving the owned temp directory for the shared `/tmp` is what #3064 set out to avoid. Under a long TMPDIR, the regression test's 58-byte temp root fell back to `/tmp` even though a 101-byte path inside it fits. The test now builds roots at exactly the boundary (60 and 61 bytes) under a short base, so it gives the same result on every host.
+
+### Why an extension could not handle it
+
+- The socket path is chosen in core while the terminal's control endpoint registers; no extension hook decides it.
+
+### Expected merge conflict zones
+
+- LOW: `session-control-registry.ts` is fork-only.
+
+## 2026-11-22 - Interactive shutdown waits for queued settings writes (omo#9630)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/interactive-mode.ts`: normal interactive shutdown awaits `SettingsManager.flush()` after session teardown and before `process.exit()`.
+
+### Why
+
+- A thinking-level change queues its per-model writes; when another writer held the state lock, the write retried asynchronously and a double Ctrl+C exited before it landed, so the next session started at the old level.
+
+### Why an extension could not handle it
+
+- The TUI owns the exit ordering; an extension cannot delay `process.exit()` on this path.
+
+### Expected merge conflict zones
+
+- LOW: `InteractiveMode.shutdown` in `interactive-mode.ts`.
+
+## 2026-11-22 - TUI-only control commands are deliberately excluded from the method-class table (senpi#6160)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/session-control-method-exclusions.ts` (new): `TUI_METHOD_CLASS_EXCLUSIONS`, the commands the TUI endpoint's `get_protocol_info.commands` lists that `RPC_METHOD_CLASS` deliberately does not classify, each with its recorded reason: `subscribe` is per-connection feed state under the `subscribe_sessions` rule (a forwarder serves the stream itself); the four presenter client records (`mcp_presenter_context`, `mcp_form_presented`, `mcp_form_response`, `mcp_form_sync`) are decided by the delegated-connection gate's `answer` grant outside the table (senpi#4249 R-1b); `mcp_presenter_secret_answer` is a sealed secret answer (senpi#6086): absent from `RPC_METHOD_CLASS`, admitted as a private record through the delegated-connection gate under the `answer` grant (`delegation_not_granted` without it), and then authorized by the presenter authority only for the connection the secret was presented to (a local raiser-lane presenter or an enrolled same-account sealed holder). The module header now scopes the relay's `method_unclassified` refusal to `subscribe` and names the gate's own refusals (`delegation_not_granted`, `delegation_unclassified`) for the presenter records.
+- `packages/coding-agent/src/modes/interactive/session-control-commands.ts`: exports `TUI_CONTROL_COMMANDS` so the coverage test consumes the exact advertised list.
+- `packages/coding-agent/test/rpc/tui-method-class-coverage.test.ts` (new): every advertised command is either classified in the table or excluded with a reason, and every exclusion is still advertised, absent from the table, and states a non-empty reason; and an exclusion's reason says the delegated gate decides it exactly when `privatePresenterVerdict` admits it under the `answer` grant.
+
+### Why
+
+- senpi#6160: since #6159 the endpoint advertises the host's `method_classes` table, but its command list also names the six commands above, so how a remote relay treated them (`method_unclassified` for `subscribe`, the delegated gate for the presenter records) was an omission rather than a decision. `RPC_METHOD_CLASS` and its digest are unchanged (one table, one digest for both endpoint kinds), and `RPC_METHOD_CLASSES_VERSION` needs no bump because no class meaning changed.
+
+### Why an extension could not handle it
+
+- The endpoint's `commands` list and the shared table are core surfaces; an extension can neither classify records for a relay nor carry the engine-side exclusion record the test enforces.
+
+### Expected merge conflict zones
+
+- LOW: the `TUI_CONTROL_COMMANDS` export in `session-control-commands.ts`; the two new files have no overlap.
+
+## 2026-11-13 - Project trust covers every settings file the engine loads
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/interactive-mode.ts`: a reload no longer saves project trust implicitly; when gated content appears in a folder that started with none, the `/trust` selector asks for a decision.
+
+### Why
+
+- Project trust now covers every settings file the engine loads; project content is read after a trust decision.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/modes/interactive/interactive-mode.ts` owns the reload flow and the trust notice.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/modes/interactive/interactive-mode.ts`: the reload handler and the project-trust notice.
+
 ## 2026-12-08 - Project skills held back by trust get their own startup notice (senpi#8422)
 
 ### What changed

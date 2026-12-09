@@ -1,10 +1,10 @@
 {
 	"name": "@code-yeongyu/senpi-install",
-	"version": "2026.12.8",
+	"version": "2026.12.9",
 	"private": true,
 	"description": "Lockfile root used by the Pi installer and updater.",
 	"dependencies": {
-		"@code-yeongyu/senpi": "2026.12.8"
+		"@code-yeongyu/senpi": "2026.12.9"
 	},
 	"overrides": {
 		"protobufjs": "7.6.5",

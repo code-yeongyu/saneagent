@@ -1,14 +1,25 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.9] - 2026-12-09
 
 ### Breaking Changes
 
+- `createRemoteToolHost({ epoch })` and `createHandLink(..., epoch)` take an epoch provider (`() => number`) instead of a number; `createEpochGate(epoch, send)` takes the provider too. Pass `() => n` for a fixed epoch.
+
 ### Added
+
+- The loop-hook link sends `hook.cancel` when a caller aborts a hook call, and the hand's runner receives an `AbortSignal` that it aborts ([#6753](https://github.com/code-yeongyu/senpi/pull/6753))
 
 ### Changed
 
 ### Fixed
+
+- A claim winner that died before raising its epoch floor no longer strands the scope (`src/execution/remote-epoch.ts`, senpi#5860): `ownerOf(scope)` may return the owner's recorded epoch, and the hand acks a raise by the owner of record up to exactly that epoch at any step from the floor. A raise above the recorded epoch or by anyone else is still refused, a floor never lowers, and every earlier owner stays fenced. When a raise's epoch is above the hand's copy of the record, the hand re-reads the record once (coalesced per scope) before deciding; a raise at or below the copy never triggers a read. With no floor yet, an earlier instance of the record's owner opens the floor at the recorded epoch, never its own lower one. The record is read before the raise joins the ledger's admission line, so a slow read never holds a ledger step. A raise by the record's principal below its recorded epoch is acked with the floor in force, and the session's floor gate (`src/execution/remote-epoch-gate.ts`) reads that answer as `epoch_superseded`.
+- A scope whose owner record was removed no longer lets the owner the hand last read raise its epoch floor (senpi#6040). The fence keeps the newest record read per scope, a removal included, and decides a raise at its turn on that newest read (unless the copy names a higher epoch). A missing copy, or a removal the newest read found, names no owner: a raise arriving then reads the record again, and a raise already on the admission line with no read of its own is refused `peer_unauthorized`.
+- A failed owner-record read no longer leaves the session's floor gate waiting for a resend (senpi#6040). Each attempt is bounded by `OWNER_RECORD_READ_TIMEOUT_MS` (the `AbortSignal` passed to `refreshOwner` aborts when an attempt is abandoned there), and a `refreshOwner` that rejects, throws synchronously or times out is tried again, up to `OWNER_RECORD_READ_ATTEMPTS` attempts with doubling backoff from `OWNER_RECORD_READ_BACKOFF_MS` (all three exported). Only then does the hand refuse the floor `peer_unauthorized` and report an `OwnerRecordReadError` (exported, with the last attempt's error as `cause`) to the executor's `onFault`.
+- A sender holds at most one owner-record read in flight, so it cannot force reads in parallel by raising on many scopes or epochs; a read that found no record for a scope with no copy and no earlier read is not kept (every raise there reads again), and a kept read is dropped only once a copy naming an epoch catches up with a read naming one: a later epoch, or the read's own principal at its epoch. A copy naming another principal at the read's epoch names no owner until a newer read decides (senpi#6040).
+- `ScopeOwner`, the type `ownerOf` and `refreshOwner` return, is exported from the package index (senpi#6040).
+- A tool call re-delivered at an older epoch after a same-instance reclaim is re-issued at the current epoch instead of ending as refused (senpi#6034). `createRemoteToolHost`'s `epoch` option is now an epoch provider (`() => number`), read at each transmission, and a scope lane's floor is raised again once the epoch rose. Invokes, file operations, aborts and acks carry the epoch the hand acked on their lane, never one the provider rose to while that floor's answer was on its way: such a send asks the newer floor and waits for its ack first. The hand's `epoch_fenced` refusal echoes the refused message's `epoch` and the scope's `floor` (`RemoteRefused.epoch` / `.floor`). A refusal echoing an epoch below the session's current one re-issues the same execution id at the current epoch, at most once per epoch; any other refusal ends the call as before. A refusal is never recorded on the hand.
 
 ### Removed
 

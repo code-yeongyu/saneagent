@@ -1,3 +1,46 @@
+## 2026-12-08 - The Python permission core checks the whole module registry (senpi#4507)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/py/registry_ledger.py` (new): records every name in the interpreter's module dict and the exact object it maps to, extends that record only through `importlib._bootstrap._find_and_load` for a name absent when its load began, and reports the first name added outside a load or recorded name removed or rebound. A registry left changed while nothing was enforced is recorded again at the next enforced decision. It also pins by identity what admission rests on (the `_find_and_load` binding and the class of `importlib._bootstrap`, the code, defaults, closure contents and globals of its own functions), the `sys` registry attributes and the `sys.meta_path`/`sys.path_hooks` entries; a module-entry mismatch refuses while it stands and a registry restored to the record by identity decides again, while a rebound loader or a changed hook list latches once a decision detects it and is reported at every later decision, even once undone (a change made and undone between two decisions is not observed).
+- `packages/senpi-codemode/src/kernels/py/interpose.py`: makes the imports its guarded paths make on first use (`FIRST_USE_IMPORTS`: `importlib.readers`, and from Python 3.13 `importlib.resources._adapters`, which `importlib.resources.files` defers) before the ledger is taken, and every enforced decision refuses through `tamper` when the ledger reports a change; the install-time name comparison and the untyped hook-list refusal are gone.
+- `packages/senpi-codemode/src/kernels/py/permission_bridge.py`: `ImportRegistryTamperError`, a `CellPermissionError` carrying the change's kind and key, raised by the new `tamper` argument of `install`.
+- `packages/senpi-codemode/src/kernels/py/permission-core.md`: documents the above.
+
+### Why
+
+- Only the names present at install were compared, so a cell holding the real `sys.modules` through a base descriptor could add a name unnoticed (senpi#4507). This must be closed before the core is enforced in production (senpi#6433).
+
+### Why an extension could not handle it
+
+- The interposition layer is the kernel's own permission boundary; it runs before any user code.
+
+### Expected merge conflict zones
+
+- LOW: `interpose.py` `install` signature, `active()` and the registry capture next to `import_codes`; senpi#6433 touches the same file.
+
+## 2026-12-05 - Eval kernels run Git Bash for a bare bash on Windows (Fixes oh-my-openagent#10894, senpi#3990)
+
+### What changed
+
+- `packages/senpi-codemode/src/extension/kernel-path-env.ts`: new `kernelShellEnv`, the shell environment every kernel child gets through the session environment. It keeps the bundled `bun` directory (omo#9362). On win32 it resolves the bash the bash tool uses, in `getShellConfig`'s order: the `shellPath` setting, then `SENPI_GIT_BASH_PATH`, then the Git for Windows install, then `bash.exe` on PATH. The PATH step scans PATH in-process and skips the `System32`/`Sysnative` WSL launcher instead of running `getShellConfig`'s synchronous `where bash.exe` (up to 5 s) while the runtime is created. The `shellPath` setting is read through a callback that runs only on win32, so macOS and Linux read no settings files for it. It puts that bash's directory first, once, only when the directory is a Git-style `bin` that holds `bash.exe` and `sh.exe` and no `find.exe`/`sort.exe`/`timeout.exe` that would shadow System32 for every kernel child. On win32 it also names that bash to the Python kernel (`SENPI_KERNEL_BASH`), even when its directory does not qualify for PATH. A missing bash, a missing configured path, or the WSL launcher changes nothing, and other platforms are unchanged. After the security read: a candidate counts only when it is absolute (a relative `shellPath`, `SENPI_GIT_BASH_PATH` or PATH entry would be the kernel's working directory, a project's own `bash.exe`), the install and PATH steps probe only local drive paths (never a UNC or device path), only the Git install or a configured path may go first on PATH (a bash found on PATH is named, never promoted), the launcher is matched as `<SystemRoot>\System32|Sysnative\bash.exe` after normalizing (or under `C:\Windows`), and on win32 `SENPI_KERNEL_BASH` is always set, empty when there is no bash, so an inherited value never applies. `sessionShellPath(ctx)` reads `shellPath` the way the session's bash tool does: from this session's agent dir, and from project settings only when the project is trusted.
+- `packages/senpi-codemode/src/extension/runtime-factory.ts`: the session environment uses `kernelShellEnv({ readShellPath: () => sessionShellPath(ctx) })` in place of the local `bundledBunPathEntry`.
+- `packages/senpi-codemode/src/kernels/py/prelude.py`: at startup the kernel reads and removes `SENPI_KERNEL_BASH`, so cells and their children never see it. On Windows a bare `bash`/`sh` in `subprocess.Popen` and `asyncio.windows_utils.Popen` (used by `asyncio.create_subprocess_exec`) argv or command lines runs exactly that bash, and `%%bash`/`%%sh` run it with `-c`, the bash tool's launch, instead of going through cmd.exe. A command line's head may be followed by any whitespace or be quoted. Without a named bash nothing is patched; POSIX is unchanged.
+- `packages/senpi-codemode/test/kernel-path-env.test.ts`, `test/py-prelude-windows-bare-shell.test.ts`: Windows lookup is simulated with temp-dir PATHs and fake `bash.exe`/`sh.exe` files, including the Git for Windows install, a configured `shellPath`, `SENPI_GIT_BASH_PATH`, a usr\bin-like directory with coreutils and a WSL launcher ahead of it on PATH; `sessionShellPath` runs against temp agent and project settings, trusted and untrusted. The prelude loads as a module; its helpers, its Windows install (with a stand-in `asyncio.windows_utils`), `%%bash` launch and environment removal run with a host-named fake bash, and a live kernel shows `main()` consumes the name.
+- `packages/senpi-codemode/.gitignore`: ignore `__pycache__/` and `*.pyc` so a compiled prelude never gets committed.
+
+### Why
+
+- A default Git for Windows install puts only `Git\cmd` on PATH, so a bare `bash` in a cell resolved to `C:\Windows\System32\bash.exe`, the WSL launcher, and booted the WSL VM. The bash tool never did that because it resolves through `getShellConfig`. In Python, CreateProcess searches System32 before PATH, so the PATH entry alone does not reach list-form `subprocess` calls. The review follow-ups (senpi#3990) removed settings reads off Windows, the blocking `where` call at runtime creation, and the narrow command-line parsing, and covered the Windows install.
+
+### Why an extension could not handle it
+
+- The kernel environment and the embedded Python prelude are built inside this package before any cell runs.
+
+### Expected merge conflict zones
+
+- The `sessionEnv` line in `runtime-factory.ts`, the `%%bash` branch of `_magic_cell`, and `_shell` plus `main` in `prelude.py`.
+
 ## 2026-12-08 - The Python permission layer installs on Windows again (senpi#8395)
 
 ### What changed
