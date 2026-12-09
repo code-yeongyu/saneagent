@@ -2,8 +2,26 @@ function isClaudeOauthTokenName(name: string): boolean {
 	return name === "CLAUDE_CODE_OAUTH_TOKEN" || /^CLAUDE_CODE_OAUTH_TOKEN_\d+$/.test(name);
 }
 
-/** Host API and gateway auth the ambient lane never hands Claude Code (senpi#1195). */
+const BARE_MODE = "CLAUDE_CODE_SIMPLE";
+
+/**
+ * Claude Code's bare mode (`claude --bare` sets it): Claude Code then authenticates only with `ANTHROPIC_API_KEY` or an
+ * `apiKeyHelper` and never reads the OAuth login, so an inherited value silently takes the subscription away from every
+ * lane (senpi#5132). Matched case-insensitively because Windows environment names are.
+ */
+export function withoutBareMode<Environment extends Record<string, string | undefined>>(
+	parent: Environment,
+): Environment {
+	const environment = { ...parent };
+	for (const name of Object.keys(environment)) {
+		if (name.toUpperCase() === BARE_MODE) delete environment[name];
+	}
+	return environment;
+}
+
+/** Host API and gateway auth the ambient lane never hands Claude Code (senpi#1195), and bare mode (senpi#5132). */
 const AMBIENT_STRIPPED = new Set([
+	BARE_MODE,
 	"ANTHROPIC_API_KEY",
 	"ANTHROPIC_AUTH_TOKEN",
 	"ANTHROPIC_BASE_URL",

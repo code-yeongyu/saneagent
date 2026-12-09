@@ -95,6 +95,29 @@ export function syncRuntimeMetadata(
 }
 
 /**
+ * Reserves the file a `switch_session` of `entry` names before the runtime replaces anything (senpi#6495): a file
+ * another handle of this host holds (open, opening or closing) is refused, so two handles never run one transcript.
+ * The returned give-back drops the reservation unless the switch left `entry` on that file; once it did,
+ * `followRunningSession` owns it.
+ */
+export function reserveSwitchTarget(
+	entry: RpcSessionEntry,
+	reservations: Set<string>,
+	sessionPath: string,
+): () => void {
+	const key = canonicalSessionPath(sessionPath, outsideThisMachine);
+	if (key === entry.reservationKey) return () => {};
+	if (reservations.has(key))
+		throw new RpcSessionRegistryError("session_path_in_use", "another handle of this host holds the session file", {
+			reason: "held_by_another_handle",
+		});
+	reservations.add(key);
+	return () => {
+		if (entry.reservationKey !== key) reservations.delete(key);
+	};
+}
+
+/**
  * Brings one entry's stored path, path claim, durable id and cwd in line with the session its runtime runs. Called
  * for every entry by the sync, and for one entry in the same synchronous step as each replacement of its session
  * (senpi#6484), so a reader never finds the record naming a session the handle no longer runs.

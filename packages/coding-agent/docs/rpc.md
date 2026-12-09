@@ -1758,7 +1758,11 @@ The choice is written to the session file (a `custom` entry `hand_selection`) be
 next tool batch then runs on that hand through a remote ToolHost. Choosing the hand the session is already on changes
 nothing. When the session opens again, the recorded hand is applied again. If it cannot be linked then, the session's
 tool calls end as "The hand is unreachable" error results: a chosen hand never falls back to running the calls in this
-process.
+process. Once the directory lists that hand as reachable again, the session's next tool batch links it and runs there,
+with no new `select_hand` (with presence on, the batches wait while the hand is offline and resume on it).
+
+A headless host with a hand directory cannot run the worker session runtime: building one with both is refused at
+startup, because a worker session has no session object here for a hand to take over.
 
 Errors. Each of these carries `errorData.device`, and nothing is recorded:
 
@@ -6639,6 +6643,11 @@ If an extension cancelled the switch:
 {"type": "response", "command": "switch_session", "success": true, "data": {"cancelled": true}}
 ```
 
+On a multi-session host, a switch onto a session file another handle of the same host holds (open, opening or closing) is refused before anything is replaced: both handles keep their sessions and no extension sees a `session_before_switch`.
+```json
+{"type": "response", "command": "switch_session", "success": false, "error": "session_path_in_use", "errorCode": "session_path_in_use", "errorData": {"reason": "held_by_another_handle"}}
+```
+
 #### fork
 
 Create a new fork from a previous user message on the active branch. Can be cancelled by a `session_before_fork` extension event handler. Returns the text of the message being forked from.
@@ -8106,6 +8115,14 @@ model or its default 1M window. Saved assistant messages retain the diagnostic.
 {"type": "message_end", "message": {...}}
 ```
 
+An assistant `message_end` whose reply holds the agent's handoff block (`Ask: ... - wanted: ... For you: ... Now: ... Next: ...`, or `... You need: ... Now: ... Next: ...`) also carries `handoffs`, one object per block (senpi#4077):
+
+```json
+{"type": "message_end", "message": {...}, "handoffs": [{"shape": "claude", "block": "Ask: ... Next: Open the PR.", "ask": "fix the login redirect", "wanted": "users land on the dashboard.", "forYou": "the redirect reads the saved path.", "answer": "the redirect reads the saved path.", "now": "Report the fix.", "next": "Open the PR.", "contentIndex": 0}]}
+```
+
+`shape` is `claude` or `gpt` (the GPT presets' block fills `outcome` and `youNeed` instead of `ask`, `wanted` and `forYou`); a slot the block leaves empty is absent. `block` is the paragraph exactly as written in the text part at `contentIndex`, and `answer` is what the reader needs from it: the `For you` slot, or the outcome followed by `You need`. A client shows the block collapsed: replace `block` in the text with a muted, expandable `Handoff` row naming `now` and `next`, keep `answer` as reply text, and open the row to show `block`. A chat client leaves the row out. The message text itself is unchanged, so a reply without a block has no `handoffs`, and history read through `get_messages` or `get_entries` is parsed the same way with the exported `findHandoffBlocks`.
+
 ### message_update (Streaming)
 
 Emitted during streaming of assistant messages. Contains a delta event without a cumulative message snapshot.
@@ -8799,11 +8816,14 @@ Assignment belongs only to that enrolled principal and live binding; re-enrollme
 including the same device and key enrolling again, or binding replacement requires a
 new assignment. It is not persisted, and a successor host knows no earlier principal.
 
-An account principal is also revoked, with its grants, when the embedding distribution
-reports a sign-out or an account switch, and when `attestedUntil` passes without an
-`account_reattest`. The connection receives `account_refused` with
-`presenter_account_unavailable`, `presenter_account_mismatch`, or `attestation_expired`
-and closes. A revoked grant ends its forms under the outcome rules below: a presented
+An account principal and its grants are revoked on any account-change notification from
+the embedding distribution, including a same-account sign-in. The connection receives
+`account_refused` with `presenter_account_unavailable` after sign-out or
+`presenter_account_mismatch` after an account switch. A same-account sign-in with a
+still-valid attestation also returns `presenter_account_mismatch`; that reason alone does
+not prove the account identity changed. If `attestedUntil` passes without an `account_reattest`,
+the reason is `attestation_expired`. In each case the connection closes.
+A revoked grant ends its forms under the outcome rules below: a presented
 form cancels without human admission, and one not yet presented is a processing
 failure. A dialog belongs to the grant it was created for. A later holder, including
 another device of the same account, never receives or answers a dialog created for
