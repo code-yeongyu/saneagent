@@ -61,6 +61,7 @@ describe("multi-session RPC protocol info", () => {
 					"external_admission_position", // senpi#7590: an admission receipt names its own pending position.
 					"delivery_notice", // senpi#7964: admit_external_message takes deliverAs "notice".
 					"resume_session",
+					"resume_session_guarded_admission_v1",
 					"stream_start_timeout_state", // state carries the effective provider stream-start timeout.
 					"attended",
 					"person_inputs",

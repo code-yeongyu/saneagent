@@ -42,6 +42,7 @@ import {
 	PROVIDER_ACCOUNT_TEST_CAPABILITY,
 	QUEUED_MESSAGE_REVISION_CAPABILITY,
 	RESUME_SESSION_CAPABILITY,
+	GUARDED_RESUME_CAPABILITY,
 	RETAIN_ON_DISCONNECT_CAPABILITY,
 	RETRY_FALLBACK_PROFILE_CAPABILITY,
 	SESSION_CONTEXT_CAPABILITY,
@@ -169,6 +170,7 @@ export function multiSessionHostCapabilities(options: {
 			// `admit_external_message { deliverAs: "notice" }`: a delivery that never starts or adds a turn (senpi#7964).
 			DELIVERY_NOTICE_CAPABILITY,
 			RESUME_SESSION_CAPABILITY,
+			GUARDED_RESUME_CAPABILITY,
 			STREAM_START_TIMEOUT_STATE_CAPABILITY,
 			ATTENDED_CAPABILITY,
 			// `origin: "person"` on input from a `person_inputs` connection; a host-mode delegation may grant that role too.
