@@ -50,9 +50,15 @@ async function questionWorld(tools: AgentTool[] = []) {
 		uiContext: createTestUiContext({ question: (request, options) => bridge.ask(request, options) }),
 		mode: "rpc",
 	});
-	const askCall = (waitForAnswer: boolean) =>
+	const askCall = (waitForAnswer: boolean, required = false) =>
 		fauxAssistantMessage(
-			[fauxToolCall("ask_user_question", { questions: [QUESTION], waitForAnswer }, { id: CALL_ID })],
+			[
+				fauxToolCall(
+					"ask_user_question",
+					{ questions: [QUESTION], waitForAnswer, ...(required ? { required } : {}) },
+					{ id: CALL_ID },
+				),
+			],
 			{
 				stopReason: "toolUse",
 			},
@@ -114,6 +120,31 @@ describe("senpi#3774 a typed message answers the blocking question", () => {
 		);
 		expect(typedAsUserTurn).toEqual([]);
 		expect(harness.session.messages.at(-1)).toMatchObject({ role: "assistant" });
+	});
+
+	// senpi#6283: the required-question gate refuses an unanswered or comment-only reply, but a typed message is
+	// the answer itself, so a required question it settles reads as answered on both routes.
+	it.each(submissions)("answers a required question from $route without gating it", async ({ submit }) => {
+		const { harness, asked, askCall } = await questionWorld();
+		harness.setResponses([askCall(true, true), fauxAssistantMessage("going with beta")]);
+		const run = harness.session.prompt("pick a library");
+		await asked;
+
+		await submit(harness, TYPED);
+		await run;
+
+		const result = askResult(harness);
+		expect(result.details).toMatchObject({
+			status: "comment-submitted",
+			resolvedBy: "typed_message",
+			freeText: TYPED,
+		});
+		expect(result.content).toEqual([
+			{
+				type: "text",
+				text: `The user answered with a message: (see [The user's comment for question ${CALL_ID}] below)`,
+			},
+		]);
 	});
 
 	it("carries the message's images in the tool result", async () => {

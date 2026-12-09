@@ -181,9 +181,12 @@ export function formatGatedCancellation(
 
 function formatBody(response: QuestionResponse, questions: Questions, words: WordPlacement, required = false): string {
 	// A required call with any unanswered question refuses the gated action,
-	// even when it settled as answered/comment-submitted (senpi#2966).
+	// even when it settled as answered/comment-submitted (senpi#2966). A typed
+	// message answers the whole question (senpi#3774), so it is never gated.
+	const typedAnswer = response.status === "comment-submitted" && response.resolvedBy === TYPED_MESSAGE;
 	if (
 		required &&
+		!typedAnswer &&
 		((response.status !== "answered" && response.status !== "comment-submitted") || response.unanswered.length > 0)
 	) {
 		return formatGatedNoAnswer(response, questions, words);
