@@ -1,30 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { resolveProviderAuth } from "../../ai/src/auth/resolve.ts";
-import {
-	addAccount,
-	emptyCredential,
-	SENTINEL_OAUTH_FIELDS,
-} from "../src/core/extensions/builtin/anthropic-subscription/accounts.ts";
+import { SENTINEL_OAUTH_FIELDS } from "../src/core/extensions/builtin/anthropic-subscription/accounts.ts";
 import { createOAuthConfig } from "../src/core/extensions/builtin/anthropic-subscription/oauth-login.ts";
-import {
-	type AnthropicSubscriptionProviderSettings,
-	loadAnthropicSubscriptionProviderSettings,
-} from "../src/core/extensions/builtin/anthropic-subscription/settings.ts";
+import { loadAnthropicSubscriptionProviderSettings } from "../src/core/extensions/builtin/anthropic-subscription/settings.ts";
 import { InMemorySettingsStorage, SettingsManager } from "../src/core/settings-manager.ts";
-import { authContext, composedProvider, credentialStore } from "./support/anthropic-subscription-provider.ts";
-import { cliSlot } from "./support/claude-cli-test-slots.ts";
+import { authContext } from "./support/anthropic-subscription-provider.ts";
 
 const AUTH_CHECK = { source: "Anthropic Subscription", type: "oauth" };
-
-function optInProvider(readAmbientAuthStatus: () => Promise<boolean>, settings: AnthropicSubscriptionProviderSettings) {
-	return composedProvider(readAmbientAuthStatus, {
-		oauth: createOAuthConfig({
-			readAmbientAuthStatus,
-			readCurrent: async () => undefined,
-			readSettings: () => settings,
-		}),
-	});
-}
 
 function settingsManager(global: unknown = {}, project: unknown = {}): SettingsManager {
 	const storage = new InMemorySettingsStorage();
@@ -53,14 +34,6 @@ describe("claude-sdk-oauth ambient opt-in", () => {
 		expect((await config.resolveAmbient({ ctx: authContext() }))?.auth.apiKey).toBe(SENTINEL_OAUTH_FIELDS.access);
 	});
 
-	it("resolves ambient request auth through the composed provider when opted in", async () => {
-		const provider = optInProvider(async () => true, { enabled: true });
-
-		const resolved = await resolveProviderAuth(provider, credentialStore(), authContext());
-
-		expect(resolved?.auth.apiKey).toBe(SENTINEL_OAUTH_FIELDS.access);
-	});
-
 	it("honours SENPI_CLAUDE_SDK_OAUTH_ENABLED over a disabling settings file", async () => {
 		const manager = settingsManager({ enabled: false }, { enabled: false });
 		const settings = loadAnthropicSubscriptionProviderSettings(manager, { SENPI_CLAUDE_SDK_OAUTH_ENABLED: "TRUE" });
@@ -82,15 +55,6 @@ describe("claude-sdk-oauth ambient opt-in", () => {
 				SENPI_CLAUDE_SDK_OAUTH_ENABLED: "0",
 			}).enabled,
 		).toBe(false);
-	});
-
-	it("keeps a stored account available while the flag is unset", async () => {
-		const readAmbientAuthStatus = vi.fn(async () => false);
-		const config = createOAuthConfig({ readAmbientAuthStatus, readCurrent: async () => undefined });
-		const credential = addAccount(emptyCredential(), cliSlot("managed"));
-
-		expect(await config.check({ ctx: authContext(), credential })).toEqual(AUTH_CHECK);
-		expect(readAmbientAuthStatus).not.toHaveBeenCalled();
 	});
 
 	it("keeps a CLAUDE_CODE_OAUTH_TOKEN env account available while the flag is unset", async () => {

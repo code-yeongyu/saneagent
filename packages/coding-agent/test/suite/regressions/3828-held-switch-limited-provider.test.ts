@@ -37,6 +37,9 @@ async function limitedSessionWithHeldSwitch(): Promise<{ harness: Harness; reque
 			},
 		],
 	});
+	// The large live context is what the compaction summarizes, not the session's brief: compaction pins the first
+	// user message verbatim (oh-my-openagent#9570), so a small brief leads.
+	harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: 0 });
 	for (const text of ["large live context ".repeat(60_000), "continue"]) {
 		harness.sessionManager.appendMessage({ role: "user", content: [{ type: "text", text }], timestamp: 1 });
 		const response = fauxAssistantMessage("earlier response");
@@ -47,7 +50,7 @@ async function limitedSessionWithHeldSwitch(): Promise<{ harness: Harness; reque
 			usage: { ...response.usage, input: 600_000, totalTokens: 601_000 },
 		});
 	}
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	const target = harness.session.modelRuntime.getModel("gpt-sub", "gpt-500k");
 	if (!target) throw new Error("missing target fixture");
 	await harness.session.setModel(target);

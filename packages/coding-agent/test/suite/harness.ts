@@ -3,7 +3,7 @@ import { createInMemoryModelRegistry, createModelRegistry, getModelRuntime } fro
  * Local test harness for the new coding-agent test suite.
  */
 
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentMessage, AgentOptions, AgentTool } from "@earendil-works/pi-agent-core";
@@ -17,7 +17,7 @@ import type {
 } from "@earendil-works/pi-ai/compat";
 import { registerFauxProvider, streamSimple } from "@earendil-works/pi-ai/compat";
 import type { RetryPolicyProfile } from "@earendil-works/pi-ai/utils/retry-profile/types";
-import { makeTempDir, onTempCleanup } from "../../../../scripts/vitest-temp.ts";
+import { makeTempDir, onTempCleanup, settleBeforeRemoval } from "../../../../scripts/vitest-temp.ts";
 import type { ToolRuntimeKind } from "../../src/cli/tool-runtime.ts";
 import { AgentSession, type AgentSessionEvent } from "../../src/core/agent-session.ts";
 import { settledFallbackLoggers } from "../../src/core/retry-fallback/log.ts";
@@ -124,6 +124,8 @@ export interface HarnessOptions {
 	fauxStreamOptions?: { tokensPerSecond?: number };
 	settings?: Partial<Settings>;
 	systemPrompt?: string;
+	/** The resource loader's system prompt, which replaces the built one for the session's requests. */
+	loaderSystemPrompt?: string;
 	tools?: AgentTool[];
 	initialActiveToolNames?: string[];
 	allowedToolNames?: string[];
@@ -146,6 +148,8 @@ export interface HarnessOptions {
 	transportImageBudget?: { budgetBytes: number; alwaysKeepNewest: number };
 	modelsJson?: Record<string, unknown>;
 	fileSettings?: boolean;
+	/** The trust decision the harness session's caller made for its temp project (default: trusted). */
+	projectTrusted?: boolean;
 	settingsFileName?: "settings.json" | "settings.jsonc";
 	settingsContent?: string;
 	retryProfile?: RetryPolicyProfile;
@@ -160,11 +164,15 @@ export interface HarnessOptions {
 	siblingFreshRuntime?: boolean;
 	/** Session to continue, for example to test a resume. Default: a new in-memory session. */
 	sessionManager?: SessionManager;
+	/** Restore `sessionManager`'s context into the agent before the session is built, as `createAgentSession` does. */
+	restoreSessionContext?: boolean;
 	/** Working directory tools and extensions see as `ctx.cwd`. Default: the harness temp dir. */
 	cwd?: string;
 	/** Tool runtime for the session (senpi#3566); absent means `in-process`. */
 	toolRuntime?: ToolRuntimeKind;
 	sessionStartEvent?: SessionStartEvent;
+	/** Caller env the opener gives the session (`ctx.sessionEnv`); absent means none. */
+	sessionEnv?: Readonly<Record<string, string>>;
 }
 
 export interface Harness {
@@ -224,8 +232,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		);
 	}
 	const settingsManager = options.fileSettings
-		? SettingsManager.create(tempDir, agentDir)
-		: SettingsManager.inMemory(options.settings);
+		? SettingsManager.create(tempDir, agentDir, { projectTrusted: options.projectTrusted ?? true })
+		: SettingsManager.inMemory(options.settings, { projectTrusted: options.projectTrusted ?? true });
 
 	const authStorage = sibling?.authStorage ?? options.authStorage ?? AuthStorage.inMemory();
 	if (withConfiguredAuth && !sibling && !options.authStorage) {
@@ -314,8 +322,16 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		}
 	}
 	const resourceLoader =
-		options.resourceLoader ?? createTestResourceLoader(extensionsResult ? { extensionsResult } : undefined);
+		options.resourceLoader ??
+		createTestResourceLoader({
+			...(extensionsResult ? { extensionsResult } : {}),
+			...(options.loaderSystemPrompt !== undefined ? { systemPrompt: options.loaderSystemPrompt } : {}),
+		});
 
+	if (options.restoreSessionContext) {
+		const existing = await sessionManager.buildSessionContext();
+		if (existing.messages.length > 0) agent.state.messages = existing.messages;
+	}
 	const session = new AgentSession({
 		agent,
 		sessionManager,
@@ -337,6 +353,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		environmentContext: options.environmentContext ?? false,
 		...(options.toolRuntime !== undefined ? { toolRuntime: options.toolRuntime } : {}),
 		...(options.sessionStartEvent !== undefined ? { sessionStartEvent: options.sessionStartEvent } : {}),
+		...(options.sessionEnv !== undefined ? { sessionEnv: options.sessionEnv } : {}),
 	});
 
 	// The session's fallback logger removes earlier log generations asynchronously on its first start and queues the
@@ -348,11 +365,23 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		events.push(event);
 	});
 
+	// The directory goes only after this session's tool child has exited and every fallback logger has settled
+	// (senpi#3570): dispose() starts the child's close, and tests also start sessions of their own under this
+	// directory (an agentDir like "<tempDir>/sdk-agent"), whose fallback log's first-start work still wrote
+	// "<agent>/logs/.fallback-log-v2" while the directory was removed (ENOTEMPTY).
+	settleBeforeRemoval(
+		tempDir,
+		async () => {
+			await session.whenToolChildClosed();
+			await settledFallbackLoggers();
+		},
+		() =>
+			`session ${session.sessionId}'s tool child (${JSON.stringify(session.toolChildRow())}) or a fallback logger still settling`,
+	);
 	const cleanup = () => {
 		if (!cleanups.delete(cleanup)) return;
 		session.dispose();
 		if (!sibling) fauxProvider.unregister();
-		if (existsSync(tempDir)) rmSync(tempDir, { recursive: true });
 	};
 	cleanups.add(cleanup);
 	return {

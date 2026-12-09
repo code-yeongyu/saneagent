@@ -73,9 +73,9 @@ function createGateExtensionContext(settings: CompactionSettings): ExtensionCont
 		},
 	];
 	const sessionManager = {
-		getEntries: () => entries,
-		reduceHistory: (reducer: HistoryReducer<unknown>) => reduceEntries(entries, reducer),
-		getBranch: () => entries,
+		getEntries: async () => entries,
+		reduceHistory: async (reducer: HistoryReducer<unknown>) => reduceEntries(entries, reducer),
+		getBranch: async () => entries,
 	} as ExtensionContext["sessionManager"];
 
 	return {

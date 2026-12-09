@@ -7,8 +7,13 @@ import { sanitizeTerminalOutput } from "./output-format.ts";
 
 export const SYSTEM_REMINDER_OPEN = "<system-reminder>";
 export const SYSTEM_REMINDER_CLOSE = "</system-reminder>";
-export const WAKE_BUDGET_PAUSE_NOTICE =
-	"Monitor paused after repeated updates. Completion still wakes this session; peek bash_output or re-arm only for intermediate events.";
+/** The longest gap a paced wake can name: the slowest persistent-watch pace, one wake an hour. */
+export const PACED_WAKE_MAX_GAP_MS = 3_600_000;
+
+/** What a paced wake tells the model it will hear next. */
+export function pacedWakeNotice(nextGapMs: number): string {
+	return `Monitor updates are paced while you only watch: the next one comes no sooner than ${Math.ceil(nextGapMs / 1000)}s from now and carries every line matched meanwhile (lines over the batch cap go to the overflow file or stay in bash_output). An exit summary still arrives at once, your next tool call or message restores the normal pace, and kill_bash stops a watch you no longer need.`;
+}
 
 export function eventBody(event: MonitorEvent): string {
 	const value = event.type === "line" ? event.line : event.summary;
@@ -36,12 +41,6 @@ export function monitorShareChars(events: readonly MonitorEvent[], notice: strin
 	return group + (notice.length > 0 ? notice.length + 1 : 0);
 }
 
-function clip(text: string, maxChars: number): string {
-	if (text.length <= maxChars) return text;
-	if (maxChars <= 3) return text.slice(0, maxChars);
-	return `${text.slice(0, maxChars - 3)}...`;
-}
-
 function formatEvents(events: readonly MonitorEvent[]): string {
 	const groups = new Map<string, { description: string; bodies: string[] }>();
 	for (const event of events) {
@@ -53,17 +52,22 @@ function formatEvents(events: readonly MonitorEvent[]): string {
 }
 
 /**
- * One wake message. The notifier fills a wake by whole monitors within `maxChars`, so the clip is a
- * last-resort guard that a correctly sized wake never reaches.
+ * A single summary or overflow notice can exceed a whole wake. Preserve that text in the
+ * session message details and keep any pause instruction visible within the same budget.
  */
 export function buildWakeMessage(
 	events: readonly MonitorEvent[],
 	notices: readonly string[],
 	pauseNotice: string,
 	maxChars: number,
-): string {
-	const suffix = [...notices, pauseNotice].filter(Boolean).join("\n");
-	const fixedChars = SYSTEM_REMINDER_OPEN.length + SYSTEM_REMINDER_CLOSE.length + (suffix ? suffix.length + 1 : 0);
-	const body = clip(formatEvents(events), Math.max(0, maxChars - fixedChars));
-	return `${SYSTEM_REMINDER_OPEN}${body}${body && suffix ? "\n" : ""}${suffix}${SYSTEM_REMINDER_CLOSE}`;
+): { content: string; fullWakeText?: string } {
+	const fullWakeText = [formatEvents(events), ...notices].filter(Boolean).join("\n");
+	const pause = pauseNotice && fullWakeText ? `\n${pauseNotice}` : pauseNotice;
+	const available = maxChars - SYSTEM_REMINDER_OPEN.length - SYSTEM_REMINDER_CLOSE.length - pause.length;
+	if (fullWakeText.length <= available) {
+		return { content: `${SYSTEM_REMINDER_OPEN}${fullWakeText}${pause}${SYSTEM_REMINDER_CLOSE}` };
+	}
+	const marker = "\n[Shortened; full text in session message details.fullWakeText.]";
+	const prefix = fullWakeText.slice(0, Math.max(0, available - marker.length));
+	return { content: `${SYSTEM_REMINDER_OPEN}${prefix}${marker}${pause}${SYSTEM_REMINDER_CLOSE}`, fullWakeText };
 }

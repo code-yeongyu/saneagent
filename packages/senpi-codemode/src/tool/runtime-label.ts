@@ -10,10 +10,13 @@ const ELLIPSIS = "\u2026";
  * runtime name because node and bun are otherwise indistinguishable.
  */
 export function formatRuntimeBadge(language: EvalLanguage, runtime: EvalRuntimeInfo, home: string = homedir()): string {
-	const base = language === "js" ? `${runtime.name} ${runtime.version}` : runtime.version;
-	const label = runtime.isolation === undefined ? base : `${base}, ${runtime.isolation}`;
-	if (runtime.path === undefined || runtime.path.length === 0) return label;
-	return `${label}, ${minifyPath(runtime.path, home)}`;
+	const base = language === "js" ? `${runtime.name} ${runtime.version}`.trim() : runtime.version;
+	const parts = [
+		base.length > 0 ? base : undefined,
+		runtime.isolation,
+		runtime.path !== undefined && runtime.path.length > 0 ? minifyPath(runtime.path, home) : undefined,
+	].filter((part): part is string => part !== undefined && part.length > 0);
+	return parts.join(", ");
 }
 
 /** Home-contracts and middle-truncates a path so header badges stay short. */

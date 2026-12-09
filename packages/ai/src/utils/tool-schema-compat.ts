@@ -303,16 +303,37 @@ export function resolveRootObjectSchema(schema: Record<string, unknown>): Record
 	return mergeRootObjectUnion(structuredClone(schema)) ?? schema;
 }
 
-/** Bedrock Converse rejects root combiners, including allOf, even with an object type (#1947). */
-export function normalizeToolParametersForBedrock(schema: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Merge every root combiner into one object schema, for wires that accept only a plain object root: Bedrock Converse
+ * (and Devin's Cascade, senpi#3119) rejects root combiners, including allOf, even with an object type (#1947), and
+ * OpenAI Responses rejects root oneOf/anyOf/allOf with invalid_function_parameters (#7092). Tool arguments are always a
+ * JSON object, so a root branch that cannot be one (`false`, `{ type: "null" }`, a scalar type) never matches a call:
+ * it is dropped so the object branches still merge, and a combiner left with no branch is removed. A `true` branch
+ * accepts anything, so it becomes the empty object schema and no field of the other branches turns required.
+ */
+export function normalizeToolParametersForObjectRoot(schema: Record<string, unknown>): Record<string, unknown> {
 	let normalized = structuredClone(schema);
+	// A root that admits an object through a type list (`["object", "null"]`) is that object for a tool call: the
+	// arguments are always a JSON object, so the other listed types never match. Projected here, before any merge,
+	// because mergeRootObjectUnion only accepts an object or untyped branch. Nested schemas keep their type lists.
+	if (Array.isArray(normalized.type) && normalized.type.includes("object")) normalized.type = "object";
 	for (const combiner of COMBINER_KEYS) {
 		const branches = normalized[combiner];
-		if (Array.isArray(branches)) {
-			normalized[combiner] = branches.map((branch) =>
-				isJsonObject(branch) ? normalizeToolParametersForBedrock(branch) : branch,
+		if (!Array.isArray(branches)) continue;
+		const objectBranches = branches
+			.map((branch) => (branch === true ? {} : branch))
+			.filter(
+				(branch): branch is Record<string, unknown> =>
+					isJsonObject(branch) &&
+					(branch.type === undefined ||
+						branch.type === "object" ||
+						(Array.isArray(branch.type) && branch.type.includes("object"))),
 			);
+		if (objectBranches.length === 0) {
+			delete normalized[combiner];
+			continue;
 		}
+		normalized[combiner] = objectBranches.map((branch) => normalizeToolParametersForObjectRoot(branch));
 		normalized = mergeRootObjectUnion(normalized, combiner) ?? normalized;
 	}
 	return { type: "object", ...normalized };

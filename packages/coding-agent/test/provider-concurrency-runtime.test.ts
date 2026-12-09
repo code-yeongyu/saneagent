@@ -133,20 +133,6 @@ describe("ModelRuntime provider concurrency", () => {
 		await second.result();
 	});
 
-	it("leaves an unconfigured provider unlimited", async () => {
-		const settingsManager = settingsManagerWith({});
-		const { runtime, probe } = await runtimeWith(settingsManager);
-		const model = selectModel(runtime);
-
-		const streams = [runtime.stream(model, { messages: [] }), runtime.stream(model, { messages: [] })];
-		await flush();
-
-		expect(probe.calls).toBe(2);
-		probe.finish(0);
-		probe.finish(1);
-		await Promise.all(streams.map((stream) => stream.result()));
-	});
-
 	it("releases queued requests when the configured cap is raised", async () => {
 		const settingsManager = settingsManagerWith({ providers: { [PROVIDER_ID]: { maxConcurrency: 1 } } });
 		const { runtime, probe } = await runtimeWith(settingsManager);

@@ -7,7 +7,8 @@ const { cwdRoot, startPath } = vi.hoisted(() => ({
 	startPath: "C:\\workspace\\plain\\nested",
 }));
 
-vi.mock("node:fs", () => ({
+vi.mock("node:fs", async (importOriginal) => ({
+	...(await importOriginal<typeof import("node:fs")>()),
 	existsSync: (path: string) => path === startPath,
 	statSync: () => ({ isDirectory: () => true }),
 }));
@@ -28,7 +29,7 @@ describe("rules findProjectRoot cross-drive termination", () => {
 		expect(win32.dirname("C:\\")).toBe("C:\\");
 
 		// when
-		const result = findProjectRoot(startPath, [".nonexistent-marker-senpi"]);
+		const result = findProjectRoot(startPath, { markers: [".nonexistent-marker-senpi"] });
 
 		// then
 		expect(result).toBeNull();

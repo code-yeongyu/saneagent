@@ -27,7 +27,13 @@ describe("retry fallback for over-threshold provider delays", () => {
 		const harness = await createHarness({
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			settings: {
-				retry: { enabled: true, maxRetries: 3, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					maxRetries: 3,
+					baseDelayMs: 1,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -47,7 +53,13 @@ describe("retry fallback for over-threshold provider delays", () => {
 		const harness = await createHarness({
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			settings: {
-				retry: { enabled: true, maxRetries: 3, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					maxRetries: 3,
+					baseDelayMs: 1,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -69,7 +81,15 @@ describe("retry fallback for over-threshold provider delays", () => {
 		// delay-cap guard for a genuinely chainless model.
 		const harness = await createHarness({
 			models: [{ id: "faux-1" }],
-			settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 1, fallbackChains: { "*": [] } } },
+			settings: {
+				retry: {
+					enabled: true,
+					maxRetries: 3,
+					baseDelayMs: 1,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { "*": [] },
+				},
+			},
 		});
 		harnesses.push(harness);
 		harness.setResponses([errorTurn(overThreshold), fauxAssistantMessage("never reached")]);
@@ -94,7 +114,13 @@ describe("retry fallback for over-threshold provider delays", () => {
 		const harness = await createHarness({
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			settings: {
-				retry: { enabled: true, maxRetries: 3, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					maxRetries: 3,
+					baseDelayMs: 1,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -118,6 +144,7 @@ describe("retry fallback for over-threshold provider delays", () => {
 					enabled: true,
 					maxRetries: 3,
 					baseDelayMs: 1,
+					fallbackRevertPolicy: "cooldown-expiry",
 					fallbackChains: { [primary]: [fallback, second] },
 				},
 			},
@@ -145,7 +172,13 @@ describe("retry fallback for over-threshold provider delays", () => {
 		const harness = await createHarness({
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			settings: {
-				retry: { enabled: true, maxRetries: 3, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					maxRetries: 3,
+					baseDelayMs: 1,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);

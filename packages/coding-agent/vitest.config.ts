@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig, mergeConfig } from "vitest/config";
+import { vitestMaxWorkers } from "../../scripts/heavy-run-workers.mjs";
 import { quarantineVitestAgentDir } from "../../scripts/vitest-agent-dir-quarantine.mjs";
 import baseConfig, { workspaceSourcePaths } from "../../vitest.base.ts";
 
@@ -47,10 +48,10 @@ export default mergeConfig(
 			// single-fork wall time (measured: 1364s at maxWorkers 1, ~60% import). One
 			// worker was the deterministic-hang fix; two is the measured sweet spot between
 			// that safety and suite wall time. Plain local `npm test` (no `CI`) keeps the
-			// default pool for speed.
+			// default pool for speed. A heavy-run budget (HEAVY_RUN_WORKERS) only lowers this bound.
 			...(process.env.CI || process.env.GITHUB_ACTIONS
-				? { pool: "forks" as const, maxWorkers: 2, teardownTimeout: 20000 }
-				: {}),
+				? { pool: "forks" as const, maxWorkers: vitestMaxWorkers(2), teardownTimeout: 20000 }
+				: { maxWorkers: vitestMaxWorkers() }),
 			server: {
 				deps: {
 					external: [/@silvia-odwyer\/photon-node/],

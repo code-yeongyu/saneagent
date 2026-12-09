@@ -5,6 +5,7 @@
  * Security contract: a relay host routes a private-typed answer to its presenter tunnel, never to a command.
  */
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { privatePresenterVerdict } from "../../src/modes/rpc/delegated-presenter-records.ts";
 import { type CorePeer, declare, startCore, type WireRecord } from "./rpc-delegated-presenter-support.ts";
 
 let core: Awaited<ReturnType<typeof startCore>>;
@@ -61,6 +62,23 @@ it.each([
 	expect(peer.lines.filter((line) => line.type === "response" && line.command === type)).toEqual([]);
 });
 
+// senpi#6086: a sealed-secret holder routes only `mcp_presenter_secret_reply`, so a secret answer on a delegated
+// connection reaches the sealed-answer handler with `answer`, and is refused in that same reply type without it.
+it.each([
+	["with answer, reaches the sealed-answer handler", ["observe", "answer"]],
+	["without answer, is refused", ["observe"]],
+])("mcp_presenter_secret_answer %s in the reply type its holder routes", async (_name, granted) => {
+	const peer = attached("delegated");
+	expect(await declare(peer, granted)).toMatchObject({ success: true });
+	const answered = peer.written((line) => line.id === "secret");
+	await peer.send({ id: "secret", type: "mcp_presenter_secret_answer", v: 1, sessionId: "session" });
+	const reply = await answered;
+	expect(reply.type).toBe("mcp_presenter_secret_reply");
+	expect(reply.error).not.toBe("delegation_unclassified");
+	if (!granted.includes("answer")) expect(reply.error).toBe("delegation_not_granted");
+	expect(peer.lines.filter((line) => line.type === "mcp_form_reply")).toEqual([]);
+});
+
 it("a private record without an id is refused in the private shape without one", async () => {
 	const peer = attached("delegated");
 	expect(await declare(peer, ["observe"])).toMatchObject({ success: true });
@@ -109,4 +127,16 @@ it("a connection that never declared keeps today's private handling", async () =
 			context: core.writer.mcpPresenters?.connectionContext(sender, "session"),
 		},
 	]);
+});
+
+// senpi#6086 protocol contract: every client record the private presenter handler takes (`handleMcpForm`) is classified
+// for a delegated connection, so a new record type cannot silently land in the unclassified bucket again.
+it.each([
+	"mcp_presenter_context",
+	"mcp_form_presented",
+	"mcp_form_response",
+	"mcp_form_sync",
+	"mcp_presenter_secret_answer",
+])("%s reaches the presenter on a delegated connection that granted answer", (type) => {
+	expect(privatePresenterVerdict(type, "id", new Set(["answer"]))).toEqual({ kind: "presenter", id: "id" });
 });
