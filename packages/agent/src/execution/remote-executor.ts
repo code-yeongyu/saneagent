@@ -79,7 +79,8 @@ export interface RemoteExecutorOptions {
 	/**
 	 * A call the hand could not record or answer (its durable record failed): the call gets no reply from this process,
 	 * as from a hand that died, and a restarted hand answers it from the record. A failed restart recovery is reported
-	 * here too, and this process then answers no frame. Reported here, never swallowed. The embedder owns the restart:
+	 * here too, and this process then answers no frame. A floor whose owner record could not be read is refused, and the
+	 * read's `OwnerRecordReadError` is reported here. Reported here, never swallowed. The embedder owns the restart:
 	 * close this executor and start a new one on the same store, or the call stays unanswered while this process lives.
 	 */
 	readonly onFault: (error: unknown) => void;
@@ -287,7 +288,7 @@ export function createRemoteExecutor(options: RemoteExecutorOptions): RemoteExec
 		try {
 			if (message.kind === "invoke") await invoke(frame.lane, message);
 			else if (message.kind === "floor")
-				reply(frame.lane, await answerFloor(fence, frame.lane, message.epoch, sender));
+				reply(frame.lane, await answerFloor(fence, frame.lane, message.epoch, sender, options.onFault));
 			else if ((message.kind === "abort" || message.kind === "ack") && !admits(frame.lane, message.epoch)) return;
 			else if (message.kind === "file") await invoke(frame.lane, fileCall(message), { op: message.op });
 			else if (message.kind === "abort") running.get(message.executionId)?.controller.abort();
