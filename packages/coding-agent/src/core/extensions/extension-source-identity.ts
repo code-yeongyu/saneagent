@@ -14,16 +14,32 @@ export type SourceIdentity = { readonly key: string; readonly stable: boolean };
 
 /** file -> `<fingerprint>\0<stat identity>` it was last proven to hold. */
 const verifiedSources = new Map<string, string>();
-/** device -> whether its stat attributes reflect every write (false on NFS and FUSE, senpi#6261). */
+/** device -> whether its stat attributes reflect every write (false on NFS, FUSE and unknown mounts, senpi#6261). */
 const trustAttributesByDevice = new Map<bigint, boolean>();
+
+/**
+ * Linux superblock magic numbers of local filesystems, whose stat attributes change with every write: ext2/3/4, xfs,
+ * btrfs, tmpfs, ramfs, overlayfs, zfs, f2fs and bcachefs. Anything else (NFS, FUSE, SMB, an unknown or zeroed type)
+ * can serve cached attributes after a remote write, so it is not trusted.
+ */
+const LOCAL_LINUX_FILESYSTEMS = new Set([
+	0xef53, 0x58465342, 0x9123683e, 0x01021994, 0x858458f6, 0x794c7630, 0x2fc12fc1, 0xf2f52010, 0xca451a4e,
+]);
+
+/**
+ * Whether a filesystem's stat attributes can stand in for its bytes. Only Linux reports a stable filesystem kind
+ * (the superblock magic); elsewhere `statfs` type values are platform-specific or zeroed (libuv zeroes unsupported
+ * fields), so nothing is trusted and every lookup re-hashes the source (senpi#6261).
+ */
+export function attributesReflectWrites(platform: NodeJS.Platform, type: number): boolean {
+	return platform === "linux" && LOCAL_LINUX_FILESYSTEMS.has(type);
+}
 
 function canRememberIdentity(file: string, device: bigint): boolean {
 	const cached = trustAttributesByDevice.get(device);
 	if (cached !== undefined) return cached;
 	try {
-		const { type } = statfsSync(file);
-		// NFS_SUPER_MAGIC and FUSE_SUPER_MAGIC: on these mounts stat can remain stale after a remote write.
-		const trusted = type !== 0x6969 && type !== 0x65735546;
+		const trusted = attributesReflectWrites(process.platform, statfsSync(file).type);
 		trustAttributesByDevice.set(device, trusted);
 		return trusted;
 	} catch {

@@ -11,6 +11,7 @@ import {
 	extensionModuleImporter,
 	rememberExtensionFactory,
 } from "../../src/core/extensions/extension-module-cache.ts";
+import { attributesReflectWrites } from "../../src/core/extensions/extension-source-identity.ts";
 
 const fsSpies = vi.hoisted(() => ({ readFileSync: undefined as undefined | { mock: { calls: unknown[][] } } }));
 import { pinMtime, untilFilesystemClockPasses } from "./source-clock.ts";
@@ -28,8 +29,8 @@ vi.mock("node:fs", async (importOriginal) => {
 	return {
 		...actual,
 		readFileSync,
-		statfsSync: (file: string) =>
-			file === remoteSource.path ? { type: remoteSource.type } : actual.statfsSync(file),
+		// Fixtures report a local ext4 mount, so the trusted fast path is exercised on any host's temp directory.
+		statfsSync: (file: string) => ({ type: file === remoteSource.path ? remoteSource.type : 0xef53 }),
 	};
 });
 
@@ -92,6 +93,8 @@ describe("extension module cache", () => {
 	it.each([
 		["NFS", 0x6969],
 		["FUSE", 0x65735546],
+		["an unavailable (zeroed) type", 0],
+		["an unknown type", 2],
 	] as const)(
 		"invalidates on the next lookup when %s returns stale attributes but fresh bytes (#6261)",
 		async (_name, type) => {
@@ -312,5 +315,22 @@ describe("extension module cache", () => {
 
 		// Then
 		expect(cachedExtensionFactory(entry)).toBeUndefined();
+	});
+});
+
+describe("mount classification for stat-identity trust (#6261)", () => {
+	it("trusts only known local Linux filesystems", () => {
+		for (const local of [0xef53, 0x58465342, 0x9123683e, 0x01021994, 0x794c7630]) {
+			expect(attributesReflectWrites("linux", local)).toBe(true);
+		}
+		for (const untrusted of [0x6969, 0x65735546, 0xff534d42, 0, 2]) {
+			expect(attributesReflectWrites("linux", untrusted)).toBe(false);
+		}
+	});
+
+	it("trusts no statfs type off Linux, where it names no stable filesystem kind", () => {
+		for (const platform of ["darwin", "win32", "freebsd"] as const) {
+			for (const type of [0, 2, 0x1a, 0xef53]) expect(attributesReflectWrites(platform, type)).toBe(false);
+		}
 	});
 });

@@ -6454,6 +6454,10 @@
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
 		},
+		"packages/coding-agent/src/core/extensions/extension-source-identity.ts#LOCAL_LINUX_FILESYSTEMS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/extension-source-identity.ts#trustAttributesByDevice": {
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
