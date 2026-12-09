@@ -17,6 +17,7 @@ import {
 } from "./server-search.ts";
 
 import { loadWebsearchConfig } from "./websearch/config.ts";
+import { searchableConfig } from "./websearch/project-config-trust.ts";
 import { attemptRouteLabel } from "./websearch/route-attempts.ts";
 import { providerEntryLabel } from "./websearch/search.ts";
 import { resolveNativeSearchModel } from "./websearch/search-model.ts";
@@ -61,6 +62,8 @@ export default function (pi: ExtensionAPI): void {
 	}
 
 	let lastServedBy: string | undefined;
+	/** The folder `state` was loaded for. */
+	let stateCwd = process.cwd();
 	let nativeFailed = false;
 	let fallbackPending = false;
 	let fallbackSent = false;
@@ -88,7 +91,7 @@ export default function (pi: ExtensionAPI): void {
 		return { text };
 	}
 
-	const searchTool = createWebSearchTool(() => state, {
+	const searchTool = createWebSearchTool(async (ctx) => (state = await searchableConfig(state, stateCwd, ctx)), {
 		onSearchComplete: (details) => {
 			if (!details.error) lastServedBy = attemptRouteLabel(details);
 		},
@@ -111,6 +114,7 @@ export default function (pi: ExtensionAPI): void {
 	);
 
 	async function refreshState(model: NativeCapableModel, ctx: ExtensionContext): Promise<void> {
+		stateCwd = ctx.cwd;
 		state =
 			!nativeFailed && hasServerSearch(model)
 				? { ok: false, reason: "provider_native_bypass", message: NATIVE_BYPASS_MESSAGE }

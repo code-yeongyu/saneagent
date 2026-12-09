@@ -341,11 +341,16 @@ async function fileExists(path: string): Promise<boolean> {
  */
 export function websearchConfigPaths(cwd: string, home: string, projectTrusted: boolean): string[] {
 	return [
-		...(projectTrusted ? [join(cwd, CONFIG_DIR_NAME, "websearch.json"), join(cwd, ".pi", "websearch.json")] : []),
+		...(projectTrusted ? projectWebsearchConfigPaths(cwd) : []),
 		join(home, "websearch.json"),
 		join(home, CONFIG_DIR_NAME, "websearch.json"),
 		join(home, ".pi", "websearch.json"),
 	].filter((path, index, all) => all.indexOf(path) === index);
+}
+
+/** The project's own websearch files: a config loaded from one of them holds only while the project is trusted. */
+export function projectWebsearchConfigPaths(cwd: string): string[] {
+	return [join(cwd, CONFIG_DIR_NAME, "websearch.json"), join(cwd, ".pi", "websearch.json")];
 }
 
 export async function loadWebsearchConfig(options: ConfigLoadOptions): Promise<ConfigLoadResult> {
