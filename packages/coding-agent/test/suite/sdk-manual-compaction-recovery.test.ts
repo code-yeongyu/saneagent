@@ -35,6 +35,9 @@ describe("explicit compaction recovers a rejected model downswitch", () => {
 		const source = harness.getModel();
 		const target = harness.getModel("target");
 		if (!target) throw new Error("missing target fixture");
+		// The oversized history is what the compaction summarizes, not the session's brief: compaction pins the first
+		// user message verbatim (oh-my-openagent#9570), so a small brief leads.
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: 0 });
 		harness.sessionManager.appendMessage({
 			role: "user",
 			content: [{ type: "text", text: "historical context ".repeat(30_000) }],
@@ -95,6 +98,7 @@ describe("explicit compaction recovers a rejected model downswitch", () => {
 		]);
 		expect((await reopened.buildSessionContext()).messages).toEqual(harness.session.messages);
 		expect(harness.session.messages).toEqual([
+			expect.objectContaining({ role: "user", content: "session brief" }),
 			expect.objectContaining({ role: "compactionSummary", summary }),
 			expect.objectContaining({ role: "user", content: [{ type: "text", text: "KEEP_AFTER_COMPACTION" }] }),
 		]);

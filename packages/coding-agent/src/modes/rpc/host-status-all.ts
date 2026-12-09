@@ -171,7 +171,8 @@ async function unaddressableStatus(dir: string): Promise<Omit<HostStatusReport, 
 	const generations = await withHostUnits(await readGenerationRows(paths, { includeDead: true }));
 	const claims = await readClaimRows(paths, generations);
 	// Without the socket no generation can be proven to serve it, so nothing is elected or offered as a candidate.
-	const current = generations.find((generation) => generation.current);
+	// The rows include dead generations: one the pointer still names is not the current one (senpi#4139).
+	const current = generations.find((generation) => generation.current && generation.alive);
 	return {
 		reachable: false,
 		refusal: null,

@@ -136,6 +136,7 @@ import { completeCompactFactory } from "./modes/rpc/compact-runtime-factory.ts";
 import { dispatchInternalSupervisor } from "./modes/rpc/supervisor-route.ts";
 import { normalizePath, resolvePath } from "./utils/paths.ts";
 import { readPipedStdin } from "./utils/piped-stdin.ts";
+import { ensureAgentDir } from "./utils/ensure-agent-dir.ts";
 import { cleanupWindowsSelfUpdateQuarantine } from "./utils/windows-self-update.ts";
 
 const EXTENSION_LOAD_FAILURE_HINT = `Hint: Start without extensions using "${APP_NAME} -ne".`;
@@ -151,24 +152,32 @@ export async function collectAuthDiagnostics(
 	options: { persistSeen: boolean },
 ): Promise<AgentSessionRuntimeDiagnostic[]> {
 	await authStorage.settleLoad();
-	return [
-		...authStorage.drainErrors().map((error) => error.message),
-		...authStorage.takePendingNotices(options).map((notice) => notice.message),
-	].map((message) => ({ type: "warning", message: `(${context}, auth storage) ${message}` }));
+	// Notices first: recording them as seen can fail, and that failure is an auth error to drain here (senpi#3499).
+	const notices = authStorage.takePendingNotices(options).map((notice) => notice.message);
+	return [...authStorage.drainErrors().map((error) => error.message), ...notices].map((message) => ({
+		type: "warning",
+		message: `(${context}, auth storage) ${message}`,
+	}));
 }
 
-/** The TUI shows auth problems at startup; credential notices are marked seen once shown (senpi#3486). */
+/** The TUI shows auth problems at startup; credential notices are marked seen once painted (senpi#3486, #3499). */
 export async function interactiveAuthNotices(
 	authStorage: AuthStorage,
-): Promise<{ messages: string[]; markSeen: () => void }> {
+): Promise<{ messages: string[]; markSeen: () => readonly string[] }> {
 	await authStorage.settleLoad();
 	const pending = authStorage.takePendingNotices({ persistSeen: false });
+	// Nothing to paint: drop stale seen ids now, since markSeen only runs after a notice is painted (senpi#3499).
+	if (pending.length === 0) authStorage.markNoticesSeen([]);
 	return {
 		messages: [
 			...authStorage.drainErrors().map((error) => error.message),
 			...pending.map((notice) => notice.message),
 		],
-		markSeen: () => authStorage.markNoticesSeen(pending.map((notice) => notice.id)),
+		// A failed seen-file write is recorded as an auth error; it goes back to the TUI to show (senpi#3499).
+		markSeen: () => {
+			authStorage.markNoticesSeen(pending.map((notice) => notice.id));
+			return authStorage.drainErrors().map((error) => error.message);
+		},
 	};
 }
 
@@ -666,12 +675,15 @@ export async function createSessionManager(
 			await admitOrExit(movedHere, appMode, attach);
 			return openWithHomeSessionDir(movedHere, sessionDir);
 		}
-		// Loading the recent session can migrate and rewrite it, so its file is admitted before it is loaded.
+		// Loading the recent session can migrate and rewrite it, so its file is admitted before it is loaded, and the
+		// admitted file is the one opened: a second lookup could pick a newer session another process wrote meanwhile
+		// and open it unadmitted (senpi#6183).
 		const recentPath = SessionManager.recentSessionFile(cwd, sessionDir);
-		if (recentPath !== null && existsSync(recentPath)) await admitOrExit(recentPath, appMode, attach);
-		const recent = SessionManager.continueRecent(cwd, sessionDir);
-		const recentFile = recent.getSessionFile();
-		if (recentFile !== undefined && existsSync(recentFile)) return recent;
+		if (recentPath !== null && existsSync(recentPath)) {
+			await admitOrExit(recentPath, appMode, attach);
+			return SessionManager.open(recentPath, sessionDir, cwd);
+		}
+		const recent = SessionManager.create(cwd, sessionDir);
 		const movedChoice = await movedSessionToContinue({
 			cwd,
 			...(sessionDir === undefined ? {} : { sessionDir }),
@@ -1192,6 +1204,10 @@ async function answerHelp(
 	agentDir: string,
 	extensionFactories: InlineExtension[],
 ): Promise<never> {
+	// Help is answered before main()'s agent-dir guard, and the compiled binary reaches it without cli.ts's: its
+	// resource loading writes cache/ and extensions/ under the agent dir, whose nested `mkdir -p` would otherwise
+	// create it with the umask's group bits, which the RPC host refuses as its key root (senpi#6560).
+	ensureAgentDir(agentDir);
 	const projectTrusted = resolveHelpProjectTrust(parsed, cwd, agentDir);
 	const scope = helpFlagsScope(parsed, cwd, agentDir, projectTrusted);
 	const { flags, extensionPaths } = await resolveHelpExtensionFlags({
@@ -1231,8 +1247,14 @@ export async function main(args: string[], options?: MainOptions) {
 	// Help or version as the first token is answered here, before any branch can start or run anything: the classifier
 	// calls these invocations exempt by the same predicate, so they never read the private table (B10).
 	const metaRequest = firstTokenMetaRequest(args);
-	if (metaRequest === "version") await printThenExit(() => console.log(DISPLAY_VERSION), 0);
-	if (metaRequest === "help") await answerHelp(parseArgs(args), process.cwd(), getAgentDir(), extensionFactories);
+	if (metaRequest === "version") {
+		await printThenExit(() => console.log(DISPLAY_VERSION), 0);
+		return;
+	}
+	if (metaRequest === "help") {
+		await answerHelp(parseArgs(args), process.cwd(), getAgentDir(), extensionFactories);
+		return;
+	}
 	options?.beforeActions?.();
 	const offlineMode =
 		args.includes("--print-prompt-sizes") || args.includes("--offline") || isTruthyEnvFlag(envValue("OFFLINE"));
@@ -1240,6 +1262,18 @@ export async function main(args: string[], options?: MainOptions) {
 		process.env.PI_OFFLINE = "1";
 		process.env.PI_SKIP_VERSION_CHECK = "1";
 	}
+
+	// Internal launch surface used by bundled/rebranded runtimes. It is deliberately
+	// not accepted by parseArgs, so existing CLI modes remain unchanged. The route and
+	// the RPC host graph behind it live in ./modes/rpc/supervisor-route.ts.
+	if (await dispatchInternalSupervisor(args)) {
+		return;
+	}
+
+	// Before any command writes under it: a nested `mkdir -p` would otherwise create the agent dir with the
+	// umask's group bits, and the RPC host refuses that dir as its key root (senpi#6560).
+	const agentDir = getAgentDir();
+	ensureAgentDir(agentDir);
 
 	if (await runAuthCommand(args)) {
 		return;
@@ -1250,19 +1284,11 @@ export async function main(args: string[], options?: MainOptions) {
 		return;
 	}
 
-	// Internal launch surface used by bundled/rebranded runtimes. It is deliberately
-	// not accepted by parseArgs, so existing CLI modes remain unchanged. The route and
-	// the RPC host graph behind it live in ./modes/rpc/supervisor-route.ts.
-	if (await dispatchInternalSupervisor(args)) {
-		return;
-	}
-
 	if (process.platform === "win32") {
 		cleanupWindowsSelfUpdateQuarantine(getInstallPackageDir());
 	}
 
 	const cwd = process.cwd();
-	const agentDir = getAgentDir();
 	const fromSourceWarning = getFromSourceRealConfigWarning(agentDir);
 	if (fromSourceWarning) {
 		console.error(chalk.yellow(fromSourceWarning));
@@ -1293,18 +1319,21 @@ export async function main(args: string[], options?: MainOptions) {
 	const hostExitCode = await dispatchHostCommand(args);
 	if (hostExitCode !== undefined) {
 		await exitAfterOutput("", hostExitCode);
+		return;
 	}
 
 	// Durable scheduled prompts: fired out of process, so a job scheduled by an exited --print run still runs.
 	const scheduleExitCode = await dispatchScheduleCommand(args);
 	if (scheduleExitCode !== undefined) {
 		await exitAfterOutput("", scheduleExitCode);
+		return;
 	}
 
 	// `senpi mcp add|remove|list|login|logout` works without a session; loaded on demand like the deferred commands.
 	if (args[0] === "mcp") {
 		const { runMcpCliProcess } = await import("./core/extensions/builtin/mcp/cli.ts");
 		await exitAfterOutput("", await runMcpCliProcess(args.slice(1), cwd, agentDir));
+		return;
 	}
 
 	const parsed = parseArgs(args);
@@ -1346,6 +1375,7 @@ export async function main(args: string[], options?: MainOptions) {
 
 	if (parsed.version) {
 		await printThenExit(() => console.log(DISPLAY_VERSION), 0);
+		return;
 	}
 
 	if (parsed.attach && parsed.session && !parsed.help) {
@@ -1372,9 +1402,10 @@ export async function main(args: string[], options?: MainOptions) {
 		const exported = await exportSessionHtml({ session: parsed.export, ...(outputPath ? { out: outputPath } : {}) });
 		if (exported.kind === "error") {
 			console.error(chalk.red(`Error: ${exported.error.message}`));
-			process.exit(1);
+			return process.exit(1);
 		}
 		await printThenExit(() => console.log(`Exported to: ${exported.value.path}`), 0);
+		return;
 	}
 
 	let appMode: AppMode = parsed.printPromptSizes
@@ -1385,13 +1416,24 @@ export async function main(args: string[], options?: MainOptions) {
 	if (shouldTakeOverStdout) {
 		takeOverStdout();
 	}
+	let restoreConsoleLog: (() => void) | undefined;
 	if (parsed.mode === "json") {
-		const log = console.log.bind(console);
+		const log = console.log;
 		console.log = (...args: unknown[]) => console.error(...args);
-		process.once("exit", () => {
+		restoreConsoleLog = () => {
 			console.log = log;
-		});
+		};
+		process.once("exit", restoreConsoleLog);
 	}
+	// A command that returns before print mode hands stdout back as print mode does, for a caller whose
+	// process.exit returns (an embedder or a test).
+	const releaseOutput = (): void => {
+		restoreStdout();
+		if (restoreConsoleLog) {
+			process.off("exit", restoreConsoleLog);
+			restoreConsoleLog();
+		}
+	};
 
 	const sessionRefusal = sessionFlagRefusal(parsed);
 	if (sessionRefusal !== undefined) {
@@ -1409,11 +1451,16 @@ export async function main(args: string[], options?: MainOptions) {
 	// Help is answered from the flags alone, so it stops here instead of continuing into the model
 	// runtime, the session manager and the rest of the resource load. The flags are cached for the
 	// next run, which `cli.ts` then answers before this module is even imported.
-	if (isPlainHelpRequest(parsed)) await answerHelp(parsed, cwd, agentDir, extensionFactories);
+	if (isPlainHelpRequest(parsed)) {
+		await answerHelp(parsed, cwd, agentDir, extensionFactories);
+		return;
+	}
 
 	if (parsed.listTips) {
 		const { listTips } = await import("./cli/list-tips.ts");
 		await printThenExit(listTips, 0);
+		releaseOutput();
+		return;
 	}
 
 	if (parsed.listModels !== undefined) {
@@ -1430,6 +1477,8 @@ export async function main(args: string[], options?: MainOptions) {
 		]);
 		const searchPattern = typeof parsed.listModels === "string" ? parsed.listModels : undefined;
 		await printThenExit(() => listModels(services.modelRegistry, searchPattern), 0);
+		releaseOutput();
+		return;
 	}
 
 	// Experimental first-time setup: theme choice and analytics opt-in.
@@ -1625,6 +1674,9 @@ export async function main(args: string[], options?: MainOptions) {
 	}
 	if (parsed.help) {
 		await printThenExit(() => printHelp(extensionFlags), 0);
+		await runtime.dispose();
+		releaseOutput();
+		return;
 	}
 	time("extensionFlags");
 	// Every full launch refreshes what `--help` reads, so the fast path stays warm without a help
@@ -1676,7 +1728,11 @@ export async function main(args: string[], options?: MainOptions) {
 	if (appMode !== "interactive") {
 		reportDiagnostics(
 			[...(resourceLoader.getAgentsFiles().diagnostics ?? []), ...resourceLoader.getSkills().diagnostics]
-				.filter((diagnostic) => diagnostic.type === "warning" && diagnostic.category === "size-limit")
+				.filter(
+					(diagnostic) =>
+						diagnostic.type === "warning" &&
+						(diagnostic.category === "size-limit" || diagnostic.category === "skill-untrusted"),
+				)
 				.map((diagnostic) => ({
 					type: "warning" as const,
 					message: diagnostic.path ? `${diagnostic.path}: ${diagnostic.message}` : diagnostic.message,
@@ -1696,6 +1752,11 @@ export async function main(args: string[], options?: MainOptions) {
 
 	if (appMode !== "interactive" && !session.model) {
 		console.error(chalk.red(formatNoModelsAvailableMessage()));
+		process.exit(1);
+	}
+
+	if (appMode !== "interactive" && appMode !== "rpc" && !initialMessage && parsed.messages.length === 0) {
+		console.error(chalk.red(`Error: Print mode requires a prompt. Use "${APP_NAME} --help" for usage.`));
 		process.exit(1);
 	}
 

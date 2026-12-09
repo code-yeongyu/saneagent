@@ -547,7 +547,12 @@ it.each(["anyOf", "oneOf", "allOf"] as const)("drops non-object Bedrock root %s 
 		],
 	};
 	const { schema } = await captureToolSchema(parameters);
-	expect(schema).toEqual({ type: "object", properties: { path: { type: "string" } }, required: ["path"] });
+	// A `true` branch accepts any object: in a union it leaves `path` optional (#7092); allOf still requires it.
+	expect(schema).toEqual({
+		type: "object",
+		properties: { path: { type: "string" } },
+		...(combiner === "allOf" ? { required: ["path"] } : { description: "REQUIRED for option 1: path." }),
+	});
 });
 
 it.each([

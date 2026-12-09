@@ -13,7 +13,7 @@ import { readActiveRevisionSync } from "./revision-store.ts";
 export interface PythonEnvironmentsOptions {
 	readonly artifactsDir: string;
 	readonly cwd: string;
-	readonly interpreter: string;
+	readonly interpreter: string | (() => Promise<string>);
 	readonly settings: Pick<ResolvedCodemodeSettings, "environments">;
 	/** The host env pip inherits, without the RPC host's supervisor hand-off (senpi#5635); defaults to process.env. */
 	readonly inheritedEnv?: () => Readonly<Record<string, string | undefined>>;
@@ -24,6 +24,7 @@ export class PythonEnvironments {
 	#mode: EnvironmentMode = "managed";
 	#currentBase: string | undefined;
 	#managedBase: Promise<string> | undefined;
+	#resolvedInterpreter: Promise<string> | undefined;
 
 	constructor(options: PythonEnvironmentsOptions) {
 		this.#options = options;
@@ -60,11 +61,11 @@ export class PythonEnvironments {
 			);
 		}
 		const mode = this.#mode;
-		const base = await this.#base(mode);
+		const [base, interpreter] = await Promise.all([this.#base(mode), this.#resolveInterpreter()]);
 		const receipt = await installPythonPackages({
 			base,
 			mode,
-			interpreter: this.#options.interpreter,
+			interpreter,
 			requirements,
 			cwd: this.#options.cwd,
 			signal,
@@ -75,14 +76,31 @@ export class PythonEnvironments {
 		return receipt;
 	}
 
+	#resolveInterpreter(): Promise<string> {
+		if (typeof this.#options.interpreter === "string") return Promise.resolve(this.#options.interpreter);
+		if (this.#resolvedInterpreter !== undefined) return this.#resolvedInterpreter;
+		const pending = this.#options.interpreter().catch((error) => {
+			if (this.#resolvedInterpreter === pending) this.#resolvedInterpreter = undefined;
+			throw error;
+		});
+		this.#resolvedInterpreter = pending;
+		return pending;
+	}
+
 	#base(mode: EnvironmentMode): Promise<string> {
 		if (mode === "project") return Promise.resolve(projectPythonBase(this.#options.cwd));
 		const configured = this.#options.settings.environments?.managedRoot;
-		this.#managedBase ??= pythonAbiTag(this.#options.interpreter).then((abi) =>
-			configured === undefined
-				? managedEnvironmentBase(this.#options.artifactsDir, "py", abi)
-				: managedEnvironmentBase(configured, "py", abi),
-		);
+		this.#managedBase ??= this.#resolveInterpreter()
+			.then((interpreter) => pythonAbiTag(interpreter))
+			.then((abi) =>
+				configured === undefined
+					? managedEnvironmentBase(this.#options.artifactsDir, "py", abi)
+					: managedEnvironmentBase(configured, "py", abi),
+			)
+			.catch((error) => {
+				this.#managedBase = undefined;
+				throw error;
+			});
 		return this.#managedBase;
 	}
 }

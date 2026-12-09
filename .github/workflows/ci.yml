@@ -9,10 +9,10 @@ on:
   # `ci / Check and test` (senpi#7969). The event decides the set: a pull request runs the light checks, every other
   # event the full set.
   workflow_call:
-  # Checkpoint run (senpi#7914): the latest main commit every 30 minutes, in its own group that main pushes never replace,
-  # so a stream of merges cannot keep every main commit from reaching a settled "Check and test".
-  schedule:
-    - cron: "*/30 * * * *"
+  # Checkpoint run (senpi#7914): ci-checkpoint.yml dispatches this workflow on main every 30 minutes, in its own group
+  # that main pushes never replace, so a stream of merges cannot keep every main commit from reaching a settled
+  # "Check and test". It dispatches only when the main head has no CI run that is queued, running or finished without
+  # being cancelled: the old schedule trigger re-ran the full set on an already-tested head 48 times of 49 (senpi#8348).
   workflow_dispatch:
 
 # A pull request has one run group (its ref is refs/pull/<n>/merge): a push or restack cancels the run it
@@ -24,9 +24,11 @@ concurrency:
   # One group per branch (senpi#7910): a main or hotfix push run is never cancelled once it starts, but a newer push
   # replaces a run still waiting in the queue, so the hosted pool runs the latest commit instead of every commit. A red
   # result then covers the commits since the last green run; the release gate moves to the newer commit on its own.
-  # The checkpoint group holds the schedule and a dispatch on main; a dispatch on any other ref gets its own group, so
-  # a branch diagnostic and the main checkpoint never replace each other's queued run (senpi#8047).
-  group: ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'main-checkpoint' || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref)) || github.ref }}
+  # The checkpoint group holds a dispatch on main (ci-checkpoint.yml's or a hand one); a dispatch on any other ref gets its own group, so
+  # a branch diagnostic and the main checkpoint never replace each other's queued run (senpi#8047). Only a pull request
+  # run is ever cancelled (senpi#8348, scripts/workflow-cancel-policy.test.mjs); a newer dispatch on a branch still
+  # replaces an older one that is waiting in the queue.
+  group: ci-${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') && 'main-checkpoint' || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -63,6 +65,40 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME"
+
+  # Prompt-sensitive EQ cases (senpi#8311): a pull request that changes prompt text an EQ golden captures runs those
+  # cases in fused-equivalence even though the run is light. Kept out of platform-scope, which decides from the event
+  # alone. Every other event runs every case already, so it selects nothing.
+  prompt-eq-scope:
+    name: Prompt EQ scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      cases: ${{ steps.select.outputs.cases }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request merge commit and both parents: trees only, to list the changed paths.
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: scripts/ci-prompt-eq-scope.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Select
+        id: select
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" != pull_request ]; then
+            node scripts/ci-prompt-eq-scope.mjs select < /dev/null
+            exit 0
+          fi
+          git rev-parse --verify --quiet 'HEAD^2' > /dev/null || { echo "::error::expected the pull request merge commit"; exit 1; }
+          git diff --no-renames --name-only HEAD^1 HEAD | node scripts/ci-prompt-eq-scope.mjs select
 
   codemode-gate:
     name: codemode-gate
@@ -246,8 +282,9 @@ jobs:
 
       - name: Check
         env:
-          # Public ubuntu-latest has 16 GB RAM: cap each sequential tsc heap at 10 GiB (62.5%),
-          # leaving 6 GiB for the OS, runner, and native allocations (senpi#4022).
+          # Public ubuntu-latest has 16 GB RAM: cap the heap of each Node process `npm run check` starts (its node scripts
+          # and the browser smoke) at 10 GiB (62.5%), leaving 6 GiB for the OS, runner, and native allocations (senpi#4022).
+          # The type check runs in `bun check`, not on Node, so this cap does not apply to it (senpi#4783).
           NODE_OPTIONS: --max-old-space-size=10240
         run: npm run check
 
@@ -260,25 +297,28 @@ jobs:
         shell: bash
         run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
 
-      # Export coverage never shrinks: every file knip export-checks under the base branch's knip.jsonc stays
-      # export-checked (scripts/check-knip-export-coverage.mjs; senpi#4421). The shallow checkout lacks the base, and for
-      # a pull request its own commits (used when the base has no knip.jsonc yet), so fetch both first. The server can refuse
-      # the --shallow-exclude fetch ("error processing shallow info") for a stacked PR whose base just merged; then fetch
-      # the PR head with a bounded depth instead (senpi#4714).
+      # Export coverage never shrinks: every file knip export-checks under the knip.jsonc a pull request forked from (the
+      # merge base of the base branch and the PR head, not the base tip, senpi#8360) stays export-checked
+      # (scripts/check-knip-export-coverage.mjs; senpi#4421). The shallow checkout lacks the base and, for a pull request,
+      # the PR head and its own commits, so fetch both at growing depths until their merge base is in the local graph. A
+      # plain --depth, not --shallow-exclude: refetching a PR head that merged the base after a --shallow-exclude fetch dies
+      # with "error in object: unshallow", and the server can refuse --shallow-exclude for a stacked PR (senpi#4714).
       - name: Knip export coverage
         env:
           BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          refs=("+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}")
           history=HEAD
           if [ -n "$PR_NUMBER" ]; then
-            if ! git fetch --no-tags --shallow-exclude="refs/heads/${BASE_REF}" origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"; then
-              echo "knip-export-coverage: --shallow-exclude fetch of the PR head failed; falling back to --depth=500 (senpi#4714)"
-              git fetch --no-tags --depth=500 origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"
-            fi
+            refs+=("+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head")
             history=origin/pr-head
           fi
+          for depth in 1 64 256 1024 4096; do
+            git fetch --no-tags --depth="$depth" origin "${refs[@]}"
+            git merge-base "origin/${BASE_REF}" "$history" > /dev/null && break
+            echo "knip-export-coverage: no merge base of origin/${BASE_REF} and ${history} at depth ${depth}; fetching deeper (senpi#8360)"
+          done
           KNIP_COVERAGE_BASE="origin/${BASE_REF}" KNIP_COVERAGE_HISTORY="$history" node scripts/run-tests.mjs node --test scripts/check-knip-export-coverage.mjs
 
       - name: Real CLI text-tool recovery self-test
@@ -324,7 +364,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      CODING_AGENT_SHARD_COUNT: "10"
+      CODING_AGENT_SHARD_COUNT: "13"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -396,17 +436,18 @@ jobs:
 
   # The coding-agent vitest suite dominates CI wall time (2467+ files; three
   # shards reached 27-minute jobs). Four shards later ran 15-25 min against the 25-minute step timeout
-  # (senpi#5855), so the suite runs on ten runners and every shard fails its "Shard time budget" step
+  # (senpi#5855). Ten shards later reached 963 s against the 900 s budget (senpi#8254), so use thirteen
+  # runners to retain at least 15% projected headroom. Every shard still fails its "Shard time budget" step
   # once its tests ran past 15 min, naming that time, long before the timeout. Sharding divides that wall while each shard keeps the CI fork-pool settings
   # from vitest.config.ts (forks pool, capped workers) that prevent the historical
   # subprocess-suite pool hang.
   test-coding-agent:
-    name: Test (coding-agent ${{ matrix.shard }}/10)
+    name: Test (coding-agent ${{ matrix.shard }}/13)
     needs: build-coding-agent
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -470,12 +511,12 @@ jobs:
         env:
           CODING_AGENT_SHARD_PLAN: ${{ runner.temp }}/coding-agent-plan.json
           CODING_AGENT_SHARD_REPORT: ${{ runner.temp }}/report-${{ matrix.shard }}.json
-        run: node ../../scripts/run-tests.mjs vitest run --shard=${{ matrix.shard }}/10 --config=../../scripts/ci-coding-agent-vitest.config.mjs
+        run: node ../../scripts/run-tests.mjs vitest run --shard=${{ matrix.shard }}/13 --config=../../scripts/ci-coding-agent-vitest.config.mjs
         working-directory: packages/coding-agent
 
       - name: Shard time budget
         env:
-          SHARD_LABEL: Test (coding-agent ${{ matrix.shard }}/10)
+          SHARD_LABEL: Test (coding-agent ${{ matrix.shard }}/13)
         run: node scripts/ci-shard-budget.mjs
 
       - name: Upload coding-agent shard report
@@ -487,12 +528,22 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+      # Scratch dirs (host logs, session files) that failed tests kept as evidence (senpi#8453).
+      - name: Upload kept test scratch
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coding-agent-test-artifacts-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: packages/coding-agent/test-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: Workflow summary
         if: always()
         shell: bash
         run: |
           {
-            echo "## Test (coding-agent ${{ matrix.shard }}/10)"
+            echo "## Test (coding-agent ${{ matrix.shard }}/13)"
             echo "- Status: ${{ job.status }}"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Check OS temp after tests
@@ -502,12 +553,16 @@ jobs:
 
   # Fused-path equivalence (EQ, plan P0-05b): the real CLI on the Bun child runs cases E01-E20 against the fake model
   # server and must match the B0 goldens recorded for this platform; the Z1.n smoke compares a Node and a Bun child.
+  # A light pull request run takes only the prompt EQ cases prompt-eq-scope selected (senpi#8311).
   fused-equivalence:
     name: Fused equivalence (EQ E01-E20, Node smoke)
-    needs: platform-scope
-    if: needs.platform-scope.outputs.heavy == 'true'
+    needs: [platform-scope, prompt-eq-scope]
+    if: needs.platform-scope.outputs.heavy == 'true' || needs.prompt-eq-scope.outputs.cases != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Empty runs every case: a heavy run, and a pull request whose prompt change reaches every golden.
+      EQ_CASES: ${{ needs.platform-scope.outputs.heavy != 'true' && needs.prompt-eq-scope.outputs.cases != '*' && needs.prompt-eq-scope.outputs.cases || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -539,13 +594,14 @@ jobs:
         run: |
           # tui-smoke.test.mjs drives the real tmux driver (senpi#4986 regression); make sure tmux exists.
           command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; }
-          node --test .agents/skills/senpi-qa/scripts/lib/equivalence-normalize.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-tui-compare.test.mjs .agents/skills/senpi-qa/scripts/lib/tui-smoke.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-mutations.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-codemode-settings.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-record-guard.test.mjs
+          node --test .agents/skills/senpi-qa/scripts/lib/equivalence-normalize.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-tui-compare.test.mjs .agents/skills/senpi-qa/scripts/lib/tui-smoke.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-mutations.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-codemode-settings.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-record-guard.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-deferred.test.mjs
 
       # E29 (example extension gondolin) starts a real micro-VM, so the runner needs QEMU and a gondolin image store with
       # alpine-base:latest pulled ahead of time (the senpi#4751 M0 readiness recipe). Provisioned here so E29 runs on CI
       # instead of reporting SKIPPED(host-capability) (#5265). KVM is enabled when the runner exposes /dev/kvm; gondolin
       # falls back to TCG otherwise.
       - name: Enable KVM for the E29 micro-VM
+        if: env.EQ_CASES == ''
         shell: bash
         run: |
           if [ -e /dev/kvm ]; then
@@ -554,16 +610,19 @@ jobs:
           fi
 
       - name: Install QEMU for E29
+        if: env.EQ_CASES == ''
         shell: bash
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils
 
       - name: Cache the gondolin image store for E29
+        if: env.EQ_CASES == ''
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/gondolin-images
           key: gondolin-images-alpine-base-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Pull alpine-base into the gondolin image store and smoke-test a VM
+        if: env.EQ_CASES == ''
         shell: bash
         env:
           GONDOLIN_IMAGE_STORE: ${{ runner.temp }}/gondolin-images
@@ -577,9 +636,11 @@ jobs:
 
       - name: EQ compare against the B0 goldens
         timeout-minutes: 10
-        run: node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --compare --placement fused --evidence eq-ci
+        shell: bash
+        run: node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --compare --placement fused ${EQ_CASES:+--cases "$EQ_CASES"} --evidence eq-ci
 
       - name: Z1.n Node smoke (node vs bun)
+        if: needs.platform-scope.outputs.heavy == 'true'
         timeout-minutes: 10
         run: node .agents/skills/senpi-qa/scripts/scenarios/node-smoke-qa.mjs --compare --runtimes node,bun --evidence node-smoke
 
@@ -1427,9 +1488,19 @@ jobs:
         shell: bash
         run: bun scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
 
+      # senpi#3600: a live kernel that stalls writes thread stacks (py-spy) and states to RUNNER_TEMP (test/py-kernel/stall-diagnostics.ts).
+      - name: Install py-spy for stall diagnostics
+        run: python -m pip install --disable-pip-version-check py-spy==0.4.4
       - name: Slow and hung bootstrap regressions
         working-directory: packages/senpi-codemode
         run: bun ../../scripts/run-tests.mjs vitest run test/py-kernel-startup.test.ts test/py-kernel.test.ts test/py-kernel-child-error.test.ts
+      - name: Upload Python kernel stall diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: py-kernel-stall-diagnostics
+          path: ${{ runner.temp }}/py-kernel-diagnostics
+          if-no-files-found: ignore
       - name: Python environments stay inside the revision on Windows
         working-directory: packages/senpi-codemode
         shell: pwsh
@@ -1676,6 +1747,7 @@ jobs:
     needs:
       [
         platform-scope,
+        prompt-eq-scope,
         check,
         codemode-gate,
         codemode-tests,
@@ -1733,7 +1805,7 @@ jobs:
         shell: bash
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: node scripts/ci-platform-scope.mjs verify --full "${{ needs.platform-scope.outputs.full }}" --heavy "${{ needs.platform-scope.outputs.heavy }}"
+        run: node scripts/ci-platform-scope.mjs verify --full "${{ needs.platform-scope.outputs.full }}" --heavy "${{ needs.platform-scope.outputs.heavy }}" --eq-cases "${{ needs.prompt-eq-scope.outputs.cases }}"
 
       # Default-branch caches are available to PR runs. Save only after all gates succeed, never from a PR.
       - name: Save verified coding-agent timings
@@ -1755,6 +1827,7 @@ jobs:
             echo "- codemode-tests: ${{ needs.codemode-tests.result }}"
             echo "- test-coding-agent: ${{ needs.test-coding-agent.result }}"
             echo "- coding-agent shard coverage: ${{ steps.shard-coverage.outcome }}"
+            echo "- prompt-eq-scope: ${{ needs.prompt-eq-scope.result }} (cases=${{ needs.prompt-eq-scope.outputs.cases }})"
             echo "- fused-equivalence: ${{ needs.fused-equivalence.result }}"
             echo "- macos-combined: ${{ needs.macos-combined.result }}"
             echo "- grep-native-contract: ${{ needs.grep-native-contract.result }}"

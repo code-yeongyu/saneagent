@@ -4,7 +4,8 @@ import { expect, it } from "vitest";
 
 it("keeps the worker bootstrap and the engine hooks as separate runtime arguments", async () => {
 	const driver = fileURLToPath(new URL("./fixtures/permission-bootstrap-engine-driver.ts", import.meta.url));
-	const child = spawn("bun", [driver], { stdio: ["ignore", "pipe", "pipe"] });
+	// Node: enforcement no longer starts on a Bun-runtime kernel (senpi#8174).
+	const child = spawn(process.execPath, ["--import", "tsx", driver], { stdio: ["ignore", "pipe", "pipe"] });
 	let stdout = "";
 	let stderr = "";
 	child.stdout.on("data", (chunk) => {

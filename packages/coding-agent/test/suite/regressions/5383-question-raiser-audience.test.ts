@@ -190,11 +190,12 @@ it('stamps "agent" on a question raised in a turn that no connection started', a
 	await writer.flush();
 });
 
-it("keeps select targeted at the raising connection, without a raisedBy marker", async () => {
+// senpi#5703: a select names its raising connection too, as a question does.
+it("keeps select targeted at the raising connection, naming it as raisedBy", async () => {
 	const { writer, received, send, dialog } = await setup();
 	const prompt = send("a", { type: "prompt", id: "p", message: "/pick" });
 	const frame = await dialog("a", "select");
-	expect(frame).not.toHaveProperty("raisedBy");
+	expect(frame.raisedBy).toBe("a");
 	await send("a", { type: "extension_ui_response", id: frame.id, value: "x" });
 	await prompt;
 	await writer.flush();

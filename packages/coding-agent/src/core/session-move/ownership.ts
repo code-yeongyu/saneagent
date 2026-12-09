@@ -88,9 +88,38 @@ export function ownershipStep(
 	return sameMove && continuesMove ? { kind: "apply", next } : REFUSED;
 }
 
+/**
+ * Whether the file holds an ownership entry for `moveId` of its own session, so the move held this file at some point.
+ * An entry naming another session (inherited by a copy or a branch) does not count, as in `ownershipStep`.
+ */
+export function heldByMove(entries: readonly EntryLike[], moveId: MoveId): boolean {
+	const sessionId = headerSessionId(entries);
+	return entries.some((entry) => {
+		if (entry.type !== "custom" || !isOwnershipEntryType(entry.customType)) return false;
+		if (field(entry.data, "move_id") !== moveId) return false;
+		const owner = field(entry.data, "session_id");
+		return owner === undefined || sessionId === undefined || owner === sessionId;
+	});
+}
+
 export function headerSessionId(entries: readonly EntryLike[]): string | undefined {
 	const header = entries.find((entry) => entry.type === "session");
 	return typeof header?.id === "string" ? header.id : undefined;
+}
+
+/**
+ * Every session id an ownership entry in these entries names (senpi#5930). A copy or branch inherits the entries
+ * of the sessions it was copied from, so the set names older ids than the header's: copying back under one of
+ * them would make those entries apply again and the copy would refuse every write.
+ */
+export function ownershipSessionIds(entries: readonly EntryLike[]): ReadonlySet<string> {
+	const ids = new Set<string>();
+	for (const entry of entries) {
+		if (entry.type !== "custom" || !isOwnershipEntryType(entry.customType)) continue;
+		const owner = field(entry.data, "session_id");
+		if (owner !== undefined) ids.add(owner);
+	}
+	return ids;
 }
 
 export function sessionOwnership(entries: readonly EntryLike[]): SessionOwnership {
@@ -117,4 +146,17 @@ export class SessionMovedAwayError extends Error {
 		this.name = "SessionMovedAwayError";
 		this.ownership = ownership;
 	}
+}
+
+/**
+ * The refusal an input path answers before admitting into a session this process no longer owns (senpi#5889,
+ * senpi#6074). The verdict is the same fold every persisted write is checked against, so admission and the write
+ * that would follow cannot disagree.
+ */
+export function movedAwayError(session: {
+	getOwnership(): SessionOwnership;
+	getSessionFile(): string | undefined;
+}): SessionMovedAwayError | undefined {
+	const ownership = session.getOwnership();
+	return ownership.writable ? undefined : new SessionMovedAwayError(session.getSessionFile() ?? "", ownership);
 }

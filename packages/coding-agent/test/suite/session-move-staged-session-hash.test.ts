@@ -1,6 +1,6 @@
 /**
- * senpi#6575 and senpi#6571's review: the moved-in entry an import appends names the listed session's hash, a retry
- * trusts a staged file that carries that entry, and sidecars land with the session. So the import hashes every staged
+ * senpi#6575 and senpi#6571's review: the moved-in entry an import appends names the listed session's hash, and
+ * sidecars land with the session. So the import hashes every staged
  * copy of the session file and of a sidecar, and refuses when one is not the listed bytes, before the entry is written.
  * The collision that first showed this is refused earlier (session-move-staged-names); these rows reach the same end
  * another way, by changing a file of the bundle after the bundle was verified.
@@ -12,8 +12,7 @@ import { getDefaultSessionDir } from "../../src/core/session-manager.ts";
 import { MoveBundleInvalidError } from "../../src/core/session-move/bundle.ts";
 import { importMovedSession } from "../../src/core/session-move/import.ts";
 import { setMoveStepHook } from "../../src/core/session-move/move-steps.ts";
-import { SESSION_MOVED_IN } from "../../src/core/session-move/ownership.ts";
-import { customTypes, MOVE, setup } from "./session-move-fixture.ts";
+import { MOVE, setup } from "./session-move-fixture.ts";
 
 afterEach(() => setMoveStepHook(undefined));
 
@@ -45,11 +44,11 @@ async function expectRefusedBeforeTheEntry({ source, cwdB, bundleDir, ledger, re
 	expect(await ledger.answerStatus(MOVE, { movedIn: false })).toEqual({ state: "failed", reason: "bundle_invalid" });
 	const sessionDir = getDefaultSessionDir(cwdB);
 	expect(existsSync(join(sessionDir, basename(source)))).toBe(false);
-	const staged = join(sessionDir, ".move-staging", encodeURIComponent(MOVE), basename(source));
-	expect(existsSync(staged) ? customTypes(staged) : []).not.toContain(SESSION_MOVED_IN);
+	// Each attempt stages in a folder of its own and removes it (senpi#4016): no later import can trust what it staged.
+	expect(existsSync(join(sessionDir, ".move-staging", encodeURIComponent(MOVE)))).toBe(false);
 }
 
-it("#given a bundle whose session file is replaced by another session file after it was verified #then the import is refused and the move is settled failed as an invalid bundle, #and no session lands, #and what was staged carries no moved-in entry", async () => {
+it("#given a bundle whose session file is replaced by another session file after it was verified #then the import is refused and the move is settled failed as an invalid bundle, #and no session lands, #and nothing it staged is left", async () => {
 	const world = await setup();
 	replaceAfterVerification(
 		world,
@@ -60,7 +59,7 @@ it("#given a bundle whose session file is replaced by another session file after
 	await expectRefusedBeforeTheEntry(world);
 });
 
-it("#given a bundle whose sidecar is replaced after it was verified #then the import is refused and the move is settled failed as an invalid bundle, #and no session lands, #and what was staged carries no moved-in entry", async () => {
+it("#given a bundle whose sidecar is replaced after it was verified #then the import is refused and the move is settled failed as an invalid bundle, #and no session lands, #and nothing it staged is left", async () => {
 	const world = await setup();
 	replaceAfterVerification(
 		world,
