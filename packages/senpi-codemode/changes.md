@@ -1,3 +1,44 @@
+## 2026-12-08 - The Python permission layer installs on Windows again (senpi#8395)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/py/interpose.py`: `capture()` returns a C builtin unchanged and rebinds only Python functions onto frozen globals.
+
+### Why
+
+- Since Python 3.12, Windows `ntpath.isfile` is the C builtin `nt._path_isfile`, which has no `__code__`. `capture(os.path.isfile, ...)` (senpi#8317) raised at host-init, so no Python cell could start on Windows. A builtin reads no module globals, so passing it through leaves nothing for a cell to rebind.
+
+### Why an extension could not handle it
+
+- The interposition layer is the kernel's own permission boundary; it runs before any user code.
+
+### Expected merge conflict zones
+
+- LOW: `capture()` in `interpose.py` `install()`.
+
+## 2026-12-08 - The Python permission core runs exactly what it checked (senpi#6592)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/py/exact_arguments.py` (new): converts each cell argument once to an exact built-in (paths through `os.fspath`, descriptors and flags through `int.__index__`, flags through `bool`), copies argv and `posix_spawn` file actions, and binds `Popen.__init__` arguments from its code object.
+- `packages/senpi-codemode/src/kernels/py/exact_arguments.py` also copies a spawn's environment, standard handles and `pass_fds` to plain values, and converts integers through their own `__index__`.
+- `packages/senpi-codemode/src/kernels/py/trusted_region.py` (new): the original implementations allowed to run authorized (their code objects, captured before interposition) and the code-bearing names they read, re-verified whenever the bypass is honored. The bypass holds only while every frame from the guarded primitive back to the region's entry is trusted or layer code, so cell code reached inside the region, and anything it calls, is checked.
+- `packages/senpi-codemode/src/kernels/py/program_path.py` (new): looks a bare program name up once on the PATH the primitive would use and pins the absolute path; the host judges the found path when the cell's PATH finds a different file than the kernel's own.
+- `packages/senpi-codemode/src/kernels/py/interpose.py`: every wrapper checks and passes the exact values; modes are judged from exact values; a cwd lock spans each enforced check and run; `perform`'s bypass is limited to the trusted region; `posix_spawn` file actions are checked; spawn environments, handles and descriptors are plain values before the region; PATH lookups (`posix_spawnp`, `exec*p*`/`spawn*p*`, Popen, `pty.spawn`) are pinned.
+- `packages/senpi-codemode/src/kernels/py/permission-core.md`: documents the above.
+
+### Why
+
+- Between the host's check and the run, cell code or cell-supplied values could change what ran: rebound helpers inside the authorized region, arguments converted twice, modes judged through the cell's object, and argv or cwd rewritten by another cell thread (senpi#6592). These must be closed before the core is enforced in production (senpi#6433).
+
+### Why an extension could not handle it
+
+- The interposition layer is the kernel's own permission boundary; it runs before any user code.
+
+### Expected merge conflict zones
+
+- MEDIUM: `interpose.py` wrappers (`opening`, `wrap_paths`, `popen_init`, the spawn wrapper, `perform`); senpi#6433 and the senpi#4507 work touch the same file.
+
 ## 2026-12-05 - Enforcing sessions refuse JS kernels that cannot enforce (senpi#8177, refs senpi#6574, senpi#8174)
 
 ### What changed

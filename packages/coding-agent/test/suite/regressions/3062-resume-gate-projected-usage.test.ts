@@ -86,6 +86,9 @@ async function setup(outcome: "accept" | "reject" | "fail" | "oversized" | "unsa
 		],
 	});
 	harnesses.push(harness);
+	// The oversized old context is history to summarize, not the session's brief: compaction pins the first user
+	// message verbatim (oh-my-openagent#9570), so a small brief leads.
+	harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: Date.now() });
 	harness.sessionManager.appendMessage({
 		role: "user",
 		content: "old context ".repeat(30_000),

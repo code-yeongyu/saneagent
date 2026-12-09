@@ -29,7 +29,11 @@ interface Brain {
 
 function brainOf(key: KeyObject, epoch: number): Brain {
 	const transport = brainSide();
-	return { transport, key, toolHost: createRemoteToolHost({ transport, placement: "split-local", epoch }) };
+	return {
+		transport,
+		key,
+		toolHost: createRemoteToolHost({ transport, placement: "split-local", epoch: () => epoch }),
+	};
 }
 
 async function mark(hand: SpawnedHand, brain: Brain, file: string): Promise<string[]> {

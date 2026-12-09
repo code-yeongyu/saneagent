@@ -1,5 +1,44 @@
 # Tool Call Middleware Changes
 
+## 2026-11-22 - A typed check for recovery stream failures (senpi#5723)
+
+### What changed
+
+- `packages/ai/src/tool-call-middleware/recovery-stream-failure.ts`: new `isToolCallRecoveryStreamFailure(message)`, true when the message carries one of the three diagnostic types `terminateRecoveryStreamForFailure` attaches.
+- `packages/ai/src/tool-call-middleware/index.ts`: re-exports it.
+
+### Why
+
+- The session needs to tell a recovery stream failure from a model failure without matching error text.
+
+### Why an extension could not handle it
+
+- The diagnostic types are private to the recovery middleware.
+
+### Expected merge conflict zones
+
+- LOW: the top of `recovery-stream-failure.ts`; the export list of `tool-call-middleware/index.ts`.
+
+## 2026-11-02 - Name the refused event in a recovery failure diagnostic
+
+### What changed
+
+- `recovery-content-lifecycle.ts`: `snapshot()` returns the validator's state (`activeIndex`, `activeKind`, `lastStartedIndex`).
+- `recovery-stream-failure.ts`: `terminateRecoveryStreamForFailure` takes an optional `event` (`RecoveryFailureEvent`: the refused event's type, its `index`, the block count `blocks` and the lifecycle snapshot) and writes it as `details.event` of the failure diagnostic.
+- `recovery-stream-wrapper.ts`: `canStart` and `isActive` take the event type and pass the refused event through `terminateForFailure`.
+
+### Why
+
+"Invalid assistant content event order" named neither the event nor the state that refused it; the Anthropic Subscription lane's response restarts (Claude Code's output-limit recovery) could only be diagnosed by reconstructing the stream from the CLI's transcript. The diagnostic carries no block content.
+
+### Why an extension could not handle it
+
+The diagnostic is written by the middleware at the moment it refuses the event.
+
+### Expected merge conflict zones
+
+- `recovery-stream-wrapper.ts`: the `canStart` / `isActive` helpers and their call sites.
+
 ## 2026-11-23 - Preserve overlapping native tool calls during recovery (senpi#7393, closes #2203; from #2320 by @nahwan-kim)
 
 ### What changed

@@ -14,9 +14,13 @@ import { forgetBinding } from "../../../src/core/extensions/builtin/anthropic-su
 import { closeSession } from "../../../src/core/extensions/builtin/anthropic-subscription/session-registry.ts";
 import { streamAnthropicSubscription } from "../../../src/core/extensions/builtin/anthropic-subscription/stream.ts";
 import { installAmbientLane, resetScriptedSdk } from "../../helpers/anthropic-subscription-scripted-sdk.ts";
+import { claudeCodeChildrenExited, trackClaudeCodeChildren } from "../../helpers/claude-code-child-exit.ts";
 
 // A cold seed against the real Claude Code binary and a local fake Messages endpoint that records every request.
 // No account and no model: the endpoint answers each request with a fixed one-text turn (or a scripted 400).
+// The endpoint reaches Claude Code the way a user's endpoint does, as the model's models.json `baseUrl` (senpi#4765),
+// with an ambient `CLAUDE_CODE_OAUTH_TOKEN` login: the ambient lane strips a host ANTHROPIC_BASE_URL and
+// ANTHROPIC_API_KEY on purpose (senpi#1195).
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const executable = (() => {
 	try {
@@ -121,6 +125,7 @@ function sse(text: string): string {
 const servers: Server[] = [];
 const roots: string[] = [];
 const sessionIds: string[] = [];
+const endpoints = new Map<string, string>();
 
 async function fakeMessagesApi(reject: (messages: WireMessage[]) => boolean = () => false) {
 	const requests: WireMessage[][] = [];
@@ -156,16 +161,17 @@ async function laneAgainst(url: string, provider: Record<string, unknown> = {}):
 	roots.push(root);
 	const cwd = join(root, "work");
 	mkdirSync(cwd);
+	endpoints.set(cwd, url);
 	installAmbientLane({
 		PATH: process.env.PATH ?? "",
 		HOME: join(root, "home"),
 		CLAUDE_CONFIG_DIR: join(root, "claude-config"),
-		ANTHROPIC_BASE_URL: url,
-		ANTHROPIC_API_KEY: "sk-ant-fake-1977",
+		CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-fake-1977",
 		CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
 		CLAUDE_CODE_PROMPT_CACHE_TTL: "1h",
 	});
 	process.env.CLAUDE_CODE_EXECUTABLE = executable;
+	trackClaudeCodeChildren();
 	writeFileSync(
 		join(process.env.SENPI_CODING_AGENT_DIR ?? "", "settings.json"),
 		JSON.stringify({ claudeSdkOauthProvider: { tokenInjection: "ambient", ...provider } }),
@@ -175,7 +181,11 @@ async function laneAgainst(url: string, provider: Record<string, unknown> = {}):
 
 async function turn(context: Context, cwd: string, sessionId: string) {
 	sessionIds.push(sessionId);
-	return streamAnthropicSubscription(model, context, { cwd, sessionId, streamKind: "main" }).result();
+	return streamAnthropicSubscription({ ...model, baseUrl: endpoints.get(cwd) ?? model.baseUrl }, context, {
+		cwd,
+		sessionId,
+		streamKind: "main",
+	}).result();
 }
 
 function blocks(message: WireMessage | undefined): Block[] {
@@ -213,9 +223,12 @@ afterEach(async () => {
 		closeSession(id, "test_cleanup");
 		forgetBinding(id);
 	}
+	// The closed Claude Code children still write into each root's claude-config until they exit (senpi#8445).
+	await claudeCodeChildrenExited();
 	resetScriptedSdk();
 	await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))));
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+	endpoints.clear();
 });
 
 describe.runIf(executable !== undefined)("senpi#1977: a cold seed replays the history as native frames", () => {

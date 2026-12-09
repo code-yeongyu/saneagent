@@ -5,7 +5,8 @@
  * any line), so only a parser tells them apart; a guess in either direction turns a later `//` into a fake
  * comment and hides the code after it. Every view keeps the source's length and offsets.
  */
-import { parseSync, Visitor } from "oxc-parser";
+import { Visitor } from "oxc-parser";
+import { parse } from "./js-ast.ts";
 
 interface Span {
 	readonly start: number;
@@ -18,14 +19,8 @@ interface Tokens {
 	readonly literalContents: readonly Span[];
 }
 
-/**
- * Parses `source` as TypeScript. Source that does not parse is refused with an error rather than scanned in part:
- * no reading of it can be trusted to keep every import visible.
- */
-function tokens(source: string): Tokens {
-	const { program, comments, errors } = parseSync("scanned.ts", source);
-	const [error] = errors;
-	if (error) throw new Error(`js-literal-tokenizer cannot tokenize this source: ${error.message}`);
+function tokens(source: string, fileName?: string): Tokens {
+	const { program, comments } = parse(source, fileName);
 	const literalContents: Span[] = [];
 	new Visitor({
 		Literal(node) {
@@ -50,15 +45,15 @@ function blanked(source: string, spans: readonly Span[]): string {
  * Blanks comments while keeping string and regular-expression contents, so a module name inside a string
  * is still seen and a `/*` inside a regex is not mistaken for a comment.
  */
-export function withoutComments(source: string): string {
-	return blanked(source, tokens(source).comments);
+export function withoutComments(source: string, fileName?: string): string {
+	return blanked(source, tokens(source, fileName).comments);
 }
 
 /**
  * Comments and the contents of every string, regex and template quasi blanked, so only code is left to search:
  * a parenthesis, a quote, `...` or a name inside a literal can neither end a call early nor stand in for code.
  */
-export function codeOnly(source: string): string {
-	const { comments, literalContents } = tokens(source);
+export function codeOnly(source: string, fileName?: string): string {
+	const { comments, literalContents } = tokens(source, fileName);
 	return blanked(source, [...comments, ...literalContents]);
 }
