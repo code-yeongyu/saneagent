@@ -72,7 +72,7 @@ import {
 	resolveRetryFallbackSettings,
 } from "./retry-fallback/settings.ts";
 import { executableSettingPathsIn, savedProjectTrusted, withoutSettingPaths } from "./project-executable-settings.ts";
-import { hasTrustRequiringProjectResources } from "./trust-requiring-resources.ts";
+import { ProjectTrustFolder } from "./project-trust-folder.ts";
 import { parseSettingsJson } from "./settings-json.ts";
 import { withoutOverride } from "./settings-overrides.ts";
 import { misplacedSettingsKeyWarnings } from "./settings-misplaced-keys.ts";
@@ -882,8 +882,8 @@ export class SettingsManager {
 	private savedTrustFolder: { readonly cwd: string; readonly agentDir: string } | undefined;
 	/** The decision saved for `savedTrustFolder`, read with the project file; only meaningful without a decision. */
 	private savedTrust = false;
-	/** Set by `create()` with `trustLapsesWithProjectResources`: the folder whose trust-requiring content withdraws trust. */
-	private trustLapseFolder: { readonly cwd: string; readonly agentDir: string } | undefined;
+	/** Set by `create()`: the folder this manager decides trust for, with the cached facts that withdraw that trust. */
+	private trustFolder: ProjectTrustFolder | undefined;
 	/** CLI/SDK overrides (`applyOverrides`): never persisted, re-applied on every recompute. */
 	private runtimeOverrides: Settings = {};
 	private modifiedFields = new Set<keyof Settings>(); // Track global fields modified during session
@@ -936,7 +936,7 @@ export class SettingsManager {
 			options,
 			options.projectTrusted === undefined ? { cwd, agentDir } : undefined,
 		);
-		if (options.trustLapsesWithProjectResources === true) manager.trustLapseFolder = { cwd, agentDir };
+		manager.trustFolder = new ProjectTrustFolder(cwd, agentDir, options.trustLapsesWithProjectResources === true);
 		return manager;
 	}
 
@@ -1011,11 +1011,11 @@ export class SettingsManager {
 	 * Drops the project keys an untrusted project may not set and reports each as ignored (senpi#6362). Runs after every
 	 * read of the project file by a manager given no trust decision (senpi#7635, #8324); true when it dropped any.
 	 */
-	private dropUntrustedProjectKeys(): boolean {
+	private dropUntrustedProjectKeys(saved?: boolean): boolean {
 		const folder = this.savedTrustFolder;
 		// A folder reader keeps following the saved decision for these keys even after `setProjectTrusted` (senpi#7635).
 		if (folder === undefined && this.projectTrusted !== undefined) return false;
-		this.savedTrust = folder !== undefined && savedProjectTrusted(folder.cwd, folder.agentDir);
+		this.savedTrust = folder !== undefined && (saved ?? savedProjectTrusted(folder.cwd, folder.agentDir));
 		const keys = executableSettingPathsIn(this.projectSettings);
 		if (keys.length === 0 || this.savedTrust) return false;
 		this.projectSettings = withoutSettingPaths(this.projectSettings, keys);
@@ -1397,26 +1397,45 @@ export class SettingsManager {
 		return typeof configured === "boolean" ? configured : true;
 	}
 
-	/** True only from a real decision: the one given, else the one saved for the folder (`create()`); never a default. */
+	/**
+	 * True only from a real decision: the one given, else the one saved for the folder (`create()`); never a default.
+	 * Answers from the cache without touching the disk; a gated action awaits `refreshProjectTrust()` instead.
+	 */
 	isProjectTrusted(): boolean {
-		this.withdrawLapsedTrust();
+		this.withdrawStaleTrust();
 		return this.projectTrusted ?? this.savedTrust;
 	}
 
-	/** Withdraws a trust nobody decided once the folder holds content that asks for a decision. */
-	private withdrawLapsedTrust(): void {
-		const folder = this.trustLapseFolder;
-		if (folder === undefined || this.projectTrusted !== true) return;
-		if (hasTrustRequiringProjectResources(folder.cwd, folder.agentDir)) this.applyProjectTrusted(false);
+	/**
+	 * The trust decision read fresh: an implicitly trusted folder is probed again (asynchronously) for content that asks
+	 * for a decision. Run at reload and at every turn start, and awaited by every action project trust gates.
+	 */
+	async refreshProjectTrust(): Promise<boolean> {
+		await this.trustFolder?.probe();
+		return this.isProjectTrusted();
+	}
+
+	/**
+	 * Withdraws, from the cache alone, a trust a "Do not trust" saved in this process covers, or an implicit trust whose
+	 * folder the last probe found holding content that asks for a decision. A launch flag's trust is never withdrawn.
+	 */
+	private withdrawStaleTrust(): void {
+		const folder = this.trustFolder;
+		if (folder === undefined) return;
+		const withdrawn = folder.takeStoreWithdrawal();
+		if (withdrawn && this.savedTrust && this.dropUntrustedProjectKeys(false))
+			this.updateSettings(this.mergedSettings());
+		if (this.projectTrusted !== true || this.projectTrustLocked) return;
+		if (withdrawn || folder.lapsed()) this.applyProjectTrusted(false);
 	}
 
 	/**
 	 * True when this session's trust was only implicit (the folder held nothing that asks for trust at open) and the folder
 	 * now holds content that does: a decision is needed, and until one is made the project is untrusted.
 	 */
-	needsProjectTrustDecision(): boolean {
-		const folder = this.trustLapseFolder;
-		return folder !== undefined && hasTrustRequiringProjectResources(folder.cwd, folder.agentDir);
+	async needsProjectTrustDecision(): Promise<boolean> {
+		const folder = this.trustFolder;
+		return folder !== undefined && folder.implicit && (await folder.probe());
 	}
 
 	private projectTrustLocked = false;
@@ -1450,7 +1469,7 @@ export class SettingsManager {
 
 	/** A trust decision: the session's trust is no longer implicit. */
 	setProjectTrusted(trusted: boolean): void {
-		this.trustLapseFolder = undefined;
+		this.trustFolder?.decided();
 		this.applyProjectTrusted(trusted);
 	}
 
@@ -1485,7 +1504,7 @@ export class SettingsManager {
 
 	async reload(): Promise<void> {
 		await this.writeQueue;
-		this.withdrawLapsedTrust();
+		await this.refreshProjectTrust();
 		this.selectAndPublishSource("global");
 		const globalLoad = SettingsManager.tryLoadFromStorage(this.storage, "global");
 		if (!globalLoad.error) {

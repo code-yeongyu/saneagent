@@ -33,6 +33,8 @@ export type ServerConnectionToolsChangedEvent = {
 
 export interface ServerConnectionOptions {
 	readonly projectPolicy?: ProjectMcpAuthority;
+	/** Awaited before every new transport (connect, reconnect, renew); a refusal fails that connect. */
+	readonly admit?: () => Promise<void>;
 	readonly credentialIdentity?: string;
 	readonly credentialsCurrent?: () => boolean;
 	readonly serverName: string;

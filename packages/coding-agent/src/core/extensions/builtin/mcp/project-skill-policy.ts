@@ -14,6 +14,7 @@ import {
 	resolveGrantsStorePath,
 } from "./env-grants-store.ts";
 import { ConnectError } from "./errors.ts";
+import { projectTrustedNow } from "./project-trust-admission.ts";
 import { projectMcpEnvironment } from "./project-env.ts";
 import type { McpSessionContext, McpSessionOptions } from "./service-types.ts";
 import { inheritMcpSharingScope } from "./sharing-policy.ts";
@@ -87,15 +88,15 @@ export async function prepareProjectSkillServer(
 	const storePath = resolveGrantsStorePath(owner.options.agentDir);
 	// A project skill starts a server only while its project is trusted (senpi#8433); checked again before each start.
 	// The attach-time snapshot alone would miss trust withdrawn later in the session, so the live context must agree too.
-	const refuseUntrusted = () => {
-		if ((owner.options.projectTrusted ?? true) && owner.context.isProjectTrusted()) return;
+	const refuseUntrusted = async () => {
+		if ((owner.options.projectTrusted ?? true) && (await projectTrustedNow(owner.context))) return;
 		throw new ConnectError(untrustedSkillServerRefusal(original.skillName, name), {
 			serverName: name,
 			phase: "create",
 			retriable: false,
 		});
 	};
-	refuseUntrusted();
+	await refuseUntrusted();
 	let declaration = currentRegistration(name, original);
 	let identity = identityFor(name, declaration, owner.context.cwd);
 	const previous = existing?.config === undefined ? undefined : policies.get(existing.config);
@@ -202,7 +203,7 @@ export async function prepareProjectSkillServer(
 		policyDigest: declarationDigest({ names, generation: snapshot.generation }),
 		resolve: async (signal, allowDecision = true) => {
 			signal.throwIfAborted();
-			refuseUntrusted();
+			await refuseUntrusted();
 			const latest = currentRegistration(name, declaration);
 			if (identityFor(name, latest, owner.context.cwd) !== identity) {
 				throw new ConnectError("Project MCP declaration changed; reload its skills", {

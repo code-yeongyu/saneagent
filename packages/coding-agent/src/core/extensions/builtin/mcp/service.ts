@@ -67,6 +67,7 @@ import {
 	shouldRaceMcpStartup,
 	waitForMcpStartupRace,
 } from "./startup-race.ts";
+import { admitProjectServer } from "./project-trust-admission.ts";
 import { McpStartupWindows, type StartupWindowRelease } from "./startup-window.ts";
 import { safeTimer } from "./wrap.ts";
 import type { McpListedTool as ListedTool } from "./tool-contracts.ts";
@@ -207,7 +208,7 @@ export class McpService {
 			const sessionOptions: McpSessionOptions = {
 				...options,
 				agentDir: options.agentDir ?? getAgentDir(),
-				projectTrusted: options.projectTrusted ?? ctx.isProjectTrusted(),
+				projectTrusted: options.projectTrusted ?? (await ctx.refreshProjectTrust?.()) ?? ctx.isProjectTrusted(),
 			};
 			const config = loadMcpConfig({
 				agentDir: sessionOptions.agentDir,
@@ -507,7 +508,10 @@ export class McpService {
 		const warnings: string[] = [];
 		const policyWarnings = new Map<string, string>();
 		// The declaring session's own trust and env, never those of whichever session attached last (senpi#2986).
-		const projectTrusted = binding.options.projectTrusted ?? binding.context.isProjectTrusted();
+		const projectTrusted =
+			binding.options.projectTrusted ??
+			(await binding.context.refreshProjectTrust?.()) ??
+			binding.context.isProjectTrusted();
 		let added = 0;
 		for (const [name, decl] of declared) {
 			const existing = config.servers[name];
@@ -1022,6 +1026,10 @@ export class McpService {
 					await this.#resyncToLiveSessions(owner);
 				},
 				session: options,
+				admit:
+					server.source === "project" || server.source === "claude"
+						? () => admitProjectServer(name, declarer.context)
+						: undefined,
 				elicitationEnabled: declarer.context.mode !== "print" && declarer.context.mode !== "json",
 				cwd: declarer.context.cwd,
 				ui: this.#elicitationProviderFor(declarer),

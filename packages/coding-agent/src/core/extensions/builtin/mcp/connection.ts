@@ -47,6 +47,7 @@ export class ServerConnection {
 	readonly #elicitationEnabled: ServerConnectionOptions["elicitationEnabled"];
 	readonly #resolveConfig: ServerConnectionOptions["resolveConfig"];
 	readonly #projectPolicy: ServerConnectionOptions["projectPolicy"];
+	readonly #admit: ServerConnectionOptions["admit"];
 	#policyAbort: AbortController | undefined;
 	#requestLifetime = new AbortController();
 	get requestLifetimeSignal(): AbortSignal {
@@ -78,6 +79,7 @@ export class ServerConnection {
 		this.#elicitationEnabled = options.elicitationEnabled;
 		this.#resolveConfig = options.resolveConfig;
 		this.#projectPolicy = options.projectPolicy;
+		this.#admit = options.admit;
 		this.#startedGrantNames = options.projectPolicy?.initial.grantedNames ?? [];
 		this.#state = options.config.enabled ? "idle" : "disabled";
 	}
@@ -194,7 +196,10 @@ export class ServerConnection {
 		const generation = this.#generation;
 		let attempt: Promise<Client>;
 		if (this.#projectPolicy !== undefined) attempt = this.#openProjectConnection(generation);
-		else {
+		else if (this.#admit !== undefined) {
+			const admit = this.#admit;
+			attempt = admit().then(() => this.#openConnection(this.#createTransportConnection(), generation));
+		} else {
 			try {
 				attempt = this.#openConnection(this.#createTransportConnection(), generation);
 			} catch (error) {

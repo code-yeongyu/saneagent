@@ -10118,7 +10118,7 @@ export class InteractiveMode {
 		};
 
 		try {
-			const trustNeededDecision = this.settingsManager.needsProjectTrustDecision();
+			const trustNeededDecision = await this.settingsManager.needsProjectTrustDecision();
 			const reloadResult = await this.session.reload({
 				beforeSessionStart: restoreChatBeforeSessionStart,
 			});

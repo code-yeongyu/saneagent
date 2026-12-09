@@ -153,6 +153,7 @@ export function createLooplessRuntimeFactory(
 		const brainCalls = createBrainCalls();
 		runtime.extensionRunner.bindSessionlessFacts({
 			isProjectTrusted: () => services.settingsManager.isProjectTrusted(),
+			refreshProjectTrust: () => services.settingsManager.refreshProjectTrust(),
 			refreshTools: () => {
 				registry = buildRegistry();
 			},

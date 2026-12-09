@@ -1,7 +1,8 @@
 /**
  * A session that counted as trusted only because its folder held nothing that asks for trust has made no decision.
  * Project hooks, MCP servers, settings or websearch config that appear in that folder during the session do not take
- * effect under it: the trust fails closed at once, and the next reload asks for a decision through the session's trust
+ * effect under it: the trust fails closed at the next gated action, which reads it fresh (the hook dispatch, the MCP or
+ * websearch config load), and the next reload asks for a decision through the session's trust
  * UI (a client with no UI stays untrusted). A global hook trust entry never vouches for an untrusted folder's hooks.
  */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -43,7 +44,7 @@ const kinds: Record<string, (folder: Folder) => { took: (session: Session) => Pr
 		);
 		return {
 			took: async (session) => {
-				const projectTrusted = session.settingsManager.isProjectTrusted();
+				const projectTrusted = await session.settingsManager.refreshProjectTrust();
 				return (
 					loadMcpConfig({ cwd: folder.cwd, agentDir: folder.agentDir, projectTrusted }).servers.late?.state ===
 					"enabled"
@@ -62,7 +63,7 @@ const kinds: Record<string, (folder: Folder) => { took: (session: Session) => Pr
 		writeFileSync(path, JSON.stringify({ provider: "brave", apiKey: "dummy" }));
 		return {
 			took: async (session) => {
-				const projectTrusted = session.settingsManager.isProjectTrusted();
+				const projectTrusted = await session.settingsManager.refreshProjectTrust();
 				const loaded = await loadWebsearchConfig({ cwd: folder.cwd, homeDir: folder.scratch, projectTrusted });
 				return loaded.source === path;
 			},
@@ -83,9 +84,10 @@ describe("project config that appears during a session that made no decision wai
 		const session = await openSession(folder, ui === undefined ? {} : { trustContext: ui.context });
 		const written = kinds[kind](folder);
 		if (reload) await session.reload();
+		const took = await written.took(session);
 		expect({
-			trusted: session.settingsManager.isProjectTrusted(),
-			took: await written.took(session),
+			trusted: await session.settingsManager.refreshProjectTrust(),
+			took,
 			asked: ui?.prompts.length ?? 0,
 		}).toEqual({ trusted: false, took: false, asked: reload && ui !== undefined ? 1 : 0 });
 	});

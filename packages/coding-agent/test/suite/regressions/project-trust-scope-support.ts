@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach } from "vitest";
 import { parseArgs } from "../../../src/cli/args.ts";
@@ -8,7 +9,7 @@ import { CONFIG_DIR_NAME } from "../../../src/config.ts";
 import { parseHookConfig } from "../../../src/core/extensions/builtin/hooks/index.ts";
 import { createHookTrustEntry, hookTrustId } from "../../../src/core/extensions/builtin/hooks/trust.ts";
 import type { HookSourceMetadata, HookTrustEntry } from "../../../src/core/extensions/builtin/hooks/types.ts";
-import type { ProjectTrustContext } from "../../../src/core/extensions/types.ts";
+import type { ExtensionFactory, ProjectTrustContext } from "../../../src/core/extensions/types.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import { getProjectTrustOptions } from "../../../src/core/trust-manager.ts";
 import { createCliRuntimeFactory } from "../../../src/main.ts";
@@ -49,14 +50,18 @@ function markerScript(folder: Folder, name: string): { script: string; marker: s
 }
 
 /**
- * The project gains a UserPromptSubmit command hook, and a hooks-state file that already trusts that exact command:
- * the project's own `<cfg>/hooks-state.json`, or the user's global `<agentDir>/hooks-state.json`.
+ * The project gains a command hook (UserPromptSubmit unless `event` names another), and a hooks-state file that already
+ * trusts that exact command: the project's own `<cfg>/hooks-state.json`, or the user's global `<agentDir>/hooks-state.json`.
  */
-export function addTrustedPromptHook(folder: Folder, trustedIn: "project" | "global" = "project"): string {
+export function addTrustedPromptHook(
+	folder: Folder,
+	trustedIn: "project" | "global" = "project",
+	event = "UserPromptSubmit",
+): string {
 	const { script, marker } = markerScript(folder, "hook");
 	mkdirSync(folder.configDir, { recursive: true });
 	const hookConfig = {
-		hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `"${process.execPath}" "${script}"` }] }] },
+		hooks: { [event]: [{ hooks: [{ type: "command", command: `"${process.execPath}" "${script}"` }] }] },
 	};
 	const sourcePath = join(folder.configDir, "hooks.json");
 	writeFileSync(sourcePath, JSON.stringify(hookConfig));
@@ -123,10 +128,17 @@ export function answeringTrustContext(
 
 export async function openSession(
 	folder: Folder,
-	options: { trustArgs?: readonly string[]; trustContext?: ProjectTrustContext } = {},
+	options: {
+		trustArgs?: readonly string[];
+		trustContext?: ProjectTrustContext;
+		responses?: AssistantMessage[];
+		extensions?: ExtensionFactory[];
+	} = {},
 ) {
 	const faux = fauxProvider({ api: "xscope", provider: "xscope" });
-	faux.setResponses([fauxAssistantMessage([fauxText("ok")]), fauxAssistantMessage([fauxText("ok")])]);
+	faux.setResponses(
+		options.responses ?? [fauxAssistantMessage([fauxText("ok")]), fauxAssistantMessage([fauxText("ok")])],
+	);
 	const model = faux.getModel();
 	const parsed = parseArgs([
 		"--print",
@@ -142,7 +154,7 @@ export async function openSession(
 	]);
 	const factory = createCliRuntimeFactory(
 		{ parsed, cwd: folder.cwd, agentDir: folder.agentDir, appMode: "print" },
-		{ extensionFactories: [(pi) => pi.registerProvider(faux.provider)] },
+		{ extensionFactories: [(pi) => pi.registerProvider(faux.provider), ...(options.extensions ?? [])] },
 	);
 	const { session } = await factory({
 		cwd: folder.cwd,

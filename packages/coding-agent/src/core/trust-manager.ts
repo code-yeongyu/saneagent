@@ -6,6 +6,7 @@ import { canonicalizePathStrict, resolvePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
 import { linkedWorktreeMainCheckoutDir } from "./linked-worktree-checkout.ts";
 import { fsErrorCode } from "./tools/fs-error-code.ts";
+import { recordTrustStoreWrites } from "./trust-store-write-log.ts";
 import { holdTrustStoreLockInRealm, inTrustStoreWriteTurn, trustStoreLockHeldInRealm } from "./trust-store-writers.ts";
 
 export { hasTrustRequiringProjectResources, projectAgentsSkillDirs } from "./trust-requiring-resources.ts";
@@ -317,6 +318,7 @@ export class ProjectTrustStore {
 			await writeFile(nextGeneration, `${(await this.readGeneration()) + 1}\n`, "utf-8");
 			await rename(nextGeneration, this.generationPath);
 			writeTrustFile(this.trustPath, data);
+			recordTrustStoreWrites(decisions.map(({ path, decision }) => ({ key: normalizeCwd(path), decision })));
 		});
 	}
 }

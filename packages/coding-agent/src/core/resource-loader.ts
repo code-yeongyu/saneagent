@@ -627,7 +627,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		if (options?.resolveLapsedProjectTrust) this.resolveLapsedProjectTrust = options.resolveLapsedProjectTrust;
 		const resolveProjectTrust =
 			options?.resolveProjectTrust ??
-			(this.settingsManager.needsProjectTrustDecision() ? this.resolveLapsedProjectTrust : undefined);
+			((await this.settingsManager.needsProjectTrustDecision()) ? this.resolveLapsedProjectTrust : undefined);
 		let preTrustExtensions: LoadExtensionsResult | undefined;
 		if (resolveProjectTrust) {
 			preTrustExtensions = await this.loadProjectTrustExtensions({ refresh });

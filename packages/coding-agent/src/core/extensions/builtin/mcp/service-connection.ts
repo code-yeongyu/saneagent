@@ -26,6 +26,8 @@ interface SessionConnectionOptions {
 	readonly generation: McpConfigGeneration;
 	readonly declared: McpServerDeclaredConfig;
 	readonly session: McpSessionOptions;
+	/** Awaited before every new connection; a refusal fails the connect. */
+	readonly admit?: () => Promise<void>;
 	readonly elicitationEnabled: boolean;
 	readonly cwd: string;
 	readonly ui: McpElicitationUiProvider;
@@ -62,6 +64,7 @@ export function createMcpSessionConnection(options: SessionConnectionOptions): M
 	);
 	const connectionOptions = {
 		projectPolicy,
+		admit: options.admit,
 		credentialIdentity: options.credentialIdentity,
 		credentialsCurrent: options.credentialsCurrent,
 		authProvider: authPlan.provider,

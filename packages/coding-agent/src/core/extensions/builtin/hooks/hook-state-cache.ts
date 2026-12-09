@@ -20,6 +20,8 @@ export interface HookRuntimeSnapshot {
 	readonly heldBack: readonly ExecutableHookHandler[];
 	readonly trust: HookTrustState;
 	readonly storage: FileHookStateStorage;
+	/** The trust decision the snapshot was built under. */
+	readonly projectTrusted: boolean;
 }
 
 export interface HookStateCache {
@@ -142,7 +144,7 @@ export function createHookStateCache(options: { readonly fs?: HooksSyncFs } = {}
 		const rawTrust = mergeTrustStates(globalTrust, projectTrust);
 		const trust = filterMissingTrustSources(rawTrust, ctx);
 		const heldBack = loaded.executableHandlers.filter((handler) => !parsed.executableHandlers.includes(handler));
-		const snapshot: HookRuntimeSnapshot = { parsed, heldBack, trust, storage };
+		const snapshot: HookRuntimeSnapshot = { parsed, heldBack, trust, storage, projectTrusted };
 		cachedKey = key;
 		cachedSnapshot = snapshot;
 		return snapshot;
@@ -156,7 +158,10 @@ export function createHookStateCache(options: { readonly fs?: HooksSyncFs } = {}
 			return snapshot;
 		},
 		forToolEvent(ctx) {
-			return turnSnapshot ?? refreshIfChanged(ctx);
+			if (turnSnapshot === undefined) return refreshIfChanged(ctx);
+			// A turn keeps its snapshot, except that a trust withdrawn during it drops the project's handlers at once.
+			if (turnSnapshot.projectTrusted && !ctx.isProjectTrusted()) turnSnapshot = refreshIfChanged(ctx);
+			return turnSnapshot;
 		},
 		endTurn() {
 			turnSnapshot = undefined;
