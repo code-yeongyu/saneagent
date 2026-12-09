@@ -1452,12 +1452,14 @@ export class SettingsManager {
 
 	/**
 	 * Withdraws, from the cache alone, a trust a "Do not trust" covers (saved in this process, or found saved by another one
-	 * at the last `refreshProjectTrust()`). A launch flag's trust is never withdrawn.
+	 * at the last `refreshProjectTrust()`). A launch flag's trust is never withdrawn. That "Do not trust" is also the
+	 * decision a vacuous trust waited for: the folder is untrusted from then on, and nothing more is written into it.
 	 */
 	private withdrawStaleTrust(): void {
 		const folder = this.trustFolder;
 		if (folder === undefined) return;
 		const withdrawn = folder.takeStoreWithdrawal();
+		if (withdrawn) folder.decided();
 		if (withdrawn && this.savedTrust && this.dropUntrustedProjectKeys(false))
 			this.updateSettings(this.mergedSettings());
 		if (this.projectTrusted !== true || this.projectTrustLocked) return;
@@ -1466,8 +1468,10 @@ export class SettingsManager {
 
 	/** Why project content is or is not read: "vacuous" until a decision, else from `isProjectTrusted()`. */
 	getProjectTrustBasis(): ProjectTrustBasis {
+		// Read first: a withdrawal it takes ends a vacuous trust.
+		const trusted = this.isProjectTrusted();
 		if (this.trustFolder?.vacuous === true) return "vacuous";
-		return this.isProjectTrusted() ? "decided" : "untrusted";
+		return trusted ? "decided" : "untrusted";
 	}
 
 	/**

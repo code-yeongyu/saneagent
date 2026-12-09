@@ -8,6 +8,7 @@ import { CONFIG_DIR_NAME } from "../../src/config.ts";
 import { createCliRuntimeFactory } from "../../src/main.ts";
 import { createHostCore } from "../../src/modes/rpc/multi-session-host.ts";
 import { SessionEventWriter } from "../../src/modes/rpc/session-event-writer.ts";
+import { ProjectTrustStore } from "../../src/core/trust-manager.ts";
 
 type WireRecord = Record<string, unknown>;
 
@@ -66,7 +67,7 @@ async function startCleanHost(extraArgs: string[] = []) {
 	});
 	const sessionId = ((await send({ type: "open_session" })).data as { sessionId: string }).sessionId;
 	const state = async () => (await send({ type: "get_state", sessionId })).data as Record<string, unknown>;
-	return { cwd, send, sessionId, state };
+	return { agentDir, cwd, send, sessionId, state };
 }
 
 describe("a folder with nothing gated reads nothing and writes no gated content", () => {
@@ -124,6 +125,24 @@ describe("a folder with nothing gated reads nothing and writes no gated content"
 			expect({ path, success: reply.success }).toEqual({ path, success: false });
 			expect(existsSync(join(host.cwd, path))).toBe(false);
 		}
+	});
+
+	it("a Do not trust saved after the open ends a vacuous trust: no instruction file is written", async () => {
+		const host = await startCleanHost();
+		await new ProjectTrustStore(host.agentDir).set(host.cwd, false);
+		const trust = (await host.state()).effectiveProjectTrust;
+		const reply = await host.send({
+			type: "write_project_file",
+			sessionId: host.sessionId,
+			path: "AGENTS.md",
+			content: "# rules\n",
+			ifEtag: null,
+		});
+		expect({ trust, success: reply.success, written: existsSync(join(host.cwd, "AGENTS.md")) }).toEqual({
+			trust: { trusted: false, basis: "untrusted" },
+			success: false,
+			written: false,
+		});
 	});
 
 	it("N3: an untrusted (refused) folder gets no instruction file either", async () => {
