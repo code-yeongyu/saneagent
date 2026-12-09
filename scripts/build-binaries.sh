@@ -237,6 +237,22 @@ zip_current_dir() {
     "$bsdtar" -a -c -f "$1" "${entries[@]}"
 }
 
+# Extract zip archive $1 into the current directory (call it in a subshell). Info-ZIP unzip where installed;
+# otherwise the Windows bsdtar, since Git for Windows 2.56.1.windows.2 stopped shipping unzip and Git Bash's
+# GNU tar cannot read zip (senpi#8474).
+unzip_into_current_dir() {
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$1"
+        return
+    fi
+    local bsdtar="${SYSTEMROOT:-}/System32/tar.exe"
+    if [[ -z "${SYSTEMROOT:-}" || ! -x "$bsdtar" ]]; then
+        echo "Error: neither unzip nor the Windows bsdtar (System32/tar.exe) is available to extract $1" >&2
+        exit 1
+    fi
+    "$bsdtar" -x -f "$1"
+}
+
 # Create archives
 cd "$OUTPUT_DIR"
 
@@ -257,7 +273,7 @@ echo "==> Extracting archives for testing..."
 for platform in "${PLATFORMS[@]}"; do
     rm -rf "$platform"
     if [[ "$platform" == windows-* ]]; then
-        mkdir -p "$platform" && (cd "$platform" && unzip -q ../pi-$platform.zip)
+        mkdir -p "$platform" && (cd "$platform" && unzip_into_current_dir ../pi-$platform.zip)
     else
         tar -xzf pi-$platform.tar.gz && mv pi "$platform"
     fi
