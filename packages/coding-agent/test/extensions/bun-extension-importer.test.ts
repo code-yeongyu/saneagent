@@ -1,9 +1,19 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statfsSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { attributesReflectWrites } from "../../src/core/extensions/extension-source-identity.ts";
 import { pinMtime, untilFilesystemClockPasses } from "./source-clock.ts";
 
 const importerPath = fileURLToPath(new URL("../../src/core/extensions/bun-extension-importer.ts", import.meta.url));
@@ -157,8 +167,10 @@ assert.deepEqual((await importer.import(entry, { default: true }))(), ["helper",
 	});
 
 	// senpi#3726: a warm host start re-hashed every extension source to find its prepared entry. A source whose stat
-	// identity is the one the entry recorded is served without hashing it; any edit still misses.
-	it("recognises an unchanged source by its stat identity on a warm start, without hashing it", () => {
+	// identity is the one the entry recorded is served without hashing it; any edit still misses. The fast path holds
+	// only where stat attributes reflect every write (senpi#6261); elsewhere (Windows, macOS, network mounts) the
+	// warm start re-hashes, so the entry whose digest no longer matches is prepared again.
+	it("recognises an unchanged source by its stat identity on a warm start where stat is trusted, and re-hashes it elsewhere", () => {
 		// Given: an extension whose cache entry was written a minute after its last edit (past the racy window).
 		const root = fixture('export default () => "first";');
 		const entry = join(root, "extension.ts");
@@ -178,12 +190,17 @@ const importer = await createBunExtensionImporter({}, {}, { preparedCache: { dir
 			);
 		}
 
-		// When / Then: a warm start serves the entry without preparing the source again.
+		// When / Then: a warm start serves the entry without preparing the source again on a trusted filesystem, and
+		// hashes (so misses the zeroed digest and prepares again) on any other.
+		const statTrusted = attributesReflectWrites(process.platform, statfsSync(root).type);
 		run(
 			root,
-			`Bun.Transpiler = class { constructor() { throw new Error("re-prepared an unchanged source"); } };
+			`let prepared = 0;
+const RealTranspiler = Bun.Transpiler;
+Bun.Transpiler = new Proxy(RealTranspiler, { construct(target, args) { prepared++; return Reflect.construct(target, args); } });
 ${later}
-assert.equal((await importer.import(entry, { default: true }))(), "first");`,
+assert.equal((await importer.import(entry, { default: true }))(), "first");
+assert.equal(prepared > 0, ${!statTrusted}, ${JSON.stringify(statTrusted ? "re-prepared an unchanged source" : "served a mismatched entry without hashing the source")});`,
 		);
 
 		// When: a same-size edit restores the old mtime, once the filesystem clock has passed the recorded ctime.
