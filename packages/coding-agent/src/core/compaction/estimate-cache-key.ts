@@ -20,15 +20,16 @@ type ContentBlockFields = { readonly type?: unknown; readonly data?: unknown };
 
 /**
  * A shallow copy whose image blocks carry an empty payload; a message without image blocks is returned as is,
- * having cost one `type` read per block.
+ * having cost one `type` read per block. A message read back from a session file can hold a block that is not
+ * an object (null); it is kept as is, so the message serializes exactly as before.
  */
 function withoutImagePayloads(message: AgentMessage): object {
 	if (!("content" in message) || !Array.isArray(message.content)) return message;
-	const content: readonly ContentBlockFields[] = message.content;
-	let stripped: ContentBlockFields[] | undefined;
+	const content: readonly (ContentBlockFields | null | undefined)[] = message.content;
+	let stripped: (ContentBlockFields | null | undefined)[] | undefined;
 	for (let index = 0; index < content.length; index++) {
 		const block = content[index];
-		if (block.type === "image") {
+		if (block?.type === "image") {
 			stripped ??= content.slice(0, index);
 			stripped.push({ ...block, data: "" });
 		} else if (stripped !== undefined) {

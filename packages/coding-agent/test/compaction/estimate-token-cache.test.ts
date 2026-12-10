@@ -145,6 +145,17 @@ describe("per-message token estimate cache (senpi#2525)", () => {
 		},
 	);
 
+	// senpi#8494: a message read back from a session file may hold a block that is not an object (here null);
+	// it must key exactly as before, or the wire estimate loses its CJK correction.
+	it("keys a replayed message holding a null content block exactly as JSON.stringify does", () => {
+		const message: AgentMessage = JSON.parse(
+			JSON.stringify({ role: "configurationUpdate", content: [null, text(cjk(2))], effort: "high", timestamp: 1 }),
+		);
+
+		expect(serializeForEstimate(message)).toBe(JSON.stringify(message));
+		expect(estimateTotalTokens([message])).toBeGreaterThan(estimateTokens(message));
+	});
+
 	// senpi#8494: the payload-free key still carries every field the estimators read.
 	it("re-estimates an image-bearing message whose text changes in place", () => {
 		const block = text(prose(4000));
