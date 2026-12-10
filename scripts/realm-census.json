@@ -12717,6 +12717,10 @@
 		"packages/ai/src/providers/google-per-user-quota.models.ts#MODELS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
+		},
+		"packages/ai/src/api/google-interactions-errors.ts#RPC_STATUS_CODES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
 		}
 	}
 }
