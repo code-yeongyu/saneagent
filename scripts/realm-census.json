@@ -12661,7 +12661,6 @@
 		"packages/coding-agent/src/core/extensions/ui-remote-dialog.ts#DIALOGS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
-
 		},
 		"packages/coding-agent/src/core/extensions/error-notice.ts#CONTROL_CHARACTERS": {
 			"class": "per-copy-safe",
@@ -12696,6 +12695,26 @@
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
 		"packages/coding-agent/src/modes/interactive/session-control-method-exclusions.ts#TUI_METHOD_CLASS_EXCLUSIONS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/ai/src/api/google-interactions-errors.ts#UNSUPPORTED_FEATURES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/ai/src/providers/google-per-user-quota.models.ts#UP_TO_XHIGH": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/ai/src/providers/google-per-user-quota.models.ts#UP_TO_HIGH": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/ai/src/providers/google-per-user-quota.models.ts#MINIMAL_TO_HIGH": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/ai/src/providers/google-per-user-quota.models.ts#MODELS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		}
