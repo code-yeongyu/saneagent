@@ -44,7 +44,7 @@ export type LoopGuardKind = LoopGuardDetection["kind"];
 const DISCOVERY_TOOL = "mcp_list_resources";
 const NAMED_SERVER_ARGS = /^\{"server":"(?:[^"\\]|\\.)+"\}$/;
 
-export function detectDiscoveryRun(records: readonly ToolCallRecord[]): LoopGuardDetection | undefined {
+function detectDiscoveryRun(records: readonly ToolCallRecord[]): LoopGuardDetection | undefined {
 	let named: ToolCallRecord | undefined;
 	let namedCount = 0;
 	let unscopedCount = 0;
