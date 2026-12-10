@@ -34,7 +34,7 @@ export interface FooterUsageSegment {
 
 export interface FooterTopLeftSegment {
 	readonly color: "accent" | "muted" | "success" | "warning";
-	readonly kind: "badge" | "branch" | "fallback" | "path" | "session";
+	readonly kind: "branch" | "fallback" | "path" | "session";
 	readonly text: string;
 }
 
@@ -42,7 +42,6 @@ export interface FooterTopLeftInput {
 	readonly path: string;
 	readonly branch: string;
 	readonly sessionName: string;
-	readonly omoNative: boolean;
 }
 
 export interface FooterStatusGroups {
@@ -80,9 +79,6 @@ export function compactWorkingDirectory(cwd: string): string {
 
 export function buildFooterTopLeftSegments(input: FooterTopLeftInput): readonly FooterTopLeftSegment[] {
 	const segments: FooterTopLeftSegment[] = [];
-	if (input.omoNative) {
-		segments.push({ color: "success", kind: "badge", text: "(🏴‍☠️ OmO Native)" });
-	}
 	segments.push({ color: "accent", kind: "path", text: input.path });
 	if (input.branch) segments.push({ color: "warning", kind: "branch", text: input.branch });
 	if (input.sessionName) segments.push({ color: "muted", kind: "session", text: input.sessionName });

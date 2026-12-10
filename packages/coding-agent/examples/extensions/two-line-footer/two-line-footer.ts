@@ -8,7 +8,6 @@ import {
 	compactWorkingDirectory,
 	FOOTER_SEPARATOR,
 	type FooterText,
-	type FooterUsageTotals,
 	formatTokens,
 	planFooterBottomLine,
 	sanitizeFooterLabel,
@@ -17,37 +16,6 @@ import {
 import { planFooterTopLine } from "./top-line-layout.ts";
 
 type FooterFactory = Exclude<Parameters<ExtensionContext["ui"]["setFooter"]>[0], undefined>;
-
-function collectUsageTotals(sessionManager: ExtensionContext["sessionManager"]): FooterUsageTotals {
-	let input = 0;
-	let output = 0;
-	let cacheRead = 0;
-	let cacheWrite = 0;
-	let cost = 0;
-	let latestCacheHitRate: number | undefined;
-
-	for (const entry of sessionManager.getEntries()) {
-		if (entry.type !== "message" || entry.message.role !== "assistant") continue;
-		const usage = entry.message.usage;
-		if (!usage) continue;
-		input += usage.input;
-		output += usage.output;
-		cacheRead += usage.cacheRead;
-		cacheWrite += usage.cacheWrite;
-		cost += usage.cost?.total ?? 0;
-		const latestPromptTokens = usage.input + usage.cacheRead + usage.cacheWrite;
-		latestCacheHitRate = latestPromptTokens > 0 ? (usage.cacheRead / latestPromptTokens) * 100 : undefined;
-	}
-
-	return {
-		input,
-		output,
-		cacheRead,
-		cacheWrite,
-		cost,
-		latestCacheHitRate,
-	};
-}
 
 export function createTwoLineFooterFactory(ctx: ExtensionContext): FooterFactory {
 	return (tui, theme, footerData) => {
@@ -66,7 +34,7 @@ export function createTwoLineFooterFactory(ctx: ExtensionContext): FooterFactory
 				const alignLine = (left: FooterText, right: FooterText): string =>
 					alignStyledFooterLine({ left, right, width }, footerTextTools);
 
-				const usage = collectUsageTotals(ctx.sessionManager);
+				const usage = ctx.sessionManager.getUsageTotals();
 				const contextUsage = ctx.getContextUsage();
 				const contextWindow = contextUsage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
 				const contextPercentValue = contextUsage?.percent ?? 0;
@@ -96,7 +64,6 @@ export function createTwoLineFooterFactory(ctx: ExtensionContext): FooterFactory
 					path,
 					branch,
 					sessionName,
-					omoNative: footerData.isOmoNative(),
 				});
 
 				const modelName = sanitizeFooterLabel(ctx.model?.id ?? "no-model");

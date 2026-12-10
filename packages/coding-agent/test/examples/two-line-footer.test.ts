@@ -112,41 +112,12 @@ describe("sortedFooterStatuses", () => {
 	});
 });
 
-describe("buildFooterTopLeftSegments", () => {
-	it("prepends the built-in native badge only when the default footer exposes it", () => {
-		const active = buildFooterTopLeftSegments({
-			path: "[project/src]",
-			branch: "main",
-			sessionName: "",
-			omoNative: true,
-		});
-		const inactive = buildFooterTopLeftSegments({
-			path: "[project/src]",
-			branch: "main",
-			sessionName: "",
-			omoNative: false,
-		});
-
-		expect(active.at(0)).toEqual({
-			color: "success",
-			kind: "badge",
-			text: "(🏴‍☠️ OmO Native)",
-		});
-		expect(inactive.at(0)).toEqual({
-			color: "accent",
-			kind: "path",
-			text: "[project/src]",
-		});
-	});
-});
-
 describe("planFooterTopLine", () => {
 	it("shrinks a long path before dropping the session", () => {
 		const segments = buildFooterTopLeftSegments({
 			path: "[workspace/very-long-project-name/src]",
 			branch: "main",
 			sessionName: "work",
-			omoNative: false,
 		});
 
 		const plan = planFooterTopLine({
@@ -166,7 +137,6 @@ describe("planFooterTopLine", () => {
 			path: "[project/src]",
 			branch: "main",
 			sessionName: "a-very-long-session-name",
-			omoNative: false,
 		});
 
 		const plan = planFooterTopLine({
