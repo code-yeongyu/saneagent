@@ -104,6 +104,10 @@ const QUOTA_EXHAUSTION_PATTERNS = [
 
 	// Anthropic billing a subscription token as a third-party app (senpi#3259).
 	escapeRegExp(ANTHROPIC_THIRD_PARTY_BILLING_MARKER),
+
+	// Google per-user quota route (senpi#8485): the monthly allowance all plan models share is used up
+	// until it resets, so neither a retry nor another plan model can serve the request.
+	"Monthly Google AI Ultra plan allowance reached",
 ] as const;
 
 const QUOTA_EXHAUSTION_PATTERN = buildProviderErrorPattern(QUOTA_EXHAUSTION_PATTERNS);
@@ -160,6 +164,10 @@ const NON_QUOTA_NON_RETRYABLE_PATTERNS = [
 	// The same payload fails every time, whatever status a gateway wraps it in.
 	"does not support disabled thinking",
 	"thinking\\.type\\.disabled\\W{0,3}is not supported",
+
+	// Google per-user quota route (senpi#8485): a model or feature the plan does not include is refused
+	// the same way on every attempt.
+	"(?:is not|are not) (?:supported|available) on the Google AI Ultra plan",
 
 	// Legacy text-only SIWC failures. Structured diagnostics take precedence below;
 	// this code alone proves no reset time.
