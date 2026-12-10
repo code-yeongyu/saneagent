@@ -254,7 +254,7 @@ export SENPI_GOOGLE_PER_USER_QUOTA_CLIENT_ID=<your app's client id>
 export SENPI_GOOGLE_PER_USER_QUOTA_CLIENT_SECRET=<your app's client secret>
 ```
 
-With the flag off, or without both client values, the provider is neither registered nor listed. With them set, `/login` offers "Google AI Ultra plan". The sign-in uses a loopback browser redirect with PKCE and a DPoP-bound refresh token, and it shows Google's Unpaid Services notice. A remote browser can paste the final URL instead. The tokens and the DPoP key are kept in the OS keyring (`Bun.secrets`), never in `auth.json`, so sign-in needs the CLI to run on Bun with a working keyring. Google's grant lasts 7 days; after that, `/login` asks you to sign in again. Requests carry `<product>/<version>` of the running app as their User-Agent.
+With the flag off, or without both client values, the provider is neither registered nor listed. With them set, `/login` offers "Google AI Ultra plan". The sign-in uses a loopback browser redirect with PKCE and a DPoP-bound refresh token, and it shows Google's Unpaid Services notice. A remote browser can paste the final URL instead. The tokens and the DPoP key are kept in the OS keyring (`Bun.secrets`), never in `auth.json`, so sign-in needs the CLI to run on Bun with a working keyring. Google's grant lasts 7 days; after that, `/login` asks you to sign in again. Requests carry `<product>/<version>` of the running app as their User-Agent; a host app can set the exact value with `SENPI_GOOGLE_PER_USER_QUOTA_USER_AGENT`.
 
 ### Cursor
 

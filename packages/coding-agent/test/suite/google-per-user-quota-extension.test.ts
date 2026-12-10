@@ -46,6 +46,15 @@ describe("google-per-user-quota builtin (senpi#8485)", () => {
 		expect(provider.auth.oauth?.name).toBe("Google AI Ultra plan");
 		for (const model of provider.getModels()) expect(model.headers).toEqual({ "User-Agent": "omo/5.1.2" });
 	});
+
+	it("lets the host app set the exact User-Agent", () => {
+		const [provider] = recordRegistrations({
+			...CLIENT_ENV,
+			SENPI_GOOGLE_PER_USER_QUOTA: "1",
+			SENPI_GOOGLE_PER_USER_QUOTA_USER_AGENT: "omo/5.1.101",
+		});
+		for (const model of provider.getModels()) expect(model.headers).toEqual({ "User-Agent": "omo/5.1.101" });
+	});
 });
 
 describe("OS keyring secret store (senpi#8485)", () => {

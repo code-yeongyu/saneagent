@@ -3,8 +3,9 @@
  *
  * senpi ships no Google client: Google approves each app's own "Desktop app" client. The provider is registered
  * only when the host app turns it on and supplies its client, through the brand-prefixed environment
- * (\`<PREFIX>GOOGLE_PER_USER_QUOTA=1\`, \`..._CLIENT_ID\`, \`..._CLIENT_SECRET\`). Otherwise nothing is registered or
- * listed. Model requests carry \`<product>/<version>\` of the running brand as their User-Agent.
+ * (`<PREFIX>GOOGLE_PER_USER_QUOTA=1`, `..._CLIENT_ID`, `..._CLIENT_SECRET`). Otherwise nothing is registered or
+ * listed. Model requests carry `<product>/<version>` of the running brand as their User-Agent, or the exact value of
+ * `..._USER_AGENT` when the host app sets it.
  */
 
 import { type SecretStore } from "@earendil-works/pi-ai";
@@ -36,7 +37,8 @@ export function registerGooglePerUserQuota(pi: ExtensionAPI, registration: Googl
 		googlePerUserQuotaProvider({
 			client: { clientId, clientSecret },
 			secretStore,
-			userAgent: identity.product + "/" + identity.version,
+			userAgent:
+				envValue("GOOGLE_PER_USER_QUOTA_USER_AGENT", env)?.trim() || identity.product + "/" + identity.version,
 		}),
 	);
 }
