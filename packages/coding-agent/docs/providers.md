@@ -244,6 +244,18 @@ senpi sends `prompt_cache_key` (set to the session id) on Moonshot requests. Kim
 
 Radius is a dynamic `pi-messages` gateway. `/login radius` stores OAuth tokens in `auth.json`; the gateway catalog is refreshed independently and cached in `models-store.json`. Custom Radius gateways can be declared in `models.json` with `"oauth": "radius"` and a gateway `baseUrl`.
 
+### Google AI Ultra plan (per-user quota)
+
+Google's per-user quota route lets a user on a personal Google AI Ultra plan sign in with Google, and the app's model calls then draw on the plan's monthly allowance. The provider is off by default, and senpi ships no OAuth client: Google approves each app's own "Desktop app" client, so the host app supplies its client. The variable names below use the `SENPI_` prefix; a branded distribution uses its own prefix.
+
+```bash
+export SENPI_GOOGLE_PER_USER_QUOTA=1
+export SENPI_GOOGLE_PER_USER_QUOTA_CLIENT_ID=<your app's client id>
+export SENPI_GOOGLE_PER_USER_QUOTA_CLIENT_SECRET=<your app's client secret>
+```
+
+With the flag off, or without both client values, the provider is neither registered nor listed. With them set, `/login` offers "Google AI Ultra plan". The sign-in uses a loopback browser redirect with PKCE and a DPoP-bound refresh token, and it shows Google's Unpaid Services notice. A remote browser can paste the final URL instead. The tokens and the DPoP key are kept in the OS keyring (`Bun.secrets`), never in `auth.json`, so sign-in needs the CLI to run on Bun with a working keyring. Google's grant lasts 7 days; after that, `/login` asks you to sign in again. Requests carry `<product>/<version>` of the running app as their User-Agent.
+
 ### Cursor
 
 - Run `/login cursor`, then approve the request in the browser (`cursor.com/loginDeepControl` deep link; the CLI polls until the browser approval releases the tokens)
