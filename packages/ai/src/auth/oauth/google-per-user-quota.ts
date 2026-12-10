@@ -222,7 +222,7 @@ class GooglePerUserQuotaFlow {
 		interaction.notify({ type: "progress", message: "Finishing sign-in..." });
 		// The code-exchange proof uses the code's hash as jti; a random jti fails and burns the single-use code.
 		const jti = await sha256(code);
-		const { status, body } = await this.requestToken(
+		const { status, body, nonce } = await this.requestToken(
 			{ grant_type: "authorization_code", code, code_verifier: session.verifier, redirect_uri: session.redirectUri },
 			session.dpopKey,
 			() => jti,
@@ -240,10 +240,12 @@ class GooglePerUserQuotaFlow {
 		}
 		const identity = this.checkIdToken(body.id_token, session.nonce);
 		const keyringId = randomToken(16);
+		// Google asks clients to cache the exchange's DPoP nonce for the next token request.
 		const secrets: KeyringSecrets = {
 			access: body.access_token,
 			refresh: body.refresh_token,
 			dpopKey: session.dpopKey,
+			...(nonce && { dpopNonce: nonce }),
 		};
 		await this.writeSecrets(keyringId, secrets);
 		const signedInAt = this.now();

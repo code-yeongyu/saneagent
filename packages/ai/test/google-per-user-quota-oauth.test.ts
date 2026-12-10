@@ -356,6 +356,26 @@ describe("Google per-user quota sign-in (senpi#8485)", () => {
 		expect(token.requests[3].proof.payload.nonce).toBe("nonce-r");
 	});
 
+	it.each([
+		["a successful exchange", [] as TokenReply[]],
+		[
+			"an exchange that first asked for a nonce",
+			[{ status: 400, body: { error: "use_dpop_nonce" }, headers: { "DPoP-Nonce": "challenge-nonce" } }],
+		],
+	])("sends the nonce from %s with the first refresh", async (_, challenges) => {
+		for (const challenge of challenges) token.replies.push(() => challenge);
+		token.replies.push((request) => ({
+			...token.defaultReply(request),
+			headers: { "DPoP-Nonce": "exchange-nonce" },
+		}));
+		const { credential } = await signIn();
+		await oauth().refresh(credential, new AbortController().signal);
+		const refresh = token.requests.at(-1);
+		expect(refresh?.params.get("grant_type")).toBe("refresh_token");
+		expect(refresh?.proof.payload.nonce).toBe("exchange-nonce");
+		expect(token.requests).toHaveLength(challenges.length + 2);
+	});
+
 	it("retries a refresh rejected for clock skew with the server time from the Date header", async () => {
 		const { credential } = await signIn();
 		const serverTime = new Date(START + 120_000);
