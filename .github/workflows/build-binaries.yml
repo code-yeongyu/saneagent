@@ -45,7 +45,12 @@ jobs:
     # native-prebuilds skips its build jobs when every target is reused (senpi#6622), so its readiness is read from
     # the output its ready job sets, not from the call's result (as publish-npm.yml does).
     if: ${{ always() && needs.native-prebuilds.outputs.ready == 'true' }}
-    runs-on: ubuntu-latest
+    # The release build runs on InstaBox CI (a fresh 8 vCPU / 16 GiB machine, deleted after the job; the label must be a
+    # size alone, https://instabox.sh/docs/use-cases/ci), so a release never waits in the account's shared hosted-runner
+    # pool behind PR CI. This repository is public: InstaBox is allowed only in publish runs, and this workflow starts
+    # only from a tag push or a dispatch, never from a pull request. The npm publish stays on GitHub's runners
+    # (publish-npm.yml), where npm's trusted publishing works.
+    runs-on: instabox-large
     permissions:
       contents: read
     env:
