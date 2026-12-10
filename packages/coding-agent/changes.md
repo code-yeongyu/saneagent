@@ -1,22 +1,3 @@
-## 2026-12-10 - Two-line footer extension example (senpi#468, by @stevenahhh)
-
-### What changed
-
-- `examples/extensions/two-line-footer/`: a public-API-only example with compact path, token, cache, context, model, and generic extension-status rendering. Extension statuses are kept verbatim, sorted by key, and reserved at the right edge before left-side metrics are truncated; long paths are head-elided before session metadata is dropped.
-- `examples/extensions/README.md`: one catalog row. `test/examples/two-line-footer.test.ts`: the example's own tests.
-
-### Why
-
-- Users can opt into a denser two-row footer without core behavior changes or coupling status-producing extensions to one footer implementation.
-
-### Why an extension could not handle it
-
-- It is an extension: it uses `ctx.ui.setFooter()` and `footerData.getExtensionStatuses()` only; no core footer source changes.
-
-### Expected merge conflict zones
-
-- LOW: an isolated example directory, one test, one catalog row, and this record.
-
 ## 2026-12-08 - A heavy-run worker budget lowers the Vitest worker bound, never raises it (senpi#8011)
 
 ### What changed
