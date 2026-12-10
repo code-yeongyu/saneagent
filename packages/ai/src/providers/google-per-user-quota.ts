@@ -8,7 +8,7 @@ import { GOOGLE_PER_USER_QUOTA_BASE_URL, googlePerUserQuotaModels } from "./goog
 
 export type { GooglePerUserQuotaClient };
 
-export const GOOGLE_PER_USER_QUOTA_PROVIDER_ID = "google-per-user-quota";
+const GOOGLE_PER_USER_QUOTA_PROVIDER_ID = "google-per-user-quota";
 
 export interface GooglePerUserQuotaProviderOptions {
 	/** The host app's own Google "Desktop app" client, approved by Google; senpi ships none. */

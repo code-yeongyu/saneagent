@@ -30,9 +30,9 @@ const NOT_ELIGIBLE =
 // Google sends a short default Retry-After (such as 30 s) when it has no reset time; only longer values are a reset.
 const MIN_RESET_SECONDS = 300;
 /** Marker text \`utils/retry.ts\` treats as quota exhaustion. */
-export const GOOGLE_PLAN_ALLOWANCE_MARKER = "Monthly Google AI Ultra plan allowance reached";
+const GOOGLE_PLAN_ALLOWANCE_MARKER = "Monthly Google AI Ultra plan allowance reached";
 /** Marker text \`utils/retry.ts\` treats as a permanent refusal. */
-export const GOOGLE_PLAN_UNSUPPORTED_MARKER = "on the Google AI Ultra plan";
+const GOOGLE_PLAN_UNSUPPORTED_MARKER = "on the Google AI Ultra plan";
 
 // Google's allowance text, e.g. "You've reached your monthly Google AI Ultra allowance in third-party apps."
 const ALLOWANCE_MESSAGE = /reached (?:your monthly|today's) .*?(?:allowance|limit)/i;
