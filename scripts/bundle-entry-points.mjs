@@ -55,6 +55,7 @@ export function lazyEntryPoints({ codingAgentDistDir, aiDistDir }) {
 		devin: join(aiDistDir, "auth", "oauth", "devin.js"),
 		"devin-agent": join(aiDistDir, "api", "devin-agent.js"),
 		"github-copilot": join(aiDistDir, "auth", "oauth", "github-copilot.js"),
+		"google-per-user-quota": join(aiDistDir, "auth", "oauth", "google-per-user-quota.js"),
 		// `supervisor-route.js` defers this with a dynamic `import("./host-lifecycle.js")`
 		// so the RPC host graph stays out of every launch. `session-worker` is bundled
 		// here with splitting off, which leaves that specifier unresolved beside the
