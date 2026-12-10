@@ -165,11 +165,8 @@ function linkIdOf(side: CarrierSide): string {
 	return link;
 }
 
-/**
- * The transport endpoint a hand serves an authenticated device's carrier on, for the brain transport it names; none
- * refuses the connection (an evicted link, senpi#8353), which is then closed with none of its lines read as a packet.
- */
-export type CarrierBinding = (identity: HandCarrierIdentity) => CarrierSide | undefined;
+/** The transport endpoint a hand serves an authenticated device's carrier on, for the brain transport it names. */
+export type CarrierBinding = (identity: HandCarrierIdentity) => CarrierSide;
 
 /**
  * Serves a hand on `server` (senpi#5924): every connection is sent a device challenge, and only a connection whose first
@@ -212,10 +209,8 @@ export function serveSocketCarrier(
 				const previous = current.get(device);
 				previous?.detach();
 				previous?.socket.destroy();
-				const side = bind(identity);
-				if (side === undefined) return void socket.destroy();
 				socket.off("error", onEarlyError);
-				const carrier = bindCarrier(socket, side, report);
+				const carrier = bindCarrier(socket, bind(identity), report);
 				bound = carrier;
 				current.set(device, { socket, detach: carrier.detach });
 				socket.once("close", () => {
