@@ -1,3 +1,21 @@
+## 2026-12-08 - Native web search authenticates as the session's account (senpi#2210)
+
+### What changed
+
+- `websearch/native.ts` (`buildNativeEntries` / `buildNativeEntry` / `NativeEntryOptions.sessionId`), `websearch/session-login-entries.ts` (Google and ChatGPT-subscription login entries) and `websearch/tool.ts` (the tool's session) pass `sessionId: <this session>` to `getApiKeyAndHeaders`, so the key sent belongs to the account the session's own turns use instead of the flat credential.
+
+### Why
+
+- See "The credential-resolver port carries the session id" in `src/core/changes.md`.
+
+### Why an extension could not handle it
+
+- This is the builtin's own auth call.
+
+### Expected merge conflict zones
+
+- LOW: the `getApiKeyAndHeaders` calls in the native and session-login entry builders.
+
 ## 2026-11-05 - web_search runs loop-side on a split session (senpi#5882)
 
 ### What changed

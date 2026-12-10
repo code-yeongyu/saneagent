@@ -12,6 +12,35 @@
 
 ### Removed
 
+## [2026.12.10] - 2026-12-10
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- Fixed Cursor logins never renewing: every refresh was rejected with "Invalid User API Key", so logins lapsed about 60 days after sign-in; a session Cursor has ended is now disabled with a re-login hint Thanks @surlymochan ([#6155](https://github.com/code-yeongyu/senpi/pull/6155))
+
+### Removed
+
+## [2026.12.9] - 2026-12-09
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- The OpenGateway model catalog now matches the gateway: it adds `google/gemini-4-argon`, `google/gemini-4-carbon`, `google/gemini-4-hydrogen`, `google/gemini-4-neon`; updates limits, prices, or capabilities for 1 models.
+- The bundled model catalog is refreshed from models.dev and the providers' model listings (`amazon-bedrock`, `fireworks`, `huggingface`, `meta`, `opencode`, `opencode-go`, `openrouter`, `venice`, `vercel-ai-gateway`, `xiaomi-token-plan-ams`, `xiaomi-token-plan-cn`, `xiaomi-token-plan-sgp`).
+
+### Fixed
+
+### Removed
+
 ## [2026.12.8] - 2026-12-08
 
 ### Breaking Changes

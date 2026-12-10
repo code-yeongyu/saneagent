@@ -1,5 +1,5 @@
 {
-	"source": "packages/coding-agent/src/core/egress/classify.ts at 920a085089, plus mixedStrictTools (senpi#6286)",
+	"source": "packages/coding-agent/src/core/egress/classify.ts at 920a085089, plus discoveredContextWindow (senpi#3824) and mixedStrictTools (senpi#6286)",
 	"fieldClasses": {
 		"disabledProviders[]": "public",
 		"providers.*.api": "public",
@@ -312,6 +312,7 @@
 		"providers.*.models[].cost.tiers[].inputTokensAbove": "public",
 		"providers.*.models[].cost.tiers[].output": "public",
 		"providers.*.models[].defaultThinkingLevel": "public",
+		"providers.*.models[].discoveredContextWindow": "public",
 		"providers.*.models[].extraBody.*": "forces-device",
 		"providers.*.models[].extraBody.{key}": "public",
 		"providers.*.models[].headers.*": "sealed",

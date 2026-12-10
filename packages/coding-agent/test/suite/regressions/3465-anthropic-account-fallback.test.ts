@@ -33,7 +33,10 @@ function settings(
 		JSON.stringify({ anthropicSubscriptionProvider: { tokenInjection: "oauth-slots", ...global } }),
 	);
 	storage.withLock("project", () => JSON.stringify({ anthropicSubscriptionProvider: project }));
-	return loadAnthropicSubscriptionProviderSettings(SettingsManager.fromStorage(storage), environment);
+	return loadAnthropicSubscriptionProviderSettings(
+		SettingsManager.fromStorage(storage, { projectTrusted: true }),
+		environment,
+	);
 }
 
 async function configure(accounts: AccountSlot[] = [primary, secondary]) {

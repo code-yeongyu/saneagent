@@ -25,7 +25,7 @@ export type RpcPauseResponse =
 			success: true;
 			data?: {
 				resumed: boolean;
-				reason?: "stale" | "not_paused" | "resume_through_parent" | "stopped" | "engine_turn_cap";
+				reason?: "stale" | "not_paused" | "resume_through_parent" | "stopped" | "held_command" | "engine_turn_cap";
 				parentSessionId?: string;
 				pauseSeq: number;
 				turnStarted: boolean;

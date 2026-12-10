@@ -63,11 +63,12 @@ export const generateImageTool = defineTool<typeof Params, GenerateImageDetails>
 		}
 
 		const modelRegistry = imageGenRegistryOverride() ?? ctx.modelRegistry;
-		const candidates = imageGenCandidates({ modelRegistry });
+		const sessionId = ctx.sessionManager.getSessionId();
+		const candidates = imageGenCandidates({ modelRegistry, sessionId });
 		const firstCandidate = await candidates.next();
 		if (firstCandidate.done) {
 			// A configured source whose credential did not resolve (a failing key command) is not "not configured" (senpi#5707).
-			const configured = await imageGenAvailability({ modelRegistry });
+			const configured = await imageGenAvailability({ modelRegistry, sessionId });
 			if (configured.kind !== "none") {
 				return failure(
 					`Error: image generation is configured through ${configured.providerId ?? "OPENAI_API_KEY"}, but its credential could not be resolved (a key command failed or returned nothing, or the key is a placeholder). Fix that credential and retry.`,
@@ -75,7 +76,7 @@ export const generateImageTool = defineTool<typeof Params, GenerateImageDetails>
 					context,
 				);
 			}
-			const unsupported = await unsupportedImageGateways({ modelRegistry });
+			const unsupported = await unsupportedImageGateways({ modelRegistry, sessionId });
 			const result = failure(setupReason(unsupported), "missing_config", context);
 			if (unsupported.length === 0) return result;
 			return { ...result, details: { ...result.details, unsupportedProviders: unsupported } };

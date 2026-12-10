@@ -14,7 +14,7 @@ export type KillGuardSetting = "on" | "off";
 
 /** `terminal.killGuard` from USER settings only: a project cannot switch the guard off for itself. */
 export function readKillGuardSetting(cwd: string, agentDir?: string): KillGuardSetting {
-	const settings = agentDir === undefined ? SettingsManager.create(cwd) : SettingsManager.create(cwd, agentDir);
+	const settings = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
 	return settings.getGlobalSettings().terminal?.killGuard === "off" ? "off" : "on";
 }
 

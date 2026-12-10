@@ -78,7 +78,7 @@ export type McpWireStatusSnapshot = {
 	readonly servers: readonly McpWireStatusServer[];
 };
 
-export type McpSessionContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted"> & {
+export type McpSessionContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted" | "refreshProjectTrust"> & {
 	ui?: ExtensionUIContext;
 	/** False on a context whose host offers no UI: its `ui` never collects a form (print mode, headless hosts). */
 	hasUI?: boolean;

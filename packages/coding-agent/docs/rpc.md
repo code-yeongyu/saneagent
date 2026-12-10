@@ -118,7 +118,15 @@ the cap.
 Stop or a parent's run hold is live it answers `resumed: false, reason: "stopped"` and releases nothing, so only the
 person resumes their Stop. Otherwise it resumes exactly as the bare form does. This is the sanctioned remote resume of
 a session reopened after an interrupted run: open it (`open_session`), then send
-`{"type":"resume_session","sessionId":"...","expectedSeq":<pauseSeq from open_session.state>,"unlessStopped":true}`.
+`{"type":"resume_session","sessionId":"...","mode":"interrupted","expectedSeq":3,"unlessStopped":true,"effectId":"resume-7"}`.
+
+Peer clients must see `resume_session_guarded_admission_v1` in the target host's capabilities **and**
+`pause.guardedResumeAdmission: 1` beside `pause.pauseSeq` in that target session's state. Older hosts can echo
+negotiated capability strings; neither the string alone nor a version comparison proves the session implements
+the guard. Bind the read and command to the same host incarnation and session. Without proof, send no resume.
+`mode: "interrupted"` requires both guards and releases nothing if the interruption disappeared. A Stop or parent
+hold overtaking preparation prevents the turn and leaves the inputs and notices in custody. A held extension
+command needs human Resume (`held_command`): its pre-turn effects cannot be rolled back if a Stop arrives.
 
 A reopened session is held as interrupted only when its file shows a run that was still in flight: a run recorded
 active whose transcript does not end in an assistant answer that asks for no tool call (a tool call without its result,
@@ -1758,7 +1766,11 @@ The choice is written to the session file (a `custom` entry `hand_selection`) be
 next tool batch then runs on that hand through a remote ToolHost. Choosing the hand the session is already on changes
 nothing. When the session opens again, the recorded hand is applied again. If it cannot be linked then, the session's
 tool calls end as "The hand is unreachable" error results: a chosen hand never falls back to running the calls in this
-process.
+process. Once the directory lists that hand as reachable again, the session's next tool batch links it and runs there,
+with no new `select_hand` (with presence on, the batches wait while the hand is offline and resume on it).
+
+A headless host with a hand directory cannot run the worker session runtime: building one with both is refused at
+startup, because a worker session has no session object here for a hand to take over.
 
 Errors. Each of these carries `errorData.device`, and nothing is recorded:
 
@@ -2872,8 +2884,11 @@ the one exception: it calls `list_sessions { observe: true }`, so polling it nev
   total, leafId, nextSince }` (or, with `--messages`, `{ action: "read", sessionId, messages, count }` from
   `get_messages`, the runtime context rather than the durable log). `--since` is EXCLUSIVE (entries after that id)
   and is applied before `--tail`; `nextSince` is the id of the LAST entry this call actually returned, in append
-  order - it is the cursor for the next call. `leafId` is the current branch leaf and is informational only; it is
-  never the right value to pass as the next `--since`. An unknown `--since` id is refused `unknown_cursor`.
+  order - it is the cursor for the next call. `leafId` is the branch leaf as of the start of the read: the
+  entries returned are a snapshot of the history taken when the read began, so entries appended while the page
+  streamed are not part of it, and on a paged or windowed read the leaf can sit beyond the returned window. It is
+  informational only; it is never the right value to pass as the next `--since`. An unknown `--since` id is refused
+  `unknown_cursor`.
 - `state <ref>` prints `{ action: "state", sessionId, durableSessionId, state }`, the session's `get_state` object
   untouched.
 - `accounts <ref>` prints `{ action: "accounts", sessionId, providers }`: one `{ provider, accounts }` per configured
@@ -4202,7 +4217,8 @@ registrant opens no socket and writes no registry directory.
   same call binds nothing - the host's public socket is the endpoint - see "Waking a host session (`wake`)".
 - **Socket and auth.** The endpoint listens on `<agentDir>/rpc/tui/t-<16hex>.sock` (16 hex of the SHA-256 of a
   fresh instance id). When that path is longer than a Unix socket path allows, it moves to
-  `/tmp/senpi-rpc-<8hex>/tui/`, which must be a private directory of this user. The directory is 0700 and the
+  `<tmpdir>/senpi-rpc-<8hex>/`, or to `/tmp/senpi-rpc-<8hex>/` when the temp directory is too deep as well; either
+  must be a private directory of this user. The directory is 0700 and the
   socket 0600. A 32-byte secret is written 0600 beside the socket, and every connection must send it first, the
   TUI-specific handshake; public RPC hosts use [challenge-response](#authentication). A wrong TUI secret
   is disconnected before a line is read. After that it is
@@ -4887,7 +4903,7 @@ names a valid preset.
 | `list_hands` | `sessionId?` | `{ hands: [{ device, label, platform, reachable }], selected? }` | Headless engine with a hand directory only (capability `hand_selection`; otherwise `hand_selection_unsupported`). See "Hand selection (headless engine)". |
 | `select_hand` | `sessionId`, `device: string \| null` | `{ sessionId, selected }` | Records which hand runs the session's tools (`null` = this process). Refusals: `hand_not_listed`, `hand_unreachable` (`errorData.device`), `session_busy`, `hand_selection_unsupported`, `unknown_session`, `session_closing`. Method class `device_admin`. |
 | `list_sessions` | `include_workers?` (default false) | `{ sessions: [{ sessionId, durableSessionId, sessionPath, cwd, name, status, attachments, retain_on_disconnect, kind, context?, archived, settled, settledBy?, activity, model?, dormant? }] }` | Includes `opening`/`closing` entries, and a `dormant: true` row for every retained session parked on this endpoint and not loaded: a command that brings work loads it under that row's `sessionId`, a read does not (see the restart paragraph of the retained-session section). `archived` is the session file's archived flag (see `set_session_archived`); a thread list hides archived rows by default, and the host lists them like any other row. `settled` is the session file's Done flag (see `set_session_settled`) and is always present; `settledBy` is present only on a settled row whose flag was written with a `by`. `activity` is `running` while a turn is in flight (the same streaming state `session_status` reports as `running`) and `idle` otherwise, including an opening row. `model` is the session's current `{ provider, id }`, the same value `session_status.model` carries, and is absent while it is unknown. `retain_on_disconnect` is true when the session outlives its last attachment (an open or attach asked for it; retention is never revoked), so no client's release or disconnect can end it. Internally quarantined workers remain externally `closing` until exit. `attachments` is the session's live client attachment count; `0` on an `open` row is a retained session with no client attached. Every row carries `kind`. Rows with `kind: "worker"` are omitted unless `include_workers: true`, and `context` is published ONLY on that listing — a default listing carries no `context` at all. |
-| `detach_connection` | - | `{ deferred: string[] }` | Multi-session hosts that advertise `detach_connection`. Meant as the connection's last request: the host releases every session attachment this connection holds and answers only after that, so another connection's next `list_sessions` no longer counts it. `deferred` names the sessions that still count it (see `#### detach_connection`). Closing the socket afterwards releases nothing more. `senpi host session` sends it before closing, bounded at 5 s; on a host without the capability, or after a request timed out or the connection was lost, it relies on the release at socket close. |
+| `detach_connection` | - | `{ deferred: string[], deferredReasons: Record<string, "turn_running" \| "host_draining"> }` | Multi-session hosts that advertise `detach_connection`. Meant as the connection's last request: the host releases every session attachment this connection holds and answers only after that, so another connection's next `list_sessions` no longer counts it. `deferred` names the sessions that still count it and `deferredReasons` why (see `#### detach_connection`). Closing the socket afterwards releases nothing more. `senpi host session` sends it before closing, bounded at 5 s; on a host without the capability, or after any request on the connection timed out (even one the command turned into its own outcome) or the connection was lost, it relies on the release at socket close. |
 | `release_session` | `sessionId`, `reason: "takeover" \| "move"`, `moveId?` (required for `move`), `target?`, `interrupt?`, `force?`, `expectSessionId?` | `{ released: true, session_path, session_id, attachments, dropped }` | Hands the session to a runtime outside this host. See "Handing a session over (`release_session`)" below. |
 | `move_session` | `op` and its fields (see "Moving a session to another device (`move_session`)") | per `op` | Drives one step of a session move between hosts. Capability `move_session`. |
 | `host_response` | `id`, `data?`, `error?` | `{ type: "response", command: "host_response", success }` | Answers one `host_request` of the session (see "Continuing a session on another computer"). Capability `session_relocation`. |
@@ -6639,6 +6655,11 @@ If an extension cancelled the switch:
 {"type": "response", "command": "switch_session", "success": true, "data": {"cancelled": true}}
 ```
 
+On a multi-session host, a switch onto a session file another handle of the same host holds (open, opening or closing) is refused before anything is replaced: both handles keep their sessions and no extension sees a `session_before_switch`.
+```json
+{"type": "response", "command": "switch_session", "success": false, "error": "session_path_in_use", "errorCode": "session_path_in_use", "errorData": {"reason": "held_by_another_handle"}}
+```
+
 #### fork
 
 Create a new fork from a previous user message on the active branch. Can be cancelled by a `session_before_fork` extension event handler. Returns the text of the message being forked from.
@@ -6910,7 +6931,7 @@ Response:
 }
 ```
 
-`leafId` is the id of the current leaf entry (`null` for an empty session), so a client can tell in one round trip whether the active branch moved. If `since` does not match any entry id, the response is `success: false`.
+`leafId` is the id of the leaf entry as of the start of the read (`null` for an empty session), so a client can tell in one round trip whether the active branch moved. The entries are a snapshot of the history taken when the read began, so an entry appended while the page streams is in no page of that read; an unpaged read that walks to the end reports the leaf it reached inside `entries`, while a paged or windowed read can report a leaf beyond the returned window. `nextSince` is the cursor for paging, never `leafId`. If `since` does not match any entry id, the response is `success: false`.
 
 **Pages.** One answer travels as one line on the connection's event queue, which closes the connection past 64 MiB. Pass `limit` (entries) and/or `maxBytes` (serialized bytes, capped at 48 MiB; 8 MiB when only `limit` is given) to read a long history in pages. A paged answer carries `hasMore`, and `nextSince` (the last entry id it returned) while more entries follow; ask again with `since: nextSince` until `hasMore` is `false`. A page always holds at least one entry, so it always moves forward. Both bounds must be positive integers, otherwise the request fails with `errorCode: "invalid_argument"`.
 
@@ -7177,13 +7198,13 @@ Multi-session hosts that advertise the `detach_connection` capability only. Mean
 
 Response:
 ```json
-{"type": "response", "command": "detach_connection", "success": true, "data": {"deferred": []}}
+{"type": "response", "command": "detach_connection", "success": true, "data": {"deferred": [], "deferredReasons": {}}}
 ```
 
-`deferred` lists the sessions that still count this connection when the answer is sent:
+`deferred` lists the sessions that still count this connection when the answer is sent, and `deferredReasons` maps each of them to why:
 
-- a session that is not retained, whose turn is still running, and of which this connection holds the last attachment. Releasing it would end the session and abort the turn, so the attachment is released when the turn settles.
-- every session the connection holds while the host is draining; the drain releases them once their work settles.
+- `turn_running`: a session that is not retained, whose turn is still running, and of which this connection holds the last attachment. Releasing it would end the session and abort the turn, so the attachment is released when the turn settles.
+- `host_draining`: every session the connection holds while the host is draining; the drain releases them once their work settles.
 
 While another attachment remains on a session, this connection's attachment is released before the answer, even mid-turn. The same applies when a connection simply closes.
 
@@ -8106,6 +8127,14 @@ model or its default 1M window. Saved assistant messages retain the diagnostic.
 {"type": "message_end", "message": {...}}
 ```
 
+An assistant `message_end` whose reply holds the agent's handoff block (`Ask: ... - wanted: ... For you: ... Now: ... Next: ...`, or `... You need: ... Now: ... Next: ...`) also carries `handoffs`, one object per block (senpi#4077):
+
+```json
+{"type": "message_end", "message": {...}, "handoffs": [{"shape": "claude", "block": "Ask: ... Next: Open the PR.", "ask": "fix the login redirect", "wanted": "users land on the dashboard.", "forYou": "the redirect reads the saved path.", "answer": "the redirect reads the saved path.", "now": "Report the fix.", "next": "Open the PR.", "contentIndex": 0}]}
+```
+
+`shape` is `claude` or `gpt` (the GPT presets' block fills `outcome` and `youNeed` instead of `ask`, `wanted` and `forYou`); a slot the block leaves empty is absent. `block` is the paragraph exactly as written in the text part at `contentIndex`, and `answer` is what the reader needs from it: the `For you` slot, or the outcome followed by `You need`. A client shows the block collapsed: replace `block` in the text with a muted, expandable `Handoff` row naming `now` and `next`, keep `answer` as reply text, and open the row to show `block`. A chat client leaves the row out. The message text itself is unchanged, so a reply without a block has no `handoffs`, and history read through `get_messages` or `get_entries` is parsed the same way with the exported `findHandoffBlocks`.
+
 ### message_update (Streaming)
 
 Emitted during streaming of assistant messages. Contains a delta event without a cumulative message snapshot.
@@ -8799,11 +8828,14 @@ Assignment belongs only to that enrolled principal and live binding; re-enrollme
 including the same device and key enrolling again, or binding replacement requires a
 new assignment. It is not persisted, and a successor host knows no earlier principal.
 
-An account principal is also revoked, with its grants, when the embedding distribution
-reports a sign-out or an account switch, and when `attestedUntil` passes without an
-`account_reattest`. The connection receives `account_refused` with
-`presenter_account_unavailable`, `presenter_account_mismatch`, or `attestation_expired`
-and closes. A revoked grant ends its forms under the outcome rules below: a presented
+An account principal and its grants are revoked on any account-change notification from
+the embedding distribution, including a same-account sign-in. The connection receives
+`account_refused` with `presenter_account_unavailable` after sign-out or
+`presenter_account_mismatch` after an account switch. A same-account sign-in with a
+still-valid attestation also returns `presenter_account_mismatch`; that reason alone does
+not prove the account identity changed. If `attestedUntil` passes without an `account_reattest`,
+the reason is `attestation_expired`. In each case the connection closes.
+A revoked grant ends its forms under the outcome rules below: a presented
 form cancels without human admission, and one not yet presented is a processing
 failure. A dialog belongs to the grant it was created for. A later holder, including
 another device of the same account, never receives or answers a dialog created for

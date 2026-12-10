@@ -80,11 +80,11 @@ describe("opening a scope's floor before the first call", () => {
 		expect([await opened, frames]).toEqual([{ kind: "open" }, ["s:floor"]]);
 	});
 
-	it("refuses a floor_ack at another epoch through openScope", async () => {
+	it("refuses a floor_ack below this epoch through openScope as superseded (senpi#6040)", async () => {
 		const { answer, host } = fakeHand();
 		const opened = host.openScope("s");
 		await answer("s", { kind: "floor_ack", floor: 1 });
-		expect(await opened).toEqual({ kind: "refused", reason: "epoch_floor_mismatch" });
+		expect(await opened).toEqual({ kind: "refused", reason: "epoch_superseded" });
 	});
 
 	// senpi#8146 review: a closed link sends nothing more, and nothing waits on it forever.

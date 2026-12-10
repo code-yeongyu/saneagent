@@ -37,6 +37,8 @@ export const API_FACTS = {
 	"pi-messages": { capability: "cloud", fetchInjection: "yes", sdkLogging: NO_SDK_LOGGER },
 	"google-generative-ai": { capability: "cloud", fetchInjection: "no", sdkLogging: NO_SDK_LOGGER },
 	"google-vertex": { capability: "ambient-credential", fetchInjection: "no", sdkLogging: NO_SDK_LOGGER },
+	// Every request goes through the injected fetch with the OAuth Bearer header (senpi#8485).
+	"google-interactions": { capability: "cloud", fetchInjection: "yes", sdkLogging: NO_SDK_LOGGER },
 	"bedrock-converse-stream": {
 		capability: "ambient-credential",
 		fetchInjection: "no",

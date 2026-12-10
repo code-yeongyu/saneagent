@@ -54,7 +54,12 @@ function config(id: string): WebsearchConfig {
 }
 
 function context(): ExtensionContext {
-	return { cwd: "/test-project", model: undefined, modelRegistry: undefined } as unknown as ExtensionContext;
+	return {
+		cwd: "/test-project",
+		model: undefined,
+		modelRegistry: undefined,
+		isProjectTrusted: () => true,
+	} as unknown as ExtensionContext;
 }
 
 afterEach(() => {

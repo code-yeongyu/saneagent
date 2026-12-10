@@ -8379,6 +8379,36 @@
 				}
 			]
 		},
+		"senpi#3989": {
+			"additions": [
+				"imports/extension/packages/senpi-codemode/src/extension/kernel-path-env.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/extension/kernel-path-env.ts",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) puts the Git for Windows bin directory first on win32 so a bare bash resolves to Git Bash, not the WSL launcher",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) keeps the Git Bash directory once when PATH already lists it later",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) names an empty bash on win32 when the only bash on PATH is the WSL launcher",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) never names a configured WSL launcher",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) skips the WSL launcher under a renamed %SystemRoot% with a trailing backslash and under a dotted PATH entry",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) finds a bash later on PATH past the WSL launcher without running where",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) names a bash found on PATH but never moves its directory first, even when it holds bash.exe and sh.exe",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) ignores relative PATH entries, so a project's own bash.exe and sh.exe are never named or put first",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) never names or puts first a relative configured shellPath",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) never probes a UNC or device PATH entry",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) puts the configured shellPath's Git bin first, over SENPI_GIT_BASH_PATH and the default Git install",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) puts SENPI_GIT_BASH_PATH's Git bin first, over the default Git install",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) names nothing when the configured shellPath is missing, as the bash tool refuses it",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) leaves PATH unchanged but still names the bash tool's bash when it lives in a usr\\bin with coreutils",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) leaves PATH unchanged but still names the bash tool's bash when no sh.exe sits beside it",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) leaves PATH unchanged on darwin and never reads the shellPath setting",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) leaves PATH unchanged on linux and never reads the shellPath setting",
+				"legacyContracts/test/kernel-path-env.test.ts/kernelShellEnv (omo#10894) composes with the bundled bun PATH entry",
+				"legacyContracts/test/kernel-path-env.test.ts/sessionShellPath (omo#10894) reads the session's agent dir and, for a trusted project, its project setting, as the bash tool does",
+				"legacyContracts/test/kernel-path-env.test.ts/sessionShellPath (omo#10894) ignores an untrusted project's shellPath and keeps the session's agent-dir setting",
+				"legacyContracts/test/py-prelude-windows-bare-shell.test.ts/Python prelude bare bash/sh on Windows (omo#10894) runs the host-named bash tool's bash for a bare bash/sh and %%bash, with the bash tool's -c launch",
+				"legacyContracts/test/py-prelude-windows-bare-shell.test.ts/Python prelude bare bash/sh on Windows (omo#10894) a live kernel consumes the host-named bash, so neither a cell nor its child sees it"
+			],
+			"reason": "senpi#3989 (fixes oh-my-openagent#10894 and #3990): reviewed additive changes. The new kernel-path-env module enters the extension and first-kernel import scopes; it builds the kernel shell environment (the bundled bun directory, plus on win32 the Git Bash bin directory of the bash the bash tool uses, only when it holds bash.exe and sh.exe and no coreutils, and the SENPI_KERNEL_BASH name for the Python kernel). New contracts prove a bare bash resolves to Git Bash before the System32 WSL launcher, the bash tool's resolution order (shellPath, SENPI_GIT_BASH_PATH, the Git for Windows install, PATH) holds without running where and skips the launcher, PATH is unchanged without a qualifying Git bin directory and off Windows where shellPath is never read, eval reads the same session settings as the bash tool (agent dir, project trust), the Python prelude runs the host-named bash for a bare bash/sh (argv, tab or quoted command lines) and %%bash with -c, its Windows install replaces subprocess.Popen and asyncio's windows_utils.Popen, and a live kernel consumes the name. After the security read: only absolute paths are named, only local drive paths are probed, only the Git install or a configured path goes first on PATH, the launcher is matched under %SystemRoot%, and an empty name is always set on win32. The frozen baseline and every existing contract remain unchanged.",
+			"changes": []
+		},
 		"senpi#8154": {
 			"additions": [
 				"legacyContracts/test/group-signal-notice.test.ts/process-group signal detection (senpi#2995) Given an unquoted heredoc body just under the scan budget when scanned then its body stays masked"
@@ -8486,6 +8516,19 @@
 			"reason": "senpi#7274 (fixes #6134): a Worker a cell starts with a custom env on a Bun worker or inline kernel keeps the host's SENPI_KEEP_POWER_THROTTLING=1, so Windows EcoQoS stays as the user asked. The two contracts spawn a real Bun kernel (test/fixtures/worker-power-preference-driver.ts) with configured, inactive permission rules, the only Bun case that still routes cell Workers through the permission host after senpi#6574. No prompt, schema or import changes.",
 			"changes": []
 		},
+		"project-trust-settings-scope": {
+			"additions": [
+				"legacyContracts/test/settings-reach-user.test.ts/Given a settings file with a problem When the host cannot tell whether the project is trusted, then the session still starts and the project file is reported as ignored",
+				"legacyContracts/test/settings-reach-user.test.ts/Given a project settings file that names languages.pyInterpreter When the project is not trusted, then its codemode file's content is never read: only the ignored notice, no parse warning"
+			],
+			"reason": "Project trust covers every settings file the engine loads: a host that cannot tell whether the project is trusted now treats it as untrusted, so the project settings file is reported as ignored instead of being read, and an untrusted project's codemode file is never read either. The old row name is no longer measured; its successor asserts the session still starts. No prompt, schema or import changes.",
+			"changes": [
+				{
+					"key": "legacyContracts/test/settings-reach-user.test.ts/Given a settings file with a problem When the host cannot tell whether the project is trusted, then the session still starts without a warning",
+					"reason": "Project trust covers every settings file the engine loads: a host that cannot tell whether the project is trusted now treats it as untrusted, so the project settings file is reported as ignored instead of being read, and an untrusted project's codemode file is never read either. The old row name is no longer measured; its successor asserts the session still starts. No prompt, schema or import changes."
+				}
+			]
+		},
 		"senpi#7323": {
 			"additions": [
 				"legacyContracts/test/js-kernel-builtin-namespace.test.ts/hands a Bun cell the owned export through import(), the same as through the CJS object (default isolation)",
@@ -8493,6 +8536,36 @@
 				"legacyContracts/test/js-kernel-builtin-namespace.test.ts/hands a Bun cell the owned export through import(), the same as through the CJS object (process isolation)"
 			],
 			"reason": "senpi#7323 (senpi#4527): the kernel's own modules read worker_threads from the CJS object (process.getBuiltinModule) instead of an ESM import, so Bun's built-in namespace is not fixed before cell ownership patches Worker; the new contract spawns a Bun driver and checks import() and require() hand a cell the same owned export, once per isolation: the default this host resolves (process on a POSIX bun host, asserted), worker, and process. No prompt cell change.",
+			"changes": []
+		},
+		"senpi#8364": {
+			"additions": [
+				"legacyContracts/test/py-kernel-permission-registry.test.ts/Python permission core: the whole import registry is checked (senpi#4507) an entry added through the real registry (senpi_injected) refuses the next decision and every later one",
+				"legacyContracts/test/py-kernel-permission-registry.test.ts/Python permission core: the whole import registry is checked (senpi#4507) an entry added through the real registry (senpi_laundered) refuses the next decision and every later one",
+				"legacyContracts/test/py-kernel-permission-registry.test.ts/Python permission core: the whole import registry is checked (senpi#4507) an entry replaced through the real registry (json) refuses the next decision and every later one",
+				"legacyContracts/test/py-kernel-permission-registry.test.ts/Python permission core: the whole import registry is checked (senpi#4507) an entry removed through the real registry (json) refuses the next decision and every later one",
+				"legacyContracts/test/py-kernel-permission-registry.test.ts/Python permission core: the whole import registry is checked (senpi#4507) changes made while nothing is enforced are the session's own; a later enforced cell still catches its own",
+				"legacyContracts/test/py-kernel-permission-registry.test.ts/Python permission core: the whole import registry is checked (senpi#4507) the engine's own first-use imports after install are admitted: spawns, fresh modules, C-level imports",
+				"legacyContracts/test/py-kernel-permission-registry-integrity.test.ts/Python permission core: the registry ledger's own integrity (senpi#4507) a replaced _find_and_load that adds keys freely refuses every later decision",
+				"legacyContracts/test/py-kernel-permission-registry-integrity.test.ts/Python permission core: the registry ledger's own integrity (senpi#4507) a replaced _find_and_load that serves without registering refuses every later decision",
+				"legacyContracts/test/py-kernel-permission-registry-integrity.test.ts/Python permission core: the registry ledger's own integrity (senpi#4507) replacing the wrapper's original loader through the wrapper's references refuses every later decision",
+				"legacyContracts/test/py-kernel-permission-registry-integrity.test.ts/Python permission core: the registry ledger's own integrity (senpi#4507) replacing the ledger object through the wrapper's references refuses every later decision",
+				"legacyContracts/test/py-kernel-permission-registry-integrity.test.ts/Python permission core: the registry ledger's own integrity (senpi#4507) replacing the wrapper's code through the wrapper's references refuses every later decision",
+				"legacyContracts/test/py-kernel-permission-registry-integrity.test.ts/Python permission core: where an import is served from (senpi#4507) a finder planted on the real sys.meta_path refuses every later decision, even once removed",
+				"legacyContracts/test/py-kernel-permission-registry-integrity.test.ts/Python permission core: where an import is served from (senpi#4507) a finder planted on the real sys.path_hooks refuses every later decision, even once removed",
+				"legacyContracts/test/py-kernel-permission-registry-integrity.test.ts/Python permission core: where an import is served from (senpi#4507) a finder planted for every path entry never serves a guarded path; the cell's own fresh import is its own"
+			],
+			"reason": "senpi#8364 (Fixes #4507): every enforced Python decision compares the whole module registry with what the import machinery built; adds the synthetic contract file test/py-kernel-permission-registry.test.ts (added, laundered, replaced and removed entries refused with ImportRegistryTamperError; first-use spawns and imports admitted; an unenforced period re-recorded).; adds test/py-kernel-permission-registry-integrity.test.ts (a rebound _find_and_load, the ledger wrapper's loader, ledger and code, and planted meta_path/path_hooks finders refused at every later decision; a finder planted for every path entry never serves a guarded path). No prompt, schema or import changes.",
+			"changes": []
+		},
+		"senpi#8461": {
+			"additions": [
+				"legacyContracts/test/py-kernel-permission-kill-guard.test.ts/Python permission core with the kill guard on (senpi#8460) an authorized spawn runs instead of reading the guard's own wrappers as a rebinding",
+				"legacyContracts/test/py-kernel-permission-kill-guard.test.ts/Python permission core with the kill guard on (senpi#8460) an import that writes its bytecode runs instead of reading the guard's own wrappers as a rebinding",
+				"legacyContracts/test/py-kernel-permission-kill-guard.test.ts/Python permission core with the kill guard on (senpi#8460) an import's bytecode lands where the authorized writer puts it",
+				"legacyContracts/test/py-kernel-permission-kill-guard.test.ts/Python permission core with the kill guard on (senpi#8460) a helper the cell rebinds is still refused inside the authorized region"
+			],
+			"reason": "senpi#8461 (Fixes #8460): with the permission core and the kill guard both on, the kill guard installs before the trusted region records its bindings, so authorized spawns and bytecode writes no longer read the guard's own wrappers as a rebinding. Adds four regression contracts in test/py-kernel-permission-kill-guard.test.ts (authorized spawn, bytecode-writing import, bytecode placement, a cell-rebound helper still refused). No prompt, schema or import changes.",
 			"changes": []
 		}
 	}

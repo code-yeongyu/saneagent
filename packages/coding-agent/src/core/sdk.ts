@@ -160,7 +160,11 @@ export interface CreateAgentSessionOptions {
 	/** Session manager. Default: SessionManager.create(cwd) */
 	sessionManager?: SessionManager;
 
-	/** Settings manager. Default: SettingsManager.create(cwd, agentDir) */
+	/**
+	 * Settings manager. Default: SettingsManager.create(cwd, agentDir), which makes no trust decision: the project is
+	 * untrusted unless one is saved for the folder, and the settings an untrusted project may not set (commands, shells,
+	 * the session directory) are ignored. Pass a SettingsManager with projectTrusted: true to trust the project.
+	 */
 	settingsManager?: SettingsManager;
 	/** Session start event metadata for extension runtime startup. */
 	sessionStartEvent?: SessionStartEvent;
@@ -280,7 +284,7 @@ function getDefaultAgentDir(): string {
  * const loader = new DefaultResourceLoader({
  *   cwd: process.cwd(),
  *   agentDir: getAgentDir(),
- *   settingsManager: SettingsManager.create(),
+ *   settingsManager: SettingsManager.create(process.cwd(), getAgentDir(), { projectTrusted: true }),
  * });
  * await loader.reload();
  * const { session } = await createAgentSession({

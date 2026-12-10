@@ -29,6 +29,7 @@ import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "../anthropic-subscription/ac
 import { isColdSeedOverflowMessage } from "../anthropic-subscription/cold-seed-budget.ts";
 import { requireAnthropicSubscriptionCwd } from "../anthropic-subscription/session-cwd.ts";
 import type { AnthropicSubscriptionProviderSettings } from "../anthropic-subscription/settings.ts";
+import { projectTrustFor } from "../../../session-project-trust.ts";
 import {
 	loadAnthropicSubscriptionProviderSettingsFromDisk,
 	resolveCompactionOwner,
@@ -68,6 +69,8 @@ export interface LaneContext {
 	 * stand-down no longer applies even with a resident SDK session.
 	 */
 	getCompactionSettings?: () => { model?: string };
+	/** The session's decided project trust (present on the real ExtensionContext). */
+	isProjectTrusted?: () => boolean;
 	/** Branch reader (present on the real ExtensionContext) used to find a failed cold-seed turn. */
 	sessionManager?: { getBranch(): Promise<readonly SessionEntry[]> };
 }
@@ -129,7 +132,9 @@ export function isSdkNativeCompactionLane(input: SdkNativeLaneInput): boolean {
  * lookup; the loader itself is cached by settings-file revision.
  */
 export function createCompactionLanePolicy(
-	options: { loadProviderSettings?: (cwd: string) => AnthropicSubscriptionProviderSettings } = {},
+	options: {
+		loadProviderSettings?: (cwd: string, projectTrusted: boolean) => AnthropicSubscriptionProviderSettings;
+	} = {},
 ): CompactionLanePolicy {
 	const load = options.loadProviderSettings ?? loadAnthropicSubscriptionProviderSettingsFromDisk;
 	// Read on every call, never memoized here: the query options re-read the same
@@ -137,10 +142,10 @@ export function createCompactionLanePolicy(
 	// leave senpi and the resident process disagreeing about who compacts. Returns
 	// undefined when the settings cannot be read, so callers fail closed to
 	// senpi's full behavior.
-	const readProviderSettings = (cwd: string): AnthropicSubscriptionProviderSettings | undefined => {
-		const sessionCwd = requireAnthropicSubscriptionCwd(cwd);
+	const readProviderSettings = (context: LaneContext): AnthropicSubscriptionProviderSettings | undefined => {
+		const sessionCwd = requireAnthropicSubscriptionCwd(context.cwd);
 		try {
-			return load(sessionCwd);
+			return load(sessionCwd, context.isProjectTrusted?.() ?? projectTrustFor({ cwd: sessionCwd }));
 		} catch {
 			return undefined;
 		}
@@ -154,7 +159,7 @@ export function createCompactionLanePolicy(
 		// the escape hatch for lanes whose SDK never fires native compaction.
 		if (context.getCompactionSettings?.().model) return false;
 		// A settings read failure must never silently disable senpi compaction.
-		const providerSettings = readProviderSettings(context.cwd);
+		const providerSettings = readProviderSettings(context);
 		if (!providerSettings) return false;
 		return isSdkNativeCompactionLane({
 			model: context.model,
@@ -166,7 +171,7 @@ export function createCompactionLanePolicy(
 		disablesSenpiCompaction,
 		hasAppendOnlyTranscript(context: LaneContext): boolean {
 			if (context.model?.provider !== ANTHROPIC_SUBSCRIPTION_PROVIDER_ID) return false;
-			const providerSettings = readProviderSettings(context.cwd);
+			const providerSettings = readProviderSettings(context);
 			if (!providerSettings) return false;
 			return providerSettings.resumeMode !== "off";
 		},

@@ -12,6 +12,81 @@
 
 ### Removed
 
+## [2026.12.10] - 2026-12-10
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- The fallback directory for a terminal control socket is checked without following symlinks, and a fallback directory that is not a private directory of this user is refused
+- A peer resuming an interrupted session can no longer start a turn past an intervening Stop or parent hold, and a guarded notice-only resume reports a newer Stop instead of claiming the refused turn started. [#7106](https://github.com/code-yeongyu/senpi/pull/7106)
+- `get_entries` reports the `leafId` as of the start of the read: within the entries the same response returned when the read walks to the end, and beyond the returned window only for paged or windowed reads, where `nextSince` stays the cursor — instead of naming an entry appended while the page streamed.
+
+### Removed
+
+## [2026.12.9] - 2026-12-09
+
+### Breaking Changes
+
+### Added
+
+- Extensions that own compaction can serve `/compact`, RPC compaction and `ctx.compact()` when the native compactor finds nothing to summarize, through the new `session_compact_requested` event; with no handler result the existing "Already compacted" / "Nothing to compact" refusal is unchanged ([#5560](https://github.com/code-yeongyu/senpi/pull/5560)).
+- A hosted loop's PreCompact and PostCompact hooks, and its user extensions' compaction and shutdown handlers, run on the user's machine; a PreCompact cancel or an extension's compaction returns to the loop, and the loop's cancel stops the hooks still running ([#6753](https://github.com/code-yeongyu/senpi/pull/6753))
+- `get_protocol_info` commands the method-class table deliberately does not classify are now recorded with their reasons in a coverage-checked exclusion list, making a remote relay's `method_unclassified` refusal of `subscribe` and the delegated gate's `answer`-grant decision on the presenter records (the sealed secret answer included, which the presenter authority then limits to the connection it was presented to) an explicit, test-enforced decision rather than an accidental omission ([#7319](https://github.com/code-yeongyu/senpi/pull/7319)).
+- Assistant `message_end` records in JSON and RPC mode carry `handoffs`, the reply's handoff blocks with typed slots, so clients can show the block collapsed instead of as reply text; `findHandoffBlocks` parses stored history the same way ([#8114](https://github.com/code-yeongyu/senpi/pull/8114))
+
+### Changed
+
+### Fixed
+
+- Project trust now covers every settings file the engine loads.
+- SDK: a settings manager created without a trust decision counts the project as untrusted unless a decision is saved for the folder, and ignores the session directory such a project names; pass `projectTrusted: true` to trust it.
+- RPC: a "Do not trust" saved after a session opened a folder with nothing gated ends the vacuous basis: the folder is untrusted, and no instruction file is written into it.
+- RPC: `get_state` reports `effectiveProjectTrust` (whether the folder is trusted and on what basis); project trust replies add `basis` and `trustGatedPaths`.
+- Native web search and image generation authenticate as the account the session runs on instead of the flat credential, so an expired flat account no longer fails them while the session is healthy ([#2049](https://github.com/code-yeongyu/senpi/pull/2049))
+- Replies stay in the user's language after a compaction and after long English tool output. The context now names the reply language after the compaction summary and after long tool-output stretches: the language the user explicitly asked for, otherwise the non-Latin language (such as Korean) they write in. Each compaction entry records that language, so it also survives deterministic recovery checkpoints, compactions chained within one long tool-heavy turn, and reopening the session. Thanks to @miny6121-sys for the report ([#4540](https://github.com/code-yeongyu/senpi/pull/4540), [omo#11527](https://github.com/code-yeongyu/oh-my-openagent/issues/11527))
+- Model switches resolve compaction reserves and keep-recent settings for the target instead of inheriting the source model's overrides (#3977, #3636).
+- The todo tool asks for phase and task labels in the language the user writes in ([#5516](https://github.com/code-yeongyu/senpi/pull/5516))
+- `monitor` rpc targets such as `./s`, `../s`, `~/s`, `.omo/s` and `dir/s.JSONL` resolve as local session paths again instead of being refused as sessions on another device ([#6243](https://github.com/code-yeongyu/senpi/issues/6243)).
+- Loop hooks a hand runs for a hosted loop are bounded by the hand's extension handler and `session_shutdown` budgets, and a malformed hook payload is refused ([#6753](https://github.com/code-yeongyu/senpi/pull/6753))
+- A command run with the bash tool can prove which session started it from its first instruction: it starts only after its session-spawn record is written, so seat gates no longer refuse it with `no_attested_ancestor` ([#7128](https://github.com/code-yeongyu/senpi/pull/7128))
+- Resolve custom model context sizes from explicit configuration, discovered limits, and exact catalog matches before falling back to 128k with a warning.
+- Nested shells keep a user-selected `BASH_ENV` named `bash_env.sh` without replacing the inner runtime's guard wrapper ([#7281](https://github.com/code-yeongyu/senpi/pull/7281)).
+- Ignored-skill warnings distinguish a hidden skill's declared name from its folder name ([#7285](https://github.com/code-yeongyu/senpi/pull/7285)).
+- Edits to compiled extension sources on NFS, FUSE and other network or unknown mounts are picked up on the next session open instead of after the attribute cache expires ([#7298](https://github.com/code-yeongyu/senpi/pull/7298))
+- Windows: a failed handle-inherit loader is not retried for every descriptor, and console-less descriptors are refused before the handle call ([#7310](https://github.com/code-yeongyu/senpi/pull/7310))
+- On Windows, ending a pipe-fallback terminal session no longer uses `taskkill /T`, which could also kill an unrelated older process whose recorded parent pid had been recycled; it ends the owned process and its creation-time-checked descendants by explicit pid, and a forced stop reaches the owned process at once instead of waiting for the process listing ([#4053](https://github.com/code-yeongyu/senpi/issues/4053))
+- Resetting an account's cooldown no longer leaves the account-health sidecar cleared but unannounced when the `auth.json` write fails: `auth.json` is written first, so a failed reset changes nothing and announces nothing, and it cannot undo an overlapping reset that succeeded ([#7329](https://github.com/code-yeongyu/senpi/pull/7329), fixes #4884)
+- Quitting the TUI with a double Ctrl+C no longer loses a thinking-level change whose settings write was still pending ([#7370](https://github.com/code-yeongyu/senpi/pull/7370))
+- A terminal control socket that does not fit under a deep agent directory now stays inside a temp directory of up to 60 bytes instead of moving to `/tmp` beyond 56 bytes ([#3758](https://github.com/code-yeongyu/senpi/issues/3758))
+- Saving an MCP environment grant no longer risks deleting another writer's lock: a writer that was taken over after stalling past the lock's stale bound now leaves the next writer's lock in place ([#6431](https://github.com/code-yeongyu/senpi/issues/6431)).
+- The managed-install staging cleanup holds the update lock through its whole delete (the lock is refreshed and released only while it is still the cleanup's), so a slow delete can no longer remove a running update's lock ([#6431](https://github.com/code-yeongyu/senpi/issues/6431)).
+- Two imports of one session move into one folder at the same time no longer fail the move: each import attempt stages in a folder of its own, one lands and the other answers the landed session ([#8120](https://github.com/code-yeongyu/senpi/pull/8120))
+- A session move retried into the same session folder spelled through a symbolic link, or in another letter case on a file system that folds case, is no longer refused `move_fenced` ([#8120](https://github.com/code-yeongyu/senpi/pull/8120))
+- `anthropic-subscription` no longer loses the Claude subscription when `CLAUDE_CODE_SIMPLE` (Claude Code bare mode) is set in the environment: Claude Code and its `claude auth status` probe are always launched without it ([#5132](https://github.com/code-yeongyu/senpi/issues/5132))
+- `senpi host session` no longer sends `detach_connection` to a host after any of its requests timed out, and `detach_connection` names why each deferred session still counts the connection (`deferredReasons`: `turn_running` | `host_draining`) ([#8156](https://github.com/code-yeongyu/senpi/pull/8156), fixes [#3283](https://github.com/code-yeongyu/senpi/issues/3283))
+- A headless session whose chosen hand was offline when it reopened resumes on that hand at its next tool batch once the hand is reachable again, without choosing it again; a headless host with a hand directory now refuses the worker session runtime at startup instead of answering `unknown_session` ([#8165](https://github.com/code-yeongyu/senpi/pull/8165)).
+- `switch_session` onto a session file another handle of the same host holds is refused with `session_path_in_use` (`reason: "held_by_another_handle"`) before anything is replaced, instead of running two handles over one transcript ([#8438](https://github.com/code-yeongyu/senpi/pull/8438))
+- A settings file with a non-array `hooks`, `extensions`, `skills`, `prompts` or `themes` value no longer crashes startup: the value is ignored with a warning naming the file, the key and the expected shape ([#8441](https://github.com/code-yeongyu/senpi/pull/8441))
+- Under umask 0002 the agent dir is no longer created group-writable, so the RPC host no longer refuses it as a key root ([#6560](https://github.com/code-yeongyu/senpi/issues/6560))
+- A `switch_session` no longer probes the target file synchronously on the RPC host thread while reserving it ([#8467](https://github.com/code-yeongyu/senpi/issues/8467))
+- A compaction no longer re-reads the session file synchronously on the host thread to record the reply language ([#8472](https://github.com/code-yeongyu/senpi/issues/8472))
+- A project folder whose only project files are its hooks (`hooks.json`, `hooks-state.json`), a `settings.jsonc` or a `websearch.json` now asks for a trust decision before any of them takes effect
+- A project's root `.mcp.json` asks for a trust decision while the MCP settings import Claude configs (`settings.importConfigs: ["claude"]` in the agent dir's `mcp.json`), checked at every open; with the import off it is not loaded and asks nothing
+- A session that counted its project as trusted only because the folder held nothing that asks for trust no longer runs project hooks, settings, extensions, MCP servers or websearch config that appear in the folder during the session: they wait for a trust decision, which the next reload asks for; a reload no longer saves project trust on its own
+- A project trust withdrawn during a turn (a saved "Do not trust" or the session's own decision) is refused at the very next project hook, project MCP server connect and call of a project MCP server's tools, resources or prompts (one already connected included) of that same turn, also in a folder opened through a symlink
+- A "Do not trust" saved by another process the instant a session opens, or while the trust store could not be read, withdraws the session's trust; while the trust store cannot be read the project counts as untrusted
+- An untrusted project MCP server is sent no request of any kind (a `subscriptions/listen` stream included), and its own requests to the client (`elicitation/create`, `sampling/createMessage`, `roots/list`, `ping`, tasks) are refused without reaching a handler
+- An untrusted folder's project hooks do not run, even when a hook trust entry in the global `hooks-state.json` matches them
+- Project `websearch.json` files are read only once the project is trusted
+- A web search that would use a project's `websearch.json` reads the project trust fresh first: once the trust is withdrawn (a "Do not trust" saved by this or another process, or the session's own decision), or while the trust store cannot be read, the project's endpoint and key are not used, from the very next search of the same turn
+
+### Removed
+
 ## [2026.12.8] - 2026-12-08
 
 ### Breaking Changes

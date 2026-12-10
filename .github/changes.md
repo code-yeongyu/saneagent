@@ -1,3 +1,21 @@
+## 2026-12-09 - A failed coding-agent test shard uploads the scratch dirs its tests kept (senpi#8454)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the coding-agent test shard jobs gain an `Upload kept test scratch` step that runs only on failure. It uploads `packages/coding-agent/test-artifacts/` with `actions/upload-artifact` (pinned to v7.0.1) as `coding-agent-test-artifacts-<shard>-attempt-<n>`, kept for 14 days; a shard whose failing tests kept nothing uploads nothing (`if-no-files-found: ignore`).
+
+### Why
+
+- The 8345 takeover regression flaked on CI (#8453), and its evidence was lost because the test deleted its scratch dir on the way out. The test now keeps that dir under `test-artifacts/` when it fails, and this step uploads it, so the next occurrence leaves the host logs and session files needed to turn the flake into a deterministic RED.
+
+### Why an extension could not handle it
+
+- CI workflow steps are repository infrastructure, not runtime behavior an extension can reach.
+
+### Expected merge conflict zones
+
+- LOW: the steps after the coverage upload in the coding-agent test shard job of `ci.yml`.
+
 ## 2026-12-08 - A dispatch rebuilds a pull request's darwin-arm64 PTY prebuild on hosted macOS (senpi#8418)
 
 ### What changed

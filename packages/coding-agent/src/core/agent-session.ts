@@ -480,6 +480,7 @@ import { sessionGrantSet } from "./session-grants.ts";
 import { foldAtLoad, type HistoryReducer, primedHistory } from "./session-history-reduce.ts";
 import type { ChildLifecycleReport, LifecycleApi, SessionLifecycleEvent } from "./session-lifecycle-types.ts";
 import { createSessionLogger, type SessionLogger } from "./session-log.ts";
+import { compactionReplyLanguageFields } from "./compaction-reply-language.ts";
 import type { BranchSummaryEntry, CompactionEntry, SessionEntry, SessionProjection } from "./session-manager.ts";
 import {
 	buildSessionContext,
@@ -588,6 +589,8 @@ import {
 	type VirtualModelStateData,
 } from "./virtual-models.ts";
 import { CustodyViolation, DeliveryTicketRefused, ENGINE_DELIVERY_KEY_PREFIX } from "./work-obligations.ts";
+import { projectHooksFallbackPath } from "./trust-gated-content.ts";
+import { registerSessionProjectTrust } from "./session-project-trust.ts";
 
 /** Sample eval-cell call for an eval-only tool, using the argument name that tool actually takes. */
 function evalHelperCall(name: string): string {
@@ -1326,7 +1329,7 @@ async function primeAgentSessionHistory(sessionManager: SessionManager): Promise
 
 export interface ResumeSessionRequest {
 	readonly expectedSeq?: number;
-	readonly mode?: "continue" | "release";
+	readonly mode?: "continue" | "release" | "interrupted";
 	readonly message?: string;
 	readonly effectId?: string;
 	/** Resume nothing while a person's Stop or a parent's run hold is live: a resume a peer asks for (senpi#7016). */
@@ -1335,7 +1338,7 @@ export interface ResumeSessionRequest {
 
 export interface ResumeSessionAnswer {
 	readonly resumed: boolean;
-	readonly reason?: "stale" | "not_paused" | "resume_through_parent" | "stopped" | "engine_turn_cap";
+	readonly reason?: "stale" | "not_paused" | "resume_through_parent" | "stopped" | "held_command" | "engine_turn_cap";
 	readonly parentSessionId?: string;
 	readonly pauseSeq: number;
 	readonly turnStarted: boolean;
@@ -2119,6 +2122,9 @@ export class AgentSession {
 		return new AgentSession(config);
 	}
 
+	/** Removes this session from the decided-trust lookup readers outside the session use. */
+	private readonly _unregisterProjectTrust: () => void;
+
 	constructor(config: AgentSessionConfig) {
 		this._promptSurface = config.promptSurface;
 		this._browserEngine = config.browserEngine;
@@ -2196,6 +2202,9 @@ export class AgentSession {
 		this._modelRuntime = modelRuntime;
 		this._modelRegistry = config.modelRegistry ?? new ModelRegistry(modelRuntime);
 		this._agentDir = config.agentDir ?? getAgentDir();
+		this._unregisterProjectTrust = registerSessionProjectTrust(this.sessionManager.getSessionId(), () =>
+			this.settingsManager.isProjectTrusted(),
+		);
 		const fallbackLogger = createFallbackLogger(this._agentDir);
 		this._fallbackLog = fallbackLogger;
 		this._fallbackLogSettled = fallbackLogger.settled();
@@ -3254,10 +3263,8 @@ export class AgentSession {
 					entryId = manager.appendContextEdit(draft.targetId, draft.replacement);
 					break;
 				case "compaction": {
-					const tokensBefore = estimateProjectedContextTokens(
-						await manager.buildSessionProjection(),
-						await manager.getBranch(),
-					).tokens;
+					const replaced = await manager.buildSessionProjection();
+					const tokensBefore = estimateProjectedContextTokens(replaced, await manager.getBranch()).tokens;
 					entryId = manager.appendCompaction(
 						draft.summary,
 						draft.firstKeptEntryId,
@@ -3265,6 +3272,7 @@ export class AgentSession {
 						draft.details,
 						true,
 						draft.usage,
+						compactionReplyLanguageFields(replaced.messages),
 					);
 					break;
 				}
@@ -3708,7 +3716,7 @@ export class AgentSession {
 		model: Model<Api>,
 	): ReturnType<typeof projectModelUsabilityBudget> | undefined {
 		if (model.contextWindow <= 0) return undefined;
-		const compaction = this._getCompactionSettings();
+		const compaction = this._getCompactionSettings(model);
 		const charge = this._getSwitchFitCharge(model);
 		const projection = projectModelUsabilityBudget({
 			model,
@@ -5252,6 +5260,12 @@ export class AgentSession {
 				this._abortProvenance.endAgentEnd(extensionEvent);
 			}
 		} else if (event.type === "turn_start") {
+			// Every turn starts a fresh trust read without holding the turn's events; each gated action awaits its own.
+			void this.settingsManager.refreshProjectTrust().catch((error: unknown) => {
+				this._sessionLogger.warn("project_trust_refresh_failed", {
+					error: error instanceof Error ? error.message : String(error),
+				});
+			});
 			const extensionEvent: TurnStartEvent = {
 				type: "turn_start",
 				turnIndex: this._turnIndex,
@@ -5393,6 +5407,7 @@ export class AgentSession {
 	 */
 	dispose(): void {
 		this._disposed = true;
+		this._unregisterProjectTrust();
 		releaseDecisionPreset(this.sessionManager);
 		this._unsubscribeSecurityNotices?.();
 		this._unfollowProviderAccountChanges();
@@ -8431,7 +8446,12 @@ export class AgentSession {
 					} else if (!releasedWake) this._noteHeldWake(appMessage, options.ticket);
 					return;
 				}
-				if (releasedWake && !releasedWake()) return;
+				if (releasedWake && !releasedWake()) {
+					// The refused release still lives in the hold ledger. Its synthetic carrier must not
+					// remain queued for replay independently of that ledger after a restart.
+					if (options.ticket && this._isEngineDelivery(options.ticket)) this._retireLifecycleDelivery(options.ticket, false);
+					return;
+				}
 				const inputOrigin = customTurnOrigin(message.customType);
 				if (inputOrigin === "engine") this._recordEngineTurnStart(message.customType);
 				await this._promptAgent(messages, {
@@ -8555,7 +8575,7 @@ export class AgentSession {
 	 * admitted; `settled` resolves when the resumed work has settled. Every request field is optional.
 	 */
 	async beginResume(request: ResumeSessionRequest): Promise<{ answer: ResumeSessionAnswer; settled: Promise<void> }> {
-		this._humanInputAdmitted("resume");
+		if (request.mode !== "interrupted" && !request.unlessStopped) this._humanInputAdmitted("resume");
 		const replayed = request.effectId === undefined ? undefined : this._resumeEffects.get(request.effectId);
 		if (replayed !== undefined) return { answer: { ...replayed, replayed: true }, settled: Promise.resolve() };
 		// A resume is a person's input (senpi#3864): no external delivery overtakes it until its turn is queued.
@@ -8588,6 +8608,8 @@ export class AgentSession {
 		const holds = this._engineTurnHold.holds;
 		const idle = { pauseSeq, turnStarted: false, deliveredNotices: 0, deliveredHeldInputs: 0 };
 		const answered = (answer: ResumeSessionAnswer) => ({ answer, settled: Promise.resolve() });
+		if (request.mode === "interrupted" && (request.unlessStopped !== true || request.expectedSeq === undefined))
+			return answered({ resumed: false, reason: "stale", ...idle });
 		// Nothing held: the engine-turn cap may still pause automatic turns, and Resume continues those too (senpi#7138).
 		const cap = holds.length === 0 && !this._engineTurnHold.awaitingInput ? this.engineTurnCap : undefined;
 		if (holds.length === 0 && !this._engineTurnHold.awaitingInput && cap === undefined)
@@ -8604,10 +8626,30 @@ export class AgentSession {
 			return answered({ resumed: false, reason: "stopped", ...idle });
 		if (request.expectedSeq !== undefined && !this._engineTurnHold.isCurrentPauseSeq(request.expectedSeq))
 			return answered({ resumed: false, reason: "stale", ...idle });
+		if (request.mode === "interrupted" && !holds.some((hold) => hold.key === "interrupted-run" && hold.kind === "session_hold"))
+			return answered({ resumed: false, reason: "not_paused", ...idle });
 		// Only a turn a person asked for lifts the cap, so a release that starts no turn, or a resume a peer asks for
 		// (`unlessStopped`), names the cap instead.
 		if (cap !== undefined && (request.mode === "release" || request.unlessStopped === true))
 			return answered({ resumed: false, reason: "engine_turn_cap", engineTurnCap: cap, ...idle });
+		let refusal: "stopped" | "stale" | "held_command" | undefined;
+		const guard = request.unlessStopped
+			? () => {
+					// A Stop added and removed during preparation is still newer than this request.
+					if (this.automaticInputHoldLive()) refusal ??= "stopped";
+					else if (!this._engineTurnHold.isCurrentPauseSeq(request.expectedSeq ?? pauseSeq)) refusal ??= "stale";
+					// A held slash command runs *before* the turn and its effects cannot be rolled back.
+					// Leave it for human Resume instead of executing it on behalf of a peer.
+					else if (this._heldInputs.pending().some((input) => input.prepare && this._isExtensionCommandText(input.text)))
+						refusal ??= "held_command";
+					return refusal === undefined;
+				}
+			: undefined;
+		if (guard) {
+			if (!guard()) return answered({ resumed: false, reason: refusal, ...idle });
+			if (this._engineTurnHold.releasing) return answered({ resumed: false, reason: "not_paused", ...idle });
+			this._humanInputAdmitted("resume");
+		}
 		if (request.mode === "release" || inherited !== undefined) {
 			// Only the parent's run Resume releases an inherited hold, so a child resumes no turn of its own.
 			// A person's resume attends the session like their input does, so an unattended hold it frees stays freed.
@@ -8639,19 +8681,24 @@ export class AgentSession {
 			this._stopHoldLive() &&
 			(this._resumeCause() === "stop" || deliveredNotices === 0 || this._engineTurnHold.messages().length > 0);
 		if (resumeHeldTurn || this._engineTurnHold.fences.length > 0 || deliveredHeldInputs > 0) {
-			const { turnStarted, settled } = await this._resumeAfterStop(onQueued);
+			const { turnStarted, settled } = await this._resumeAfterStop(onQueued, undefined, guard);
+			if (guard && !turnStarted && !guard())
+				return { answer: { ...idle, resumed: false, reason: refusal, pauseSeq: this._engineTurnHold.currentPauseSeq }, settled };
 			return {
 				answer: { resumed: true, pauseSeq, turnStarted, deliveredNotices, deliveredHeldInputs },
 				settled,
 			};
 		}
+		// The guarded receipt is also persisted under effectId. A notice waiting to be sent is not admission.
+		const firstAdmission = guard ? Promise.withResolvers<boolean>() : undefined;
 		const settled = this._engineTurnRelease.resume(
 			this._engineTurnHold,
 			async (message, admit) => {
 				const generation = this._userAbortGeneration;
 				await this.waitForIdle();
 				const claim = new DeferredTurnClaim();
-				await this.sendCustomMessage(message, { triggerTurn: true }, claim, admit, undefined, onQueued);
+				if (firstAdmission) void claim.disposition.then((result) => firstAdmission.resolve(result === "started"));
+				await this.sendCustomMessage(message, { triggerTurn: true }, claim, () => (guard?.() ?? true) && admit(), undefined, onQueued);
 				if ((await claim.disposition) !== "started") return false;
 				await this.waitForIdle();
 				if (generation !== this._userAbortGeneration) {
@@ -8663,12 +8710,17 @@ export class AgentSession {
 			},
 			(sources) => this._extensionRunner.emitHeldWakesReleased(sources),
 		);
+		const turnStarted = firstAdmission
+			? await Promise.race([firstAdmission.promise, settled.then(() => false)])
+			: deliveredNotices > 0;
+		if (guard && !turnStarted && !guard())
+			return { answer: { ...idle, resumed: false, reason: refusal, pauseSeq: this._engineTurnHold.currentPauseSeq }, settled };
 		return {
 			answer: {
 				resumed: true,
 				pauseSeq,
-				turnStarted: deliveredNotices > 0,
-				deliveredNotices,
+				turnStarted,
+				deliveredNotices: turnStarted ? deliveredNotices : 0,
 				deliveredHeldInputs: 0,
 			},
 			settled,
@@ -8683,12 +8735,14 @@ export class AgentSession {
 	private async _resumeAfterStop(
 		onQueued?: () => void,
 		resumeCause: ResumeCause = this._resumeCause(),
+		guard?: () => boolean,
 	): Promise<{ turnStarted: boolean; settled: Promise<void> }> {
 		const sources = this._engineTurnHold.releaseAll("resume_session");
-		const { turnId, delivered } = await this._startResumeTurn(onQueued, resumeCause);
+		const { turnId, delivered } = await this._startResumeTurn(onQueued, resumeCause, guard);
 		const settled = (async () => {
 			if (!(await delivered)) {
-				this._engineTurnHold.rejectInput();
+				if (guard && !guard()) this._engineTurnHold.abandonRelease();
+				else this._engineTurnHold.rejectInput();
 				return;
 			}
 			const remaining = this._engineTurnHold.finish();
@@ -8712,6 +8766,7 @@ export class AgentSession {
 	private async _startResumeTurn(
 		onQueued?: () => void,
 		resumeCause: ResumeCause = "stop",
+		guard?: () => boolean,
 	): ReturnType<typeof startRunResumeTurn> {
 		const settlement = Promise.withResolvers<void>();
 		this._resumeSettlement = settlement.promise;
@@ -8722,7 +8777,7 @@ export class AgentSession {
 			let heldInputs: HeldInput[];
 			for (;;) {
 				// A parent's pause can arrive during a read. Leave all input in custody for its run Resume.
-				if (this._runHolds.inheritedOwner() !== undefined) {
+				if ((guard && !guard()) || this._runHolds.inheritedOwner() !== undefined) {
 					settlement.resolve();
 					return { turnId: undefined, delivered: Promise.resolve(false) };
 				}
@@ -8745,7 +8800,7 @@ export class AgentSession {
 				);
 				// The hold is already released: include new or re-held input before sending, and omit withdrawals.
 			}
-			const started = await this._startResumeTurnWith(generation, continues, heldInputs, onQueued, resumeCause);
+			const started = await this._startResumeTurnWith(generation, continues, heldInputs, onQueued, resumeCause, guard);
 			started.delivered.then(
 				() => settlement.resolve(),
 				() => settlement.resolve(),
@@ -8763,7 +8818,10 @@ export class AgentSession {
 		heldInputs: HeldInput[],
 		onQueued?: () => void,
 		resumeCause: ResumeCause = "stop",
+		guard?: () => boolean,
 	): ReturnType<typeof startRunResumeTurn> {
+		// An unrelated agent_start is not admission of this guarded carrier. Its claim belongs to this send.
+		const claim = guard ? new DeferredTurnClaim() : undefined;
 		const heldWakes = this._engineTurnHold.messages();
 		return startRunResumeTurn({
 			resumeCause,
@@ -8771,8 +8829,10 @@ export class AgentSession {
 			continueInputs: () => [...continues],
 			heldWakes: () => heldWakes,
 			send: (message) =>
-				this.sendCustomMessage(message, { triggerTurn: true }, undefined, () => true, undefined, onQueued),
-			turnStarted: (until) => this._nextTurnStart(until),
+				this.sendCustomMessage(message, { triggerTurn: true }, claim, guard ?? (() => true), undefined, onQueued),
+			turnStarted: (until) => claim
+				? Promise.race([claim.disposition.then((result) => result === "started" ? String(this.externalAdmission.turnEpoch) : undefined), until.then(() => undefined)])
+				: this._nextTurnStart(until),
 			idle: () => this.waitForIdle(),
 			current: () => generation === this._userAbortGeneration,
 			consume: (inputIds) => {
@@ -9033,10 +9093,12 @@ export class AgentSession {
 	}
 
 	get pauseView(): {
+		guardedResumeAdmission: 1;
 		pauseSeq: number;
 		records: { kind: string; key: string; runRef?: { kind: string; id: string }; parentSessionId?: string }[];
 	} {
 		return {
+			guardedResumeAdmission: 1,
 			pauseSeq: this._engineTurnHold.currentPauseSeq,
 			records: this._engineTurnHold.holds.map(({ kind, key, data }) => {
 				const value = (data ?? {}) as { runRef?: { kind: string; id: string }; parentSessionId?: string };
@@ -10288,7 +10350,7 @@ export class AgentSession {
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
 			liveContextTokens,
-			compaction: this._getCompactionSettings(),
+			compaction: this._getCompactionSettings(model),
 			includeSpeculationLead: options?.includeSpeculationLead,
 			admission: options?.admission,
 			keptFirstMessageTokens: options?.keptFirstMessageTokens,
@@ -10313,7 +10375,7 @@ export class AgentSession {
 		charge: SwitchFitCharge,
 	): ModelUsabilityBudgetProjection | undefined {
 		if (model.contextWindow <= 0) return undefined;
-		const compaction = this._getCompactionSettings();
+		const compaction = this._getCompactionSettings(model);
 		if (!compaction.enabled) return undefined;
 		if (this._modelSwitchAdmission() !== "switch") return undefined;
 		const projection = projectModelUsabilityBudget({
@@ -10371,7 +10433,7 @@ export class AgentSession {
 	 * transcript stays intact in the session file.
 	 */
 	private async _reduceForSwitchTarget(model: Model<Api>, charge: SwitchFitCharge): Promise<SwitchFitCharge> {
-		if (!this._getCompactionSettings().enabled) return charge;
+		if (!this._getCompactionSettings(model).enabled) return charge;
 		// senpi#3447: on a downswitch the repair decision, the slice and the guard
 		// charge one measure, so the figure handed to the guard is the one the decision
 		// used. A rung that is not a downswitch carries no fit charge; it is still
@@ -10471,7 +10533,7 @@ export class AgentSession {
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
 			liveContextTokens: chargeContextTokens(this._switchContextMessages(), tokenScale),
-			compaction: this._getCompactionSettings(),
+			compaction: this._getCompactionSettings(model),
 			includeSpeculationLead: false,
 			admission: "switch",
 			keptFirstMessageTokens: this._keptFirstMessageTokens(tokenScale),
@@ -10607,10 +10669,16 @@ export class AgentSession {
 
 	/** Reduce an over-window restored context deterministically while the recorded transcript stays intact. */
 	async applyResumeSlice(plan: ResumeSlicePlan): Promise<void> {
-		this.sessionManager.appendCompaction(plan.summary, plan.firstKeptEntryId, plan.tokensBefore, {
-			schema: RESUME_SLICE_SCHEMA,
-			origin: RESUME_SLICE_ORIGIN,
-		});
+		// The restored context this slice replaces is the agent's, so its user turns name the reply language.
+		this.sessionManager.appendCompaction(
+			plan.summary,
+			plan.firstKeptEntryId,
+			plan.tokensBefore,
+			{ schema: RESUME_SLICE_SCHEMA, origin: RESUME_SLICE_ORIGIN },
+			undefined,
+			undefined,
+			compactionReplyLanguageFields(this.agent.state.messages),
+		);
 		this.agent.state.messages = (await this.sessionManager.buildSessionContext()).messages;
 		this._resumeSlice = plan;
 		this._sessionLogger.info("resume_context_reduced", {
@@ -10635,18 +10703,17 @@ export class AgentSession {
 		const noCharge: SwitchFitCharge = { downswitch: false, liveContextTokens: 0 };
 		const currentModel = this.model;
 		if (!currentModel) return noCharge;
-		const compaction = this._getCompactionSettings();
 		const currentBudget = projectModelUsabilityBudget({
 			model: currentModel,
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
-			compaction,
+			compaction: this._getCompactionSettings(currentModel),
 		});
 		const targetBudget = projectModelUsabilityBudget({
 			model,
 			systemPrompt: this.agent.state.systemPrompt,
 			tools: this.agent.state.tools,
-			compaction,
+			compaction: this._getCompactionSettings(model),
 		});
 		const currentUsableContext = currentBudget.contextWindow - currentBudget.requiredTokens;
 		const targetUsableContext = targetBudget.contextWindow - targetBudget.requiredTokens;
@@ -12138,9 +12205,14 @@ export class AgentSession {
 				return await this._rejectCompaction(request, requestId, operationId, "would-overflow", false);
 			}
 
-			const latestConfigurationEffort = (await this.sessionManager
-				.getBranch())
-				.findLast((entry) => entry.type === "configuration_update")?.reasoning.effort;
+			const replacedBranch = await this.sessionManager.getBranch();
+			const latestConfigurationEffort = replacedBranch.findLast(
+				(entry) => entry.type === "configuration_update",
+			)?.reasoning.effort;
+			// The reply language is read here, off the awaited branch, so the append reads no history (omo#11527).
+			const replyLanguage = compactionReplyLanguageFields(
+				buildSessionProjection(replacedBranch, this.sessionManager.getLeafId()).messages,
+			);
 			const compactionEntryId = this.sessionManager.appendCompaction(
 				compactionResult.summary,
 				compactionResult.firstKeptEntryId,
@@ -12148,6 +12220,7 @@ export class AgentSession {
 				compactionResult.details,
 				fromExtension,
 				compactionResult.usage,
+				replyLanguage,
 			);
 			const savedEntry = await this.sessionManager.getEntry(compactionEntryId);
 			if (savedEntry?.type !== "compaction") {
@@ -13803,6 +13876,7 @@ export class AgentSession {
 				getAgentDir: () => this._agentDir,
 				getInstructionScope: () => this.settingsManager.getInstructionScope(this._agentDir),
 				isProjectTrusted: () => this.settingsManager.isProjectTrusted(),
+				refreshProjectTrust: () => this.settingsManager.refreshProjectTrust(),
 				getSignal: () => this._extensionEventSignal ?? this.agent.signal,
 				abort: (source = "user") => {
 					if (source === "system") return void this._abortActiveAgentAndRetry("system");
@@ -13988,7 +14062,7 @@ export class AgentSession {
 						globalHooksPath: `${this._cwd}/hooks.json`,
 						preSessionHookSourcePaths: [],
 						projectHookSourcePaths: [],
-						projectHooksPath: `${this._cwd}/.senpi/hooks.json`,
+						projectHooksPath: projectHooksFallbackPath(this._cwd),
 						runtimeHookSourcePaths: [],
 					},
 				getSystemPromptOptions: () => this._baseSystemPromptOptions,

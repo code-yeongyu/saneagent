@@ -1,3 +1,17 @@
+## 2026-12-05 - Owner-checked release for the MCP grants lock (senpi#6431)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/mcp/env-grants-store.ts` writes a random owner token beside the grants lock directory right after acquiring, and removes the directory (on release and at process exit) only while that token is still this writer's; otherwise the lock reads as lost. `update()` takes the lock through the internal `lockGrantsFile`. Re-lands the mechanism of the closed #6468.
+
+### Why
+- proper-lockfile removes a lock by path and never checks that it is still the holder's, so a writer taken over after going stale could delete the next writer's lock (the #6428 race).
+
+### Why an extension could not handle it
+- The grants store is engine code, vendored into oh-my-openagent; the lock lives inside it.
+
+### Expected merge conflict zones
+- `packages/coding-agent/src/core/extensions/builtin/mcp/env-grants-store.ts`: `update()`'s lock acquisition and release, and the new `ownerCheckedFs` / `lockGrantsFile` at the end of the file.
+
 ## 2026-12-08 - An untrusted project's skill starts no MCP server (senpi#8433)
 
 ### What changed

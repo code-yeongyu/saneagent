@@ -183,6 +183,7 @@ export async function makeGoalContext(
 			getSessionId: () => threadId,
 			getBranch: () => [],
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 

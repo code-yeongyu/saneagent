@@ -1,3 +1,102 @@
+## 2026-12-08 - Gated actions read project trust fresh
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionContext.refreshProjectTrust?(): Promise<boolean>` reads the session's trust decision fresh (optional for contexts built outside a session runner); `ExtensionContextActions.refreshProjectTrust` backs it, and it is one of the `ExtensionRuntimeContext` members.
+- `packages/coding-agent/src/core/extensions/runner.ts`: the runner binds `refreshProjectTrust` from the session's context actions or a sessionless runtime's facts; without one, `ctx.refreshProjectTrust()` answers `isProjectTrusted()`.
+
+### Why
+
+- A project hook dispatch, an MCP connect or a project config load awaits a fresh read before acting, so a trust withdrawn during a turn is refused at the very next gated action, without synchronous file I/O on the session path.
+
+### Why an extension could not handle it
+
+- The trust decision lives in the session's settings manager; only the context can expose a fresh read of it.
+
+### Expected merge conflict zones
+
+- LOW: the `isProjectTrusted` members of `ExtensionContext`, `ExtensionRuntimeContext` and `ExtensionContextActions` in `types.ts`; `RUNTIME_CONTEXT_MEMBERS`, `bindSessionlessFacts`, the `isProjectTrustedFn` assignment in `bindCore` and the context's `isProjectTrusted` in `runner.ts`.
+
+## 2026-12-08 - Remove the never-populated inline settings hook sources (senpi#8439)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `LoadedHookSources.globalSettingsHooks` and `LoadedHookSources.projectSettingsHooks` are removed. No host ever set them: `DefaultResourceLoader.buildLoadedHookSources()`, the `AgentSession` fallback, the runner default and `fallbackHookSources()` all omit them, and hooks reach the loader only as file paths (`hooks.json` plus the `hooks` path lists in settings).
+- `packages/coding-agent/src/core/extensions/builtin/hooks/config-loader.ts`: `HookConfigLoaderOptions` loses the same two options, and with them the inline source kind (`<global-settings-hooks>` / `<project-settings-hooks>`); every source is now a file. `hook-state-cache.ts` stops forwarding them and fingerprinting them.
+
+### Why
+
+- Settings `hooks` is a list of paths (validated as such by senpi#8439); the inline-object plumbing suggested a settings shape that nothing reads, and its fields were always `undefined` in production.
+
+### Why an extension could not handle it
+
+- Dead fields on the core-owned hook source contract; only removing them from the contract retires them.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/core/extensions/types.ts`: the `LoadedHookSources` interface.
+- `packages/coding-agent/src/core/extensions/builtin/hooks/config-loader.ts`: `HookConfigLoaderOptions`, the source candidate type and `createSourceCandidates()`.
+
+## 2026-11-22 - Revalidate compiled extension sources on NFS and FUSE (senpi#7298)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/extension-source-identity.ts`: a stat-identity proof is reused only for sources on a known local Linux filesystem (ext2/3/4, xfs, btrfs, tmpfs, ramfs, overlayfs, zfs, f2fs, bcachefs; `attributesReflectWrites`). On NFS, FUSE, an unknown or zeroed mount type, a failed probe, and on every other platform (whose `statfs` type names no stable filesystem kind), a warm lookup re-hashes the source bytes.
+
+### Why
+
+- NFS and FUSE clients can serve cached attributes while an open returns newer bytes, so an edit made on another machine kept the old compiled extension generation until the attribute cache expired (senpi#6261).
+
+### Why an extension could not handle it
+
+- The compiled-module cache is core extension-loading machinery; an extension cannot change how its own source is validated before it loads.
+
+### Expected merge conflict zones
+
+- LOW: `sourceIdentityOf` and `forgetVerifiedSources` in `extension-source-identity.ts`.
+
+## 2026-11-15 - A forwarded loop event on a hand returns its result and keeps a session's budgets (senpi#5898)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts`:
+  - `emitForwardedLoopEvent` is generic over the event and returns its result. A forwarded `session_before_*` event (on a hand, `session_before_compact`) returns what a session's `emit` returns: the last handler result, and the first `cancel` ends the walk. `dispatchLifecycle` collects that result and halts on `cancel`. Every other event still returns `undefined`.
+  - A forwarded `session_shutdown` takes a session's own shutdown path (`dispatchEmit`, now with the provenance filter): each handler gets `event.signal` and the `sessionShutdownHandlerTimeoutMs` cap, and a handler past it is aborted, reported and skipped.
+  - `bindSessionlessFacts` takes `getAgentDir`, so a runner without a session reads its handler budgets from its own agent directory.
+
+### Why
+
+- A hosted loop's PreCompact hooks and its users' compaction extensions run on the hand. Their `cancel` or custom `compaction` must go back to the loop that compacts.
+- A hung `session_shutdown` handler on the hand would otherwise hold the call forever, where a local session stops waiting at its cap.
+
+### Why an extension could not handle it
+
+- The runner owns how handler results combine and how long it waits for a handler. An extension cannot read another extension's result or bound another extension's handler.
+
+### Expected merge conflict zones
+
+- LOW: `emitForwardedLoopEvent`, `dispatchLifecycle`, the handler loop of `dispatchEmit` and `bindSessionlessFacts` in `runner.ts`.
+
+## 2026-11-03 - session_compact_requested extension event (senpi#3354)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: new `SessionCompactRequestedEvent` (`reason: "manual" | "extension"`, `requestId`, `nativeOutcome: "already-compacted" | "too-small"`, `branchEntries`, `customInstructions`, `signal`), `SessionCompactRequestedResult` (`compaction?`), the event in `ExtensionEvent`, and a `pi.on("session_compact_requested")` overload.
+- `packages/coding-agent/src/core/extensions/runner.ts`: the event is placed `loop`; `emit` returns the first handler result that carries a `compaction`.
+- `packages/coding-agent/src/core/extensions/index.ts`: exports the two new types.
+
+### Why
+
+- `packages/coding-agent/src/core/extensions/types.ts`: compaction owners need a hook for manual compaction when native preparation is empty. The event is additive, so `session_before_compact` and every existing handler are unchanged.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/core/extensions/types.ts`: the public event contract and its dispatch live in the extension runtime itself.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/core/extensions/types.ts` next to `SessionBeforeCompactEvent`, the `ExtensionEvent` union, `SessionBeforeCompactResult`, and the `session_compact` `on` overload; `packages/coding-agent/src/core/extensions/runner.ts` `EXTENSION_EVENT_PLACEMENT`, `RunnerEmitResult`, and the result capture in `dispatchEmit`; `packages/coding-agent/src/core/extensions/index.ts` type export list.
+
 ## 2026-12-08 - A runner without a session is bound to its runtime's trust decision (senpi#8422)
 
 ### What changed

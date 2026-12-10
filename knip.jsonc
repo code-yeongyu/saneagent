@@ -418,6 +418,8 @@
       // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
       "packages/coding-agent/examples/extensions/truncated-tool.ts": ["default"],
       // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/two-line-footer/index.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
       "packages/coding-agent/examples/extensions/widget-placement.ts": ["default"],
       // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
       "packages/coding-agent/examples/extensions/with-deps/index.ts": ["default"],
@@ -810,8 +812,12 @@
       "includeEntryExports": true,
     },
     "packages/pty": {
-      // Run by path from package.json scripts (scripts/knip-entry-exports.test.mjs fails when one is missing).
-      "entry": ["native/check-prebuild-fresh.mjs"],
+      "entry": [
+        // Run by path from package.json scripts (scripts/knip-entry-exports.test.mjs fails when one is missing).
+        "native/check-prebuild-fresh.mjs",
+        // These sidecars type an .mjs module for its importers and tests.
+        "runtime/*.d.mts",
+      ],
       "includeEntryExports": true,
     },
     "packages/senpi-codemode": {

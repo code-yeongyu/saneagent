@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { resolveServerAuth } from "./auth/context.ts";
 import type { McpOAuthProvider } from "./auth/oauth-provider.ts";
+import { admitEveryRequest } from "./request-admission.ts";
 import type {
 	ServerConnectionListener,
 	ServerConnectionOptions,
@@ -47,6 +48,9 @@ export class ServerConnection {
 	readonly #elicitationEnabled: ServerConnectionOptions["elicitationEnabled"];
 	readonly #resolveConfig: ServerConnectionOptions["resolveConfig"];
 	readonly #projectPolicy: ServerConnectionOptions["projectPolicy"];
+	readonly #admit: ServerConnectionOptions["admit"];
+	/** Not a `#` field: a stand-in built from the prototype (tests) holds none and admits every request. */
+	private readonly requestAdmission: ServerConnectionOptions["admit"];
 	#policyAbort: AbortController | undefined;
 	#requestLifetime = new AbortController();
 	get requestLifetimeSignal(): AbortSignal {
@@ -78,6 +82,8 @@ export class ServerConnection {
 		this.#elicitationEnabled = options.elicitationEnabled;
 		this.#resolveConfig = options.resolveConfig;
 		this.#projectPolicy = options.projectPolicy;
+		this.#admit = options.admit;
+		this.requestAdmission = options.admit ?? options.projectPolicy?.admit;
 		this.#startedGrantNames = options.projectPolicy?.initial.grantedNames ?? [];
 		this.#state = options.config.enabled ? "idle" : "disabled";
 	}
@@ -90,6 +96,14 @@ export class ServerConnection {
 	}
 	get projectPolicy(): ServerConnectionOptions["projectPolicy"] {
 		return this.#projectPolicy;
+	}
+	/**
+	 * Awaited before every request that crosses the transport in either direction, whatever its method
+	 * (`admitEveryRequest`), and before an operation starts (a tool call, a resource read, a prompt): a project server
+	 * whose trust was withdrawn after it connected is asked and answered nothing more, though its transport stays open.
+	 */
+	async admitRequest(): Promise<void> {
+		await this.requestAdmission?.();
 	}
 	get startedGrantNames(): readonly string[] {
 		return this.#startedGrantNames;
@@ -194,7 +208,10 @@ export class ServerConnection {
 		const generation = this.#generation;
 		let attempt: Promise<Client>;
 		if (this.#projectPolicy !== undefined) attempt = this.#openProjectConnection(generation);
-		else {
+		else if (this.#admit !== undefined) {
+			const admit = this.#admit;
+			attempt = admit().then(() => this.#openConnection(this.#createTransportConnection(), generation));
+		} else {
 			try {
 				attempt = this.#openConnection(this.#createTransportConnection(), generation);
 			} catch (error) {
@@ -388,6 +405,7 @@ export class ServerConnection {
 	async #connectTransport(connection: McpTransportConnection, generation: number): Promise<Client> {
 		try {
 			await connection.materialize();
+			if (this.requestAdmission !== undefined) admitEveryRequest(connection.transport, () => this.admitRequest());
 			this.#trackTransport(connection, generation);
 			await connectMcpTransport(connection);
 		} catch (error) {

@@ -55,6 +55,7 @@ import toolSearchExtension from "./tool-search/index.ts";
 import tpsExtension from "./tps.ts";
 import ttsrExtension from "./ttsr/index.ts";
 import vertexModelGardenExtension from "./vertex-model-garden/index.ts";
+import googlePerUserQuotaExtension from "./google-per-user-quota/index.ts";
 import videoInExtension from "./video-in/index.ts";
 import webfetchExtension from "./webfetch/index.ts";
 import websearchExtension from "./websearch/index.ts";
@@ -156,6 +157,7 @@ export const builtinExtensions: BuiltinExtensionFactory[] = [
 	{ id: "cursor-cli-oauth", factory: cursorCliOauthExtension },
 	// Provider-only lane beside the other provider registrations; no hooks, so order is not load-bearing.
 	{ id: "vertex-model-garden", factory: vertexModelGardenExtension },
+	{ id: "google-per-user-quota", factory: googlePerUserQuotaExtension },
 	// Config reload follows settings-dependent builtins so reloads rebuild their resolved settings before catalog feeders observe them.
 	{ id: "config-reload", factory: configReloadExtension },
 	// Shared catalog wiring loads before MCP, which feeds its tools into the shared catalog as the final builtin.

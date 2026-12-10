@@ -1,3 +1,21 @@
+## 2026-12-08 - Image generation gateway auth authenticates as the session's account (senpi#2210)
+
+### What changed
+
+- `auth.ts` (`ResolveImageGenAuthDeps.sessionId`, threaded through `imageGenCandidates`, `imageGenAvailability` and `unsupportedImageGateways` into `resolveGateway`), `openai-auth.ts` (`resolveConfiguredOpenAi`), `index.ts` and `tool.ts` pass `sessionId: <this session>` to `getApiKeyAndHeaders`, so the key sent belongs to the account the session's own turns use instead of the flat credential.
+
+### Why
+
+- See "The credential-resolver port carries the session id" in `src/core/changes.md`.
+
+### Why an extension could not handle it
+
+- This is the builtin's own auth call.
+
+### Expected merge conflict zones
+
+- LOW: the `getApiKeyAndHeaders` calls and the `sessionId` dependency field.
+
 ## 2026-12-05 - The native-bypass decision is per session (senpi#5674)
 
 ### What changed

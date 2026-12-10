@@ -49,6 +49,7 @@ function retiredCtx(onNotify: () => void, options: { readonly staleFrom?: number
 		hasPendingMessages: stale,
 		getPromptCacheSafeWaitSeconds: () => undefined,
 		getPromptCacheGoalBackstopMaxSeconds: () => GOAL_MONITOR_BACKSTOP_DEFAULT_DELAY_MS / 1000,
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 
@@ -199,6 +200,7 @@ describe("goal tickers vs retired extension contexts", () => {
 				hasPendingMessages: () => false,
 				getPromptCacheSafeWaitSeconds: () => undefined,
 				getPromptCacheGoalBackstopMaxSeconds: () => GOAL_MONITOR_BACKSTOP_DEFAULT_DELAY_MS / 1000,
+				isProjectTrusted: () => true,
 			} as unknown as ExtensionContext;
 			const listeners = new Map<string, Array<(data: unknown) => void>>();
 			const pi = {

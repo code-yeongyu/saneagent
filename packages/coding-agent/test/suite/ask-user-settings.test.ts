@@ -11,7 +11,7 @@ describe("askUser settings", () => {
 	});
 
 	it("defaults to enabled with a 30-minute idle timeout", () => {
-		expect(SettingsManager.inMemory().getAskUserSettings()).toEqual({
+		expect(SettingsManager.inMemory({}, { projectTrusted: true }).getAskUserSettings()).toEqual({
 			enabled: true,
 			timeoutMinutes: 30,
 			bell: true,
@@ -22,7 +22,7 @@ describe("askUser settings", () => {
 		const storage = new InMemorySettingsStorage();
 		storage.withLock("global", () => JSON.stringify({ askUser: { enabled: true, timeoutMinutes: 30 } }));
 		storage.withLock("project", () => JSON.stringify({ askUser: { timeoutMinutes: 5 } }));
-		expect(SettingsManager.fromStorage(storage).getAskUserSettings()).toEqual({
+		expect(SettingsManager.fromStorage(storage, { projectTrusted: true }).getAskUserSettings()).toEqual({
 			enabled: true,
 			timeoutMinutes: 5,
 			bell: true,
@@ -30,7 +30,7 @@ describe("askUser settings", () => {
 	});
 
 	it("honors askUser.enabled false", () => {
-		const manager = SettingsManager.inMemory({ askUser: { enabled: false } });
+		const manager = SettingsManager.inMemory({ askUser: { enabled: false } }, { projectTrusted: true });
 		expect(manager.getAskUserSettings()).toEqual({ enabled: false, timeoutMinutes: 30, bell: true });
 	});
 
@@ -57,24 +57,36 @@ describe("askUser settings", () => {
 	});
 
 	it("clamps timeoutMinutes to 1..120", () => {
-		expect(SettingsManager.inMemory({ askUser: { timeoutMinutes: 0 } }).getAskUserSettings().timeoutMinutes).toBe(1);
-		expect(SettingsManager.inMemory({ askUser: { timeoutMinutes: -8 } }).getAskUserSettings().timeoutMinutes).toBe(1);
-		expect(SettingsManager.inMemory({ askUser: { timeoutMinutes: 1 } }).getAskUserSettings().timeoutMinutes).toBe(1);
-		expect(SettingsManager.inMemory({ askUser: { timeoutMinutes: 120 } }).getAskUserSettings().timeoutMinutes).toBe(
-			120,
-		);
-		expect(SettingsManager.inMemory({ askUser: { timeoutMinutes: 121 } }).getAskUserSettings().timeoutMinutes).toBe(
-			120,
-		);
-		expect(SettingsManager.inMemory({ askUser: { timeoutMinutes: 5.9 } }).getAskUserSettings().timeoutMinutes).toBe(
-			5,
-		);
+		expect(
+			SettingsManager.inMemory({ askUser: { timeoutMinutes: 0 } }, { projectTrusted: true }).getAskUserSettings()
+				.timeoutMinutes,
+		).toBe(1);
+		expect(
+			SettingsManager.inMemory({ askUser: { timeoutMinutes: -8 } }, { projectTrusted: true }).getAskUserSettings()
+				.timeoutMinutes,
+		).toBe(1);
+		expect(
+			SettingsManager.inMemory({ askUser: { timeoutMinutes: 1 } }, { projectTrusted: true }).getAskUserSettings()
+				.timeoutMinutes,
+		).toBe(1);
+		expect(
+			SettingsManager.inMemory({ askUser: { timeoutMinutes: 120 } }, { projectTrusted: true }).getAskUserSettings()
+				.timeoutMinutes,
+		).toBe(120);
+		expect(
+			SettingsManager.inMemory({ askUser: { timeoutMinutes: 121 } }, { projectTrusted: true }).getAskUserSettings()
+				.timeoutMinutes,
+		).toBe(120);
+		expect(
+			SettingsManager.inMemory({ askUser: { timeoutMinutes: 5.9 } }, { projectTrusted: true }).getAskUserSettings()
+				.timeoutMinutes,
+		).toBe(5);
 	});
 
 	it("ignores a wrong-typed askUser.enabled and does not fail settings load", () => {
 		const storage = new InMemorySettingsStorage();
 		storage.withLock("global", () => JSON.stringify({ askUser: { enabled: "yes", timeoutMinutes: 12 } }));
-		const manager = SettingsManager.fromStorage(storage);
+		const manager = SettingsManager.fromStorage(storage, { projectTrusted: true });
 		expect(collectSettingsDiagnostics(manager)).toEqual([]);
 		expect(manager.getAskUserSettings()).toEqual({ enabled: true, timeoutMinutes: 12, bell: true });
 	});

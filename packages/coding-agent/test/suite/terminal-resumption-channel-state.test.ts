@@ -137,6 +137,7 @@ function makeContext(cwd: string, sessionId: string): ExtensionContext {
 		model: { id: "test-model", api: "openai-completions" },
 		ui: { setStatus: () => {}, notify: () => {}, theme },
 		sessionManager: { getSessionId: () => sessionId, getSessionFile: () => undefined },
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 

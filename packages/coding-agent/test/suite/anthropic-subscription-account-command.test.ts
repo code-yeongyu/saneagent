@@ -74,6 +74,7 @@ function createContext(
 		ctx: {
 			hasUI: true,
 			cwd: "/tmp/claude-account-command",
+			isProjectTrusted: () => false,
 			signal: undefined,
 			sessionManager: { getSessionId: () => sessionId },
 			modelRegistry: { authStorage: storage },

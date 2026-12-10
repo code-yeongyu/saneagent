@@ -1,3 +1,160 @@
+## 2026-12-09 - get_entries reports the leaf as of the start of the read (senpi#8479)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/get-entries-command.ts`: `answerGetEntries` samples `sessionManager.getLeafId()` before the entry walk instead of after it, so the response's `leafId` is the leaf of the history snapshot the page was read from.
+
+### Why
+
+- `entries()` snapshots the history as of the call, so an entry appended while the page streams is in no page of that read; a `leafId` read after the walk named that newer entry and pointed outside `data.entries`. A client that walks leaf ancestry to detect rewinds (T3 Code's pi provider) read the missing leaf as a rewind and rolled back live runs, hiding messages that were never lost.
+
+### Why an extension could not handle it
+
+- The `get_entries` response shape is the RPC mode's own; the leaf must be sampled inside the command, before the walk it reports on.
+
+### Expected merge conflict zones
+
+- LOW: the `leafId` read above the walk loop and the `data` assembly at the end of `answerGetEntries`.
+
+## 2026-11-20 - Prove guarded interrupted resume on the target session (senpi#7104)
+
+### What changed
+
+- `resume_session` accepts `mode: "interrupted"` only with `expectedSeq` and `unlessStopped: true`. A held extension command needs human Resume. The host advertises `resume_session_guarded_admission_v1`; the target's pause state supplies the independent `guardedResumeAdmission: 1` marker.
+
+### Why
+
+- Older hosts can echo negotiated capability strings and a package version alone cannot distinguish builds. A caller needs proof from the session that will handle its request.
+
+### Why an extension could not handle it
+
+- The host owns protocol negotiation, command validation and the session state sent on the wire.
+
+### Expected merge conflict zones
+
+- The `resume_session` schema, capability lists and pause state types.
+
+## 2026-12-09 - A switch_session target reservation resolves its key off the host thread (senpi#8467)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-registry-claims.ts`: `reserveSwitchTarget` is async and keys the target with `canonicalSessionPathAsync` instead of `canonicalSessionPath`; the reservations-set check and add that follow still run in one synchronous step.
+- `packages/coding-agent/src/modes/rpc/session-registry-opening.ts`, `packages/coding-agent/src/modes/rpc/session-registry-switch.ts`: the reserve callback returns a promise of the give-back, and the switch awaits it inside its lifecycle step.
+- `packages/coding-agent/test/suite/no-sync-in-session-path.callers.json`: the session-move edges are re-keyed from `import.ts stage` to `import-staging.ts stageSession`, the compaction owner request and the forwarded `session_shutdown` dispatch are ledgered with reasons, and five stale `stage` entries are deleted.
+
+### Why
+
+- The reservation ran an `existsSync`/`realpathSync` walk on the host thread for the path a `switch_session` caller names, the probe senpi#4565 moved off the host thread, and the shrink-only sync-caller audit failed on it and on the other unledgered edges.
+
+### Why an extension could not handle it
+
+- Session-path reservations belong to the RPC host's registry, which extensions do not reach.
+
+### Expected merge conflict zones
+
+- LOW: the first lines of `reserveSwitchTarget` and the reserve call in `createEntrySwitchSession`.
+
+## 2026-12-09 - The in-place socket secret writer creates its directory 0700 (senpi#6560)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/socket-transport.ts`: `writeSocketSecretInPlace` (the Windows writer) passes `mode: 0o700` to its recursive `mkdir` of the socket's directory, like every other creator of `<agentDir>/rpc` in this directory.
+
+### Why
+
+- `<agentDir>/rpc` is part of the RPC key root, which the host refuses once group or others can write it.
+
+### Why an extension could not handle it
+
+- The socket secret is written by the RPC host before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the first line of `writeSocketSecretInPlace`.
+
+## 2026-12-08 - switch_session onto a file another handle of this host holds is refused (senpi#6495)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-registry-claims.ts`: `reserveSwitchTarget` canonicalizes a `switch_session` target, refuses a key another entry of this host reserves (`session_path_in_use { reason: "held_by_another_handle" }`) and reserves it while the switch runs; the give-back drops it unless the switch left the entry on that file, after which `followRunningSession` owns it.
+- `packages/coding-agent/src/modes/rpc/session-registry-switch.ts`, `session-registry-opening.ts`, `session-registry-open.ts`: an entry's `switchSession` takes that reservation before `runtime.switchSession`, so a refusal happens before `session_before_switch` or any teardown.
+- `packages/coding-agent/src/modes/rpc/command-error-fields.ts` (new) and `connection-handler.ts`: a command that throws an `RpcSessionRegistryError` answers with its `errorCode` and `errorData`; the `missing_session_cwd` mapping moved into the same helper.
+
+### Why
+
+- `createEntrySwitchSession` never consulted the host's reservations: `followRunningSession` added the target to the reservation set (a no-op when another handle held it) and the cross-generation claim refuses only a foreign generation, so two handles ran one transcript and a later release sealed a file a live handle still held.
+
+### Why an extension could not handle it
+
+- The reservation set is private to the RPC session registry; `session_before_switch` runs inside the runtime after the registry has already decided.
+
+### Expected merge conflict zones
+
+- LOW: the `createEntrySwitchSession` signature and its call in `buildOpeningEntry`; the generic catch at the end of `connection-handler.ts`'s command dispatch.
+
+## 2026-12-05 - Detach skipped after any expired request; detach_connection names why it defers (senpi#8156)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/rpc-client.ts`: a request whose deadline fires records it (`hasExpiredRequest`); `detachConnection()` also returns `deferredReasons`.
+- `packages/coding-agent/src/modes/rpc/host-session-runner.ts`: `senpi host session` skips `detach_connection` when any request on its client expired, including one a command path caught and turned into an outcome.
+- `packages/coding-agent/src/modes/rpc/session-router-attachments.ts`, `packages/coding-agent/src/modes/rpc/connection-detach.ts`, `packages/coding-agent/src/modes/rpc/session-command-router.ts`: a connection release resolves to `{ sessionId, reason }` entries; the `detach_connection` answer adds `deferredReasons` (`turn_running` | `host_draining`) next to the unchanged `deferred`.
+- `packages/coding-agent/src/modes/rpc/rpc-host-response-types.ts`, `packages/coding-agent/src/modes/rpc/rpc-types.ts`: `RpcDetachDeferredReason`.
+
+### Why
+
+- senpi#3283: `openHostSession` turns a timed-out prompt into an outcome, so the runner's own catch never marked the connection unusable and it sent a detach to a host that had stopped answering. A client could not tell a session waiting for its turn from a draining host.
+
+### Why an extension could not handle it
+
+- The RPC client, the host session runner and the session router's attachment release are core RPC transport code with no extension hook.
+
+### Expected merge conflict zones
+
+- LOW: `RpcClient.send` `expire` and `detachConnection` in `rpc-client.ts`; the `finally` of `runHostSessionRequestOnce`; `releaseConnectionHolds` in `session-router-attachments.ts`.
+
+## 2026-11-20 - The tool child's terminal barrier only admits (#7128, senpi#7061)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/tool-child/terminal-jobs.ts`: `barrierFor` implements `admit` (record the launch with the server, wait for its ack, mark it invoked); the go-line shim and the go-line write moved to `spawnCommandSession`, which now sends a random token whose echo is dropped from the output.
+
+### Why
+
+- One gate for both runtimes: the in-process path now also gates on the session-spawn record (senpi#7061), and the old literal `go` line could be echoed into a native PTY's output.
+
+### Why an extension could not handle it
+
+- The tool child's job handlers are core RPC code.
+
+### Expected merge conflict zones
+
+- LOW: `barrierFor` in `terminal-jobs.ts`.
+
+## 2026-11-15 - A hand serves a hosted loop's compaction and shutdown events (senpi#5898)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/loopless-loop-hooks.ts`: `extensionLoopHooks` serves `session_before_compact` (its reply carries the combined `SessionBeforeCompactResult`), `session_compact`, `session_compact_failed` and `session_shutdown`. It takes the loop's cancel signal; `session_before_compact` handlers get the call's own signal, which aborts while they run when the loop cancels the call.
+- `packages/coding-agent/src/modes/rpc/loop-hook-payloads.ts`: new. It is the hand's boundary parse of every forwarded loop event's payload, moved out of `loopless-loop-hooks.ts`. A compaction `preparation` carries `fileOps` as string arrays, which become Sets on the hand. A malformed payload is refused, never partly applied.
+- `packages/coding-agent/src/modes/rpc/agent-message-schema.ts`, `session-entry-schema.ts`, `compaction-settings-schema.ts`: new. Zod schemas for every `AgentMessage` role, every `SessionEntry` type and every `CompactionSettings` field (non-negative token counts, ratios in [0, 1]); each is keyed by its union, so a new role, entry type or settings field fails to compile until it is covered.
+- `packages/coding-agent/src/modes/rpc/loop-hook-call.ts`: `LoopHookCall.run` takes a `LoopHookCallScope` (session, cwd, idle, carried session, the loop's `cancel`) and passes the call's own signal to `dispatch`; the loop's cancel aborts it.
+- `packages/coding-agent/src/modes/rpc/remote-executor-scope.ts`: `LooplessHand.loopHooks` passes the link's cancel signal through.
+- `packages/coding-agent/src/modes/rpc/runtime-factory-loopless.ts`: the loopless runtime sets the extension event handler budget from its own settings (`extensionEventHandlerWarnMs`, `extensionEventHandlerTimeoutMs`), as a session does, and binds its agent directory.
+
+### Why
+
+- senpi#5898 (K8, K9): the brain emits every loop event and the hand runs the hooks. The user's PreCompact and PostCompact shell hooks, and their extensions' compaction and shutdown handlers, never ran for a hosted loop.
+- Review of #6753: forwarded handlers ran unbounded on the hand, the parsers passed malformed nested fields to handlers, and a loop's cancel never reached the hooks still running.
+
+### Why an extension could not handle it
+
+- The loop-hook lane, the call's facts and the runtime's handler budget belong to the loopless runtime.
+
+### Expected merge conflict zones
+
+- MEDIUM: `extensionLoopHooks` event branches (other #5898 slices add events there), the parsers in `loop-hook-payloads.ts`, and `LoopHookCall.run` callers.
+
 ## 2026-12-08 - A loopless runtime reports its own project trust (senpi#8422)
 
 ### What changed

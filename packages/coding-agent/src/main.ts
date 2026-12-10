@@ -94,7 +94,13 @@ import { recordOpenerRefusal, refusesApprovals } from "./core/opener-approvals.t
 import { markMovedSessions, movedHereSessionToContinue, withMovedSessions } from "./core/moved-sessions.ts";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.ts";
 import { recordProcessLifetime } from "./core/process-crash-record.ts";
-import { type AppMode, presetTrustsProject, resolveProjectTrusted } from "./core/project-trust.ts";
+import {
+	type AppMode,
+	presetTrustsProject,
+	projectTrustBasisOf,
+	resolveProjectTrusted,
+	startupProjectTrusted,
+} from "./core/project-trust.ts";
 import { resolveResumeTarget } from "./core/resume-target.ts";
 import type { CreateAgentSessionOptions } from "./core/sdk.ts";
 import {
@@ -136,7 +142,9 @@ import { completeCompactFactory } from "./modes/rpc/compact-runtime-factory.ts";
 import { dispatchInternalSupervisor } from "./modes/rpc/supervisor-route.ts";
 import { normalizePath, resolvePath } from "./utils/paths.ts";
 import { readPipedStdin } from "./utils/piped-stdin.ts";
+import { ensureAgentDir } from "./utils/ensure-agent-dir.ts";
 import { cleanupWindowsSelfUpdateQuarantine } from "./utils/windows-self-update.ts";
+import { setLaunchProjectTrustOverride } from "./core/session-project-trust.ts";
 
 const EXTENSION_LOAD_FAILURE_HINT = `Hint: Start without extensions using "${APP_NAME} -ne".`;
 
@@ -892,7 +900,11 @@ export function createCliRuntimeFactory(
 ): PreparableRuntimeFactory {
 	const { parsed, cwd, agentDir, appMode, toolRuntime } = configuration;
 	const extensionFactories = local.extensionFactories ?? builtInExtensions;
-	const startupSettingsManager = local.startupSettingsManager ?? SettingsManager.create(cwd, agentDir);
+	const startupSettingsManager =
+		local.startupSettingsManager ??
+		SettingsManager.create(cwd, agentDir, {
+			projectTrusted: startupProjectTrusted(parsed.projectTrustOverride, cwd, agentDir),
+		});
 	const startupLoadingIndicator =
 		local.startupLoadingIndicator ??
 		createStartupLoadingIndicator({
@@ -927,7 +939,7 @@ export function createCliRuntimeFactory(
 	}) => {
 		const timer = startOpenTimer("runtime-services");
 		const projectTrustDiagnostics: AgentSessionRuntimeDiagnostic[] = [];
-		const hasTrustRequiringResources = hasTrustRequiringProjectResources(cwd);
+		const hasTrustRequiringResources = hasTrustRequiringProjectResources(cwd, agentDir);
 		// The saved decision, including the one a linked git worktree inherits from its main checkout (senpi#4388).
 		const savedState = await getSavedProjectTrustState(trustStore, cwd);
 		const savedProjectTrust = savedState === "no_inherit" ? null : savedState;
@@ -957,23 +969,32 @@ export function createCliRuntimeFactory(
 			cachedProjectTrust === undefined &&
 			!fullAccessTrust &&
 			hasTrustRequiringResources;
+		// Only a decision trusts a project; a folder with nothing gated is "vacuous": nothing is asked and nothing
+		// project-scoped is read, and a saved "do not trust" always wins.
 		const projectTrusted = shouldResolveProjectTrust
 			? false
-			: (cachedProjectTrust ??
-				parsed.projectTrustOverride ??
-				(fullAccessTrust || !hasTrustRequiringResources || savedProjectTrust === true));
-		// Trusted only because of Full access (resources need trust and nothing else granted it): leaving
-		// Full access withdraws it (#3420 review T5).
+			: (cachedProjectTrust ?? parsed.projectTrustOverride ?? (fullAccessTrust || savedProjectTrust === true));
+		// Nothing gated at open, so nothing was asked and nothing project-scoped is read: gated content that appears later
+		// asks for a decision at the next load.
+		const trustIsVacuous =
+			projectTrustBasisOf({
+				trusted: projectTrusted,
+				nothingGated: !hasTrustRequiringResources,
+				savedProjectTrust,
+				explicit: parsed.projectTrustOverride !== undefined || cachedProjectTrust !== undefined,
+			}) === "vacuous";
+		// Trusted only because of Full access (nothing else granted it): leaving Full access withdraws it (#3420 T5).
 		const trustFromFullAccess =
 			fullAccessTrust &&
-			hasTrustRequiringResources &&
 			cachedProjectTrust === undefined &&
 			parsed.projectTrustOverride === undefined &&
 			savedProjectTrust !== true;
 		const runtimeSettingsManager = SettingsManager.create(cwd, agentDir, {
 			projectTrusted,
+			projectTrustVacuous: trustIsVacuous,
 			trustFromFullAccess,
 			projectTrustLocked: parsed.projectTrustOverride !== undefined,
+			projectTrustBasis: savedProjectTrust,
 		});
 		// The opener's per-session fallback policy is an in-memory override: never saved, never shared.
 		if (launchProfile?.retryFallback) applyRetryFallbackProfile(runtimeSettingsManager, launchProfile.retryFallback);
@@ -990,6 +1011,7 @@ export function createCliRuntimeFactory(
 						resolveProjectTrust: async ({ extensionsResult }) => {
 							const trusted = await resolveProjectTrusted({
 								cwd,
+								agentDir,
 								trustStore,
 								trustOverride: parsed.projectTrustOverride,
 								defaultProjectTrust: startupSettingsManager.getDefaultProjectTrust(),
@@ -1012,7 +1034,29 @@ export function createCliRuntimeFactory(
 							return trusted;
 						},
 					}
-				: undefined,
+				: trustIsVacuous
+					? {
+							// Asks through the opener's trust UI (desktop, RPC). The terminal's startup prompt cannot draw over a
+							// running TUI, so without one this stays untrusted and interactive mode asks with its /trust selector.
+							resolveLapsedProjectTrust: ({ extensionsResult }) =>
+								resolveProjectTrusted({
+									cwd,
+									agentDir,
+									trustStore,
+									defaultProjectTrust: startupSettingsManager.getDefaultProjectTrust(),
+									extensionsResult,
+									projectTrustContext:
+										projectTrustContext ??
+										createProjectTrustContext({
+											cwd,
+											mode: appMode,
+											settingsManager: startupSettingsManager,
+											hasUI: false,
+										}),
+									onExtensionError: (message) => projectTrustDiagnostics.push({ type: "warning", message }),
+								}),
+						}
+					: undefined,
 			resourceLoaderOptions: {
 				// Per-session identity reaches the extensions this session loads and stops
 				// there: it is deliberately NOT merged into `parsed`, so it can never move
@@ -1203,6 +1247,10 @@ async function answerHelp(
 	agentDir: string,
 	extensionFactories: InlineExtension[],
 ): Promise<never> {
+	// Help is answered before main()'s agent-dir guard, and the compiled binary reaches it without cli.ts's: its
+	// resource loading writes cache/ and extensions/ under the agent dir, whose nested `mkdir -p` would otherwise
+	// create it with the umask's group bits, which the RPC host refuses as its key root (senpi#6560).
+	ensureAgentDir(agentDir);
 	const projectTrusted = resolveHelpProjectTrust(parsed, cwd, agentDir);
 	const scope = helpFlagsScope(parsed, cwd, agentDir, projectTrusted);
 	const { flags, extensionPaths } = await resolveHelpExtensionFlags({
@@ -1258,6 +1306,18 @@ export async function main(args: string[], options?: MainOptions) {
 		process.env.PI_SKIP_VERSION_CHECK = "1";
 	}
 
+	// Internal launch surface used by bundled/rebranded runtimes. It is deliberately
+	// not accepted by parseArgs, so existing CLI modes remain unchanged. The route and
+	// the RPC host graph behind it live in ./modes/rpc/supervisor-route.ts.
+	if (await dispatchInternalSupervisor(args)) {
+		return;
+	}
+
+	// Before any command writes under it: a nested `mkdir -p` would otherwise create the agent dir with the
+	// umask's group bits, and the RPC host refuses that dir as its key root (senpi#6560).
+	const agentDir = getAgentDir();
+	ensureAgentDir(agentDir);
+
 	if (await runAuthCommand(args)) {
 		return;
 	}
@@ -1267,19 +1327,11 @@ export async function main(args: string[], options?: MainOptions) {
 		return;
 	}
 
-	// Internal launch surface used by bundled/rebranded runtimes. It is deliberately
-	// not accepted by parseArgs, so existing CLI modes remain unchanged. The route and
-	// the RPC host graph behind it live in ./modes/rpc/supervisor-route.ts.
-	if (await dispatchInternalSupervisor(args)) {
-		return;
-	}
-
 	if (process.platform === "win32") {
 		cleanupWindowsSelfUpdateQuarantine(getInstallPackageDir());
 	}
 
 	const cwd = process.cwd();
-	const agentDir = getAgentDir();
 	const fromSourceWarning = getFromSourceRealConfigWarning(agentDir);
 	if (fromSourceWarning) {
 		console.error(chalk.yellow(fromSourceWarning));
@@ -1328,6 +1380,7 @@ export async function main(args: string[], options?: MainOptions) {
 	}
 
 	const parsed = parseArgs(args);
+	setLaunchProjectTrustOverride(parsed.projectTrustOverride);
 	if (parsed.diagnostics.length > 0) {
 		for (const d of parsed.diagnostics) {
 			const color = d.type === "error" ? chalk.red : chalk.yellow;
@@ -1436,7 +1489,9 @@ export async function main(args: string[], options?: MainOptions) {
 	const { migratedAuthProviders: migratedProviders, deprecationWarnings } = runMigrations(cwd);
 	time("runMigrations");
 
-	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
+	const startupSettingsManager = SettingsManager.create(cwd, agentDir, {
+		projectTrusted: startupProjectTrusted(parsed.projectTrustOverride, cwd, agentDir),
+	});
 	reportDiagnostics(collectSettingsDiagnosticsWithContext(startupSettingsManager, "startup session lookup"));
 
 	// Help is answered from the flags alone, so it stops here instead of continuing into the model
@@ -1591,12 +1646,6 @@ export async function main(args: string[], options?: MainOptions) {
 		sessionManager.appendSessionInfo(name);
 	}
 	time("createSessionManager");
-
-	const sessionCwd = sessionManager.getCwd();
-	const autoTrustOnReloadCwd =
-		parsed.projectTrustOverride === undefined && !hasTrustRequiringProjectResources(sessionCwd)
-			? sessionCwd
-			: undefined;
 
 	// Immediate feedback while the heavy runtime (extensions, models, trust) is
 	// created; without it the terminal stays blank and looks stuck (codex-style
@@ -1798,7 +1847,6 @@ export async function main(args: string[], options?: MainOptions) {
 			authNotices: await interactiveAuthNotices(services.authStorage),
 			legacyPiEditNotice: legacyPiEditStartupNotice(),
 			modelFallbackMessage,
-			autoTrustOnReloadCwd,
 			initialMessage,
 			initialImages,
 			initialTitlePrompt,

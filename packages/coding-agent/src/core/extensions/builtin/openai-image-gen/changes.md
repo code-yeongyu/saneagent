@@ -1,3 +1,21 @@
+## 2026-12-08 - OpenAI image-gen routing authenticates as the session's account (senpi#2210)
+
+### What changed
+
+- `index.ts` passes `sessionId: <this session>` to `getApiKeyAndHeaders`, so the key sent belongs to the account the session's own turns use instead of the flat credential.
+
+### Why
+
+- See "The credential-resolver port carries the session id" in `src/core/changes.md`.
+
+### Why an extension could not handle it
+
+- This is the builtin's own auth call.
+
+### Expected merge conflict zones
+
+- LOW: the single `getApiKeyAndHeaders` call.
+
 ## 2026-12-05 - Arm the native bypass for the session that decided it (senpi#5674)
 
 ### What changed

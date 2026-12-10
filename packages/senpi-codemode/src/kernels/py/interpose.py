@@ -58,9 +58,19 @@ _exact = _load_private("exact_arguments.py")
 _region = _load_private("trusted_region.py")
 create_trusted_region, trusted_codes = _region["create_trusted_region"], _region["trusted_codes"]
 create_program_lookup = _load_private("program_path.py")["create_program_lookup"]
+create_registry_ledger = _load_private("registry_ledger.py")["create_registry_ledger"]
+# senpi#4507: what the layer's own guarded paths import on first use, made before the registry ledger is taken.
+# Measured under enforcement with an import audit hook on every guarded path: only importlib.resources.files imports
+# (importlib.readers, and from 3.13 importlib.resources._adapters, which _common.from_package defers until first
+# use); _posixsubprocess is subprocess's own fork_exec, loaded with it and held as subprocess._fork_exec.
+FIRST_USE_IMPORTS = (
+    "importlib.readers",
+    *(("importlib.resources._adapters",) if sys.version_info >= (3, 13) else ()),
+    *(("_posixsubprocess",) if os.name == "posix" else ()),
+)
 
 
-def install(check, enforcing, refuse, runtime):
+def install(check, enforcing, refuse, tamper, runtime, outer_layer=None):
     identity = create_identity(runtime)
     exact_path, exact_text, exact_int, exact_flag = (_exact[name] for name in (
         "exact_path", "exact_text", "exact_int", "exact_flag"))
@@ -130,8 +140,6 @@ def install(check, enforcing, refuse, runtime):
     # Captured here, before anything can reach a decision point, so every
     # enforced decision can re-verify them.
     meta_path, path_hooks = sys.meta_path, sys.path_hooks
-    registry_entries = tuple(modules.items())
-    meta_entries, path_entries = tuple(meta_path), tuple(path_hooks)
     internal = contextvars.ContextVar("senpi_operation_internal", default=False)
     engine_modules = frozenset(id(module) for module in sys.modules.values())
     import_codes = frozenset(
@@ -139,6 +147,10 @@ def install(check, enforcing, refuse, runtime):
         for module in (sys.modules["importlib._bootstrap"], sys.modules["importlib._bootstrap_external"])
         for function in vars(module).values() if isinstance(function, types.FunctionType)
     )
+    for name in FIRST_USE_IMPORTS:
+        importlib.import_module(name)
+    registry_tampering, registry_settle = create_registry_ledger(
+        sys, sys.modules["importlib._bootstrap"], _thread.allocate_lock)
     original_import = builtins.__import__
     original_import_module = importlib.import_module
     original_close = os.close
@@ -149,26 +161,25 @@ def install(check, enforcing, refuse, runtime):
         # them with the helpers it had at install (trusted_region.py); cell code running inside the region is checked.
         if internal.get() and "honors" in region and region["honors"]():
             return False
-        return enforcing()
-
-    def intact(registry, entries):
-        return len(registry) == len(entries) and all(item is entry for item, entry in zip(registry, entries))
+        if enforcing():
+            return True
+        registry_settle()
+        return False
 
     def active():
-        # Each enforced decision re-verifies the registries: they must still be
-        # the interpreter's own objects holding their captured entries. Cells
-        # reach them only through the views below, which refuse; this also
-        # refuses the decision when a reference obtained past those views (a
-        # base descriptor such as types.ModuleType.__getattribute__) was used to
-        # tamper with one, so no checked operation proceeds on a changed registry.
+        # Each enforced decision re-verifies the registries (registry_ledger.py): they must still be the interpreter's
+        # own objects, the hooks holding their captured entries, the module dict exactly what the import machinery made
+        # it, and the recording load the one the interpreter calls. Cells reach them only through the views below,
+        # which refuse; this also refuses the decision when a reference obtained past those views (a base descriptor
+        # such as types.ModuleType.__getattribute__) was used to tamper with one, so no checked operation proceeds on a
+        # changed registry. A module-entry mismatch refuses while it stands and the registry decides again once restored
+        # to the ledger by identity; tampering with the recording load or the hook lists latches once a decision
+        # detects it. A change made and undone between two decisions is not observed.
         if not shielding():
             return False
-        if (module_getattribute(sys, "modules") is not modules
-                or module_getattribute(sys, "meta_path") is not meta_path
-                or module_getattribute(sys, "path_hooks") is not path_hooks
-                or not all(modules.get(name) is module for name, module in registry_entries)
-                or not intact(meta_path, meta_entries) or not intact(path_hooks, path_entries)):
-            refuse("import registry mutation")
+        change = registry_tampering()
+        if change is not None:
+            tamper(*change)
         return True
 
     def path_input(requested):
@@ -943,5 +954,10 @@ def install(check, enforcing, refuse, runtime):
     module_view, meta_view, path_view = ModuleView(), hook_view(meta_path), hook_view(path_hooks)
     setattr(sys, "__class__", Sys)
 
-    region["honors"], region["verify"] = create_trusted_region(region_roots, region_codes, install.__code__,
+    # senpi#8460: another senpi layer (the kill guard) wraps the same helpers; it installs here, before the bindings
+    # are recorded, so its wrappers are recorded as in force and its frames count as layer code, never as a rebinding.
+    layer_codes = [install.__code__]
+    if outer_layer is not None:
+        layer_codes.append(outer_layer())
+    region["honors"], region["verify"] = create_trusted_region(region_roots, region_codes, layer_codes,
                                                                 perform.__code__, getframe, refuse)

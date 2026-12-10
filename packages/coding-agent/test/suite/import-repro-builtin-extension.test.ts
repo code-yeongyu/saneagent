@@ -59,6 +59,7 @@ function busyCtx(options: {
 		switchSession: () => {
 			throw new Error("switchSession must not run while the agent is busy");
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionCommandContext;
 }
 

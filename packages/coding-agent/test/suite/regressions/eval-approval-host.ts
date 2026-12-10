@@ -41,6 +41,8 @@ export async function createEvalApprovalHost() {
 		"faux-key",
 		"--permission",
 		"eval=allow,approval_gate=allow",
+		// The host runs on its own project settings and codemode file, which ask for a trust decision: it trusts its folder.
+		"--approve",
 	]);
 	const registry = new RpcSessionRegistry({
 		agentDir,

@@ -16,7 +16,13 @@ import {
 } from "../../helpers/rpc-generation-support.ts";
 import { dataOf, type HandoverRig } from "../../helpers/rpc-idle-handover-support.ts";
 import { probeSandboxHost } from "../../helpers/rpc-sandbox-host.ts";
-import { type HeldSession, heldTurn, OverlapLane, type Successor } from "./8345-drain-overlap-support.ts";
+import {
+	type HeldSession,
+	heldTurn,
+	OverlapLane,
+	predecessorStallReport,
+	type Successor,
+} from "./8345-drain-overlap-support.ts";
 
 /**
  * The successor generation dies whole: its supervisor AND the host child it runs. Killing only the supervisor leaves
@@ -43,6 +49,8 @@ describe.skipIf(process.platform === "win32")("senpi#8345: the successor dies af
 	let running: HeldSession;
 	let successor: Successor;
 	let onSuccessorFile: string;
+	// Set only when the case got to its end; a failed setup or case keeps its scratch as evidence (senpi#8453).
+	let passed = false;
 
 	beforeAll(async () => {
 		({ host, held } = await lane.start("8345-successor-dies"));
@@ -57,7 +65,7 @@ describe.skipIf(process.platform === "win32")("senpi#8345: the successor dies af
 		await fresh.request({ id: "prompt-new", type: "prompt", sessionId: newcomer, message: "work on the successor" });
 		await ended;
 	}, 240_000);
-	afterAll(() => lane.cleanup(), 120_000);
+	afterAll(() => lane.cleanup({ keepScratch: !passed }), 120_000);
 
 	it("reopens both the successor's session and the predecessor's parked session on the next generation", async () => {
 		await killGeneration(host, successor);
@@ -68,7 +76,8 @@ describe.skipIf(process.platform === "win32")("senpi#8345: the successor dies af
 		const predecessorGone = waitForPidGone(host.firstPid, 25_000);
 		held.release("old");
 		expect(await parked).toMatchObject({ reason: "handoff_parked", sessionPath: running.sessionFile });
-		expect(await predecessorGone).toBe(true);
+		const gone = await predecessorGone;
+		expect(gone, gone ? undefined : await predecessorStallReport(host)).toBe(true);
 
 		const next = await ensureHost({
 			socket: host.qa.socket,
@@ -104,5 +113,6 @@ describe.skipIf(process.platform === "win32")("senpi#8345: the successor dies af
 				dump,
 			).toHaveLength(1);
 		}
+		passed = true;
 	});
 });

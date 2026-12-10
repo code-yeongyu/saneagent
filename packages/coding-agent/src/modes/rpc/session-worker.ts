@@ -51,6 +51,7 @@ import { McpFormWorker } from "./mcp-form-worker.ts";
 import type { SecretInputRoute } from "./secret-input-requests.ts";
 import { WorkerSecretRoutes } from "./session-worker-secret-route.ts";
 import { WorkerUsageRefresh } from "./session-worker-usage-refresh.ts";
+import { startupProjectTrusted } from "../../core/project-trust.ts";
 
 if (isBunBinary) {
 	const { registerBunRuntimeModules } = await import("../../bun/runtime-modules.ts");
@@ -295,6 +296,13 @@ async function handle(message: HostToSessionWorker): Promise<void> {
 			const startupSettingsManager = SettingsManager.create(
 				prepared.configuration.cwd,
 				prepared.configuration.agentDir,
+				{
+					projectTrusted: startupProjectTrusted(
+						prepared.configuration.parsed.projectTrustOverride,
+						prepared.configuration.cwd,
+						prepared.configuration.agentDir,
+					),
+				},
 			);
 			timer.mark("settings");
 			const factory = createCliRuntimeFactory(prepared.configuration, { startupSettingsManager });

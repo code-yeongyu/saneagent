@@ -232,6 +232,7 @@ describe.skipIf(!posix)("senpi#7863 abort and stop kill the bash command's whole
 			mode: "rpc",
 			model: { id: "fixture", api: "anthropic-messages" },
 			ui: { notify: () => {}, setStatus: () => {} },
+			isProjectTrusted: () => false,
 		} as unknown as ExtensionContext;
 		for (const handler of handlers.get("session_start") ?? []) await handler({}, extensionCtx);
 

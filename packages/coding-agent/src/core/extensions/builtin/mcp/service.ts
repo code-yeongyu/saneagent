@@ -67,6 +67,7 @@ import {
 	shouldRaceMcpStartup,
 	waitForMcpStartupRace,
 } from "./startup-race.ts";
+import { admitProjectServer } from "./project-trust-admission.ts";
 import { McpStartupWindows, type StartupWindowRelease } from "./startup-window.ts";
 import { safeTimer } from "./wrap.ts";
 import type { McpListedTool as ListedTool } from "./tool-contracts.ts";
@@ -207,6 +208,7 @@ export class McpService {
 			const sessionOptions: McpSessionOptions = {
 				...options,
 				agentDir: options.agentDir ?? getAgentDir(),
+				// The cached decision: no project server starts from this config without its own fresh read (`admit`).
 				projectTrusted: options.projectTrusted ?? ctx.isProjectTrusted(),
 			};
 			const config = loadMcpConfig({
@@ -1022,6 +1024,10 @@ export class McpService {
 					await this.#resyncToLiveSessions(owner);
 				},
 				session: options,
+				admit:
+					server.source === "project" || server.source === "claude"
+						? () => admitProjectServer(name, declarer.context)
+						: undefined,
 				elicitationEnabled: declarer.context.mode !== "print" && declarer.context.mode !== "json",
 				cwd: declarer.context.cwd,
 				ui: this.#elicitationProviderFor(declarer),

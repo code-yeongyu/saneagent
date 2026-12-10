@@ -236,6 +236,7 @@ const REQUEST_PATHS: ReadonlyArray<readonly [string, () => Promise<SentSystem>]>
 				modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "key", headers: {} }) },
 				sessionManager: { getSessionId: () => "session-1", buildSessionContext: async () => ({ messages: [] }) },
 				ui: { notify: vi.fn() },
+				isProjectTrusted: () => true,
 			} as unknown as ExtensionContext;
 			const agentEnd = {
 				type: "agent_end",
