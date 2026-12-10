@@ -41,7 +41,7 @@ export interface GooglePerUserQuotaOAuthOptions {
 	now?: () => number;
 }
 
-export const GOOGLE_PER_USER_QUOTA_SCOPE = "https://www.googleapis.com/auth/generative-language.peruserquota";
+const GOOGLE_PER_USER_QUOTA_SCOPE = "https://www.googleapis.com/auth/generative-language.peruserquota";
 export const GOOGLE_PER_USER_QUOTA_SCOPES =
 	"openid email profile https://www.googleapis.com/auth/generative-language.peruserquota";
 /** Google grants per-user quota access for 7 days; after that only a new sign-in renews it. */
