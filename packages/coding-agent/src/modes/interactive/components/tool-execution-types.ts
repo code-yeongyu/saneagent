@@ -34,6 +34,19 @@ export interface ToolRenderers
 	) => Component;
 }
 
+export type ToolOutputMode = "collapsed" | "expanded" | "atomic";
+
+export function nextToolOutputMode(mode: ToolOutputMode): ToolOutputMode {
+	switch (mode) {
+		case "collapsed":
+			return "expanded";
+		case "expanded":
+			return "atomic";
+		case "atomic":
+			return "collapsed";
+	}
+}
+
 export type ToolExecutionIdentity = {
 	readonly toolName: string;
 	readonly toolCallId: string;

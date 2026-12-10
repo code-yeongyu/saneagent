@@ -57,6 +57,25 @@ function finishedBashCard(index: number): ToolExecutionComponent {
 	return card;
 }
 
+/** A bash card in atomic mode that streamed more lines than its final result keeps. */
+function finishedAtomicCard(index: number, releaseWhileRunning = false): ToolExecutionComponent {
+	const card = new ToolExecutionComponent(
+		"bash",
+		`atomic-${index}`,
+		{ command: `run ${index}` },
+		{ outputMode: "atomic", trustedBuiltIn: true },
+		undefined,
+		fakeUi,
+		process.cwd(),
+	);
+	card.markExecutionStarted();
+	if (releaseWhileRunning) card.invalidate();
+	const streamed = Array.from({ length: OUTPUT_LINES }, (_, line) => `line ${line}`).join("\n");
+	card.updateResult({ content: [{ type: "text", text: streamed }], isError: false }, true);
+	card.updateResult({ content: [{ type: "text", text: "tail" }], isError: false }, false);
+	return card;
+}
+
 /** Components the card still holds under it; a released card keeps only its empty shell. */
 function descendants(component: Component): number {
 	const children: unknown = Reflect.get(component, "children");
@@ -178,6 +197,50 @@ describe("tool cards above the kept main-screen history (#2537)", () => {
 		const expected = finishedBashCard(0).render(terminal.columns).join("\n");
 		expect(document).toContain(expected);
 		expect(document.indexOf(expected)).toBeLessThan(document.indexOf("run 1"));
+		fullscreen.stop();
+	});
+
+	it("repaints a released atomic row identically, including counts seen only while it streamed", async () => {
+		// Given: a finished atomic row, and a long run of rows that pushes it above the kept main-screen history
+		const terminal = new RecordingTerminal();
+		const tui = new TuiMainScreen(terminal);
+		const signal: { onRequestRender: (() => void) | undefined } = { onRequestRender: undefined };
+		const transcript = new ExplorationTranscriptContainer({
+			tailBudget: 60,
+			warmChunkSize: 100,
+			requestRender: () => signal.onRequestRender?.(),
+		});
+		tui.addChild(transcript);
+		tui.start();
+		const first = finishedAtomicCard(0);
+		const painted = first.render(terminal.columns);
+		const releasedRevision = first.getRenderRevision();
+		transcript.addChild(first);
+		for (let index = 1; index < CARDS; index++) {
+			transcript.addChild(new AssistantMessageComponent(assistantReply(index)));
+			transcript.addChild(finishedAtomicCard(index));
+			tui.renderNow();
+		}
+		tui.stop();
+
+		// Then: the container released it
+		expect(painted).toHaveLength(1);
+		expect(painted[0]).toContain(`${OUTPUT_LINES} lines`);
+		expect(first.getRenderRevision()).not.toBe(releasedRevision);
+
+		// When: fullscreen paints the whole transcript again
+		const fullscreen = new TuiAltScreen(new RecordingTerminal(), false);
+		fullscreen.addChild(transcript);
+		fullscreen.start();
+		const warmed = nextRenderRequest(signal);
+		fullscreen.renderNow();
+		await warmed;
+
+		// Then: the row is byte-identical to the one painted before the release
+		expect(transcript.render(terminal.columns)).toContain(painted[0]);
+		expect(first.render(terminal.columns)).toEqual(painted);
+		// And: a card released while it was still running missed nothing
+		expect(finishedAtomicCard(0, true).render(terminal.columns)).toEqual(painted);
 		fullscreen.stop();
 	});
 

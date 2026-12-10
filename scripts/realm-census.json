@@ -8219,6 +8219,22 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
+		"packages/coding-agent/src/modes/interactive/components/atomic-tool-metadata.ts#PASSTHROUGH_TOOLS": {
+			"class": "constant",
+			"reason": "lookup set literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/interactive/components/atomic-tool-metadata.ts#STATUS_TOOLS": {
+			"class": "constant",
+			"reason": "lookup set literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/interactive/components/atomic-tool-observation.ts#BIDI_CONTROLS": {
+			"class": "constant",
+			"reason": "regex used only with replace, which resets lastIndex; holds no state between calls"
+		},
+		"packages/coding-agent/src/modes/interactive/components/atomic-tool-observation.ts#SAMPLE_ITEM_LIMIT": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
 		"packages/coding-agent/src/nearest-parent-config.ts#ACCOUNT_HOME_DIR": {
 			"class": "constant",
 			"reason": "account home resolved once at load; never written after load"
