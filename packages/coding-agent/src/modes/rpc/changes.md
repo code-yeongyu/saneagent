@@ -1,3 +1,39 @@
+## 2026-12-09 - get_entries reports the leaf as of the start of the read (senpi#8479)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/get-entries-command.ts`: `answerGetEntries` samples `sessionManager.getLeafId()` before the entry walk instead of after it, so the response's `leafId` is the leaf of the history snapshot the page was read from.
+
+### Why
+
+- `entries()` snapshots the history as of the call, so an entry appended while the page streams is in no page of that read; a `leafId` read after the walk named that newer entry and pointed outside `data.entries`. A client that walks leaf ancestry to detect rewinds (T3 Code's pi provider) read the missing leaf as a rewind and rolled back live runs, hiding messages that were never lost.
+
+### Why an extension could not handle it
+
+- The `get_entries` response shape is the RPC mode's own; the leaf must be sampled inside the command, before the walk it reports on.
+
+### Expected merge conflict zones
+
+- LOW: the `leafId` read above the walk loop and the `data` assembly at the end of `answerGetEntries`.
+
+## 2026-11-20 - Prove guarded interrupted resume on the target session (senpi#7104)
+
+### What changed
+
+- `resume_session` accepts `mode: "interrupted"` only with `expectedSeq` and `unlessStopped: true`. A held extension command needs human Resume. The host advertises `resume_session_guarded_admission_v1`; the target's pause state supplies the independent `guardedResumeAdmission: 1` marker.
+
+### Why
+
+- Older hosts can echo negotiated capability strings and a package version alone cannot distinguish builds. A caller needs proof from the session that will handle its request.
+
+### Why an extension could not handle it
+
+- The host owns protocol negotiation, command validation and the session state sent on the wire.
+
+### Expected merge conflict zones
+
+- The `resume_session` schema, capability lists and pause state types.
+
 ## 2026-12-09 - A switch_session target reservation resolves its key off the host thread (senpi#8467)
 
 ### What changed

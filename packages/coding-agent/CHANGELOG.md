@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.10] - 2026-12-10
 
 ### Breaking Changes
 
@@ -9,6 +9,10 @@
 ### Changed
 
 ### Fixed
+
+- The fallback directory for a terminal control socket is checked without following symlinks, and a fallback directory that is not a private directory of this user is refused
+- A peer resuming an interrupted session can no longer start a turn past an intervening Stop or parent hold, and a guarded notice-only resume reports a newer Stop instead of claiming the refused turn started. [#7106](https://github.com/code-yeongyu/senpi/pull/7106)
+- `get_entries` reports the `leafId` as of the start of the read: within the entries the same response returned when the read walks to the end, and beyond the returned window only for paged or windowed reads, where `nextSince` stays the cursor — instead of naming an entry appended while the page streamed.
 
 ### Removed
 

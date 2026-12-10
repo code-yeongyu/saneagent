@@ -1,3 +1,23 @@
+## 2026-11-20 - Stop wins while a peer resume is being admitted (senpi#7104)
+
+### What changed
+
+- `agent-session.ts` checks the observed pause and live holds during held-input preparation and at final admission. A refused peer resume leaves the inputs and notices in custody. Successful settlement acknowledges only the notice IDs carried by its own turn.
+- `agent-session.ts` waits for the pending notice's turn-admission decision before answering a guarded notice-only `resume_session`. A refused turn is not reported as started, and its effect ID is not persisted as a successful resume (folded from senpi#7111).
+
+### Why
+
+- The previous guard ran before an asynchronous read. A newer Stop could remain visible while the resumed turn ran and consumed its input.
+- A notice can be queued when the RPC arrives but still be held when a Stop overtakes final admission. Counting the notice before admission reported a model turn that never ran, and a retry under the same effect ID replayed that success.
+
+### Why an extension could not handle it
+
+- Only the engine owns final turn admission, the pause sequence and the held-input ledger.
+
+### Expected merge conflict zones
+
+- `agent-session.ts`: guarded admission and settlement of a resumed turn; notice-only branch of `_resumeOnce`.
+
 ## 2026-12-08 - Project trust covers what a project actually loads
 
 ### What changed
