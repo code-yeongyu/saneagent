@@ -1,10 +1,10 @@
 /**
- * Google per-user quota (Google AI Ultra plan) Interactions API: \`POST <baseUrl>/interactions:createPerUserQuota\`
- * with the OAuth access token as a plain Bearer \`Authorization\` header, set by the provider's auth.
+ * Google per-user quota (Google AI Ultra plan) Interactions API: `POST <baseUrl>/interactions:createPerUserQuota`
+ * with the OAuth access token as a plain Bearer `Authorization` header, set by the provider's auth.
  *
- * Stateless use only: every request sends \`store: false\` and the whole conversation as typed steps
- * (\`user_input\`, \`thought\`, \`function_call\`, \`function_result\`, \`model_output\`). The response is an SSE stream
- * of step events (\`step.start\`, \`step.delta\`, \`step.stop\`) closed by \`interaction.completed\`.
+ * Stateless use only: every request sends `store: false` and the whole conversation as typed steps
+ * (`user_input`, `thought`, `function_call`, `function_result`, `model_output`). The response is an SSE stream
+ * of step events (`step.start`, `step.delta`, `step.stop`) closed by `interaction.completed`.
  */
 
 import { calculateCost, clampThinkingLevel } from "../models.ts";
@@ -40,7 +40,7 @@ import { classifyGoogleInteractionsError } from "./google-interactions-errors.ts
 import { buildBaseOptions } from "./simple-options.ts";
 import { transformMessages } from "./transform-messages.ts";
 
-/** Thinking levels the Interactions API accepts in \`generation_config.thinking_level\`. */
+/** Thinking levels the Interactions API accepts in `generation_config.thinking_level`. */
 export type GoogleInteractionsThinkingLevel = "minimal" | "low" | "medium" | "high" | "xhigh";
 
 export interface GoogleInteractionsOptions extends StreamOptions {
@@ -95,7 +95,7 @@ interface InteractionRequest {
 	};
 }
 
-/** A failure the shared retry rules may retry by \`status\` and \`headers\`; final failures are plain errors. */
+/** A failure the shared retry rules may retry by `status` and `headers`; final failures are plain errors. */
 class GoogleInteractionsResponseError extends Error {
 	readonly status: number;
 	readonly headers: Headers;
@@ -146,7 +146,7 @@ export const stream: StreamFunction<"google-interactions", GoogleInteractionsOpt
 
 			const response = await retryProviderRequest(
 				async () => {
-					// \`timeoutMs\` covers the wait for response headers only; turns can stream for minutes.
+					// `timeoutMs` covers the wait for response headers only; turns can stream for minutes.
 					const timeoutMs = options?.timeoutMs;
 					const headerTimeout = new AbortController();
 					const timer =
@@ -366,7 +366,7 @@ function convertContent(content: TextContent | ImageContent): Part {
 
 /** Builds the assistant message from step events and emits the stream events. */
 class StepConverter {
-	/** Final interaction status, set by \`interaction.completed\`. */
+	/** Final interaction status, set by `interaction.completed`. */
 	status: string | undefined;
 	private readonly model: Model<"google-interactions">;
 	private readonly output: AssistantMessage;
@@ -523,7 +523,7 @@ function parseSseEvent(raw: string): SseEvent | undefined {
 		.map((line) => line.slice(5).trimStart())
 		.join("\n")
 		.trim();
-	// Google sends \`[DONE]\` after \`interaction.completed\`.
+	// Google sends `[DONE]` after `interaction.completed`.
 	if (!data || data === "[DONE]") return undefined;
 	return JSON.parse(data) as SseEvent;
 }

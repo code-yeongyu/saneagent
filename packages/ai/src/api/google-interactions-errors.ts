@@ -1,13 +1,13 @@
 /**
- * Error responses of the Google per-user quota endpoint (\`interactions:createPerUserQuota\`, Google AI Ultra plan),
+ * Error responses of the Google per-user quota endpoint (`interactions:createPerUserQuota`, Google AI Ultra plan),
  * turned into messages for the user.
  *
  * The message keeps Google's own text and adds a hint where that text does not say what to do: sign in again,
  * account not eligible, monthly allowance used up, a model or feature the plan does not include. A per-minute 429
  * is left to the shared retry rules; the monthly allowance and anything outside the plan fail at once, and their
- * wording is listed as terminal in \`utils/retry.ts\`.
+ * wording is listed as terminal in `utils/retry.ts`.
  *
- * Bodies come as a JSON object, a JSON array of \`google.rpc.Status\` objects, or an SSE \`event: error\` frame.
+ * Bodies come as a JSON object, a JSON array of `google.rpc.Status` objects, or an SSE `event: error` frame.
  */
 
 export interface GoogleInteractionsError {
@@ -18,9 +18,9 @@ export interface GoogleInteractionsError {
 
 interface ErrorBody {
 	message: string;
-	/** \`ErrorInfo.reason\`, e.g. \`ACCESS_TOKEN_SCOPE_INSUFFICIENT\`. */
+	/** `ErrorInfo.reason`, e.g. `ACCESS_TOKEN_SCOPE_INSUFFICIENT`. */
 	reason?: string;
-	/** The \`QuotaFailure\` violation: the monthly or daily one when present, else the first. */
+	/** The `QuotaFailure` violation: the monthly or daily one when present, else the first. */
 	quota?: { allowance: boolean; limit?: number };
 }
 
@@ -29,9 +29,9 @@ const NOT_ELIGIBLE =
 	"This Google account is not eligible for the Google AI Ultra plan route: a personal Google AI Ultra plan is required, or use an API key instead.";
 // Google sends a short default Retry-After (such as 30 s) when it has no reset time; only longer values are a reset.
 const MIN_RESET_SECONDS = 300;
-/** Marker text \`utils/retry.ts\` treats as quota exhaustion. */
+/** Marker text `utils/retry.ts` treats as quota exhaustion. */
 const GOOGLE_PLAN_ALLOWANCE_MARKER = "Monthly Google AI Ultra plan allowance reached";
-/** Marker text \`utils/retry.ts\` treats as a permanent refusal. */
+/** Marker text `utils/retry.ts` treats as a permanent refusal. */
 const GOOGLE_PLAN_UNSUPPORTED_MARKER = "on the Google AI Ultra plan";
 
 // Google's allowance text, e.g. "You've reached your monthly Google AI Ultra allowance in third-party apps."
@@ -118,7 +118,7 @@ function formatDuration(seconds: number): string {
 	return hours > 0 ? hours + "h " + minutes + "m" : minutes + "m";
 }
 
-/** Message, \`ErrorInfo.reason\` and the quota violation from any of the three body shapes; else the raw text. */
+/** Message, `ErrorInfo.reason` and the quota violation from any of the three body shapes; else the raw text. */
 function parseErrorBody(body: string): ErrorBody {
 	const trimmed = body.trim();
 	const json = /^[[{]/.test(trimmed)
@@ -144,7 +144,7 @@ function parseErrorBody(body: string): ErrorBody {
 	const isAllowance = (v: { quotaId?: unknown }) =>
 		typeof v.quotaId === "string" && /Month|Per30Days|Week/.test(v.quotaId);
 	const violation = list.find(isAllowance) ?? list[0];
-	// \`quotaValue\` is an int64, which JSON carries as a string.
+	// `quotaValue` is an int64, which JSON carries as a string.
 	const value = violation?.quotaValue;
 	const limit = typeof value === "number" || (typeof value === "string" && value.trim()) ? Number(value) : Number.NaN;
 	return {

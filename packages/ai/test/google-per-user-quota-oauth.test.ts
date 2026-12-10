@@ -65,7 +65,7 @@ interface TokenRequest {
 
 type TokenReply = { status: number; body: Record<string, unknown>; headers?: Record<string, string> };
 
-/** Local token endpoint. Each request is answered by the next scripted reply, else by \`defaultReply\`. */
+/** Local token endpoint. Each request is answered by the next scripted reply, else by `defaultReply`. */
 class MockTokenEndpoint {
 	readonly requests: TokenRequest[] = [];
 	readonly replies: Array<(request: TokenRequest) => TokenReply> = [];
@@ -170,7 +170,7 @@ interface Drive {
 	interaction: ProviderAuthInteraction;
 }
 
-/** Interaction whose manual prompt stays open until the flow cancels it, unless \`pasted\` supplies the URL. */
+/** Interaction whose manual prompt stays open until the flow cancels it, unless `pasted` supplies the URL. */
 function drive(pasted?: (authorize: URL) => string): Drive {
 	const events: AuthEvent[] = [];
 	let resolveAuthorize: (url: URL) => void = () => {};

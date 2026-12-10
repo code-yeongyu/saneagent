@@ -26,7 +26,7 @@ afterEach(async () => {
 	server = undefined;
 });
 
-/** Answers every request with \`events\` as SSE, or with \`error\` as a JSON error response. */
+/** Answers every request with `events` as SSE, or with `error` as a JSON error response. */
 async function startApi(reply: {
 	events?: unknown[];
 	error?: { status: number; body: unknown; headers?: Record<string, string> };

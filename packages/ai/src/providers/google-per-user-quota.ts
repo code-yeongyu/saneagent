@@ -15,12 +15,12 @@ export interface GooglePerUserQuotaProviderOptions {
 	client: GooglePerUserQuotaClient;
 	/** OS keyring backing for the tokens and the DPoP key. */
 	secretStore: SecretStore;
-	/** \`<product>/<version>\` of the host app, sent on every model request. */
+	/** `<product>/<version>` of the host app, sent on every model request. */
 	userAgent: string;
 }
 
 /**
- * Google per-user quota provider (Google AI Ultra plan). Not part of \`builtinProviders()\`: Google approves each
+ * Google per-user quota provider (Google AI Ultra plan). Not part of `builtinProviders()`: Google approves each
  * app's client separately, so a host app registers this provider itself with its own client.
  */
 export function googlePerUserQuotaProvider(
@@ -40,7 +40,7 @@ export function googlePerUserQuotaProvider(
 		auth: {
 			oauth: {
 				...oauth,
-				// Sign-out removes the keyring entry; \`lazyOAuth\` forwards only login, refresh and toAuth.
+				// Sign-out removes the keyring entry; `lazyOAuth` forwards only login, refresh and toAuth.
 				revoke: async (credential, revokeOptions) =>
 					(await loadGooglePerUserQuotaOAuth(flowOptions)).revoke?.(credential, revokeOptions) ?? {
 						status: "remote_revocation_unconfirmed",
