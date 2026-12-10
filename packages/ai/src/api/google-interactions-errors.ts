@@ -10,6 +10,8 @@
  * Bodies come as a JSON object, a JSON array of `google.rpc.Status` objects, or an SSE `event: error` frame.
  */
 
+import { GOOGLE_PLAN_RATE_LIMIT_MARKER } from "../utils/retry.ts";
+
 export interface GoogleInteractionsError {
 	message: string;
 	/** Fail at once instead of going through the shared retry rules. */
@@ -47,6 +49,34 @@ const UNSUPPORTED_FEATURES: ReadonlyArray<{ name: string; pattern: RegExp }> = [
 	{ name: "Text-to-speech", pattern: /text[ -]to[ -]speech|\btts\b|speech generation/i },
 ];
 
+/** gRPC status names Google uses in error envelopes, for streamed errors that carry no HTTP status code. */
+const RPC_STATUS_CODES: Readonly<Record<string, number>> = {
+	INVALID_ARGUMENT: 400,
+	FAILED_PRECONDITION: 400,
+	UNAUTHENTICATED: 401,
+	PERMISSION_DENIED: 403,
+	NOT_FOUND: 404,
+	RESOURCE_EXHAUSTED: 429,
+	UNAVAILABLE: 503,
+};
+
+/** Classify an `error` event of the SSE stream (sent after a 200) exactly like the matching HTTP failure. */
+export function classifyGoogleInteractionsStreamError(
+	error: { code?: unknown; status?: unknown; message?: unknown } | undefined,
+	modelId: string,
+): GoogleInteractionsError {
+	const status =
+		typeof error?.code === "number"
+			? error.code
+			: ((typeof error?.status === "string" ? RPC_STATUS_CODES[error.status] : undefined) ?? 500);
+	return classifyGoogleInteractionsError({
+		status,
+		headers: new Headers(),
+		body: JSON.stringify({ error: { message: "Google stream error", ...error } }),
+		modelId,
+	});
+}
+
 /** Classify a non-2xx response: Google's message plus a hint, and whether it must not be retried. */
 export function classifyGoogleInteractionsError(input: {
 	status: number;
@@ -81,7 +111,8 @@ export function classifyGoogleInteractionsError(input: {
 				final: true,
 			};
 		}
-		return { message: message(undefined), final: false };
+		// Google words a burst limit as "Quota exceeded ...PerMinute"; the marker keeps it retryable (utils/retry.ts).
+		return { message: message(GOOGLE_PLAN_RATE_LIMIT_MARKER + "; retrying shortly."), final: false };
 	}
 	if (status === 400 && PLAN_REFUSAL.test(error.message)) return { message: message(notOnPlan(modelId)), final: true };
 	if (status === 401) return { message: message(SIGN_IN_AGAIN), final: true };

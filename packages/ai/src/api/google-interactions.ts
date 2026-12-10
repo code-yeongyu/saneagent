@@ -36,7 +36,10 @@ import {
 	withoutInitialSystemMessage,
 } from "../utils/transcript.ts";
 import { getJsonSchemaToolParameters } from "./constrained-sampling.ts";
-import { classifyGoogleInteractionsError } from "./google-interactions-errors.ts";
+import {
+	classifyGoogleInteractionsError,
+	classifyGoogleInteractionsStreamError,
+} from "./google-interactions-errors.ts";
 import { buildBaseOptions } from "./simple-options.ts";
 import { transformMessages } from "./transform-messages.ts";
 
@@ -77,7 +80,7 @@ type SseEvent =
 	| { event_type: "step.delta"; index: number; delta: StepDelta }
 	| { event_type: "step.stop"; index: number }
 	| { event_type: "interaction.completed"; interaction: { id?: string; status: string; usage?: Usage } }
-	| { event_type: "error"; error?: { message?: string } }
+	| { event_type: "error"; error?: { code?: unknown; status?: unknown; message?: unknown } }
 	| { event_type: string };
 
 interface InteractionRequest {
@@ -395,7 +398,7 @@ class StepConverter {
 			if (usage) this.setUsage(usage);
 			this.status = status;
 		} else if (isEvent(event, "error")) {
-			throw new Error(event.error?.message ?? "Google stream error");
+			throw new Error(classifyGoogleInteractionsStreamError(event.error, this.model.id).message);
 		}
 	}
 
