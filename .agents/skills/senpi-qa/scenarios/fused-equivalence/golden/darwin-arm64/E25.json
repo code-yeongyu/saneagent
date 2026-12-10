@@ -20352,6 +20352,7 @@
      "pausedHeldInputCount": 0,
      "runPaused": false,
      "pause": {
+      "guardedResumeAdmission": 1,
       "pauseSeq": 4,
       "records": []
      },

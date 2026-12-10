@@ -6003,6 +6003,7 @@
      "pausedHeldInputCount": 0,
      "runPaused": false,
      "pause": {
+      "guardedResumeAdmission": 1,
       "pauseSeq": 0,
       "records": []
      },
@@ -6017,8 +6018,8 @@
      "cwd": "<sandbox>/work",
      "projectTrusted": false,
      "effectiveProjectTrust": {
-       "trusted": false,
-       "basis": "vacuous"
+      "trusted": false,
+      "basis": "vacuous"
      },
      "steering": [],
      "followUp": [],
