@@ -482,9 +482,10 @@ function estimateTextAndImageContentChars(content: string | readonly (TextConten
  * This is conservative (overestimates tokens).
  *
  * Cached per message object (senpi#2525): a message whose JSON is unchanged returns the memoized
- * value instead of re-scanning every content block. Reuse is validated by the message's JSON text,
- * never by identity alone, so any in-place change (including the resident store's token/text swaps)
- * re-estimates.
+ * value instead of re-scanning every content block. Reuse is validated by the message's JSON text
+ * without image payloads (senpi#8494), never by identity alone, so any in-place change to a field the
+ * estimate reads (including the resident store's token/text swaps) re-estimates; an image whose payload
+ * alone changes keeps its fixed charge and the cached value.
  */
 export function estimateTokens(message: AgentMessage): number {
 	if (isTransientMessage(message)) return computeEstimateTokens(message);
