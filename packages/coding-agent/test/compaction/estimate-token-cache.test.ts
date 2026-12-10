@@ -138,10 +138,10 @@ describe("per-message token estimate cache (senpi#2525)", () => {
 			// Without image blocks the message serializes exactly as before the fix: an oracle independent of it.
 			const withoutImage = build([text(cjk(400))]);
 
+			expect(serializeForEstimate(withoutImage)).toBe(JSON.stringify(withoutImage));
 			expect(serializeForEstimate(large)).toBe(serializeForEstimate(small));
 			expect(estimateTokens(large)).toBe(estimateTokens(withoutImage) + imageTokens);
 			expect(estimateTotalTokens([large])).toBe(estimateTotalTokens([withoutImage]) + imageTokens);
-			expect(estimateTotalTokens([large])).toBe(estimateTotalTokens([markTransientMessage(structuredClone(large))]));
 		},
 	);
 

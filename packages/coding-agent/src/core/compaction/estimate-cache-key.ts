@@ -15,16 +15,20 @@ export function serializeForEstimate(message: AgentMessage): string | undefined 
 	}
 }
 
-/** A shallow copy whose image blocks carry an empty payload; a message without image blocks is returned as is. */
+/** A content block as the payload check sees it: every block has a `type`; an image block's `data` is its payload. */
+type ContentBlockFields = { readonly type?: unknown; readonly data?: unknown };
+
+/**
+ * A shallow copy whose image blocks carry an empty payload; a message without image blocks is returned as is,
+ * having cost one `type` read per block.
+ */
 function withoutImagePayloads(message: AgentMessage): object {
 	if (!("content" in message) || !Array.isArray(message.content)) return message;
-	// One pass that reads only `type` until an image turns up, so a message without images pays one property
-	// read per block on top of the serialization, not a second scan.
 	const content: readonly ContentBlockFields[] = message.content;
 	let stripped: ContentBlockFields[] | undefined;
 	for (let index = 0; index < content.length; index++) {
 		const block = content[index];
-		if (block.type === "image" && typeof block.data === "string") {
+		if (block.type === "image") {
 			stripped ??= content.slice(0, index);
 			stripped.push({ ...block, data: "" });
 		} else if (stripped !== undefined) {
@@ -33,9 +37,6 @@ function withoutImagePayloads(message: AgentMessage): object {
 	}
 	return stripped === undefined ? message : { ...message, content: stripped };
 }
-
-/** The block fields the payload check reads: every content block has a `type`, only an image block a `data`. */
-type ContentBlockFields = { readonly type?: unknown; readonly data?: unknown };
 
 type BunHash = { wyhash(input: string, seed: bigint): bigint };
 const bunHash: BunHash | undefined = (globalThis as { Bun?: { hash?: BunHash } }).Bun?.hash;
