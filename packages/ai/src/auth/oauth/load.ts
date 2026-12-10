@@ -1,4 +1,5 @@
 import type { OAuthAuth } from "../types.ts";
+import type { GooglePerUserQuotaOAuthOptions } from "./google-per-user-quota.ts";
 
 /**
  * Loads an OAuth flow module through a variable specifier so bundlers cannot
@@ -22,6 +23,7 @@ type OAuthFlowLoaders = {
 	cursor: () => OAuthAuth | Promise<OAuthAuth>;
 	devin: () => OAuthAuth | Promise<OAuthAuth>;
 	radius: (options: { name: string; gateway: string }) => OAuthAuth | Promise<OAuthAuth>;
+	googlePerUserQuota: (options: GooglePerUserQuotaOAuthOptions) => OAuthAuth | Promise<OAuthAuth>;
 };
 
 let bundledLoaders: OAuthFlowLoaders | undefined;
@@ -84,4 +86,14 @@ export const loadRadiusOAuth = async (options: { name: string; gateway: string }
 			createRadiusOAuth: (input: { name: string; gateway: string }) => OAuthAuth;
 		}
 	).createRadiusOAuth(options);
+};
+
+/** Google per-user quota sign-in for the host app's own client; senpi ships none (senpi#8485). */
+export const loadGooglePerUserQuotaOAuth = async (options: GooglePerUserQuotaOAuthOptions): Promise<OAuthAuth> => {
+	if (bundledLoaders) return bundledLoaders.googlePerUserQuota(options);
+	return (
+		(await importOAuthModule("./google-per-user-quota.ts")) as {
+			createGooglePerUserQuotaOAuth: (input: GooglePerUserQuotaOAuthOptions) => OAuthAuth;
+		}
+	).createGooglePerUserQuotaOAuth(options);
 };
