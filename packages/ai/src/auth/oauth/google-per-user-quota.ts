@@ -1,11 +1,11 @@
 /**
  * Google per-user quota sign-in (Google AI Ultra plan): Google OAuth for the host app's own "Desktop app" client
- * with a loopback redirect, PKCE, \`state\` and \`nonce\`, and DPoP (RFC 9449). Google binds the refresh token to a
+ * with a loopback redirect, PKCE, `state` and `nonce`, and DPoP (RFC 9449). Google binds the refresh token to a
  * P-256 key pair created at sign-in, so every token-endpoint call carries a proof signed with that key. Model
  * calls use the access token as a plain Bearer token.
  *
- * Tokens and the DPoP private key live only in the injected \`SecretStore\` (the OS keyring). The credential the
- * app persists carries non-secret metadata plus opaque \`keyring:\` handles whose fingerprint changes with each
+ * Tokens and the DPoP private key live only in the injected `SecretStore` (the OS keyring). The credential the
+ * app persists carries non-secret metadata plus opaque `keyring:` handles whose fingerprint changes with each
  * token, so the generic refresh bookkeeping still sees a new token after every refresh.
  *
  * senpi ships no client: Google approves each app's client separately and forbids reusing another app's.
@@ -59,7 +59,7 @@ const UNPAID_SERVICES_TERMS_URL = "https://ai.google.dev/gemini-api/terms#unpaid
 const SIGN_IN_AGAIN = "Your Google AI Ultra plan sign-in is no longer valid. Run /login to sign in again.";
 const GRANT_ENDED = "Your Google AI Ultra plan sign-in is older than 7 days. Run /login to sign in again.";
 
-/** P-256 private key in JWK form. The DPoP header carries only the public \`kty\`, \`crv\`, \`x\`, \`y\`. */
+/** P-256 private key in JWK form. The DPoP header carries only the public `kty`, `crv`, `x`, `y`. */
 interface EcPrivateJwk {
 	kty: string;
 	crv: string;
@@ -73,7 +73,7 @@ interface KeyringSecrets {
 	access: string;
 	refresh: string;
 	dpopKey: EcPrivateJwk;
-	/** Latest \`DPoP-Nonce\` of a refresh response; saves a \`use_dpop_nonce\` round trip. */
+	/** Latest `DPoP-Nonce` of a refresh response; saves a `use_dpop_nonce` round trip. */
 	dpopNonce?: string;
 }
 
@@ -91,11 +91,11 @@ interface TokenResult {
 	status: number;
 	body: TokenResponse;
 	nonce: string | undefined;
-	/** Google's clock in Unix seconds, from the \`Date\` header. */
+	/** Google's clock in Unix seconds, from the `Date` header. */
 	serverTime: number | undefined;
 }
 
-/** A sign-in that only a new \`/login\` can repair. */
+/** A sign-in that only a new `/login` can repair. */
 class GooglePerUserQuotaSignInRequiredError extends OAuthReauthorizationRequiredError {
 	constructor(
 		code: "invalid_grant" | "refresh_token_expired" | "invalid_refresh_token",
@@ -200,7 +200,7 @@ class GooglePerUserQuotaFlow {
 			});
 			if (result.type === "callback") return result.value;
 
-			// The URL the browser landed on after consent; a matching \`state\` proves it belongs to this sign-in.
+			// The URL the browser landed on after consent; a matching `state` proves it belongs to this sign-in.
 			const url = new URL(result.input.trim());
 			if (url.searchParams.get("state") !== state) throw new Error("Sign-in state mismatch");
 			const error = url.searchParams.get("error");
@@ -222,7 +222,7 @@ class GooglePerUserQuotaFlow {
 		interaction.notify({ type: "progress", message: "Finishing sign-in..." });
 		// The code-exchange proof uses the code's hash as jti; a random jti fails and burns the single-use code.
 		const jti = await sha256(code);
-		const { status, body } = await this.requestToken(
+		const { status, body, nonce } = await this.requestToken(
 			{ grant_type: "authorization_code", code, code_verifier: session.verifier, redirect_uri: session.redirectUri },
 			session.dpopKey,
 			() => jti,
@@ -240,10 +240,12 @@ class GooglePerUserQuotaFlow {
 		}
 		const identity = this.checkIdToken(body.id_token, session.nonce);
 		const keyringId = randomToken(16);
+		// Google asks clients to cache the exchange's DPoP nonce for the next token request.
 		const secrets: KeyringSecrets = {
 			access: body.access_token,
 			refresh: body.refresh_token,
 			dpopKey: session.dpopKey,
+			...(nonce && { dpopNonce: nonce }),
 		};
 		await this.writeSecrets(keyringId, secrets);
 		const signedInAt = this.now();
@@ -381,8 +383,8 @@ class GooglePerUserQuotaFlow {
 
 	/**
 	 * POST to the token endpoint with a DPoP proof. Two rejections are retried once each, in either order: a missing
-	 * or stale nonce (\`use_dpop_nonce\` with a fresh \`DPoP-Nonce\`), and a local clock ahead of Google's
-	 * (\`invalid_dpop_proof\`; the retry takes the proof time from the \`Date\` header).
+	 * or stale nonce (`use_dpop_nonce` with a fresh `DPoP-Nonce`), and a local clock ahead of Google's
+	 * (`invalid_dpop_proof`; the retry takes the proof time from the `Date` header).
 	 */
 	private async requestToken(
 		params: Record<string, string>,
