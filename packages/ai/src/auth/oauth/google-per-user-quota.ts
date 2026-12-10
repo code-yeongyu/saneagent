@@ -230,7 +230,7 @@ class GooglePerUserQuotaFlow {
 			interaction.signal,
 		);
 		if (status !== 200 || !body.access_token || !body.refresh_token) {
-			throw new OAuthTokenEndpointError(describe("Google sign-in failed", status, body), status, {
+			throw new OAuthTokenEndpointError(tokenErrorText("Google sign-in failed", status, body), status, {
 				oauthError: body.error,
 			});
 		}
@@ -312,10 +312,10 @@ class GooglePerUserQuotaFlow {
 				throw new GooglePerUserQuotaSignInRequiredError(
 					"invalid_grant",
 					SIGN_IN_AGAIN,
-					describe("refresh", status, body),
+					tokenErrorText("refresh", status, body),
 				);
 			}
-			throw new OAuthTokenEndpointError(describe("Google token refresh failed", status, body), status, {
+			throw new OAuthTokenEndpointError(tokenErrorText("Google token refresh failed", status, body), status, {
 				oauthError: body.error,
 			});
 		}
@@ -462,7 +462,7 @@ class GooglePerUserQuotaFlow {
 }
 
 /** The token endpoint's own error code and description; never token material. */
-function describe(prefix: string, status: number, body: TokenResponse): string {
+function tokenErrorText(prefix: string, status: number, body: TokenResponse): string {
 	return `${prefix}: ${status} ${body.error ?? ""} ${body.error_description ?? ""}`.trim();
 }
 
