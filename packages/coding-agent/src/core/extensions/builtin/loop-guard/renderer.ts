@@ -26,6 +26,8 @@ function titleLine(detection: LoopGuardDetection): string {
 	switch (detection.kind) {
 		case "identical":
 			return `⚠ Loop guard · identical calls ×${detection.count} (${detection.toolName})`;
+		case "discovery":
+			return `⚠ Loop guard · repeated resource discovery (${detection.toolName})`;
 		case "similar":
 			return `⚠ Loop guard · near-identical calls ×${detection.count} (${detection.toolName})`;
 		case "cycle":
@@ -37,6 +39,8 @@ function whyLine(detection: LoopGuardDetection): string {
 	switch (detection.kind) {
 		case "identical":
 			return "Same tool, same arguments, again. The agent was told to reuse the result or change the call.";
+		case "discovery":
+			return "The agent was told to reuse the scoped and unfiltered listings instead of reissuing them.";
 		case "similar": {
 			const percent = Math.round(detection.similarity * 100);
 			return `Argument similarity ~${percent}%. The agent was told to verify this is distinct work, not a lazy loop.`;
@@ -52,6 +56,8 @@ function expandedLine(detection: LoopGuardDetection): string {
 	switch (detection.kind) {
 		case "identical":
 			return `tool ${detection.toolName} · ${detection.count} consecutive identical calls when the reminder fired`;
+		case "discovery":
+			return `tool ${detection.toolName} · at least ${detection.count} calls per scope in the tracked window`;
 		case "similar":
 			return `tool ${detection.toolName} · ${detection.count} consecutive same-tool calls at ~${Math.round(detection.similarity * 100)}% args similarity`;
 		case "cycle":

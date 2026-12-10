@@ -18,7 +18,7 @@ export function buildLoopGuardBlockReason(toolName: string, blockedCallCount: nu
 		? "Stop polling this target. If you need to wait for a change, arm a monitor or rely on a completion notification when this mode supports it; otherwise re-plan or choose a different tool."
 		: "Reuse the existing result, stop repeating this call, and re-plan from the current goal or choose a different tool.";
 	return [
-		`Loop guard blocked repeated call ${blockedCallCount} to \`${toolName}\` with arguments that already triggered two identical-call warnings.`,
+		`Loop guard blocked repeated call ${blockedCallCount} to \`${toolName}\` after two warnings for this loop.`,
 		recovery,
 	].join(" ");
 }
@@ -30,7 +30,7 @@ export function buildLoopGuardHardStopWarning(toolName: string, blockedCallCount
 export function buildLoopGuardHardStopSteer(toolName: string): string {
 	return [
 		`The loop guard stopped the previous turn because you kept calling \`${toolName}\` with arguments that had already been blocked.`,
-		"Do not repeat that call. Re-plan from the current goal and use a different tool or deliberately changed arguments.",
+		"Do not retry any of the blocked arguments. Reuse prior results, or re-plan from the current goal and choose a genuinely different target or tool.",
 	].join(" ");
 }
 
@@ -40,7 +40,7 @@ export function buildLoopGuardReminder(detection: LoopGuardDetection): string {
 			const { toolName, count } = detection;
 			return [
 				`<system-reminder>`,
-				`LOOP GUARD - IDENTICAL TOOL CALLS: you called \`${toolName}\` ${count} times in a row with the EXACT same arguments. This is the tool-call stream, not consecutive text - another tool ran between these calls and it changed nothing about your plan. Re-issuing the same call returns the same result. Snap out of it:`,
+				`LOOP GUARD - IDENTICAL TOOL CALLS: you called \`${toolName}\` ${count} times in a row with the EXACT same arguments. Reuse the result before deciding whether anything has changed:`,
 				`- reuse the result you already received from this exact call;`,
 				`- if you were re-checking for new output or state, switch to the monitor/watch tool or change one parameter deliberately (filter, offset, query);`,
 				`- if nothing is actually changing, stop calling this tool, state what is blocking you, and try a different tool or ask the user.`,
@@ -48,6 +48,13 @@ export function buildLoopGuardReminder(detection: LoopGuardDetection): string {
 				`</system-reminder>`,
 			].join("\n");
 		}
+		case "discovery":
+			return [
+				"<system-reminder>",
+				`LOOP GUARD - REPEATED RESOURCE DISCOVERY: you called \`${detection.toolName}\` at least ${detection.count} times each with the same named server and with no server filter.`,
+				"Reuse the listings you already received. Switching between those two scopes is not a new search; if you still need information, choose a genuinely different target or tool.",
+				"</system-reminder>",
+			].join("\n");
 		case "similar": {
 			const { toolName, count, similarity } = detection;
 			const percent = Math.round(similarity * 100);
@@ -65,7 +72,7 @@ export function buildLoopGuardReminder(detection: LoopGuardDetection): string {
 			const pattern = cycleTools.join(" -> ");
 			return [
 				`<system-reminder>`,
-				`LOOP GUARD - REPEATING TOOL-CALL PATTERN: your recent tool calls repeat the cycle [${pattern}] ${count} times (period ${period}), with other calls possibly interleaved between repetitions. A fixed rotation usually means waiting, guessing, or searching without a discriminator:`,
+				`LOOP GUARD - REPEATING TOOL-CALL PATTERN: your recent tool calls repeat the cycle [${pattern}] ${count} times (period ${period}). A fixed rotation usually means waiting, guessing, or searching without a discriminator:`,
 				`- if this is a wait/poll rotation (spawn then peek, write then check), replace the rotation with the monitor/watch tool and react to the decisive event instead;`,
 				`- if this is a search rotation, change ONE axis decisively: broader query, different tool, or a different source - repeating the same rotation at the same parameters will not find new information;`,
 				`- if the cycle is genuinely progressing (each rotation moves distinct work forward), keep going - but say what each rotation accomplished so the next rotation can end.`,
