@@ -90,7 +90,10 @@ describe("a person-kind run cut by a host restart (senpi#8500)", () => {
 	});
 
 	it("an engine-started run keeps continuing after a crash, as before (senpi#7020)", () => {
-		const branch = [entry({ type: "custom", customType: ENGINE_TURN_START_ENTRY_TYPE, data: {} }), assistant("toolUse")];
+		const branch = [
+			entry({ type: "custom", customType: ENGINE_TURN_START_ENTRY_TYPE, data: {} }),
+			assistant("toolUse"),
+		];
 		expect(restartRelease([INTERRUPTED], () => branch)).toEqual({ resume: true, interruptedRun: true });
 	});
 });
