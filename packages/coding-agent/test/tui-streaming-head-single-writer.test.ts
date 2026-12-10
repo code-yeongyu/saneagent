@@ -18,7 +18,7 @@ type StreamingSurface = {
 	hideThinkingBlock: boolean;
 	hiddenThinkingLabel: string;
 	outputPad: number;
-	toolOutputExpanded: boolean;
+	toolOutputMode: "collapsed";
 	chatContainer: Container;
 	assistantTextSegments: Map<number, AssistantMessageComponent>;
 	pendingTools: Map<string, never>;
@@ -49,7 +49,7 @@ function createStreamingSurface(harness: Harness): StreamingSurface {
 		hideThinkingBlock: false,
 		hiddenThinkingLabel: "Thinking...",
 		outputPad: 1,
-		toolOutputExpanded: false,
+		toolOutputMode: "collapsed",
 		chatContainer: new Container(),
 		assistantTextSegments: new Map(),
 		pendingTools: new Map(),

@@ -287,6 +287,7 @@ import {
 import { ThemedText } from "./components/themed-text.ts";
 import { ThinkingSelectorComponent } from "./components/thinking-selector.ts";
 import { ToolExecutionComponent } from "./components/tool-execution.ts";
+import { nextToolOutputMode, type ToolOutputMode } from "./components/tool-execution-types.ts";
 import { TreeSelectorComponent } from "./components/tree-selector.ts";
 import { TrustSelectorComponent } from "./components/trust-selector.ts";
 import { UserMessageComponent } from "./components/user-message.ts";
@@ -376,6 +377,7 @@ import { appendTipLine } from "./tips/tip-line.ts";
 import { resolveWorkingTipLine, WorkingTipCache, type WorkingTipLine } from "./tips/working-tip.ts";
 import { buildTmuxSetupWarning } from "./tmux-setup.ts";
 import { ToolArgsRevealController } from "./tool-args-reveal.ts";
+import { ToolCallProvenance } from "./tool-call-provenance.ts";
 import { readToolProgress } from "./tool-progress.ts";
 import { ToolResultRevealController } from "./tool-result-reveal.ts";
 import { createInteractiveTui, createInteractiveTuiReference } from "./tui-renderer.ts";
@@ -1203,8 +1205,12 @@ export class InteractiveMode {
 		this.ui.setMaxRenderFps(fps);
 	}
 
-	// Tool output expansion state
-	private toolOutputExpanded = false;
+	// Tool output display state
+	private toolOutputMode: ToolOutputMode = "collapsed";
+	private get toolOutputExpanded(): boolean {
+		return this.toolOutputMode === "expanded";
+	}
+	private readonly toolCallProvenance = new ToolCallProvenance();
 
 	// Thinking block visibility state
 	private hideThinkingBlock = false;
@@ -3219,11 +3225,19 @@ export class InteractiveMode {
 	 * Extension-registered definition, falling back to the built-in one. The renderer components take
 	 * whatever this returns, so they never reach into the tool registry themselves.
 	 */
-	private getRegisteredToolDefinition(toolName: string) {
+	private getRegisteredToolDefinition(toolName: string, trustedBuiltIn: boolean | undefined) {
+		// After a registry reload, a call's data never reaches a renderer from the other side of the built-in boundary.
+		if (trustedBuiltIn !== undefined && trustedBuiltIn !== this.isRegisteredToolTrustedBuiltIn(toolName)) {
+			return undefined;
+		}
 		// A question card can stream while a reload is in flight, when the registry no longer holds the
 		// ask-user tools and session_start has not re-synchronized them yet. Its renderers do not depend
 		// on the registration, so fall back to them instead of dumping the raw arguments.
 		return withBuiltInRenderers(toolName, this.session.getToolDefinition(toolName) ?? askUserRenderers(toolName));
+	}
+
+	private isRegisteredToolTrustedBuiltIn(toolName: string): boolean {
+		return this.session.getAllTools().some((tool) => tool.name === toolName && tool.sourceInfo.source === "builtin");
 	}
 
 	private getMarkdownTransformers(): MarkdownTransformer[] {
@@ -5824,6 +5838,11 @@ export class InteractiveMode {
 				// Nested calls (made through ctx.executeTool()) are shown inside their parent's row.
 				if (event.parentToolCallId) break;
 				this.handleToolExecutionStart(event);
+				const trustedBuiltIn = this.toolCallProvenance.capture(
+					this.sessionManager.getSessionId(),
+					event.toolCallId,
+					this.isRegisteredToolTrustedBuiltIn(this.session.resolveToolCallName(event.toolName)),
+				);
 				let component = this.pendingTools.get(event.toolCallId);
 				if (!component) {
 					component = this.createToolExecutionComponent(event.toolName, event.toolCallId, event.args);
@@ -5831,6 +5850,7 @@ export class InteractiveMode {
 					this.chatContainer.addChild(component);
 					this.pendingTools.set(event.toolCallId, component);
 				}
+				component.setTrustedBuiltIn(trustedBuiltIn);
 				if (!this.toolArgsReveal.flush(event.toolCallId, event.args)) {
 					component.updateArgs(event.args);
 				}
@@ -6750,21 +6770,7 @@ export class InteractiveMode {
 	): ToolExecutionComponent {
 		// A call the agent resolves to another tool (gateway namespace, recasing) renders as that tool from its first frame.
 		const toolName = this.session.resolveToolCallName(requestedName);
-		if (this.chrome) {
-			return new ToolExecutionComponent(
-				toolName,
-				toolCallId,
-				args,
-				{
-					showImages: this.settingsManager.getShowImages(),
-					imageWidthCells: this.settingsManager.getImageWidthCells(),
-				},
-				this.getRegisteredToolDefinition(toolName),
-				this.ui,
-				this.sessionManager.getCwd(),
-				this.chrome.toolPresentation,
-			);
-		}
+		const trustedBuiltIn = this.toolCallProvenance.get(this.sessionManager.getSessionId(), toolCallId);
 		return new ToolExecutionComponent(
 			toolName,
 			toolCallId,
@@ -6772,10 +6778,13 @@ export class InteractiveMode {
 			{
 				showImages: this.settingsManager.getShowImages(),
 				imageWidthCells: this.settingsManager.getImageWidthCells(),
+				outputMode: this.toolOutputMode,
+				trustedBuiltIn: trustedBuiltIn ?? false,
 			},
-			this.getRegisteredToolDefinition(toolName),
+			this.getRegisteredToolDefinition(toolName, trustedBuiltIn),
 			this.ui,
 			this.sessionManager.getCwd(),
+			this.chrome?.toolPresentation,
 		);
 	}
 
@@ -7623,25 +7632,37 @@ export class InteractiveMode {
 	}
 
 	private toggleToolOutputExpansion(): void {
-		this.setToolsExpanded(!this.toolOutputExpanded);
+		this.setToolOutputMode(nextToolOutputMode(this.toolOutputMode));
 	}
 
 	private setToolsExpanded(expanded: boolean): void {
-		if (expanded === this.toolOutputExpanded) return;
+		this.setToolOutputMode(expanded ? "expanded" : "collapsed");
+	}
 
-		this.toolOutputExpanded = expanded;
-		const activeHeader = this.customHeader ?? this.builtInHeader;
-		if (isExpandable(activeHeader)) {
-			activeHeader.setExpanded(expanded);
-		}
-		for (const container of [this.loadedResourcesContainer, this.chatContainer]) {
-			for (const child of container.children) {
-				if (isExpandable(child)) {
-					child.setExpanded(expanded);
-				}
+	private setToolOutputMode(outputMode: ToolOutputMode): void {
+		if (outputMode === this.toolOutputMode) return;
+		this.toolOutputMode = outputMode;
+		const visited = new Set<Component>();
+		const applyMode = (component: Component, expandComponent: boolean): void => {
+			if (visited.has(component)) return;
+			visited.add(component);
+			if (component instanceof ToolExecutionComponent) {
+				component.setOutputMode(outputMode);
+				return;
 			}
+			if (expandComponent && isExpandable(component)) component.setExpanded(this.toolOutputExpanded);
+			if (component instanceof Container) {
+				for (const child of component.children) applyMode(child, false);
+			}
+		};
+
+		const activeHeader = this.customHeader ?? this.builtInHeader;
+		if (isExpandable(activeHeader)) activeHeader.setExpanded(this.toolOutputExpanded);
+		for (const container of [this.loadedResourcesContainer, this.chatContainer]) {
+			for (const child of container.children) applyMode(child, true);
 		}
-		this.showStatus(`Tool output: ${expanded ? "expanded" : "collapsed"}`);
+		for (const component of this.pendingTools.values()) applyMode(component, false);
+		this.showStatus(`Tool output: ${outputMode}`);
 	}
 
 	private toggleThinkingBlockVisibility(): void {
@@ -10604,7 +10625,7 @@ export class InteractiveMode {
 | \`${cycleThinkingLevel}\` | Cycle thinking level |
 | \`${cycleModelForward}\` / \`${cycleModelBackward}\` | Cycle models |
 | \`${selectModel}\` | Open model selector |
-| \`${expandTools}\` | Toggle tool output expansion |
+| \`${expandTools}\` | Cycle tool output: collapsed, expanded, atomic |
 | \`${toggleThinking}\` | Toggle thinking block visibility |
 | \`${externalEditor}\` | Edit message in external editor |
 | \`${copyMessage}\` | Copy selection or last assistant message |
