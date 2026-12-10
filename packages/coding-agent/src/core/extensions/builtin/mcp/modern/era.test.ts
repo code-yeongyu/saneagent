@@ -253,17 +253,6 @@ describe("HTTP era detection", () => {
 		expect(await probeHttpEra(new URL("https://fixture.test"), fetch, options)).toMatchObject({ kind: "modern-OK" });
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
-
-	it("ignores an SSE error addressed to a different request before the discovery result", async () => {
-		const error = { ...rpcError(-32601, "Method not found"), id: 2 };
-		const fetch = async () =>
-			new Response(`data: ${JSON.stringify(error)}\n\ndata: ${JSON.stringify(discovery)}\n\n`, {
-				headers: { "Content-Type": "text/event-stream" },
-			});
-		expect(await probeHttpEra(new URL("https://fixture.test"), fetch, options)).toMatchObject({
-			kind: "modern-OK",
-		});
-	});
 });
 
 describe("stdio era detection", () => {

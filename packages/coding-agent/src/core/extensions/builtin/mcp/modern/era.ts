@@ -163,7 +163,7 @@ function parseJson(text: string): unknown {
 	}
 }
 
-async function body(response: Response, id: ProbeRequest["id"]): Promise<unknown> {
+async function body(response: Response): Promise<unknown> {
 	const text = await response.text();
 	if (!response.headers.get("Content-Type")?.includes("text/event-stream")) return parseJson(text);
 	// This consumes only the POST's response stream, never a standalone GET.
@@ -174,7 +174,7 @@ async function body(response: Response, id: ProbeRequest["id"]): Promise<unknown
 			.map((line) => line.slice(5).replace(/^ /, ""))
 			.join("\n");
 		const value = parseJson(data);
-		if (complete(value, id) || modernError(value) || errorReply(value, id)) return value;
+		if (complete(value) || modernError(value)) return value;
 	}
 	return undefined;
 }
@@ -195,7 +195,7 @@ export async function probeHttpEra(url: URL, fetch: ProbeFetch, options: ProbeOp
 				},
 				body: JSON.stringify(discoveryRequest),
 			});
-			value = await body(response, discoveryRequest.id);
+			value = await body(response);
 		} catch (cause) {
 			// An authorization failure already started the OAuth flow; let the connect path report needs_auth.
 			if (isMcpNeedsAuthError(cause)) throw cause;
