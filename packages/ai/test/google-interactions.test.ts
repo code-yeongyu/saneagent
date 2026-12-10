@@ -230,6 +230,26 @@ describe("Google per-user quota Interactions API (senpi#8485)", () => {
 			retryable: true,
 		},
 		{
+			name: "429 per-minute quota metric stays retryable and is not account exhaustion",
+			status: 429,
+			body: {
+				error: {
+					code: 429,
+					message: "Quota exceeded for quota metric GenerateRequestsPerMinute. Please retry in 5s.",
+					status: "RESOURCE_EXHAUSTED",
+					details: [
+						{
+							"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+							violations: [{ quotaId: "GenerateRequestsPerMinute", quotaValue: "60" }],
+						},
+					],
+				},
+			},
+			message:
+				/Quota exceeded for quota metric GenerateRequestsPerMinute.*Per-minute limit on the Google AI Ultra plan/,
+			retryable: true,
+		},
+		{
 			name: "400 search grounding is unsupported",
 			status: 400,
 			body: {
@@ -307,6 +327,65 @@ describe("Google per-user quota Interactions API (senpi#8485)", () => {
 		expect(result.errorMessage).toMatch(message);
 		expect(isRetryableAssistantError(result)).toBe(retryable);
 		expect(requests).toHaveLength(1);
+	});
+
+	it("keeps a per-minute quota metric out of quota exhaustion", async () => {
+		const { baseUrl } = await startApi({
+			error: {
+				status: 429,
+				body: {
+					error: {
+						code: 429,
+						message: "Quota exceeded for quota metric GenerateRequestsPerMinute. Please retry in 5s.",
+					},
+				},
+			},
+		});
+		expect(isQuotaExhaustionMessage((await run(baseUrl)).errorMessage)).toBe(false);
+	});
+
+	it.each([
+		{
+			name: "monthly allowance",
+			error: {
+				code: 429,
+				status: "RESOURCE_EXHAUSTED",
+				message: "You've reached your monthly Google AI Ultra allowance in third-party apps.",
+			},
+			message: /Monthly Google AI Ultra plan allowance reached/,
+			retryable: false,
+			exhausted: true,
+		},
+		{
+			name: "per-minute limit",
+			error: {
+				code: 429,
+				status: "RESOURCE_EXHAUSTED",
+				message: "Quota exceeded for quota metric GenerateRequestsPerMinute. Please retry in 5s.",
+			},
+			message: /Per-minute limit on the Google AI Ultra plan/,
+			retryable: true,
+			exhausted: false,
+		},
+		{
+			name: "expired sign-in",
+			error: { code: 401, status: "UNAUTHENTICATED", message: "Request had invalid authentication credentials." },
+			message: /Run \/login to sign in again/,
+			retryable: false,
+			exhausted: false,
+		},
+	])("classifies a streamed $name error event like the HTTP one", async ({ error, message, retryable, exhausted }) => {
+		const { baseUrl } = await startApi({
+			events: [
+				{ event_type: "step.start", index: 0, step: { type: "model_output" } },
+				{ event_type: "error", error },
+			],
+		});
+		const result = await run(baseUrl);
+		expect(result.stopReason).toBe("error");
+		expect(result.errorMessage).toMatch(message);
+		expect(isRetryableAssistantError(result)).toBe(retryable);
+		expect(isQuotaExhaustionMessage(result.errorMessage)).toBe(exhausted);
 	});
 
 	it("classifies the monthly allowance as quota exhaustion", async () => {
