@@ -6,10 +6,6 @@
  * that device comes back on the same brain transport (the same link id in its proof), the hand serves it again on the
  * parked transport, so the frames line up and the new owner's floor refuses the old epoch at once; a new link id is a
  * new brain transport, served on a fresh one from sequence 1.
- *
- * At most MAX_PARKED_HAND_DEVICES transports stay parked (senpi#8353): beyond that the least recently served parked
- * device is evicted, its transport closed. Its link is remembered, so when it comes back on that brain transport its
- * carrier is refused before any packet is read, instead of hanging on the sequence state the hand no longer holds.
  */
 import {
 	createHandWakeLink,
@@ -33,13 +29,6 @@ type CarrierConnection = Parameters<TransportSide["attached"]>[0];
 
 /** The lane the loop hooks of a hand's scopes travel on; every other lane is the remote executor's. */
 const HAND_LOOP_HOOK_LANE = "loop-hooks";
-/** The most devices a hand keeps a parked transport for; the device it serves now is never counted or evicted. */
-export const MAX_PARKED_HAND_DEVICES = 8;
-/**
- * The most evicted links a hand remembers to refuse. A link forgotten past this is served like a new link of its device:
- * its old lanes never line up with a fresh transport, so nothing it sent before runs.
- */
-const MAX_EVICTED_HAND_LINKS = 256;
 
 export interface HandDeviceLinkParts {
 	readonly fence: HandEpochFence;
@@ -155,9 +144,7 @@ async function stopServing(served: Served, step: (name: string, run: () => unkno
 
 export function createHandDeviceLinks(parts: HandDeviceLinkParts): HandDeviceLinks {
 	const { report } = parts;
-	// Least recently served first: the order eviction walks.
 	const held = new Map<HandDevice, HeldTransport>();
-	const evicted = new Map<HandDevice, string>();
 	let current: Served | undefined;
 	const reportStep = async (name: string, run: () => unknown): Promise<void> => {
 		try {
@@ -173,30 +160,7 @@ export function createHandDeviceLinks(parts: HandDeviceLinkParts): HandDeviceLin
 		})();
 	};
 
-	const touch = (entry: HeldTransport): void => {
-		held.delete(entry.device);
-		held.set(entry.device, entry);
-	};
-	const parkedCount = (): number => held.size - (current === undefined ? 0 : 1);
-	const evictBeyondCap = (): void => {
-		for (const entry of held.values()) {
-			if (parkedCount() <= MAX_PARKED_HAND_DEVICES) return;
-			if (current?.held === entry) continue;
-			held.delete(entry.device);
-			entry.transport.close();
-			evicted.set(entry.device, entry.link);
-			const oldest = evicted.keys().next();
-			if (evicted.size > MAX_EVICTED_HAND_LINKS && oldest.done !== true) evicted.delete(oldest.value);
-			report(`evicted parked device ${entry.device}; ${parkedCount()} parked`);
-		}
-	};
-
-	const bind = (identity: HandCarrierIdentity): CarrierSide | undefined => {
-		if (evicted.get(identity.device) === identity.link) {
-			report(`carrier refused: device evicted (${identity.device})`);
-			return undefined;
-		}
-		evicted.delete(identity.device);
+	const bind = (identity: HandCarrierIdentity): CarrierSide => {
 		let entry = held.get(identity.device);
 		if (entry !== undefined && entry.link !== identity.link) {
 			// The device's brain started a new transport: the one held for it can never be resumed.
@@ -213,13 +177,11 @@ export function createHandDeviceLinks(parts: HandDeviceLinkParts): HandDeviceLin
 		if (current?.held === entry) return entry.carrier;
 		const previous = current;
 		current = serve(entry, parts);
-		touch(entry);
 		if (previous !== undefined) {
 			report(`device ${identity.device} replaced device ${previous.device}`);
 			previous.held.drop();
 			retire(previous, undefined);
 		}
-		evictBeyondCap();
 		return entry.carrier;
 	};
 
@@ -232,7 +194,6 @@ export function createHandDeviceLinks(parts: HandDeviceLinkParts): HandDeviceLin
 			if (last !== undefined) await stopServing(last, step);
 			for (const entry of held.values()) await step("transport", () => entry.transport.close());
 			held.clear();
-			evicted.clear();
 		},
 	};
 }
