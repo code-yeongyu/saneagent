@@ -120,7 +120,9 @@ function rebuildBashResultRenderComponent(
 }
 
 /** Shell renderers are shared by bash and powershell, which differ only in the prompt they display. */
-export function createShellRenderers(prompt: string): Pick<ToolDefinition<any, any>, "renderCall" | "renderResult"> {
+export function createShellRenderers(
+	prompt: string,
+): Pick<ToolDefinition<any, any>, "renderCall" | "renderResult" | "disposeRenderState"> {
 	return {
 		renderCall(args, _theme, context) {
 			const state = context.state;
@@ -156,6 +158,10 @@ export function createShellRenderers(prompt: string): Pick<ToolDefinition<any, a
 			);
 			component.invalidate();
 			return component;
+		},
+		disposeRenderState(state) {
+			if (state.interval) clearInterval(state.interval);
+			state.interval = undefined;
 		},
 	};
 }

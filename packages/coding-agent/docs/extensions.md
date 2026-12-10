@@ -3376,6 +3376,8 @@ See [examples/extensions/tool-override.ts](../examples/extensions/tool-override.
 
 **Rendering:** Built-in renderer inheritance is resolved per slot. Execution override and rendering override are independent. If your override omits `renderCall`, the built-in `renderCall` is used. If your override omits `renderResult`, the built-in `renderResult` is used. If your override omits both, the built-in renderer is used automatically (syntax highlighting, diffs, etc.). This lets you wrap built-in tools for logging or access control without reimplementing the UI.
 
+**Releasing render state:** If a renderer keeps timers or watchers in `context.state`, define `disposeRenderState(state)` to release them. It runs when the tool view is hidden (atomic tool output mode) or disposed; the renderers run again from the same `state` when the view is shown again. A returned component with a `dispose()` method is disposed at the same points.
+
 **Prompt metadata:** `promptSnippet` and `promptGuidelines` are not inherited from the built-in tool. If your override should keep those prompt instructions, define them on the override explicitly.
 
 **Your implementation must match the exact result shape**, including the `details` type. The UI and session logic depend on these shapes for rendering and state tracking.

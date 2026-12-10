@@ -3187,6 +3187,8 @@ export class InteractiveMode {
 	}
 
 	private renderCurrentSessionState(): void {
+		// Flushes pending argument reveals into their cards, so it runs before the chat disposes those cards.
+		this.clearPendingTools();
 		this.loadedResourcesContainer.clear();
 		this.chatContainer.clear();
 		this.pendingMessagesContainer.clear();
@@ -3201,7 +3203,6 @@ export class InteractiveMode {
 		this.streamingComponent = undefined;
 		this.streamingMessage = undefined;
 		this.assistantTextSegments.clear();
-		this.clearPendingTools();
 		this.clearToolHookStatuses();
 		// Queued, so the events the new subscription delivers render after the transcript they follow. Input the session
 		// still holds queued stays visible as queued after the repaint, not lost from view (senpi#6425).

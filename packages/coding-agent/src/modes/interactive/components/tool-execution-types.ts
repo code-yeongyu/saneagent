@@ -18,7 +18,12 @@ export type ToolExecutionResult = Omit<AgentToolResult<unknown>, "details"> & {
  * narrowing them here would make those definitions unassignable.
  */
 export interface ToolRenderers
-	extends Partial<Pick<ToolDefinition<any, any, any>, "name" | "label" | "description" | "parameters" | "execute">> {
+	extends Partial<
+		Pick<
+			ToolDefinition<any, any, any>,
+			"name" | "label" | "description" | "parameters" | "execute" | "disposeRenderState"
+		>
+	> {
 	renderShell?: "default" | "self";
 	renderCall?: (args: any, theme: Theme, context: ToolRenderContext<any, any>) => Component;
 	renderResult?: (

@@ -1446,6 +1446,9 @@ export interface ToolDefinition<TParams extends TSchema = TSchema, TDetails = un
 		theme: Theme,
 		context: ToolRenderContext<TState, Static<TParams>>,
 	) => Component;
+
+	/** Release resources the renderers keep in `state` (timers, watchers) when the tool view is hidden or disposed. */
+	disposeRenderState?: (state: TState) => void;
 }
 
 /** Resolve the effective search-exposure metadata for a tool definition. */

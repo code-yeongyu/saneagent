@@ -254,6 +254,31 @@ describe("InteractiveMode.showManagedToolStatus", () => {
 	});
 });
 
+test("flushes pending reveals before a rebuild disposes the chat cards", () => {
+	const order: string[] = [];
+	const fakeThis = {
+		loadedResourcesContainer: { clear: () => order.push("resources") },
+		chatContainer: { clear: () => order.push("chat") },
+		pendingMessagesContainer: { clear: () => order.push("pending-messages") },
+		compactionTransferAbortControllers: new Map(),
+		compactionQueueGeneration: 0,
+		streamingReveal: { stop: () => {} },
+		toolResultReveal: { stop: () => {} },
+		assistantTextSegments: new Map(),
+		clearPendingTools: () => order.push("reveal"),
+		clearToolHookStatuses: () => {},
+		renderInitialMessages: async () => {},
+		updatePendingMessagesDisplay: () => {},
+	};
+	const renderCurrentSessionState = Reflect.get(InteractiveMode.prototype, "renderCurrentSessionState") as (
+		this: typeof fakeThis,
+	) => void;
+
+	renderCurrentSessionState.call(fakeThis);
+
+	expect(order.indexOf("reveal")).toBeLessThan(order.indexOf("chat"));
+});
+
 describe("InteractiveMode terminal title state", () => {
 	beforeAll(() => {
 		initTheme("dark");
