@@ -18,6 +18,7 @@ import { stopHost } from "../../src/modes/rpc/host-stop.ts";
 import { reapProcessesUnder, waitForPidGone } from "../helpers/spawned-host-reaper.ts";
 import { waitForWindowsDaemonExit } from "../helpers/windows-daemon-exit.ts";
 import { probeSandboxHost } from "../helpers/rpc-sandbox-host.ts";
+import { windowsSystemEnvironment } from "../support/windows-system-env.ts";
 
 const cliEntry = join(import.meta.dirname, "..", "..", "src", "cli.ts");
 const sandboxes: HostCliSandbox[] = [];
@@ -121,7 +122,7 @@ export function runHostCli(
 			PATH: process.env.PATH ?? "",
 			HOME: process.env.HOME ?? "",
 			...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
-			...systemEnvironment(),
+			...windowsSystemEnvironment(),
 			SENPI_CODING_AGENT_DIR: sandbox.agentDir,
 			SENPI_RUNTIME: "bun",
 			PI_OFFLINE: "1",
@@ -167,28 +168,6 @@ export function runHostCli(
 		.finally(() => {
 			if (bootstrap instanceof Socket) bootstrap.destroy();
 		});
-}
-
-/**
- * win32 wiring the SPAWNED CLI itself cannot run without (its runtime resolves `SystemRoot` before
- * any of this code runs). Listed here rather than taken from the production allowlist, so the input
- * of the environment-scope case stays independent of the rule that case is about.
- */
-function systemEnvironment(): Record<string, string> {
-	if (process.platform !== "win32") return {};
-	const names = [
-		"SystemRoot",
-		"SystemDrive",
-		"windir",
-		"ComSpec",
-		"PATHEXT",
-		"TEMP",
-		"TMP",
-		"USERPROFILE",
-		"APPDATA",
-		"LOCALAPPDATA",
-	];
-	return Object.fromEntries(names.flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : [])));
 }
 
 /** The one JSON line the CLI contract promises: exactly one, and nothing else on stdout. */

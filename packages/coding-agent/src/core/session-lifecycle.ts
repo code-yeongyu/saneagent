@@ -4,6 +4,7 @@ import type { Goal } from "./extensions/builtin/goal/types.ts";
 import { LifecycleChildren } from "./lifecycle-children.ts";
 import { LifecycleLedger, type LifecyclePersistence } from "./lifecycle-ledger.ts";
 import { projectWaitItems } from "./lifecycle-wait-items.ts";
+import type { PendingHumanInput } from "./pending-human-input.ts";
 import { type DeadlineStopCapture, type RunStopFacts, sameStop, stopDetail } from "./lifecycle-stop.ts";
 import type { SessionActivitySnapshot } from "./session-activity.ts";
 import { lifecycleState, lifecycleTerminal } from "./session-lifecycle-reducer.ts";
@@ -164,10 +165,14 @@ export class SessionLifecycleController {
 		if (this.ledger.snapshot.seq > 0) this.ledger.checkpoint();
 	}
 
-	humanInput(at: string): void {
+	humanInput(at: string, pending?: PendingHumanInput): void {
 		this.admittingHuman = true;
+		// Prepares the next run's origin at once; `admissionSettled` clears it again when no run follows.
 		this.pendingHuman ||= !this.ledger.runActive;
-		this.ledger.humanInput(at);
+		// Input into an open epoch is written at once, to supersede a standing settle request durably (senpi#3980). Input
+		// that opens a new epoch is counted only once kept: one cancelled before acceptance leaves no record (senpi#8514).
+		if (pending === undefined || this.ledger.writesHumanInputAtOnce) this.ledger.humanInput(at);
+		else pending.onSettled((kept) => kept && this.ledger.humanInput(at));
 	}
 
 	/** A turn was admitted and its run is about to start. */

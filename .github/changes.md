@@ -1,3 +1,39 @@
+## 2026-12-11 - Knip export coverage finds the merge base on a dispatch of a branch (senpi#8505)
+
+### What changed
+
+- `.github/workflows/ci.yml`: outside a pull request, the `Knip export coverage` step of the `check` job (`Static checks`) also fetches the checked-out commit at each depth of its fetch loop, and after depth 4096 it fetches with `--unshallow`. Pull request runs and pushes to `main` resolve their merge base as before. `scripts/ci-knip-coverage-fetch.test.mjs` runs the step's own fetch shell against a local repository for a dispatch of a branch forked 4200 generations back, a pull request, and a push to `main`.
+
+### Why
+
+- On a `workflow_dispatch` of a branch the loop deepened only `origin/main`, so HEAD stayed the single grafted commit of the shallow checkout and `git merge-base` never resolved. Every dispatched full CI run of a branch failed `Static checks`.
+
+### Why an extension could not handle it
+
+- CI workflow steps are repository infrastructure, not runtime behavior an extension can reach.
+
+### Expected merge conflict zones
+
+- LOW: the `Knip export coverage` step and its comment in `ci.yml`.
+
+## 2026-12-10 - The release binary build runs on InstaBox CI (senpi#8490)
+
+### What changed
+
+- `.github/workflows/build-binaries.yml`: the `build` job runs on `instabox-large` (a fresh 8 vCPU / 16 GiB machine per job, deleted after it) instead of `ubuntu-latest`. The npm publish (`publish-npm.yml`), the native prebuilds and the smoke tests stay on GitHub's runners.
+
+### Why
+
+- A release's build waited in the account's shared hosted-runner pool behind PR CI (senpi#8489). Blacksmith serves GitHub organisations only, so it can't run this repository; InstaBox is allowed for this public repository's publish runs, and this workflow starts only from a tag push or a dispatch.
+
+### Why an extension could not handle it
+
+- Runner placement is a workflow setting; no extension point reaches GitHub Actions.
+
+### Expected merge conflict zones
+
+- LOW: the `build` job header of `.github/workflows/build-binaries.yml` (its `runs-on` line and the comment above it).
+
 ## 2026-12-09 - A failed coding-agent test shard uploads the scratch dirs its tests kept (senpi#8454)
 
 ### What changed

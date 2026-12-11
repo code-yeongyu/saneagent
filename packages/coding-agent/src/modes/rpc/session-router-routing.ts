@@ -33,6 +33,7 @@ import { code, detail, error } from "./session-router-errors.ts";
 import { answerListSessions, answerProtocolInfo, answerSubscriptionLimits } from "./session-router-host-reads.ts";
 import { acknowledgePrompt, otherRequestsSettled } from "./session-router-observation.ts";
 import { sweepDrain } from "./session-router-occupancy.ts";
+import { lateTurnRefusal } from "./session-drain-late-input.ts";
 import { openWithBarrier } from "./session-router-open.ts";
 import { claimSession, parkSession } from "./session-router-park.ts";
 import { syncRetainedRecord } from "./session-router-residency.ts";
@@ -87,6 +88,8 @@ function admitted(host: RouterContext, command: RpcCommand): Promise<RpcResponse
 		!(host.writer.currentConnection()?.startsWith("generation-route-") && command.expectedHostInstance !== undefined)
 	)
 		return Promise.resolve(error(command.id, command.type, "host_draining"));
+	const late = lateTurnRefusal(host, command);
+	if (late) return Promise.resolve(late);
 	// A warm holds no session and no path, so it stays out of the accounting a drain waits on (senpi#2314).
 	if (command.type === "warm")
 		return answerWarm(command, {

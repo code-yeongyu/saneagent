@@ -147,6 +147,7 @@ export async function startPresenceRig(options: { readonly presence?: boolean } 
 		},
 		open: (connection: string, cwd: string, sessionPath?: string) =>
 			request(connection, { type: "open_session", cwd, ...(sessionPath === undefined ? {} : { sessionPath }) }),
+		close: (connection: string, sessionId: string) => request(connection, { type: "close_session", sessionId }),
 		list: async (connection: string): Promise<readonly Wire[]> => {
 			const { sessions } = await request(connection, { type: "list_sessions" });
 			return Array.isArray(sessions) ? sessions : [];

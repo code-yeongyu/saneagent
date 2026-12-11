@@ -5,7 +5,7 @@
 // `{legacy:"7"}` is blocked by hook2, so its body never runs. trace.log (O5 tree) holds the order; the replaced result
 // and the block reason reach the next request (O1) and the transcript (O7).
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { resolveBun } from "../../../scripts/lib/common.mjs";
 import { FIXTURES } from "./support/case-run.mjs";
@@ -43,7 +43,9 @@ export default {
 		const command = (kind) => `.senpi/eq-node .senpi/eq-hook.mjs ${kind} trace.log`;
 		const setup = spawnSync(
 			resolveBun().command,
-			[join(E04, "write-hooks.ts"), run.box.cwd, command("pre"), command("post")],
+			// Trust is keyed by the hooks file's path under the engine's cwd, which is process.cwd(): the OS-resolved path.
+			// Hand the writer the same resolved path, or a box under a symlinked tmpdir (macOS /var) trusts nothing.
+			[join(E04, "write-hooks.ts"), realpathSync.native(run.box.cwd), command("pre"), command("post")],
 			{
 				encoding: "utf8",
 			},

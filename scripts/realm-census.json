@@ -4807,10 +4807,6 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/loop/store.ts#stores": {
-			"class": "per-copy-safe",
-			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
-		},
 		"packages/coding-agent/src/core/extensions/builtin/loop/tick-prompt.ts#AUTONOMOUS_FULL_BODY": {
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"
@@ -5426,10 +5422,6 @@
 		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#presetRules": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
-		},
-		"packages/coding-agent/src/core/extensions/builtin/permission-system/decide-target.ts#RESTRICTIVENESS": {
-			"class": "constant",
-			"reason": "lookup data literal; never written after load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/permission-system/dispatch-metadata.ts#identities": {
 			"class": "per-copy-safe",
@@ -7386,10 +7378,6 @@
 		"packages/coding-agent/src/core/session-sidecar-store.ts#mutationTails": {
 			"class": "per-copy-safe",
 			"reason": "promise chain or queue ordering this copy's own async work; a split only loses ordering between copies, holds no A1-A3 asset"
-		},
-		"packages/coding-agent/src/core/session-sidecar-store.ts#snapshots": {
-			"class": "per-copy-safe",
-			"reason": "derived-value cache; a split only recomputes or misses"
 		},
 		"packages/coding-agent/src/core/session-spawn-attestation.ts#ownIdentity": {
 			"class": "per-copy-safe",
@@ -12733,6 +12721,18 @@
 		"packages/ai/src/api/google-interactions-errors.ts#RPC_STATUS_CODES": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#ACTIONS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#RESTRICTIVENESS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts#narrowOnlyRules": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		}
 	}
 }

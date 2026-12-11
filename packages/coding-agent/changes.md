@@ -1,3 +1,40 @@
+## 2026-12-10 - The install lock's protobufjs override matches the root pin (senpi#8492)
+
+### What changed
+
+- `packages/coding-agent/package.json` `overrides`: `protobufjs` 7.6.5 -> 7.6.6, the same version as the root override; `packages/coding-agent/install-lock/package.json` follows and `packages/coding-agent/install-lock/package-lock.json` is regenerated to match.
+
+### Why
+
+- The engine tarball installs one copy of protobufjs (through `@google/genai`); 7.6.5 is affected by GHSA-vr58-973w-rrxh and GHSA-85hq-9rm8-3w8q (senpi#8491).
+
+### Why an extension could not handle it
+
+- The install lock and its manifest are not extension surfaces.
+
+### Expected merge conflict zones
+
+- LOW: the `protobufjs` line in the `overrides` block of `packages/coding-agent/package.json`.
+
+## 2026-12-10 - Two-line footer extension example (senpi#468, by @stevenahhh)
+
+### What changed
+
+- `examples/extensions/two-line-footer/`: a public-API-only example with compact path, token, cache, context, model, and generic extension-status rendering. Extension statuses are kept verbatim, sorted by key, and reserved at the right edge before left-side metrics are truncated; long paths are head-elided before session metadata is dropped.
+- `examples/extensions/README.md`: one catalog row. `test/examples/two-line-footer.test.ts`: the example's own tests.
+
+### Why
+
+- Users can opt into a denser two-row footer without core behavior changes or coupling status-producing extensions to one footer implementation.
+
+### Why an extension could not handle it
+
+- It is an extension: it uses `ctx.ui.setFooter()` and `footerData.getExtensionStatuses()` only; no core footer source changes.
+
+### Expected merge conflict zones
+
+- LOW: an isolated example directory, one test, one catalog row, and this record.
+
 ## 2026-12-08 - A heavy-run worker budget lowers the Vitest worker bound, never raises it (senpi#8011)
 
 ### What changed

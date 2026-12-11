@@ -7,7 +7,7 @@ import { type BrandProfile, brandProfile, envValue } from "./core/brand.ts";
 import { findNearestParentConfigDir } from "./nearest-parent-config.ts";
 import { resolveInstallPath } from "./runtime-snapshot/marker.ts";
 import { spawnProcessSync } from "./utils/child-process.ts";
-import { AGENT_DIR_GUARD_PATH_FORMS_KEY, normalizePath } from "./utils/paths.ts";
+import { AGENT_DIR_GUARD_PATH_FORMS_KEY, foldAgentDirGuardCase, normalizePath } from "./utils/paths.ts";
 import { stripBom } from "./utils/text.ts";
 
 // =============================================================================
@@ -697,7 +697,8 @@ let cachedAccountHome: string | undefined;
 
 /**
  * The real account home from the account database, read once per process. When that lookup fails the guard fails
- * closed on `$HOME` instead of switching itself off.
+ * closed on `$HOME` instead of switching itself off. Bun answers `$HOME` for this lookup, which is why
+ * `guardedHomes` adds the home the test harness recorded (senpi#8527).
  */
 function accountHome(): string {
 	if (cachedAccountHome === undefined) {
@@ -714,8 +715,9 @@ function accountHome(): string {
 
 /**
  * Throws `RealAgentDirInTestError` when a senpi test run (`SENPI_TEST_AGENT_DIR_GUARD=1`) resolves an agent
- * directory inside the real user's brand config directory. The real home comes from the account
- * database, not `$HOME`, so a test that redirects `$HOME` to a temp dir still resolves freely.
+ * directory inside the real user's brand config directory. On Node the real home comes from the account
+ * database, not `$HOME`, so a test that redirects `$HOME` to a temp dir still resolves freely; `guardedHomes`
+ * covers Bun.
  */
 export function assertAgentDirAllowedInTests(
 	agentDir: string,
@@ -753,14 +755,25 @@ function isInRealConfigDirInTests(
 	lookupHome: AccountHomeLookup,
 ): boolean {
 	if (!isGuardedTestRun(env) || env.SENPI_TEST_USE_REAL_AGENT_DIR === "1") return false;
-	const home = lookupHome();
 	const targets = guardPathForms(path);
-	for (const configDir of new Set([...KNOWN_BRAND_CONFIG_DIRS, activeConfigDirName])) {
-		for (const root of guardPathForms(join(home, configDir))) {
-			if (targets.some((target) => target === root || target.startsWith(root + sep))) return true;
-		}
-	}
-	return false;
+	const configDirs = [...new Set([...KNOWN_BRAND_CONFIG_DIRS, activeConfigDirName])];
+	return guardedHomes(env, lookupHome).some((home) =>
+		configDirs.some((configDir) =>
+			guardPathForms(join(home, configDir)).some((root) =>
+				targets.some((target) => target === root || target.startsWith(root + sep)),
+			),
+		),
+	);
+}
+
+/**
+ * The homes whose config directories are refused: this process's account lookup, and the home senpi's test harness
+ * recorded before any test redirected `$HOME` (`scripts/test-agent-dir.mjs`). Bun answers `$HOME` for the lookup,
+ * so without the recorded home a redirected `$HOME` hides the real account's config directory there (senpi#8527).
+ */
+function guardedHomes(env: NodeJS.ProcessEnv, lookupHome: AccountHomeLookup): readonly string[] {
+	const recorded = env.SENPI_TEST_AGENT_DIR_GUARD_HOME;
+	return recorded ? [...new Set([lookupHome(), recorded])] : [lookupHome()];
 }
 
 type GuardPathForms = (path: string) => readonly string[];
@@ -769,10 +782,14 @@ function isGuardPathForms(value: unknown): value is GuardPathForms {
 	return typeof value === "function";
 }
 
-/** The forms the test preload's canonicalization gives a path; without it, the absolute path as written. */
+/**
+ * The forms the test preload's canonicalization gives a path. A process a test spawns has no preload, and a hook may
+ * answer nothing: both compare the absolute path as written, case-folded where the file system is (senpi#8526).
+ */
 function guardPathForms(path: string): readonly string[] {
 	const installed: unknown = Reflect.get(globalThis, AGENT_DIR_GUARD_PATH_FORMS_KEY);
-	return isGuardPathForms(installed) ? installed(path) : [resolve(path)];
+	const forms = isGuardPathForms(installed) ? installed(path) : [];
+	return forms.length > 0 ? forms : [foldAgentDirGuardCase(resolve(path))];
 }
 
 /** Get the agent config directory (e.g., ~/.senpi/agent/) */

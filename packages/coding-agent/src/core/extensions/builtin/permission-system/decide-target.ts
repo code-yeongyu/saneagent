@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { isPresetRule } from "./config.ts";
+import { isPresetRule, lastMatchNarrowed, RESTRICTIVENESS } from "./config.ts";
 import { currentPathFacts, type PathFacts } from "./path-facts.ts";
 import { evaluate, evaluateExternalSpelling, evaluateWithIdentity, type IdentityMatcher } from "./evaluate.ts";
 import { type IdentityInput, PATH_PERMISSIONS } from "./identity-decision.ts";
@@ -36,9 +36,6 @@ export interface DecisionContext {
 	identityMatcher(permission: string, identity: IdentityInput | undefined): IdentityMatcher | undefined;
 }
 
-/** deny > ask > allow. */
-const RESTRICTIVENESS: Readonly<Record<Rule["action"], number>> = { allow: 0, ask: 1, deny: 2 };
-
 const unresolvedPattern = (code: string) => `(path could not be resolved: ${code})`;
 
 export function decideTarget(
@@ -52,10 +49,13 @@ export function decideTarget(
 ): Decision {
 	const identity = permission === "external_directory" ? undefined : options.identity;
 	const matchesIdentity = context.identityMatcher(permission, identity);
+	// An untrusted project's rules only narrow the layers before them (senpi#8333).
 	const evaluateTarget = (ruleset: Ruleset) =>
-		preserveAncestry
-			? evaluateExternalSpelling(target, ruleset, canonicalCase)
-			: evaluateWithIdentity(permission, target, ruleset, matchesIdentity);
+		lastMatchNarrowed(ruleset, (rules) =>
+			preserveAncestry
+				? evaluateExternalSpelling(target, rules, canonicalCase)
+				: evaluateWithIdentity(permission, target, rules, matchesIdentity),
+		);
 	const evaluateApproved = (approvedRuleset: Ruleset) =>
 		preserveAncestry
 			? evaluate(permission, approvedTarget, approvedRuleset)

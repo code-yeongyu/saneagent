@@ -1,3 +1,41 @@
+## 2026-12-10 - Google per-user quota Interactions API (senpi#8487)
+
+### What changed
+
+- `packages/ai/src/types.ts`: `KnownApi` gains `google-interactions`, and `ApiOptionsMap` maps it to `GoogleInteractionsOptions` from the new fork-only `api/google-interactions.ts`.
+- `packages/ai/src/compat.ts`: `BUILTIN_APIS` registers `googleInteractionsApi()`, so compaction, `/btw` and other compat consumers reach the stream for the new provider.
+
+### Why
+
+- senpi#8485: the Google per-user quota route (Google AI Ultra plan) serves models only through `interactions:createPerUserQuota`, a step-based SSE protocol that none of the existing Google APIs speak.
+
+### Why an extension could not handle it
+
+- The known API ids, their option types and the compat API registry are owned by `packages/ai`; an extension-registered API never reaches the compat registry (see the compaction note on `pi.registerProvider`).
+
+### Expected merge conflict zones
+
+- LOW: the `KnownApi` union and `ApiOptionsMap` in `packages/ai/src/types.ts`; the `BUILTIN_APIS` list in `packages/ai/src/compat.ts`.
+
+## 2026-12-10 - Google per-user quota loader registration and SecretStore export (senpi#8486)
+
+### What changed
+
+- `packages/ai/src/bun-oauth.ts`: registers `createGooglePerUserQuotaOAuth` as the bundled `googlePerUserQuota` loader.
+- `packages/ai/src/index.ts`: exports the `SecretStore` type (new `auth/secret-store.ts`), the seam apps back with the OS keyring.
+
+### Why
+
+- senpi#8485: the standalone binary must reach the new flow, and apps must implement the keyring seam it requires.
+
+### Why an extension could not handle it
+
+- The bundled loader table and the package root barrel are owned by `packages/ai`.
+
+### Expected merge conflict zones
+
+- LOW: the loader object in `packages/ai/src/bun-oauth.ts`; the auth export lines of `packages/ai/src/index.ts`.
+
 ## 2026-12-08 - Requests name their account; sign-out is per account (senpi#8390)
 
 ### What changed

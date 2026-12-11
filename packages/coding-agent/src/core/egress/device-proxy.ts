@@ -29,7 +29,7 @@ import {
 	planDispatch,
 	type StoredRequest,
 } from "./device-proxy-request.ts";
-import { createAbortion, nextKeyBackoffMs, stepWaits } from "./device-proxy-waits.ts";
+import { nextKeyBackoffMs, stepWaits } from "./device-proxy-waits.ts";
 import type { EgressCallRow } from "./ledger-schema.ts";
 
 type DoneReason = Extract<AssistantMessageEvent, { type: "done" }>["reason"];
@@ -49,8 +49,7 @@ interface StepRun {
 
 export function createDeviceProxyEgress(deps: DeviceProxyEgressDeps): DeviceProxyEgress {
 	const { ledger, route, host } = deps;
-	const abortion = createAbortion();
-	const waitsOf = (run: StepRun) => stepWaits(run.out, host, run.step, run.signal, abortion);
+	const waitsOf = (run: StepRun) => stepWaits(run.out, host, run.step, run.signal);
 	const callContext = (run: StepRun, deviceId: DeviceId) => ({
 		out: run.out,
 		model: run.model,
@@ -62,7 +61,6 @@ export function createDeviceProxyEgress(deps: DeviceProxyEgressDeps): DeviceProx
 		clock: deps.clock,
 		bounds: deps.bounds,
 		signal: run.signal,
-		abortion,
 		claim: deps.claims.current,
 		live: run.live,
 	});
