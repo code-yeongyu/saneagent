@@ -66,8 +66,7 @@ export {
 /** The layout this build writes. A directory without the marker predates it and is never touched. */
 export const HOST_DAEMON_LAYOUT = 2;
 
-/** Absolute daemon directory handed to a spawned host, which binds a private socket of its own. */
-export const HOST_DAEMON_DIR_ENV = "SENPI_RPC_HOST_DAEMON_DIR";
+export { HOST_DAEMON_DIR_ENV } from "./host-identity-env.ts";
 
 /** The `endpoint.json` schema this build writes; readers accept any record that names its socket. */
 export const ENDPOINT_REGISTRY_VERSION = 1;

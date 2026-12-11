@@ -34,6 +34,7 @@ import { HandoffAnnouncement } from "./host-handoff-announcement.ts";
 import { reopenHandoverParkedSessions } from "./host-handover-reopen.ts";
 import { performIdleHandover } from "./host-handover-wire.ts";
 import { publishHostInstanceId } from "./host-identity-env.ts";
+import { installSupervisedHostLogPrefix } from "./host-supervisor-log.ts";
 import { listenForSuccessor } from "./predecessor-endpoint.ts";
 import { authRecord } from "./rpc-auth-proof.ts";
 import { EXPECTED_RUNTIME_BUILD_ID_ENV } from "./host-idle-handover.ts";
@@ -146,6 +147,8 @@ const WINDOWS_SHUTDOWN_DISPOSE_BOUND_MS = 10_000;
  */
 
 export async function runMultiSessionHost(options: MultiSessionHostOptions): Promise<never> {
+	// A supervised host child writes the endpoint's shared stderr.log; its supervisor named the generation (senpi#8515).
+	installSupervisedHostLogPrefix();
 	// Before any session exists, so every child the host ever starts inherits the system directories (senpi#8027).
 	await normalizeHostSystemPath();
 	return runAsHostGenerationProcess(() =>

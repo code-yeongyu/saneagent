@@ -25,6 +25,12 @@ export const HOST_GENERATION_ENV = "SENPI_RPC_HOST_GENERATION";
 export const HOST_INSTANCE_ID_ENV = "SENPI_RPC_HOST_INSTANCE_ID";
 
 /**
+ * Absolute daemon directory handed to a spawned host, which binds a private socket of its own. Owned here so the
+ * import-time bootstrap can tell a supervised host child without loading the daemon-path graph (senpi#8515).
+ */
+export const HOST_DAEMON_DIR_ENV = "SENPI_RPC_HOST_DAEMON_DIR";
+
+/**
  * The startup-event hand-off (senpi#4602): which attempt, role and budget a producer reports for on its
  * startup pipe. Set only on a coordinated launch; the producer consumes it at load, so it is never inherited.
  */
