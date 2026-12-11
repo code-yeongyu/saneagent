@@ -1,3 +1,21 @@
+## 2026-12-11 - The test-run config-dir guard folds case in every guarded process (senpi#8526)
+
+### What changed
+
+- `packages/coding-agent/src/config.ts`: `guardPathForms` uses the forms of the test preload's hook when it answers any; otherwise (no hook, as in every process a test spawns, or an empty answer) the absolute path as written, case-folded on win32 and darwin through `foldAgentDirGuardCase`.
+
+### Why
+
+- Without the hook the guard compared paths as written, so on Windows and macOS a case variant of the real config directory (`~/.SENPI/agent`) was not refused in a spawned CLI, host or kernel, or in another package's tests. A hook that answered an empty list switched the guard off for that path.
+
+### Why an extension could not handle it
+
+- The guard runs inside `getAgentDir()` and the settings writer, before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the test-run guard block of `config.ts` is fork-only.
+
 ## 2026-12-08 - `--hand` caps the transports it parks for returning devices (senpi#8353)
 
 ### What changed

@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.11-2] - 2026-12-11
 
 ### Breaking Changes
 
@@ -9,6 +9,10 @@
 ### Changed
 
 ### Fixed
+
+- A long streaming turn no longer retains every event it has streamed until the turn ends ([#8521](https://github.com/code-yeongyu/senpi/pull/8521))
+- A long run no longer keeps one abort listener, and the tool result it raced, per tool call ([#8523](https://github.com/code-yeongyu/senpi/pull/8523))
+- A prepared tool call no longer keeps its settled result reachable through an abort listener on the run signal ([#8530](https://github.com/code-yeongyu/senpi/pull/8530))
 
 ### Removed
 

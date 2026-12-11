@@ -1,5 +1,23 @@
 # changes
 
+## 2026-12-11 - `foldAgentDirGuardCase` sits beside the guard's hook key (senpi#8526)
+
+### What changed
+
+- `packages/coding-agent/src/utils/paths.ts`: `foldAgentDirGuardCase(path)` lowercases on win32 and darwin and returns the path unchanged elsewhere. `config.ts` and `test/support/agent-dir-guard-path-forms.ts` both use it.
+
+### Why
+
+- Case folding is a string operation, so the guard can apply it without the preload's synchronous canonicalization. One definition keeps the product fallback and the test hook from drifting apart.
+
+### Why an extension could not handle it
+
+- It is a helper of the core test-run guard, and `config.ts` cannot take it from a module that imports `config.ts`.
+
+### Expected merge conflict zones
+
+- LOW: one new export after `AGENT_DIR_GUARD_PATH_FORMS_KEY`.
+
 ## 2026-11-22 - Handle-inherit clearing caches a failed loader and rejects -2 (senpi#7310)
 
 ### What changed

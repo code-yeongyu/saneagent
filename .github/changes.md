@@ -1,3 +1,21 @@
+## 2026-12-11 - The config-dir guard tests run on the Windows and macOS runners (senpi#8526)
+
+### What changed
+
+- `.github/workflows/ci.yml`: `Windows combined` and `macOS combined` each run a `Test-run config-dir guard tests` step (`6246-project-settings-real-home.test.ts`, `4753-agent-directory-command.test.ts`). Each job cap grows by its step's cap (28 to 30, 104 to 109).
+
+### Why
+
+- The guard's case-variant and directory-link cases run only on a case-insensitive file system, and neither platform job ran those two files, so they never ran in CI.
+
+### Why an extension could not handle it
+
+- CI job layout is repository configuration.
+
+### Expected merge conflict zones
+
+- MEDIUM: the `.github/workflows/ci.yml` job graph whenever upstream restructures its CI.
+
 ## 2026-12-11 - Knip export coverage finds the merge base on a dispatch of a branch (senpi#8505)
 
 ### What changed

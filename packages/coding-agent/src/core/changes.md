@@ -1,3 +1,41 @@
+## 2026-12-11 - A session announces its own disposal (senpi#8531)
+
+### What changed
+
+- `packages/coding-agent/src/core/agent-session.ts`: new `AgentSession.onDispose(listener)`, returning its remover. Listeners run once at the end of `dispose()`, after the session manager is released; any number coexist, and a throwing listener is logged (`dispose_listener_failed`) without failing the dispose.
+
+### Why
+
+- A headless engine must forget a session the host closed (senpi#8522): its presence otherwise tracked, and kept pausing, every session it ever served. A runtime factory only sees the session object, and the only way to learn its end was to overwrite `session.dispose`, which a second wrapper or a caller holding the original method silently bypasses.
+
+### Why an extension could not handle it
+
+- The presence binding lives in the host, outside any extension; the session's end is core lifecycle, and `session_shutdown` reaches only extensions loaded in that session.
+
+### Expected merge conflict zones
+
+- LOW: the private field block near `_toolContextDisposers` and the tail of `AgentSession.dispose()` in `packages/coding-agent/src/core/agent-session.ts`.
+
+## 2026-12-11 - An input cancelled before acceptance leaves no lifecycle record (senpi#8514)
+
+### What changed
+
+- `packages/coding-agent/src/core/agent-session.ts`: `prompt()` reports a person's input that carries a cancellation `signal` with a pending outcome (`HumanInputAdmittedEvent.pending`). The outcome is kept when the input is accepted or ends on its own, and withdrawn when the signal aborts first. On abort, the input hold ends after every abort listener ran, so the prompt-start claim is released before the lifecycle recomputes.
+- `packages/coding-agent/src/core/pending-human-input.ts` (new): `PendingHumanInput` / `HumanInputOutcome`, settled once.
+- `packages/coding-agent/src/core/lifecycle-human-input.ts`, `packages/coding-agent/src/core/lifecycle-session-binding.ts`, `packages/coding-agent/src/core/session-lifecycle.ts`, `packages/coding-agent/src/core/lifecycle-ledger.ts`: the lifecycle prepares the run origin at once. A pending input that would open a new epoch bumps `humanInputRevision` only when it is kept. Input into an open epoch is still written at once, so it supersedes a standing settle request durably (senpi#3980).
+
+### Why
+
+- A draining host answered an abandoned prompt "Nothing was recorded; send it again." while the transcript gained a `session-lifecycle` `running` record with a bumped `humanInputRevision`, so a parked session ended in a turn that never ran.
+
+### Why an extension could not handle it
+
+- The human-input seam, the input hold and the lifecycle ledger are session-core internals with no extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `agent-session.ts` `prompt()` entry (the human-input report and the input hold) and `_humanInputAdmitted`.
+
 ## 2026-12-11 - A live session holder re-publishes a record another process removed (senpi#8510)
 
 ### What changed

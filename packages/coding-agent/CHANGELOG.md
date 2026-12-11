@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.11-2] - 2026-12-11
 
 ### Breaking Changes
 
@@ -9,6 +9,13 @@
 ### Changed
 
 ### Fixed
+
+- An untrusted project's own `permission` allow rules (for example `"bash": "allow"` in `.senpi/settings.json`) can no longer run anything without a prompt that your preset or rules ask for. They are ignored with a warning that names them, and the project's ask and deny rules apply only where they are stricter than your own (a project `ask` no longer turns your `deny` into a prompt); a trusted project keeps every rule. A permission action other than exactly `allow`, `ask` or `deny` (for example `"Allow"` or `true`) is treated as `ask` in every settings layer, with a warning that names it ([#8338](https://github.com/code-yeongyu/senpi/pull/8338))
+- An rpc host generation draining past its handoff grace now refuses a new `prompt` (or `whenIdle: "start"` input) to an idle session with `handoff_preflight_expired` before recording anything and parks that session on the next drain pass. A preflight still open is failed only after its own wait reaches the grace, and an abandoned input leaves no `session-lifecycle` entry in the transcript ([#8514](https://github.com/code-yeongyu/senpi/issues/8514))
+- The prompt-cache keep-alive no longer holds a second copy of every reopened session's context until its first turn ends ([#8528](https://github.com/code-yeongyu/senpi/pull/8528))
+- A long compaction summary stream, a device-proxied provider call and a digest wait no longer keep every event, frame or abort listener they handled until the stream, call or signal ends ([#8529](https://github.com/code-yeongyu/senpi/pull/8529))
+- A long-running host no longer keeps the loop and terminal sidecar state of every session it served, and a headless engine no longer keeps tracking (and pausing) sessions it closed ([#8531](https://github.com/code-yeongyu/senpi/pull/8531))
+- In a senpi test run, the guard that refuses the real config directory now also refuses a case variant of it on Windows and macOS in processes a test spawns ([#8526](https://github.com/code-yeongyu/senpi/issues/8526))
 
 ### Removed
 

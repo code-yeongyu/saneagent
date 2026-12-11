@@ -1,3 +1,39 @@
+## 2026-12-11 - A tool call no longer leaves its abort listener on the run's signal (senpi#8523)
+
+### What changed
+
+- `packages/agent/src/agent-loop.ts`: `abortRelease` (formerly `abortReleasePromise`) returns the abort promise together with a `release` that removes its listener from the run's signal; `executePreparedToolCall` calls it once the race between the tool and the abort settles.
+
+### Why
+
+- Each tool call added an abort listener to the run's signal and never removed it, so a run kept one listener per call for its whole life, each holding its promise, the race's reaction and the result it settled with (senpi#8522, oh-my-openagent#16561).
+
+### Why an extension could not handle it
+
+- The race between a tool's execution and the run's abort is inside the agent loop; no extension point wraps it.
+
+### Expected merge conflict zones
+
+- LOW: `abortRelease` and the race in `executePreparedToolCall` in `packages/agent/src/agent-loop.ts`.
+
+## 2026-12-11 - A streaming turn no longer keeps every event it streamed (senpi#8521)
+
+### What changed
+
+- `packages/agent/src/agent-loop.ts`: `readNextAssistantEvent` adds one abort listener per read and removes it when the read settles, instead of racing every read against one per-turn `abortPromise`. `createAssistantEventReader` no longer creates that promise, and its `dispose` is gone with it.
+
+### Why
+
+- The per-turn `abortPromise` settles only on abort, so each `Promise.race` left a reaction on it holding the event that read returned, partial message included. An RPC host's memory grew with every streamed event of a long turn: heap snapshots of a draining host showed about 49,000 retained promises and reactions every 10 minutes with four streaming sessions (oh-my-openagent#16561).
+
+### Why an extension could not handle it
+
+- The read loop over the provider stream is the agent loop itself; no extension point sits between a read and its abort.
+
+### Expected merge conflict zones
+
+- MEDIUM: `createAssistantEventReader` and `readNextAssistantEvent` in `packages/agent/src/agent-loop.ts`, and the turn's `try`/`finally` that used to call the reader's `dispose`, now removed and its body dedented.
+
 ## 2026-12-08 - Tool lanes re-issue a call refused at an older epoch (senpi#6034)
 
 ### What changed

@@ -1,3 +1,21 @@
+## 2026-12-11 - Codex retry sleeps remove their abort listener (senpi#8522)
+
+### What changed
+
+- `packages/ai/src/api/openai-codex-responses.ts`: the local `sleep` copy is deleted; the SSE retry loop waits with `utils/sleep.ts` (with `operationSignal` when the caller passed no signal), and an abort observed in the retry catch is reported as "Request was aborted" as before.
+
+### Why
+
+- The local copy added an abort listener per retry sleep and never removed it when the delay elapsed, so a caller signal that outlives the request collected one listener per retry (senpi#8522).
+
+### Why an extension could not handle it
+
+- The retry loop is internal to the provider's stream function; no extension point reaches its waits.
+
+### Expected merge conflict zones
+
+- LOW: the two `await sleep(...)` calls in the SSE retry loop and the import block of `openai-codex-responses.ts`.
+
 ## 2026-12-08 - SIWC cut-off answers say how to recover (senpi#8386)
 
 ### What changed

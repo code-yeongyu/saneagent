@@ -1,3 +1,23 @@
+## 2026-12-11 - A drain past its grace refuses turn input before recording it (senpi#8514)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-drain-late-input.ts` (new), `packages/coding-agent/src/modes/rpc/session-router-routing.ts`: once the drain has run for the whole handoff grace, a `prompt` or `steer`/`follow_up` with `whenIdle: "start"` to an idle open session is answered `handoff_preflight_expired` before it is admitted. The session is marked in `refusedParks`, and the next drain pass parks it even while an open in flight holds every other park back.
+- `packages/coding-agent/src/modes/rpc/prompt-preflights.ts`, `packages/coding-agent/src/modes/rpc/connection-handler.ts`, `packages/coding-agent/src/modes/rpc/session-binding.ts`: bindings expose `openPreflights()` handles instead of `abandonPreflights()`.
+- `packages/coding-agent/src/modes/rpc/session-router-occupancy.ts`, `packages/coding-agent/src/modes/rpc/session-router-context.ts`, `packages/coding-agent/src/modes/rpc/session-router-types.ts`, `packages/coding-agent/src/modes/rpc/multi-session-host.ts`, `packages/coding-agent/src/modes/rpc/session-drain.ts`: `drainOnce` parks refused sessions before its wait on an open in flight. Each open preflight's wait counts from the first drain pass that saw it. It ends at the grace, or at the latest one grace before the retirement deadline (`handoffRetireMs`).
+
+### Why
+
+- The #8061 bound counted the grace from the drain's start. Once it passed, every 50 ms pass abandoned every open preflight, so a prompt sent minutes after the grace was failed within milliseconds although its own preflight barely ran.
+
+### Why an extension could not handle it
+
+- Command routing and the handoff drain are host internals with no extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `session-router-routing.ts` `admitted()` and `session-router-occupancy.ts` `abandonOverduePreflights`.
+
 ## 2026-12-11 - A draining generation retires at its deadline; `host stop --all` (senpi#8511)
 
 ### What changed

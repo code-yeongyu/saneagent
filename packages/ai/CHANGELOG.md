@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.11-2] - 2026-12-11
 
 ### Breaking Changes
 
@@ -9,6 +9,8 @@
 ### Changed
 
 ### Fixed
+
+- Cursor attempts, the Cursor drain and retry waits, and Codex retry sleeps no longer leave an abort listener on the caller's signal ([#8530](https://github.com/code-yeongyu/senpi/pull/8530))
 
 ### Removed
 
