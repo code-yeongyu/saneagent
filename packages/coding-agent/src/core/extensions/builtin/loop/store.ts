@@ -69,8 +69,6 @@ export class UnsupportedLoopStoreVersionError extends UnsupportedSidecarStoreVer
 /** Mutation callback. May be async; its result becomes the next persisted state. */
 export type LoopStateMutation = (current: LoopState) => LoopState | Promise<LoopState>;
 
-const stores = new Map<string, SidecarStore<LoopState>>();
-
 export function loopStateFilePath(ref: LoopStoreRef): string {
 	return sidecarFilePath(ref);
 }
@@ -79,19 +77,15 @@ function emptyLoopState(sessionId: string): LoopState {
 	return { version: LOOP_STATE_VERSION, sessionId, entries: {}, activeDynamicId: null, updatedAt: 0 };
 }
 
+/** A store keeps no state, so none is cached: a host holds nothing per session it once served (senpi#8522). */
 function storeFor(ref: LoopStoreRef): SidecarStore<LoopState> {
-	const filePath = loopStateFilePath(ref);
-	const existing = stores.get(filePath);
-	if (existing !== undefined) return existing;
-	const store = createSidecarStore<LoopState>({
+	return createSidecarStore<LoopState>({
 		baseDir: ref.baseDir,
 		sessionId: ref.sessionId,
 		version: LOOP_STATE_VERSION,
 		tempPrefix: "loop",
 		parse: parseLoopPayload,
 	});
-	stores.set(filePath, store);
-	return store;
 }
 
 function remapLoopStoreError(error: unknown): never {
@@ -123,14 +117,6 @@ export async function readLoopState(ref: LoopStoreRef): Promise<LoopState | null
 /** Like {@link readLoopState}, but returns an empty state when nothing is persisted. */
 export async function loadLoopState(ref: LoopStoreRef): Promise<LoopState> {
 	return (await readLoopState(ref)) ?? emptyLoopState(ref.sessionId);
-}
-
-/**
- * Last successfully loaded or written state for this ref, for synchronous consumers
- * (status line, tick attribution). Undefined until the store has been touched.
- */
-export function snapshotLoopState(ref: LoopStoreRef): LoopState | undefined {
-	return storeFor(ref).snapshot();
 }
 
 /**

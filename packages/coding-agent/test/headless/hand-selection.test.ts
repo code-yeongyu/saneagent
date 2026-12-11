@@ -630,6 +630,7 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 				});
 				order.push("tracked");
 			},
+			untrack: async () => {},
 			machineOffline: async () => {},
 			machineOnline: async () => {},
 			view: () => ({}) as never,
