@@ -1425,12 +1425,20 @@ async function prepareResolvedToolCall(
  * idle, and every queued prompt parks behind the session work barrier while the
  * TUI shows "Running <tool>" with a dead ESC.
  */
-function abortReleasePromise(signal: AbortSignal | undefined): Promise<typeof ABORTED> | undefined {
+function abortRelease(
+	signal: AbortSignal | undefined,
+): { readonly aborted: Promise<typeof ABORTED>; readonly release: () => void } | undefined {
 	if (signal === undefined) return undefined;
-	if (signal.aborted) return Promise.resolve(ABORTED);
-	return new Promise<typeof ABORTED>((resolve) => {
-		signal.addEventListener("abort", () => resolve(ABORTED), { once: true });
+	if (signal.aborted) return { aborted: Promise.resolve(ABORTED), release: () => {} };
+	// The listener goes when the call settles: one per call left on the run's signal kept every call's race, and the
+	// result it settled with, for the whole run (senpi#8522).
+	let release = (): void => {};
+	const aborted = new Promise<typeof ABORTED>((resolve) => {
+		const onAbort = (): void => resolve(ABORTED);
+		signal.addEventListener("abort", onAbort, { once: true });
+		release = () => signal.removeEventListener("abort", onAbort);
 	});
+	return { aborted, release };
 }
 
 /** Options for {@link runToolCall}. */
@@ -1482,8 +1490,10 @@ async function executePreparedToolCall(
 			if (!acceptingUpdates) return;
 			updateEvents.push(Promise.resolve(onUpdate(partialResult)));
 		});
-		const abortRelease = abortReleasePromise(signal);
-		const settled = abortRelease ? await Promise.race([execution, abortRelease]) : await execution;
+		const release = abortRelease(signal);
+		const settled = release
+			? await Promise.race([execution, release.aborted]).finally(release.release)
+			: await execution;
 		if (settled === ABORTED) {
 			void Promise.resolve(execution).catch(() => undefined);
 			acceptingUpdates = false;
