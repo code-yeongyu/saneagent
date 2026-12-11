@@ -95,18 +95,35 @@ async function drainOnce(host: RouterContext): Promise<void> {
 	host.onEmptyExit?.();
 }
 
+/** Whether this generation's drain has run for its whole handoff grace (senpi#8061). */
+export function pastHandoffGrace(host: RouterContext): boolean {
+	return host.drainStartedAt !== undefined && host.idleNow() - host.drainStartedAt >= host.handoffGraceMs;
+}
+
 /**
- * senpi#8061: a prompt the drain waited on for the whole handoff grace without its preflight answering (a hung model,
+ * senpi#8061: a prompt the drain waited on for a whole handoff grace without its preflight answering (a hung model,
  * auth or extension step) is cancelled and failed to its client, so it can never pin this generation. Its session parks
  * on a later pass, once that failure is answered and the prompt has left `pendingPrompts`. A prompt whose turn already
  * started is not a preflight: its run is never cut short.
+ *
+ * senpi#8514: the wait is each preflight's own, counted from the first pass that saw it (the drain's start for one
+ * acknowledged before it), so a fresh input is never failed by an old drain's age. It still ends one grace before the
+ * retirement deadline, so the client hears the failure before the generation retires (senpi#8511).
  */
 function abandonOverduePreflights(host: RouterContext): void {
-	if (host.drainStartedAt === undefined || host.idleNow() - host.drainStartedAt < host.handoffGraceMs) return;
-	for (const binding of host.bindings.values()) binding.abandonPreflights?.();
+	if (host.drainStartedAt === undefined) return;
+	const now = host.idleNow();
+	const retiring = now - host.drainStartedAt >= host.handoffRetireMs - host.handoffGraceMs;
+	for (const binding of host.bindings.values()) {
+		for (const preflight of binding.openPreflights?.() ?? []) {
+			const since = host.preflightsSeenAt.get(preflight) ?? now;
+			host.preflightsSeenAt.set(preflight, since);
+			if (retiring || now - since >= host.handoffGraceMs) preflight.abandon();
+		}
+	}
 }
 
-function parkForHandoff(
+export function parkForHandoff(
 	host: RouterContext,
 	sessionId: string,
 	reason: "handoff_parked" | "session_dir_removed",
@@ -159,7 +176,7 @@ export function sweepIdleSessions(host: RouterContext): Promise<void> {
  * A request the host still owes `sessionId` an outcome for. A `prompt` leaves `activeRequests` once its handler returns,
  * before its preflight starts the turn: until then only the binding's unsettled prompts show it (senpi#8057).
  */
-function requestInFlight(host: RouterContext, sessionId: string): boolean {
+export function requestInFlight(host: RouterContext, sessionId: string): boolean {
 	return host.activeRequests.has(sessionId) || (host.bindings.get(sessionId)?.pendingPrompts?.().length ?? 0) > 0;
 }
 

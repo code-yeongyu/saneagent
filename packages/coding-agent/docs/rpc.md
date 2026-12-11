@@ -2092,11 +2092,17 @@ client's sessions. A GENERATION HANDOFF replaces the process while its sessions 
    A `prompt` the host acknowledged (its `queued` record) whose preflight has not started the turn yet is still
    in flight: the drain parks that session only once the prompt has started its turn (which then runs here as
    its last) or been answered, so an accepted prompt is never dropped by the park (senpi#8057). That wait is bounded
-   by the handoff grace (`SENPI_RPC_HANDOFF_GRACE_MS`, default 10 minutes, counted from the start of the drain): a
-   preflight still running when it ends (a hung model, auth or extension step) is cancelled before its turn can start,
-   its `prompt` is answered `success: false` with `errorCode: "handoff_preflight_expired"` (nothing of it was recorded;
-   send it again to the successor), and the session parks. A turn that already started is never cut short
-   (senpi#8061).
+   by the handoff grace (`SENPI_RPC_HANDOFF_GRACE_MS`, default 10 minutes), counted for each preflight on its own:
+   from the start of the drain for one acknowledged before it, from its acknowledgement for one acknowledged during
+   it, and never past one grace before the retirement deadline (`SENPI_RPC_HANDOFF_RETIRE_MS`). A preflight still
+   running when its wait ends (a hung model, auth or extension step) is cancelled before its turn can start, its
+   `prompt` is answered `success: false` with `errorCode: "handoff_preflight_expired"` (nothing of it was recorded:
+   no message and no `session-lifecycle` entry; send it again to the successor), and the session parks. A turn that
+   already started is never cut short (senpi#8061, senpi#8514).
+   Once the drain has run for the whole grace, a `prompt` or a `steer`/`follow_up` with `whenIdle: "start"` sent to
+   an idle session the generation still holds is refused with the same `errorCode: "handoff_preflight_expired"`
+   before the session sees it, and that session is parked at once, so the client reattaches to the successor and
+   sends it there. Input into a turn that is still running is admitted as before (senpi#8514).
    While the successor is still taking over (parks it has not reopened yet, or a predecessor that still runs),
    its `list_sessions` answer carries `handover: { pending, predecessor_draining }` beside `sessions`: the
    listing is not yet the endpoint's whole set, so a reader must not treat a missing session as gone. The field

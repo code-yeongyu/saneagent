@@ -10,6 +10,7 @@ import type { InheritedHandover } from "./host-handover-reopen.ts";
 import { DEFAULT_HANDOFF_GRACE_MS } from "./host-lifecycle-policy.ts";
 
 import { PromptAnswerers } from "./prompt-answerer.ts";
+import type { PromptPreflight } from "./prompt-preflights.ts";
 import type { RpcHostKernelMemory } from "./rpc-types.ts";
 
 import { createRpcSessionBinding, type RpcSessionBinding } from "./session-binding.ts";
@@ -121,10 +122,14 @@ export class RouterContext {
 	drainTimer: ReturnType<typeof setInterval> | undefined;
 
 	draining = false;
-	/** When this generation began its handoff drain, on `idleNow`'s clock; the preflight deadline counts from here. */
+	/** When this generation began its handoff drain, on `idleNow`'s clock. */
 	drainStartedAt: number | undefined;
 	/** The drain's wait on a prompt still in preflight (senpi#8061, `RpcSessionIdlePolicy.handoffGraceMs`). */
 	readonly handoffGraceMs: number;
+	/** When the supervisor retires a generation still draining (senpi#8511, `RpcSessionIdlePolicy.handoffRetireMs`). */
+	readonly handoffRetireMs: number;
+	/** When a drain pass first saw each open preflight, on `idleNow`'s clock: its own wait counts from here (senpi#8514). */
+	readonly preflightsSeenAt = new WeakMap<PromptPreflight, number>();
 	/** A conditional drain admits no further requests, including on already accepted connections. */
 	conditionalDrain = false;
 
@@ -227,6 +232,7 @@ export class RouterContext {
 		this.onTelemetryContainmentLost = idle?.onTelemetryContainmentLost ?? exitForTelemetryContainment;
 		this.onHandoffParked = idle?.onHandoffParked;
 		this.handoffGraceMs = idle?.handoffGraceMs ?? DEFAULT_HANDOFF_GRACE_MS;
+		this.handoffRetireMs = idle?.handoffRetireMs ?? Number.POSITIVE_INFINITY;
 		this.handoverParkedDir = idle?.handoverParkedDir;
 		this.canExitWhenEmpty = idle?.canExitWhenEmpty;
 		writer.status.setSource(registryStatusSource(registry));

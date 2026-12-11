@@ -61,6 +61,11 @@ export interface RpcSessionIdlePolicy {
 	 */
 	handoffGraceMs?: number;
 	/**
+	 * How long after its drain began the supervisor retires this generation (senpi#8511). An open preflight is failed one
+	 * grace before it, so its client hears the failure first (senpi#8514). Absent, no retirement deadline applies.
+	 */
+	handoffRetireMs?: number;
+	/**
 	 * Endpoint daemon directory the drain appends the handoff-parked residency record to
 	 * (senpi#3282), so the successor reopens exactly the set this host held resident. Absent,
 	 * the park is not persisted (the old behavior).
