@@ -163,5 +163,21 @@ describe("read-only agent-directory command", () => {
 				expect(tree(box.home)).toEqual(before);
 			},
 		);
+
+		// senpi#8527: Bun answers `$HOME` for the account lookup, so the harness records the real home and the guard
+		// protects that one too. A redirected `$HOME` must not hide the account's config directory.
+		it("refuses the recorded account home's config directory when HOME points elsewhere", () => {
+			const box = fixture({ branded: true });
+			const account = join(box.root, "account-home");
+			box.env.SENPI_TEST_AGENT_DIR_GUARD = "1";
+			box.env.SENPI_TEST_AGENT_DIR_GUARD_HOME = account;
+			box.env.OMO_CODING_AGENT_DIR = join(account, ".omo", "agent");
+			const before = tree(box.home);
+			const result = run(entry, box);
+			expect(result.status, result.stderr).toBe(1);
+			expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, code: "selection_failed" });
+			expect(result.stderr).toMatch(/^senpi test guard: refused the real agent directory [^\n]+\n$/);
+			expect(tree(box.home)).toEqual(before);
+		});
 	});
 });
