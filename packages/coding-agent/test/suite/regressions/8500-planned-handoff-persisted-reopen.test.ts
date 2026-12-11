@@ -51,16 +51,19 @@ const restartContinued = (saved: SessionManager): void => {
 const holdsOf = (h: Harness) => h.session.holds.map(({ key, data }) => ({ key, data }));
 
 describe("a person-kind run reopened on the successor (senpi#8500)", () => {
-	it.each(SENDERS)("$name: a planned cut sends the next provider request with no client or input", async ({ sender }) => {
-		const { base, file } = await killedMidRun((saved) => {
-			delivered(sender)(saved);
-			drained(saved);
-		});
-		const { h, turn } = await reopenContinued(base, file);
-		await within(turn, TURN_MS, "the continued run's turn");
-		expect(h.faux.state.callCount).toBe(1);
-		expect(h.session.holds).toEqual([]);
-	});
+	it.each(SENDERS)(
+		"$name: a planned cut sends the next provider request with no client or input",
+		async ({ sender }) => {
+			const { base, file } = await killedMidRun((saved) => {
+				delivered(sender)(saved);
+				drained(saved);
+			});
+			const { h, turn } = await reopenContinued(base, file);
+			await within(turn, TURN_MS, "the continued run's turn");
+			expect(h.faux.state.callCount).toBe(1);
+			expect(h.session.holds).toEqual([]);
+		},
+	);
 
 	it.each(SENDERS)("$name: a crash cut stays held for a person", async ({ sender }) => {
 		const { base, file } = await killedMidRun(delivered(sender));
