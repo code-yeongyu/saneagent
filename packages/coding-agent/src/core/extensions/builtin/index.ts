@@ -19,6 +19,7 @@ import gptAccountExtension from "./gpt-account.ts";
 import gptApplyPatchExtension from "./gpt-apply-patch/index.ts";
 import handoffHintExtension from "./handoff-hint/index.ts";
 import helpExtension from "./help/index.ts";
+import minimalFooterExtension from "./minimal-footer.ts";
 import herdrExtension from "./herdr/index.ts";
 import historySearchExtension from "./history-search/index.ts";
 import hooksExtension from "./hooks/index.ts";
@@ -127,6 +128,8 @@ export const builtinExtensions: BuiltinExtensionFactory[] = [
 	{ id: "compaction", factory: compactionExtension },
 	{ id: "history-search", factory: historySearchExtension },
 	{ id: "help", factory: helpExtension },
+	// Footer-only UI: reads model, context usage and statuses; registers /footer. Order is not load-bearing.
+	{ id: "minimal-footer", factory: minimalFooterExtension },
 	{ id: "import-repro", factory: importReproExtension },
 	{ id: "repository-identity", factory: repositoryIdentityExtension },
 	{ id: "websearch", factory: websearchExtension },
