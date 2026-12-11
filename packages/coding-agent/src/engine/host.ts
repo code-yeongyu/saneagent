@@ -65,6 +65,8 @@ export interface HostStopInput extends HostEndpointInput {
 	readonly immediate?: boolean;
 	/** A hard stop of exactly this generation; never with `drain`. */
 	readonly expected_generation?: HostStopGeneration;
+	/** A hard stop of every live generation of the endpoint, each named in the answer (senpi#8511). */
+	readonly all?: boolean;
 }
 
 export interface HostHandoffInput extends HostEndpointInput {
@@ -162,6 +164,8 @@ function invalidInput(operation: HostOperation): string | undefined {
 		if (operation.if_idle === true && (operation.drain !== true || operation.instance === undefined))
 			return "if_idle requires drain and instance";
 		if (operation.immediate === true && operation.drain === true) return "immediate is for a hard stop, not drain";
+		if (operation.all === true && (operation.drain === true || operation.expected_generation !== undefined))
+			return "all stops every generation; it takes neither drain nor expected_generation";
 		if (operation.expected_generation !== undefined && operation.drain === true)
 			return "expected_generation is for a hard stop, not drain";
 		if (operation.wait_ms !== undefined && (!Number.isSafeInteger(operation.wait_ms) || operation.wait_ms <= 0))
@@ -201,6 +205,7 @@ async function hostRequest(operation: HostOperation, socket: string | undefined)
 				target,
 				drain: operation.drain === true,
 				...(operation.if_idle === true && { ifIdle: true }),
+				...(operation.all === true && { all: true }),
 				force: operation.force === true,
 				immediate: operation.immediate === true,
 				...(operation.expected_generation !== undefined && { expectedGeneration: operation.expected_generation }),

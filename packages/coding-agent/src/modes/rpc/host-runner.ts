@@ -82,6 +82,8 @@ export type HostRequest =
 			readonly target: HostTarget;
 			readonly drain: boolean;
 			readonly ifIdle?: boolean;
+			/** Every live generation of the endpoint, not only the current one (senpi#8511). */
+			readonly all?: boolean;
 			readonly force: boolean;
 			/** An owner's stop: no stall wait for the child (senpi#7811). */
 			readonly immediate?: boolean;

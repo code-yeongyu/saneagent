@@ -30,6 +30,7 @@ import { isIdentityRefusal, probeOrIdentityRefusal } from "./host-identity-refus
 import type { RpcEndpointAuthErrorCode } from "./rpc-auth-proof.ts";
 import { rpcKeyRoot, withRpcKeyRoot } from "./rpc-auth-client.ts";
 import type { HostProtocolInfo } from "./host-protocol-info.ts";
+import { type StopAllResult, stopAllGenerations } from "./host-stop-all.ts";
 import { type DrainHostResult, drainHost } from "./host-stop-drain.ts";
 import { compareStopGeneration, type HostStopGeneration } from "./host-stop-generation.ts";
 import { writeStopIntent } from "./host-stop-intent.ts";
@@ -153,6 +154,46 @@ async function stopHostLocked(options: StopHostOptions): Promise<StopHostResult>
 	// Its circuit breaker deliberately leaves these records intact while the child might be alive.
 	if (!delivered) await releaseGeneration(paths, { instanceId: target.instanceId, pid: target.pid });
 	return { action: "stopped", pid: target.pid };
+}
+
+/** The hard-stop options that apply to every generation at once: no named, bound or drained generation. */
+export type StopAllHostsOptions = Omit<
+	StopHostOptions,
+	"drain" | "ifIdle" | "instanceId" | "waitMs" | "expectedGeneration"
+>;
+
+/**
+ * Hard-stops every proven live generation of the endpoint, not only the current one (senpi#8511), behind the same
+ * occupancy gate as a single hard stop. Under the ensure lock, so an ensure or handoff cannot publish a generation
+ * this stop never sees.
+ */
+export function stopAllHosts(options: StopAllHostsOptions): Promise<StopAllResult | StopRefusal> {
+	return withRpcKeyRoot(rpcKeyRoot({}, options.agentDir), async () => {
+		const release = await acquireHostEnsureLock(options.socket, startupEnvelope(childStalledStopMaxMs()).lockWait);
+		try {
+			return await stopAllLocked(options);
+		} finally {
+			await release();
+		}
+	});
+}
+
+async function stopAllLocked(options: StopAllHostsOptions): Promise<StopAllResult | StopRefusal> {
+	const paths = createHostDaemonPaths({
+		socket: options.socket,
+		...(options.agentDir ? { agentDir: options.agentDir } : {}),
+	});
+	const timeoutMs = options.timeoutMs ?? 10_000;
+	const host = await probeOrIdentityRefusal(() => probeProtocolInfo(options.socket, timeoutMs));
+	if (isIdentityRefusal(host)) return { action: "refuse", reason: host.refused, detail: host.detail };
+	const sessions = await probeOrIdentityRefusal(() => probeSessionCount(options.socket, timeoutMs));
+	if (isIdentityRefusal(sessions)) return { action: "refuse", reason: sessions.refused, detail: sessions.detail };
+	const refusal = occupancyRefusal(options.force === true, host !== undefined, sessions);
+	if (refusal !== undefined) return refusal;
+	return stopAllGenerations(paths, options.socket, {
+		signal: signalGeneration,
+		...(options.immediate === true && { immediate: true }),
+	});
 }
 
 type StopRefusal = Extract<StopHostResult, { action: "refuse" }>;
