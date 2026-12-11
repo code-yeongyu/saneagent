@@ -4107,10 +4107,6 @@
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/config-reload/log.ts#SENSITIVE_TEXT": {
-			"class": "per-copy-safe",
-			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
-		},
 		"packages/coding-agent/src/core/extensions/builtin/config-reload/protocol.ts#CONFIG_WATCH_CHANGED": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
@@ -7187,10 +7183,6 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/retry-fallback/log.ts#SENSITIVE_TEXT": {
-			"class": "per-copy-safe",
-			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
-		},
 		"packages/coding-agent/src/core/retry-fallback/log.ts#retirements": {
 			"class": "realm-registry",
 			"reason": "fallback-log-retirements/v1: two copies starting on one agent dir share one first-start removal per log path, so the later one cannot delete lines the earlier one wrote (senpi#6351)"
@@ -7208,6 +7200,10 @@
 			"reason": "lookup collection filled at load; never written after load"
 		},
 		"packages/coding-agent/src/core/sensitive-output.ts#ENV_ASSIGNMENT": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/sensitive-output.ts#LOG_CREDENTIAL_TEXT": {
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
@@ -7262,10 +7258,6 @@
 		"packages/coding-agent/src/core/session-log.ts#DEBUG_PREFIX": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
-		},
-		"packages/coding-agent/src/core/session-log.ts#SENSITIVE_TEXT": {
-			"class": "per-copy-safe",
-			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
 		"packages/coding-agent/src/core/session-manager.ts#DEFERRED_FILE_LOAD": {
 			"class": "constant",
