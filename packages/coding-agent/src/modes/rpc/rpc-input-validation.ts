@@ -3,6 +3,7 @@ import { clientMessageIdentitySchema } from "../../core/client-message-identity.
 import { isTelemetryConsent } from "../../core/telemetry-consent.ts";
 import { MAX_TOOL_BARRIER_ID_LENGTH, toolBarrierSpecError } from "../../core/tool-barrier.ts";
 import { admitExternalMessageFieldError } from "./admit-external-message-wire.ts";
+import { HOST_MINTED_ID_PREFIX } from "./client-admission-record.ts";
 import { validatePauseCommand } from "./pause-command-validation.ts";
 
 export const MAX_RPC_MESSAGE_CHARACTERS = 1_000_000;
@@ -97,6 +98,14 @@ export function rpcCommandPayloadError(command: unknown): string | undefined {
 		!clientMessageIdentitySchema.safeParse(value).success
 	) {
 		return "clientMessageId and clientTurnId must be non-empty strings of at most 256 characters.";
+	}
+	// The host mints ids under this prefix and never echoes them back, so a client id must not borrow it (senpi#8533).
+	if (
+		(value.type === "prompt" || value.type === "steer" || value.type === "follow_up") &&
+		typeof value.clientMessageId === "string" &&
+		value.clientMessageId.startsWith(HOST_MINTED_ID_PREFIX)
+	) {
+		return `clientMessageId must not start with "${HOST_MINTED_ID_PREFIX}", which is reserved for host-minted ids.`;
 	}
 	if (
 		(value.type === "prompt" || value.type === "steer" || value.type === "follow_up") &&
