@@ -26,8 +26,9 @@ afterEach(() => {
 	}
 	closeChatGptSubscriptionWebSocketSessions();
 	resetChatGptSubscriptionWebSocketDebugStats();
-	vi.useRealTimers();
+	// Restore spies first: a spy taken on a fake setTimeout would otherwise put the fake back after useRealTimers().
 	vi.restoreAllMocks();
+	vi.useRealTimers();
 });
 
 function mockToken(accountId = "acc_test"): string {
