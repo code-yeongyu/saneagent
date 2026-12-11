@@ -322,7 +322,6 @@ export class TerminalManifestWriter {
 		} catch (error) {
 			if (!(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")) throw error;
 		}
-		this.store.clear();
 	}
 
 	#persist(): Promise<void> {

@@ -47,12 +47,9 @@ export interface SidecarStore<T> {
 	read(): Promise<T | null>;
 	write(state: T): Promise<void>;
 	mutate(fn: (current: T | null) => T | Promise<T>): Promise<T>;
-	snapshot(): T | undefined;
-	clear(): void;
 }
 
 const mutationTails = new Map<string, Promise<void>>();
-const snapshots = new Map<string, unknown>();
 
 export function encodedSessionId(sessionId: string): string {
 	return encodeURIComponent(sessionId);
@@ -64,7 +61,8 @@ export function sidecarFilePath(ref: SidecarStoreRef): string {
 
 /**
  * Creates a per-session store bound to `baseDir/<encoded session id>.json`.
- * Two stores for the same file share the mutation tail and snapshot cache.
+ * Two stores for the same file share the mutation tail. A store keeps no state of its own,
+ * so nothing outlives the session that read or wrote it (senpi#8522).
  */
 export function createSidecarStore<T>(options: CreateSidecarStoreOptions<T>): SidecarStore<T> {
 	const ref: SidecarStoreRef = { baseDir: options.baseDir, sessionId: options.sessionId };
@@ -78,15 +76,12 @@ export function createSidecarStore<T>(options: CreateSidecarStoreOptions<T>): Si
 			if (isFileSystemError(error, "ENOENT")) return null;
 			throw error;
 		}
-		const state = parsePayload(raw, options, ref);
-		snapshots.set(filePath, state);
-		return state;
+		return parsePayload(raw, options, ref);
 	}
 
 	async function write(state: T): Promise<void> {
 		await mkdir(dirname(filePath), { recursive: true });
 		await writeAtomic(filePath, `${JSON.stringify(state, null, 2)}\n`, options.tempPrefix);
-		snapshots.set(filePath, state);
 	}
 
 	function mutate(fn: (current: T | null) => T | Promise<T>): Promise<T> {
@@ -102,10 +97,6 @@ export function createSidecarStore<T>(options: CreateSidecarStoreOptions<T>): Si
 		read,
 		write,
 		mutate,
-		snapshot: () => snapshots.get(filePath) as T | undefined,
-		clear: () => {
-			snapshots.delete(filePath);
-		},
 	};
 }
 
