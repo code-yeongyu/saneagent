@@ -9240,7 +9240,11 @@ export class AgentSession {
 
 	/** The interrupted-run hold; on a reopen after a restart it names why a cut continuation stays held (senpi#7079). */
 	private _addInterruptedRunHold(): void {
-		const data = restartHoldData(this._sessionStartEvent.continued === true, () => this.sessionManager.getBranchStructure());
+		const data = restartHoldData(
+			this._sessionStartEvent.continued === true,
+			() => this.sessionManager.getBranchStructure(),
+			this._engineTurnHold.getHold(HOST_DRAIN_HOLD_KEY) !== undefined,
+		);
 		this._engineTurnHold.addHold("session_hold", { key: "interrupted-run", ...(data === undefined ? {} : { data }) });
 	}
 

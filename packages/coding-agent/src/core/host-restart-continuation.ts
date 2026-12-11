@@ -2,8 +2,10 @@
  * What a host restart released on a session that was live when the previous host ended (senpi#7020). The restart
  * owns two holds and nothing else: the superseded host's drain hold (`HOST_DRAIN_HOLD_KEY`), and the interrupted-run
  * hold over a run the restart cut short, when the engine started that run. A run a person started waits for that
- * person. A continuation of a cut run is continued again when it made progress before the next cut, up to
- * `RESTART_CONTINUATION_LIMIT` continuations without new input, so a crash loop stops (senpi#7079).
+ * person, unless the host's own planned generation change cut it: a session the superseded generation's drain held
+ * (`HOST_DRAIN_HOLD_KEY`) continues its cut run whoever started it (senpi#8500). A continuation of a cut run is
+ * continued again when it made progress before the next cut, up to `RESTART_CONTINUATION_LIMIT` continuations without
+ * new input, so a crash loop stops (senpi#7079).
  */
 import { ENGINE_TURN_START_ENTRY_TYPE, isUserDirectedTurn, resetsEngineTurnHistory } from "./engine-turn-limit.ts";
 import type { SessionHold } from "./engine-turn-hold.ts";
@@ -65,11 +67,11 @@ function isNewInput(entry: SessionEntry): boolean {
 
 /**
  * Whether the run the restart cut continues. Continuations of a cut run are walked past to the run's own start: a run
- * the engine started continues, a run a person started does not. A run whose newest model response ended in an error
- * was not cut by the restart: it had already stopped, so continuing it only repeats that request (senpi#7449).
- * Continuations since the newest input are counted.
+ * the engine started continues, a run a person started continues only when `planned` (the host's own generation change
+ * cut it, senpi#8500). A run whose newest model response ended in an error was not cut by the restart: it had already
+ * stopped, so continuing it only repeats that request (senpi#7449). Continuations since the newest input are counted.
  */
-function restartVerdict(branch: readonly SessionEntry[]): RestartVerdict {
+function restartVerdict(branch: readonly SessionEntry[], planned: boolean): RestartVerdict {
 	let continuations = 0;
 	let progressed = false;
 	let lastResponse: string | undefined;
@@ -86,7 +88,7 @@ function restartVerdict(branch: readonly SessionEntry[]): RestartVerdict {
 		else if (isPersonDelivery(entry)) engineStarted = false;
 		else if (entry.type === "custom" && entry.customType === ENGINE_TURN_START_ENTRY_TYPE) engineStarted = true;
 	}
-	if (engineStarted !== true) return { continue: false };
+	if (engineStarted === undefined || (engineStarted === false && !planned)) return { continue: false };
 	if (lastResponse === "error") return { continue: false, reason: "ended_on_provider_error" };
 	if (continuations === 0) return { continue: true };
 	if (!progressed) return { continue: false, reason: "repeated_restart_no_progress" };
@@ -106,9 +108,10 @@ function restartVerdict(branch: readonly SessionEntry[]): RestartVerdict {
 export function restartHoldData(
 	continued: boolean,
 	branch: () => readonly SessionEntry[],
+	planned: boolean,
 ): { readonly reason: RestartHoldReason } | undefined {
 	if (!continued) return undefined;
-	const verdict = restartVerdict(branch());
+	const verdict = restartVerdict(branch(), planned);
 	return verdict.continue || verdict.reason === undefined ? undefined : { reason: verdict.reason };
 }
 
@@ -121,7 +124,8 @@ export function restartRelease(
 	branch: () => readonly SessionEntry[],
 ): { readonly resume: true; readonly interruptedRun: boolean } | { readonly release: readonly string[] } | undefined {
 	const restartKeys = new Set([HOST_DRAIN_HOLD_KEY]);
-	if (holds.some((hold) => hold.key === INTERRUPTED_RUN_HOLD_KEY) && restartVerdict(branch()).continue)
+	const planned = holds.some((hold) => hold.key === HOST_DRAIN_HOLD_KEY);
+	if (holds.some((hold) => hold.key === INTERRUPTED_RUN_HOLD_KEY) && restartVerdict(branch(), planned).continue)
 		restartKeys.add(INTERRUPTED_RUN_HOLD_KEY);
 	const restartHolds = holds.filter((hold) => restartKeys.has(hold.key));
 	if (restartHolds.length === 0) return undefined;
