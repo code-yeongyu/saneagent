@@ -771,110 +771,104 @@ async function streamAssistantResponse(
 			normalizeTimeoutMs(config.streamStartTimeoutMs),
 			liveness,
 		);
-		try {
-			while (true) {
-				const next = await eventReader.next();
-				if (next.done) break;
-				requestSilence.activity();
-				const event = next.value;
-				if (isAssistantProgress(event)) {
-					await sink?.(event);
-					continue;
-				}
-				switch (event.type) {
-					case "start":
-						responseTiming.started();
+		while (true) {
+			const next = await eventReader.next();
+			if (next.done) break;
+			requestSilence.activity();
+			const event = next.value;
+			if (isAssistantProgress(event)) {
+				await sink?.(event);
+				continue;
+			}
+			switch (event.type) {
+				case "start":
+					responseTiming.started();
+					partialMessage = event.partial;
+					context.messages.push(partialMessage);
+					addedPartial = true;
+					await emit(
+						carryAssistantCapture(event, {
+							type: "message_start",
+							message: snapshotAtPush(event, partialMessage),
+							streaming: true,
+						}),
+					);
+					break;
+
+				case "text_start":
+				case "text_delta":
+				case "text_end":
+				case "thinking_start":
+				case "thinking_delta":
+				case "thinking_end":
+				case "toolcall_start":
+				case "toolcall_delta":
+				case "toolcall_end":
+					if (partialMessage) {
 						partialMessage = event.partial;
-						context.messages.push(partialMessage);
-						addedPartial = true;
+						responseTiming.observe(event);
+						let timingProgress: AssistantProgress | undefined;
+						if (
+							event.type === "thinking_start" ||
+							event.type === "thinking_delta" ||
+							event.type === "thinking_end"
+						) {
+							let timing = thinkingTiming.get(event.contentIndex);
+							if (event.type === "thinking_start" && timing === undefined) {
+								timing = { startedAt: Date.now() };
+								thinkingTiming.set(event.contentIndex, timing);
+							}
+							if (event.type === "thinking_end" && timing !== undefined) timing.endedAt = Date.now();
+							const block = partialMessage.content[event.contentIndex];
+							if (block?.type === "thinking" && timing !== undefined) {
+								block.startedAt = timing.startedAt;
+								if (timing.endedAt !== undefined) block.endedAt = timing.endedAt;
+								// Stamped after provider capture: it amends this event's seed or end block, so it follows it.
+								if (getAssistantCapture(event) && event.type !== "thinking_delta")
+									timingProgress = Object.freeze({
+										type: "message_block_metadata",
+										contentIndex: event.contentIndex,
+										...timing,
+									});
+							}
+						}
+						context.messages[context.messages.length - 1] = partialMessage;
 						await emit(
 							carryAssistantCapture(event, {
-								type: "message_start",
+								type: "message_update",
+								assistantMessageEvent: event,
 								message: snapshotAtPush(event, partialMessage),
-								streaming: true,
 							}),
 						);
-						break;
-
-					case "text_start":
-					case "text_delta":
-					case "text_end":
-					case "thinking_start":
-					case "thinking_delta":
-					case "thinking_end":
-					case "toolcall_start":
-					case "toolcall_delta":
-					case "toolcall_end":
-						if (partialMessage) {
-							partialMessage = event.partial;
-							responseTiming.observe(event);
-							let timingProgress: AssistantProgress | undefined;
-							if (
-								event.type === "thinking_start" ||
-								event.type === "thinking_delta" ||
-								event.type === "thinking_end"
-							) {
-								let timing = thinkingTiming.get(event.contentIndex);
-								if (event.type === "thinking_start" && timing === undefined) {
-									timing = { startedAt: Date.now() };
-									thinkingTiming.set(event.contentIndex, timing);
-								}
-								if (event.type === "thinking_end" && timing !== undefined) timing.endedAt = Date.now();
-								const block = partialMessage.content[event.contentIndex];
-								if (block?.type === "thinking" && timing !== undefined) {
-									block.startedAt = timing.startedAt;
-									if (timing.endedAt !== undefined) block.endedAt = timing.endedAt;
-									// Stamped after provider capture: it amends this event's seed or end block, so it follows it.
-									if (getAssistantCapture(event) && event.type !== "thinking_delta")
-										timingProgress = Object.freeze({
-											type: "message_block_metadata",
-											contentIndex: event.contentIndex,
-											...timing,
-										});
-								}
-							}
-							context.messages[context.messages.length - 1] = partialMessage;
-							await emit(
-								carryAssistantCapture(event, {
-									type: "message_update",
-									assistantMessageEvent: event,
-									message: snapshotAtPush(event, partialMessage),
-								}),
-							);
-							if (timingProgress) await sink?.(timingProgress);
-						}
-						break;
-
-					case "done":
-					case "error": {
-						const finalMessage = settleStopReason(normalizeTerminalAssistantMessage(await result(), event));
-						stampTiming(finalMessage);
-						if (addedPartial) {
-							context.messages[context.messages.length - 1] = finalMessage;
-						} else {
-							context.messages.push(finalMessage);
-						}
-						if (!addedPartial) {
-							await emit(
-								carryAssistantCapture(
-									event,
-									{
-										type: "message_start",
-										message: { ...finalMessage },
-									},
-									finalMessage,
-								),
-							);
-						}
-						await emit(
-							carryAssistantCapture(event, { type: "message_end", message: finalMessage }, finalMessage),
-						);
-						return { message: finalMessage, providerToolResults };
+						if (timingProgress) await sink?.(timingProgress);
 					}
+					break;
+
+				case "done":
+				case "error": {
+					const finalMessage = settleStopReason(normalizeTerminalAssistantMessage(await result(), event));
+					stampTiming(finalMessage);
+					if (addedPartial) {
+						context.messages[context.messages.length - 1] = finalMessage;
+					} else {
+						context.messages.push(finalMessage);
+					}
+					if (!addedPartial) {
+						await emit(
+							carryAssistantCapture(
+								event,
+								{
+									type: "message_start",
+									message: { ...finalMessage },
+								},
+								finalMessage,
+							),
+						);
+					}
+					await emit(carryAssistantCapture(event, { type: "message_end", message: finalMessage }, finalMessage));
+					return { message: finalMessage, providerToolResults };
 				}
 			}
-		} finally {
-			eventReader.dispose();
 		}
 
 		const finalMessage = settleStopReason(await result());
@@ -956,7 +950,6 @@ const ABORTED = Symbol("aborted");
 
 type AssistantEventReader = {
 	next(): Promise<IteratorResult<AssistantRecord>>;
-	dispose(): void;
 };
 
 const MAX_ABORT_REASON_CHARS = 500;
@@ -1073,21 +1066,6 @@ function createAssistantEventReader(
 	let sawFirstEvent = false;
 	// Provider silence since the last public event: internal progress records re-arm neither bound.
 	let silentMs = 0;
-	let removeAbortListener: (() => void) | undefined;
-	let abortPromise: Promise<typeof ABORTED> | undefined;
-
-	if (signal !== undefined) {
-		if (signal.aborted) {
-			abortPromise = Promise.resolve(ABORTED);
-		} else {
-			abortPromise = new Promise<typeof ABORTED>((resolve) => {
-				const abortHandler = () => resolve(ABORTED);
-				signal.addEventListener("abort", abortHandler, { once: true });
-				removeAbortListener = () => signal.removeEventListener("abort", abortHandler);
-			});
-		}
-	}
-
 	return {
 		next: async () => {
 			if (signal?.aborted) {
@@ -1108,7 +1086,6 @@ function createAssistantEventReader(
 				iterator,
 				readTimeoutMs === undefined ? undefined : Math.max(1, readTimeoutMs - silentMs),
 				makeTimeoutError,
-				abortPromise,
 				onIdleTimeout,
 				stream,
 				signal,
@@ -1124,7 +1101,6 @@ function createAssistantEventReader(
 			}
 			return result;
 		},
-		dispose: () => removeAbortListener?.(),
 	};
 }
 
@@ -1132,13 +1108,12 @@ async function readNextAssistantEvent(
 	iterator: AsyncIterator<AssistantRecord>,
 	idleTimeoutMs: number | undefined,
 	makeTimeoutError: (timeoutMs: number) => Error,
-	abortPromise: Promise<typeof ABORTED> | undefined,
 	onIdleTimeout?: (error: Error) => void,
 	stream?: Pick<AssistantMessageEventStream, "hasPendingLocalWork">,
 	signal?: AbortSignal,
 	keepAlive?: { liveness: TransportLiveness; windowMs: number },
 ): Promise<IteratorResult<AssistantRecord>> {
-	if (idleTimeoutMs === undefined && abortPromise === undefined) {
+	if (idleTimeoutMs === undefined && signal === undefined) {
 		return iterator.next();
 	}
 
@@ -1146,14 +1121,26 @@ async function readNextAssistantEvent(
 	let settled = false;
 
 	return new Promise<IteratorResult<AssistantRecord>>((resolve, reject) => {
+		// One listener per read, removed when the read settles: racing every read against one promise that only abort
+		// settles left a reaction holding each streamed event for the whole turn (oh-my-openagent#16561).
+		const onAbort = (): void => {
+			closeAssistantIterator(iterator);
+			settle(() => reject(abortError(signal?.reason)));
+		};
 		const settle = (complete: () => void): void => {
 			if (settled) return;
 			settled = true;
 			if (timeout !== undefined) {
 				clearTimeout(timeout);
 			}
+			signal?.removeEventListener("abort", onAbort);
 			complete();
 		};
+		if (signal?.aborted) {
+			onAbort();
+			return;
+		}
+		signal?.addEventListener("abort", onAbort, { once: true });
 
 		if (idleTimeoutMs !== undefined) {
 			const onIdleDeadline = () => {
@@ -1181,16 +1168,8 @@ async function readNextAssistantEvent(
 			timeout = setTimeout(onIdleDeadline, idleTimeoutMs);
 		}
 
-		const next = abortPromise ? Promise.race([iterator.next(), abortPromise]) : iterator.next();
-		void next.then(
-			(result) => {
-				if (result === ABORTED) {
-					closeAssistantIterator(iterator);
-					settle(() => reject(abortError(signal?.reason)));
-					return;
-				}
-				settle(() => resolve(result));
-			},
+		void iterator.next().then(
+			(result) => settle(() => resolve(result)),
 			(error: unknown) => settle(() => reject(error)),
 		);
 	});
