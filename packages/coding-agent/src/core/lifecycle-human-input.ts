@@ -1,8 +1,10 @@
 import type { AgentSession } from "./agent-session.ts";
+import type { PendingHumanInput } from "./pending-human-input.ts";
 
 export interface HumanInputAdmission {
 	readonly kind: "prompt" | "steer" | "follow_up" | "answer" | "resume";
 	readonly at: string;
+	readonly pending?: PendingHumanInput;
 }
 
 /**
@@ -17,6 +19,7 @@ export function bindLifecycleHumanInput(
 		listener({
 			kind: event.kind,
 			at: new Date(event.at).toISOString(),
+			...(event.pending === undefined ? {} : { pending: event.pending }),
 		}),
 	);
 }

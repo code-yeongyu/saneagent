@@ -45,14 +45,14 @@ export function shouldRetryCursorStream(options: {
 export async function waitForCursorStreamRetry(delayMs: number, signal?: AbortSignal): Promise<void> {
 	if (delayMs <= 0 || signal?.aborted) return;
 	await new Promise<void>((resolve) => {
-		const timer = setTimeout(resolve, delayMs);
-		signal?.addEventListener(
-			"abort",
-			() => {
-				clearTimeout(timer);
-				resolve();
-			},
-			{ once: true },
-		);
+		const onAbort = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, delayMs);
+		signal?.addEventListener("abort", onAbort, { once: true });
 	});
 }
