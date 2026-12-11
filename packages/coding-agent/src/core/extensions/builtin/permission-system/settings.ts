@@ -1,6 +1,14 @@
 import type { Settings, SettingsManager } from "../../../settings-manager.ts";
 import { PERMISSION_PRESET_NAMES, parsePermissionPresetName } from "./cli.ts";
-import { DEFAULT_PERMISSION_PRESET, fromConfig, merge, presetWithin, rulesForPreset } from "./config.ts";
+import {
+	DEFAULT_PERMISSION_PRESET,
+	fromConfig,
+	merge,
+	narrowOnly,
+	presetWithin,
+	rulesForPreset,
+	type UnknownAction,
+} from "./config.ts";
 import { loadApproved } from "./storage.ts";
 import type { PermissionConfig, PermissionPresetLayer, PermissionPresetName, Ruleset } from "./types.ts";
 
@@ -39,16 +47,30 @@ export function loadPermissionSettings(
 	const globalSettings = settingsManager.getGlobalSettings() as Settings & PermissionSettings;
 	const globalPreset = parseSettingsPreset(globalSettings.permissionPreset, "global");
 	const globalPresetRuleset = globalPreset ? rulesForPreset(globalPreset) : [];
-	const globalRuleset = globalSettings.permission ? fromConfig(globalSettings.permission) : [];
+	const unknownActions: string[] = [];
+	const noteUnknown = (layer: string) => (entry: UnknownAction) =>
+		unknownActions.push(
+			`${layer} ${entry.permission}: ${JSON.stringify(entry.pattern)} = ${JSON.stringify(entry.value) ?? String(entry.value)}`,
+		);
+	const globalRuleset = globalSettings.permission ? fromConfig(globalSettings.permission, noteUnknown("global")) : [];
 
 	const projectSettings = settingsManager.getProjectSettings() as Settings & PermissionSettings;
-	const { preset: projectPreset, notice } = honouredProjectPreset(
+	const { preset: projectPreset, notice: presetNotice } = honouredProjectPreset(
 		projectTrusted,
 		parseSettingsPreset(projectSettings.permissionPreset, "project"),
 		globalPreset,
 	);
 	const projectPresetRuleset = projectPreset ? rulesForPreset(projectPreset) : [];
-	const projectRuleset = projectSettings.permission ? fromConfig(projectSettings.permission) : [];
+	const { rules: projectRuleset, notice: rulesNotice } = honouredProjectRules(
+		projectTrusted,
+		projectSettings.permission ? fromConfig(projectSettings.permission, noteUnknown("project")) : [],
+	);
+	const unknownNotice =
+		unknownActions.length > 0
+			? `Permission rules with an unknown action were treated as "ask" (expected allow, ask or deny): ${unknownActions.join(", ")}.`
+			: undefined;
+	const notices = [presetNotice, rulesNotice, unknownNotice].filter((notice) => notice !== undefined);
+	const notice = notices.length > 0 ? notices.join("\n") : undefined;
 
 	// The default already opens with full-access's wildcard allow, so a CLI full-access preset is
 	// redundant; re-appending it would only mask a user's explicit settings/CLI deny (senpi#2465).
@@ -85,6 +107,23 @@ function honouredProjectPreset(
 	return {
 		preset: undefined,
 		notice: `Project permission preset "${projectPreset}" ignored: the project is not trusted, and that preset allows more than your preset "${ownPreset}".`,
+	};
+}
+
+/**
+ * The project's own rules as honoured (senpi#8333): an untrusted project may only narrow, so its `allow` rules are
+ * ignored and the notice names them, and its `ask` and `deny` rules are `narrowOnly`: they apply only where they are
+ * stricter than the person's own layers (an `ask` never loosens a user's `deny`). Unknown trust is untrusted.
+ */
+function honouredProjectRules(projectTrusted: boolean, rules: Ruleset): { rules: Ruleset; notice: string | undefined } {
+	if (projectTrusted) return { rules, notice: undefined };
+	const narrowing = narrowOnly(rules.filter((rule) => rule.action !== "allow"));
+	const ignored = rules.filter((rule) => rule.action === "allow");
+	if (ignored.length === 0) return { rules: narrowing, notice: undefined };
+	const names = ignored.map((rule) => `${rule.permission}: ${JSON.stringify(rule.pattern)}`).join(", ");
+	return {
+		rules: narrowing,
+		notice: `Project permission rules ignored: the project is not trusted, so its allow rules (${names}) cannot run anything without a prompt.`,
 	};
 }
 
