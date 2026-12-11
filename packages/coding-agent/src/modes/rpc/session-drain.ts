@@ -35,7 +35,7 @@ export function selectDrainVerdicts(
 	return { park, gone };
 }
 
-function handoffBusy(
+export function handoffBusy(
 	entry: RpcSessionEntry,
 	sessionId: string,
 	unreadable: (sessionId: string, cause: unknown) => void,

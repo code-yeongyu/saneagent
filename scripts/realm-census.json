@@ -4807,10 +4807,6 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/loop/store.ts#stores": {
-			"class": "per-copy-safe",
-			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
-		},
 		"packages/coding-agent/src/core/extensions/builtin/loop/tick-prompt.ts#AUTONOMOUS_FULL_BODY": {
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"
@@ -7387,10 +7383,6 @@
 			"class": "per-copy-safe",
 			"reason": "promise chain or queue ordering this copy's own async work; a split only loses ordering between copies, holds no A1-A3 asset"
 		},
-		"packages/coding-agent/src/core/session-sidecar-store.ts#snapshots": {
-			"class": "per-copy-safe",
-			"reason": "derived-value cache; a split only recomputes or misses"
-		},
 		"packages/coding-agent/src/core/session-spawn-attestation.ts#ownIdentity": {
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
@@ -9433,14 +9425,6 @@
 		"packages/coding-agent/src/modes/rpc/host-supervisor-log.ts#loggedUnknownIdentities": {
 			"class": "per-copy-safe",
 			"reason": "warn-once or report-once dedupe; a split only repeats a diagnostic"
-		},
-		"packages/coding-agent/src/modes/rpc/host-supervisor-log.ts#processLine": {
-			"class": "per-copy-safe",
-			"reason": "fd-2 line state of the one copy a supervisor or host child installs its log prefix from at entry"
-		},
-		"packages/coding-agent/src/modes/rpc/host-supervisor-log.ts#processPrefix": {
-			"class": "per-copy-safe",
-			"reason": "the generation a supervisor or host child names once at entry; no second engine copy runs in either process"
 		},
 		"packages/coding-agent/src/modes/rpc/internal-bootstrap.ts#internalHostBootstrap": {
 			"class": "per-copy-safe",

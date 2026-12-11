@@ -353,6 +353,7 @@ import { lastRunEnd, lifecycleHistory } from "./lifecycle-history.ts";
 import { lifecycleEditLeaf } from "./lifecycle-edit-leaf.ts";
 import { LifecycleEventSequencer } from "./lifecycle-event-sequencer.ts";
 import { LifecycleSessionBinding } from "./lifecycle-session-binding.ts";
+import { HumanInputOutcome, type PendingHumanInput } from "./pending-human-input.ts";
 import {
 	isManualContinueSubmission,
 	MANUAL_CONTINUE_CUSTOM_TYPE,
@@ -1376,6 +1377,8 @@ function attributionOf(
 export interface HumanInputAdmittedEvent {
 	readonly kind: "prompt" | "steer" | "follow_up" | "answer" | "resume";
 	readonly at: number;
+	/** Set when the sender can still cancel the input before it is accepted (senpi#8514). */
+	readonly pending?: PendingHumanInput;
 }
 
 /** Options accepted by the queued-input entry points `steer()` and `followUp()`. */
@@ -1657,6 +1660,7 @@ export class AgentSession {
 	private _handlerTurnScope = 0;
 	private _toolExecutionDepth = 0;
 	private readonly _toolContextDisposers = new Set<() => void>();
+	private readonly _disposeListeners = new Set<() => void>();
 	private _promptStartPending = false;
 	/** The pending start claim; `started` is set when it is released (true only for a turn about to start). */
 	private _promptStartClaim: { started?: boolean; joined?: boolean } | undefined;
@@ -5467,6 +5471,28 @@ export class AgentSession {
 		// Nothing reads or writes this manager once its session is gone: it releases
 		// its writer grant and its disposable blob directory here.
 		this.sessionManager.dispose();
+		const listeners = [...this._disposeListeners];
+		this._disposeListeners.clear();
+		for (const listener of listeners) {
+			try {
+				listener();
+			} catch (error) {
+				// Dispose must succeed whatever a listener does.
+				this._sessionLogger.warn("dispose_listener_failed", { error: String(error) });
+			}
+		}
+	}
+
+	/**
+	 * Runs `listener` once when this session is disposed, however its owner closes or replaces it. Any number
+	 * coexist; returns the remover. A host learns the end of a session it tracks here instead of wrapping
+	 * `dispose` (senpi#8522).
+	 */
+	onDispose(listener: () => void): () => void {
+		this._disposeListeners.add(listener);
+		return () => {
+			this._disposeListeners.delete(listener);
+		};
 	}
 
 	/** Extension-published wake sources that currently report live work, by `source` name. */
@@ -6644,15 +6670,37 @@ export class AgentSession {
 		if (barrierError !== undefined) throw new Error(barrierError);
 		// A steer naming a turn that is not running is refused before a run hold or a command can take it (senpi#5776).
 		this._refuseStaleNamedTurn(options, this._runHolds.inheritedOwner() !== undefined);
-		if (isHumanInput(options) && options?.humanInputReported !== true) this._humanInputAdmitted(promptKind(options));
+		const reported = isHumanInput(options) && options?.humanInputReported !== true;
+		// An input its sender can still cancel is kept or withdrawn once its fate is known (senpi#8514).
+		const outcome = reported && options?.signal !== undefined ? new HumanInputOutcome() : undefined;
+		if (reported) this._humanInputAdmitted(promptKind(options), outcome);
 		// Held synchronously, before any await: an external delivery never overtakes this input.
-		const hold = this.externalAdmission.beginInput({
+		const inputHold = this.externalAdmission.beginInput({
 			command: this._isExtensionCommandText(text, options),
 			submittedByCommand: options?.source === "extension",
 		});
+		const hold: InputHold = {
+			accepted: () => {
+				outcome?.settle(true);
+				inputHold.accepted();
+			},
+			end: () => {
+				outcome?.settle(true);
+				inputHold.end();
+			},
+		};
 		this._promptsInFlight++;
-		// A cancelled prompt holds no external delivery back while its preflight is still unwinding (senpi#8061).
-		options?.signal?.addEventListener("abort", () => hold.end(), { once: true });
+		// A cancelled prompt holds no external delivery back while its preflight is still unwinding (senpi#8061). The hold
+		// ends after every abort listener ran, the prompt-start claim's release included, so the lifecycle it recomputes no
+		// longer counts the cancelled preflight as work and records nothing for it (senpi#8514).
+		options?.signal?.addEventListener(
+			"abort",
+			() => {
+				outcome?.settle(false);
+				queueMicrotask(() => inputHold.end());
+			},
+			{ once: true },
+		);
 		const observedPauseSeq = this._engineTurnHold.currentPauseSeq;
 		let heldByNewerStop = false;
 		try {
@@ -8547,8 +8595,8 @@ export class AgentSession {
 		}
 	}
 
-	private _humanInputAdmitted(kind: HumanInputAdmittedEvent["kind"]): void {
-		const event = { kind, at: Date.now() };
+	private _humanInputAdmitted(kind: HumanInputAdmittedEvent["kind"], pending?: PendingHumanInput): void {
+		const event: HumanInputAdmittedEvent = { kind, at: Date.now(), ...(pending === undefined ? {} : { pending }) };
 		for (const listener of this._humanInputListeners) {
 			try {
 				listener(event);

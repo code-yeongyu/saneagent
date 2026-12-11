@@ -47,7 +47,7 @@ describe("senpi#8061 an acknowledged prompt stalled in its admission", () => {
 			const response = rpc.send({ type: "prompt", message: "stalled", clientMessageId: "stalled-8061" });
 			await entered.promise;
 			expect(rpc.handler.pendingPrompts()).toHaveLength(1);
-			rpc.handler.abandonPreflights();
+			for (const preflight of rpc.handler.openPreflights()) preflight.abandon();
 
 			// Then
 			try {

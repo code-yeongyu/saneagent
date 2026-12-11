@@ -6,20 +6,16 @@
  */
 import { realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { AGENT_DIR_GUARD_PATH_FORMS_KEY } from "../../src/utils/paths.ts";
-
-function foldCase(value: string): string {
-	return process.platform === "win32" || process.platform === "darwin" ? value.toLowerCase() : value;
-}
+import { AGENT_DIR_GUARD_PATH_FORMS_KEY, foldAgentDirGuardCase } from "../../src/utils/paths.ts";
 
 /** The absolute path as written and with its deepest existing ancestor resolved through links, case-folded. */
 export function agentDirGuardPathForms(path: string): readonly string[] {
 	const absolute = resolve(path);
-	const forms = new Set([foldCase(absolute)]);
+	const forms = new Set([foldAgentDirGuardCase(absolute)]);
 	const rest: string[] = [];
 	for (let current = absolute; ; current = dirname(current)) {
 		try {
-			forms.add(foldCase(join(realpathSync.native(current), ...rest)));
+			forms.add(foldAgentDirGuardCase(join(realpathSync.native(current), ...rest)));
 			break;
 		} catch {
 			if (dirname(current) === current) break;

@@ -15,6 +15,8 @@ export interface HeadlessPresence {
 	readonly placement: string;
 	/** Registers an open session and the hand machines its tool calls run on (empty for a fused session). */
 	track(sessionId: string, hands: readonly string[]): Promise<void>;
+	/** Forgets a session the host closed: its hands, its hold count, and its pauses (each resumed durably). */
+	untrack(sessionId: string): Promise<void>;
 	machineOffline(machine: string): Promise<void>;
 	machineOnline(machine: string): Promise<void>;
 	view(sessionId: string): RpcSessionPresence;
@@ -72,7 +74,9 @@ export async function openHeadlessPresence(options: {
 		return work === "tools" ? open.size > 0 : open.has(placement);
 	};
 	const adjustHeld = (sessionId: string, delta: number): void => {
-		held.set(sessionId, (held.get(sessionId) ?? 0) + delta);
+		const count = (held.get(sessionId) ?? 0) + delta;
+		if (count === 0) held.delete(sessionId);
+		else held.set(sessionId, count);
 		notify(sessionId);
 	};
 
@@ -82,6 +86,17 @@ export async function openHeadlessPresence(options: {
 			serialized(async () => {
 				hands.set(sessionId, [...sessionHands]);
 				for (const machine of offline) await pauseOn(sessionId, machine);
+			}),
+		untrack: (sessionId) =>
+			serialized(async () => {
+				hands.delete(sessionId);
+				const open = pauses.get(sessionId);
+				for (const machine of [...(open?.keys() ?? [])]) {
+					await ledger.resume(sessionId, machine);
+					open?.delete(machine);
+				}
+				pauses.delete(sessionId);
+				notify(sessionId);
 			}),
 		machineOffline: (machine) =>
 			serialized(async () => {

@@ -6,6 +6,7 @@ import { isSessionBusySnapshot } from "../../src/core/session-activity.ts";
 import { holdSessionFile } from "../../src/core/session-holders.ts";
 import { ProjectTrustStore } from "../../src/core/trust-manager.ts";
 import type { SessionPathReservations } from "../../src/modes/rpc/host-reservations.ts";
+import type { PromptPreflight } from "../../src/modes/rpc/prompt-preflights.ts";
 import type { RpcCommand } from "../../src/modes/rpc/rpc-types.ts";
 import { type RpcSessionIdlePolicy, SessionCommandRouter } from "../../src/modes/rpc/session-command-router.ts";
 import { SessionEventWriter } from "../../src/modes/rpc/session-event-writer.ts";
@@ -63,6 +64,7 @@ export interface FakeTurn {
 /** What the rig's binding reports beyond command handling. */
 export interface FakeBindingExtras {
 	readonly pendingPrompts?: () => readonly Promise<unknown>[];
+	readonly openPreflights?: () => readonly PromptPreflight[];
 	readonly onRecord?: (record: WireRecord) => void;
 }
 
@@ -282,6 +284,7 @@ export function createInProcessRig(
 			dispose: async () => {},
 			cancelPendingExtensionUiRequests: () => {},
 			...(extras.pendingPrompts ? { pendingPrompts: extras.pendingPrompts } : {}),
+			...(extras.openPreflights ? { openPreflights: extras.openPreflights } : {}),
 		}),
 		{},
 		idle,

@@ -134,11 +134,23 @@ function presenceRuntime(
 	createRuntime: CreateAgentSessionRuntimeFactory,
 	binding: HeadlessPresenceBinding,
 ): CreateAgentSessionRuntimeFactory {
+	const current = new Map<string, CreateAgentSessionRuntimeResult>();
 	const tracked: CreateAgentSessionRuntimeFactory = async (input) => {
 		const runtime = await createRuntime(input);
 		const { session } = runtime;
-		await binding.presence.track(session.sessionId, binding.handsOf(runtime));
-		gatePresence(session.agent, binding.presence, session.sessionId);
+		const sessionId = session.sessionId;
+		current.set(sessionId, runtime);
+		await binding.presence.track(sessionId, binding.handsOf(runtime));
+		gatePresence(session.agent, binding.presence, sessionId);
+		// A closed session leaves presence; a later runtime of the same id is tracked afresh (senpi#8522).
+		session.onDispose(() => {
+			if (current.get(sessionId) !== runtime) return;
+			current.delete(sessionId);
+			binding.presence.untrack(sessionId).catch((error: unknown) => {
+				// The open pause stays durable, so the next start recovers and resumes it.
+				process.emitWarning(`headless presence: forgetting closed session ${sessionId} failed: ${String(error)}`);
+			});
+		});
 		return runtime;
 	};
 	return Object.assign(tracked, createRuntime);
