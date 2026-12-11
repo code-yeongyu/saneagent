@@ -27,7 +27,9 @@
 		"src/core/trust-walk.ts runSync <- src/core/trust-gated-content.ts resolveProjectSettingsSource": "The settings manager's synchronous project settings-source selection, moved from findNearestParentConfigDir + existsSync onto the one folder walk the trust probe uses (GHSA-7jf6: the probe and the loader name the same settings file); same lstat/exists/realpath per folder, and runSync answers folder probes only (no file read).",
 		"src/modes/rpc/project-write-gate.ts writableWithoutDecision <- src/modes/rpc/project-file-commands.ts writeProjectFile": "GHSA-7jf6: after the fresh refreshProjectTrust read refuses, a vacuous folder may still take an ungated instruction file; writableWithoutDecision reads the cached basis only.",
 		"src/modes/rpc/project-write-gate.ts writableWithoutDecision <- src/modes/rpc/project-write-gate.ts commitGuardedWrite": "GHSA-7jf6: the commit-time re-check applies the same vacuous allowance as the entry check; writableWithoutDecision reads the cached basis only.",
-		"src/utils/paths.ts canonicalizePath <- src/core/trust-walk.ts answerSync": "The realpath probe's synchronous answer, for the settings manager's synchronous settings walk only; it replaces canonicalizePath calls made directly inside the walks (removed above for trust-requiring-resources.ts). The RPC session's async walk answers realpath through node:fs/promises."
+		"src/utils/paths.ts canonicalizePath <- src/core/trust-walk.ts answerSync": "The realpath probe's synchronous answer, for the settings manager's synchronous settings walk only; it replaces canonicalizePath calls made directly inside the walks (removed above for trust-requiring-resources.ts). The RPC session's async walk answers realpath through node:fs/promises.",
+		"src/modes/rpc/session-held.ts sessionHeldCheck <- src/modes/rpc/session-held.ts heldByStandaloneProcess": "oh-my-openagent#16533: the holder read an open is refused on, asked once before a retained session's park record is written, so a session a live standalone TUI holds is never parked; the same lookup `open` already ledgers.",
+		"src/modes/rpc/session-held.ts heldByStandaloneProcess <- src/modes/rpc/session-router-residency.ts recordRetainedSession": "oh-my-openagent#16533: one holder read per park-record write (a retained open, a transcript switch, a park), never per command; without it a shared host parks and re-adopts a session a standalone TUI runs."
 	},
 	"edges": {
 		"src/config.ts assetDirIn <- src/config.ts resolveShippedAssetDir": 2,
@@ -2240,7 +2242,9 @@
 		"src/modes/rpc/session-graceful-close.ts recordGracefulClose <- src/modes/rpc/session-unload.ts claimAndUnload": 1,
 		"src/modes/rpc/session-held.ts dispatchSessionBinding <- src/modes/rpc/session-router-extension-read.ts readExtensionState": 1,
 		"src/modes/rpc/session-held.ts dispatchSessionBinding <- src/modes/rpc/session-router-routing.ts dispatch": 1,
+		"src/modes/rpc/session-held.ts heldByStandaloneProcess <- src/modes/rpc/session-router-residency.ts recordRetainedSession": 1,
 		"src/modes/rpc/session-held.ts sessionHeldCheck <- src/modes/rpc/session-held.ts dispatchSessionBinding": 1,
+		"src/modes/rpc/session-held.ts sessionHeldCheck <- src/modes/rpc/session-held.ts heldByStandaloneProcess": 1,
 		"src/modes/rpc/session-held.ts sessionHeldCheck <- src/modes/rpc/session-router-open.ts open": 1,
 		"src/modes/rpc/session-live-attachment.ts attachLiveSession <- src/modes/rpc/session-registry.ts attachSession": 1,
 		"src/modes/rpc/session-move-commands.ts moveSession <- src/modes/rpc/session-move-router.ts routeMoveSession": 1,
