@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import { Worker } from "node:worker_threads";
 import { INTERNAL_KEY_STDIN_ENV } from "./host-identity-env.ts";
+import { installSupervisedHostLogPrefix } from "./host-supervisor-log.ts";
 
 const INTERNAL_KEY_DEADLINE_MS = 2000;
 // Runs on its own thread: a launcher that keeps stdin open without sending the key leaves the main thread blocked in
@@ -57,6 +58,8 @@ function bootstrap(): InternalHostBootstrap | undefined {
 	if (process.platform === "win32" || process.env[INTERNAL_KEY_STDIN_ENV] !== "1") return undefined;
 	// Launchers forward stdin; only the engine consumes it. Descendants must never bootstrap again.
 	delete process.env[INTERNAL_KEY_STDIN_ENV];
+	// This process's first stderr lines are written here, into its generation's shared log (senpi#8515).
+	installSupervisedHostLogPrefix();
 	const key = Buffer.alloc(32);
 	const deadline = Date.now() + INTERNAL_KEY_DEADLINE_MS;
 	const keyWorker = armKeyDeadline();

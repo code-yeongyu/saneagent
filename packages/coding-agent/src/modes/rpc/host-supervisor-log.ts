@@ -1,4 +1,5 @@
 import { writeSync } from "node:fs";
+import { HOST_DAEMON_DIR_ENV, HOST_INSTANCE_ID_ENV, presentInstanceId } from "./host-identity-env.ts";
 
 /**
  * Every generation of an endpoint - its supervisor and its host child, predecessor and successor alike - writes to
@@ -40,7 +41,14 @@ let processPrefix: (() => string) | undefined;
 
 /** `text` as this process writes it to fd 2: prefixed once `installHostLogPrefix` named the generation. */
 export function prefixHostLog(text: string): string {
-	return processPrefix === undefined ? text : prefixLines(text, processPrefix, processLine);
+	if (processPrefix === undefined) return text;
+	try {
+		return prefixLines(text, processPrefix, processLine);
+	} catch {
+		// A diagnostic outranks its decoration: a prefix that cannot be built (a failing clock) never drops the line.
+		processLine.atLineStart = text.endsWith("\n");
+		return text;
+	}
 }
 
 /**
@@ -69,6 +77,16 @@ export function installHostLogPrefix(instanceId: string, pid: number = process.p
 		const done = typeof encoding === "function" ? encoding : callback;
 		return write(prefixHostLog(text), done);
 	}) as typeof stream.write;
+}
+
+/**
+ * Installs the prefix when this process is a supervised host child: its supervisor handed it the generation and the
+ * daemon directory. Bare and stdio hosts write no shared log and stay unprefixed. Called from the import-time
+ * bootstrap, whose lines precede the host's own start, and again from the host entry.
+ */
+export function installSupervisedHostLogPrefix(env: NodeJS.ProcessEnv = process.env): void {
+	const instanceId = presentInstanceId(env[HOST_INSTANCE_ID_ENV]);
+	if (instanceId !== undefined && env[HOST_DAEMON_DIR_ENV] !== undefined) installHostLogPrefix(instanceId);
 }
 
 /**
