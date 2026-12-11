@@ -22,6 +22,7 @@ import {
 	type RpcConnectionSink,
 } from "./connection-handler.ts";
 import { enqueueLegacyRecord } from "./legacy-record-depth.ts";
+import type { PromptPreflight } from "./prompt-preflights.ts";
 import { createToolAttributionSpans } from "./session-attribution.ts";
 import type { SessionEventWriter } from "./session-event-writer.ts";
 import type { RpcSessionEntry } from "./session-registry.ts";
@@ -47,8 +48,8 @@ export interface RpcSessionBinding {
 	replayBackgroundSet?(receiver: (record: object) => void): void;
 	/** `prompt` calls this binding started that have not settled, preflight included. */
 	pendingPrompts?(): readonly Promise<unknown>[];
-	/** Cancels every input preflight not yet answered and fails it to its client (senpi#8061, `PromptPreflights`). */
-	abandonPreflights?(): void;
+	/** The input preflights not yet answered; a draining host abandons each once it is overdue (senpi#8061, senpi#8514). */
+	openPreflights?(): readonly PromptPreflight[];
 	dispose(): Promise<void>;
 }
 
@@ -229,7 +230,7 @@ export async function createRpcSessionBinding(
 		cancelPendingExtensionUiRequests: () =>
 			runWithProviderScope(entry.scope, () => handler.cancelPendingExtensionUiRequests()),
 		pendingPrompts: () => handler.pendingPrompts(),
-		abandonPreflights: () => handler.abandonPreflights(),
+		openPreflights: () => handler.openPreflights(),
 		connectionDetached: (connectionId, incarnation) => {
 			const owner = rpcOwnersByConnection.get(connectionId);
 			const registered = writer.connectionContext.transportOf(connectionId);

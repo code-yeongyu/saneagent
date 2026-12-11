@@ -104,7 +104,7 @@ import { admitInputChain } from "./chain-admission.ts";
 import { handleClientInput } from "./client-input-handler.ts";
 import { ConnectionQuestionBridge, degradeQuestion, sessionQuestionBridges } from "./connection-question-bridge.ts";
 import { refusePromptAtMovedLeaf } from "./prompt-expected-leaf.ts";
-import { PromptPreflights } from "./prompt-preflights.ts";
+import { type PromptPreflight, PromptPreflights } from "./prompt-preflights.ts";
 import { remoteOriginDeclaration, remoteOriginField } from "./remote-origin.ts";
 import { advertisedCompactCapabilities, sessionDeclaration } from "./compact-negotiation.ts";
 import type { ConnectionOrigin } from "../../core/turn-origin.ts";
@@ -325,8 +325,8 @@ export interface RpcConnectionHandler {
 	 * prompt's preflight ends, so this is the only record of a prompt that has not started its run yet.
 	 */
 	pendingPrompts(): readonly Promise<unknown>[];
-	/** Cancels every input preflight not yet answered and fails it to its client (senpi#8061, `PromptPreflights`). */
-	abandonPreflights(): void;
+	/** The input preflights not yet answered; a draining host abandons each once it is overdue (senpi#8061, senpi#8514). */
+	openPreflights(): readonly PromptPreflight[];
 	/**
 	 * True once an extension requested shutdown via the shutdown handler. The
 	 * host polls this after each command and decides how to tear down.
@@ -2922,8 +2922,8 @@ export function createRpcConnectionHandler(
 		pendingPrompts() {
 			return [...promptCalls];
 		},
-		abandonPreflights() {
-			preflights.abandonAll();
+		openPreflights() {
+			return preflights.list();
 		},
 		setClientCapabilities(capabilities) {
 			replaceClientCapabilities([...capabilities]);

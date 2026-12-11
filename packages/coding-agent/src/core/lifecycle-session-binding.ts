@@ -138,7 +138,9 @@ export class LifecycleSessionBinding {
 						),
 				);
 		}
-		this.unsubscribeHuman = bindLifecycleHumanInput(session, (event) => this.controller.humanInput(event.at));
+		this.unsubscribeHuman = bindLifecycleHumanInput(session, (event) =>
+			this.controller.humanInput(event.at, event.pending),
+		);
 		this.unsubscribeAdmission = session.externalAdmission.onInputsSettled(() => this.controller.admissionSettled());
 		this.unsubscribeGoal = onGoalLifecycleChange(session.sessionManager, (goal) => {
 			void this.refreshFacts(goal).catch((error: unknown) => host.factsFailed(error));
