@@ -17,7 +17,7 @@ describe("headless presence forgets a closed session (senpi#8522)", () => {
 		await rig.presence.machineOffline("hand-1");
 
 		expect(await rig.storeRecords()).toEqual([]);
-	}, 60_000);
+	});
 
 	it("a session closed while paused resumes its open pause, so a restart recovers nothing for it", async () => {
 		await using rig = await startPresenceRig();
@@ -31,5 +31,5 @@ describe("headless presence forgets a closed session (senpi#8522)", () => {
 		expect((await rig.storeRecords()).map(({ kind }) => kind)).toEqual(["presence.pause", "presence.resume"]);
 		await rig.presence.machineOffline(OWNER);
 		expect((await rig.storeRecords()).map(({ kind }) => kind)).toEqual(["presence.pause", "presence.resume"]);
-	}, 60_000);
+	});
 });

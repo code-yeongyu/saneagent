@@ -651,6 +651,7 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 				appendCustomEntry: () => "e",
 			},
 			dispose: () => {},
+			onDispose: () => () => {},
 		};
 		const options = headlessHostOptions({
 			agentDir: "/agent",

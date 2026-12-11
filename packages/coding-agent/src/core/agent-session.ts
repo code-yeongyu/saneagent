@@ -1657,6 +1657,7 @@ export class AgentSession {
 	private _handlerTurnScope = 0;
 	private _toolExecutionDepth = 0;
 	private readonly _toolContextDisposers = new Set<() => void>();
+	private readonly _disposeListeners = new Set<() => void>();
 	private _promptStartPending = false;
 	/** The pending start claim; `started` is set when it is released (true only for a turn about to start). */
 	private _promptStartClaim: { started?: boolean; joined?: boolean } | undefined;
@@ -5467,6 +5468,28 @@ export class AgentSession {
 		// Nothing reads or writes this manager once its session is gone: it releases
 		// its writer grant and its disposable blob directory here.
 		this.sessionManager.dispose();
+		const listeners = [...this._disposeListeners];
+		this._disposeListeners.clear();
+		for (const listener of listeners) {
+			try {
+				listener();
+			} catch (error) {
+				// Dispose must succeed whatever a listener does.
+				this._sessionLogger.warn("dispose_listener_failed", { error: String(error) });
+			}
+		}
+	}
+
+	/**
+	 * Runs `listener` once when this session is disposed, however its owner closes or replaces it. Any number
+	 * coexist; returns the remover. A host learns the end of a session it tracks here instead of wrapping
+	 * `dispose` (senpi#8522).
+	 */
+	onDispose(listener: () => void): () => void {
+		this._disposeListeners.add(listener);
+		return () => {
+			this._disposeListeners.delete(listener);
+		};
 	}
 
 	/** Extension-published wake sources that currently report live work, by `source` name. */

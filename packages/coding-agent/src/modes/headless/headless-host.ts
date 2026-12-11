@@ -143,19 +143,14 @@ function presenceRuntime(
 		await binding.presence.track(sessionId, binding.handsOf(runtime));
 		gatePresence(session.agent, binding.presence, sessionId);
 		// A closed session leaves presence; a later runtime of the same id is tracked afresh (senpi#8522).
-		const dispose = session.dispose.bind(session);
-		session.dispose = () => {
-			if (current.get(sessionId) === runtime) {
-				current.delete(sessionId);
-				binding.presence.untrack(sessionId).catch((error: unknown) => {
-					// The open pause stays durable, so the next start recovers and resumes it.
-					process.emitWarning(
-						`headless presence: forgetting closed session ${sessionId} failed: ${String(error)}`,
-					);
-				});
-			}
-			dispose();
-		};
+		session.onDispose(() => {
+			if (current.get(sessionId) !== runtime) return;
+			current.delete(sessionId);
+			binding.presence.untrack(sessionId).catch((error: unknown) => {
+				// The open pause stays durable, so the next start recovers and resumes it.
+				process.emitWarning(`headless presence: forgetting closed session ${sessionId} failed: ${String(error)}`);
+			});
+		});
 		return runtime;
 	};
 	return Object.assign(tracked, createRuntime);
