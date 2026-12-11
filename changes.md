@@ -1,5 +1,23 @@
 # changes — senpi-monorepo root
 
+## 2026-12-10 - The protobufjs override moves to 7.6.6 (senpi#8492)
+
+### What changed
+
+- `package.json`: the `protobufjs` override moves from 7.6.5 to 7.6.6. `package-lock.json` and `bun.lock` change only the protobufjs entry.
+
+### Why
+
+- protobufjs 7.6.5 is affected by GHSA-vr58-973w-rrxh and GHSA-85hq-9rm8-3w8q, published 2026-12-09, which turned the scheduled npm audit on `main` red (senpi#8491). 7.6.6 is the patched release, so no audit exception is needed.
+
+### Why an extension could not handle it
+
+- Dependency overrides and lockfiles are not extension surfaces.
+
+### Expected merge conflict zones
+
+- LOW: the `protobufjs` line in the root `overrides` block and its lockfile entries.
+
 ## 2026-12-07 - EQ record guard counts a failed golden once and takes --leave-unrecorded rest (senpi#8235)
 
 ### What changed

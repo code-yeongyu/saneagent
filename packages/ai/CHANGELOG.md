@@ -12,6 +12,27 @@
 
 ### Removed
 
+## [2026.12.11] - 2026-12-11
+
+### Breaking Changes
+
+### Added
+
+- Google per-user quota sign-in (Google AI Ultra plan): PKCE, DPoP-bound refresh tokens, a 7-day grant and tokens kept in an injected OS keyring `SecretStore`; no client ships, the host app supplies its own ([#8486](https://github.com/code-yeongyu/senpi/pull/8486))
+- Google per-user quota (Google AI Ultra plan) provider factory `googlePerUserQuotaProvider({ client, secretStore, userAgent })` on the new `google-interactions` API, with plan error messages (sign in again, not eligible, monthly allowance, unsupported model or feature); it is not a builtin provider ([#8487](https://github.com/code-yeongyu/senpi/pull/8487))
+
+### Changed
+
+- The OpenGateway model catalog now matches the gateway: it adds `amazon/ergo-1.0-ultrafast`.
+- The bundled model catalog is refreshed from models.dev and the providers' model listings (`alibaba-token-plan`, `fireworks`, `huggingface`, `opencode`, `opencode-go`, `openrouter`, `qwen-token-plan`, `qwen-token-plan-cn`, `together`).
+- The OpenGateway model catalog now matches the gateway: it updates limits, prices, or capabilities for 1 models.
+
+### Fixed
+
+- The Google per-user quota sign-in keeps the code exchange's DPoP nonce, so the first refresh needs no extra nonce round trip ([#8487](https://github.com/code-yeongyu/senpi/pull/8487))
+
+### Removed
+
 ## [2026.12.10] - 2026-12-10
 
 ### Breaking Changes

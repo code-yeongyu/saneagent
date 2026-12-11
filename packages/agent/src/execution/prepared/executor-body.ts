@@ -37,6 +37,7 @@ export async function runBody(
 ): Promise<BodyOutcome> {
 	const updates: Promise<void>[] = [];
 	let accepting = true;
+	let detachAbort: (() => void) | undefined;
 	try {
 		const execution = body.tool.execute(body.toolCall.id, body.args, signal, (partial) => {
 			if (accepting) updates.push(Promise.resolve(onUpdate(partial)));
@@ -45,8 +46,13 @@ export async function runBody(
 			signal === undefined
 				? undefined
 				: new Promise<typeof ABORTED>((resolve) => {
-						if (signal.aborted) resolve(ABORTED);
-						else signal.addEventListener("abort", () => resolve(ABORTED), { once: true });
+						if (signal.aborted) {
+							resolve(ABORTED);
+							return;
+						}
+						const onAbort = () => resolve(ABORTED);
+						signal.addEventListener("abort", onAbort, { once: true });
+						detachAbort = () => signal.removeEventListener("abort", onAbort);
 					});
 		const settled = aborted ? await Promise.race([execution, aborted]) : await execution;
 		accepting = false;
@@ -60,6 +66,8 @@ export async function runBody(
 		accepting = false;
 		await Promise.all(updates);
 		return { result: errorResult(messageOf(error)), isError: true };
+	} finally {
+		detachAbort?.();
 	}
 }
 

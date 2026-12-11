@@ -1,3 +1,21 @@
+## 2026-12-10 - The install-lock install-script allowlist names protobufjs 7.6.6 (senpi#8492)
+
+### What changed
+
+- `scripts/generate-coding-agent-install-lock.mjs`: the reviewed install-script entry moves from `protobufjs@7.6.5` to `protobufjs@7.6.6`.
+
+### Why
+
+- The generator allowlists install scripts by exact version. 7.6.6's `scripts/postinstall.js` is byte-identical to 7.6.5's (it only warns about version scheme mismatches), so the reviewed reason still holds.
+
+### Why an extension could not handle it
+
+- Release tooling, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: one entry in `allowedInstallScriptPackages`.
+
 ## 2026-12-09 - build-binaries.sh extracts the Windows zip without unzip (senpi#8474)
 
 ### What changed

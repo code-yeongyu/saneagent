@@ -1,3 +1,24 @@
+## 2026-12-11 - A draining generation retires at its deadline; `host stop --all` (senpi#8511)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/host-lifecycle-policy.ts`: `HANDOFF_RETIRE_MS_ENV` (`SENPI_RPC_HANDOFF_RETIRE_MS`) and `handoffRetireMs`, default three handoff grace periods.
+- `packages/coding-agent/src/modes/rpc/host-lifecycle-drain.ts`: `SupervisorDrain` takes a `retire` callback and arms a one-shot retirement timer when the drain begins; it fires once if the child is still draining.
+- `packages/coding-agent/src/modes/rpc/host-lifecycle.ts`: the retirement runs the supervisor's ordinary `shutdown`, for a handoff drain and for a drain started by the loss of the public socket alike.
+- `packages/coding-agent/src/modes/rpc/host-stop-all.ts` (new), `packages/coding-agent/src/modes/rpc/host-stop.ts` (`stopAllHosts`), `packages/coding-agent/src/modes/rpc/host-stop-outcome.ts`, `packages/coding-agent/src/modes/rpc/host-runner.ts`: `host stop --all` signals every proven live generation under the ensure lock and names each; an unproven one is never signalled and makes the answer `unknown_owner`.
+
+### Why
+
+- A predecessor whose child could not finish its drain only re-asked for a drain every grace period: three supervisors served one socket on a live host, one draining for 21 h, two with multi-GB children. `host stop --force` stopped only the pointer's generation, so it killed the fresh successor and left the predecessor.
+
+### Why an extension could not handle it
+
+- The supervisor lifecycle and the `host` command are engine internals with no extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `host-lifecycle-drain.ts` constructor parameters and `host-stop.ts` exports.
+
 ## 2026-12-09 - get_entries reports the leaf as of the start of the read (senpi#8479)
 
 ### What changed
