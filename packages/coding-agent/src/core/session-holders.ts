@@ -12,6 +12,7 @@ import {
 	SessionMovingError,
 } from "./session-hold-errors.ts";
 import { type HolderGeneration, liveHolders, type SessionHolderProbes } from "./session-holder-records.ts";
+import { keepHolderRecordPublished, stopKeepingHolderRecord } from "./session-holder-republish.ts";
 import { activeMover, underMoveLock } from "./session-move-lock.ts";
 import { encodedSessionId } from "./session-sidecar-store.ts";
 import {
@@ -123,6 +124,7 @@ export async function holdSessionFile(
 	const shared = holderRecordRefCounts.get(record) ?? 0;
 	if (shared === 0) {
 		publishHolderRecord(dir, record, identity);
+		keepHolderRecordPublished(record, identity);
 		installExitCleanup();
 	}
 	holderRecordRefCounts.set(record, shared + 1);
@@ -136,6 +138,7 @@ export async function holdSessionFile(
 			return;
 		}
 		holderRecordRefCounts.delete(record);
+		stopKeepingHolderRecord(record);
 		unlinkIfPresentSync(record);
 		removeDirIfEmpty(dir);
 		removeDirIfEmpty(dirname(dir));

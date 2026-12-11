@@ -7243,6 +7243,18 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
+		"packages/coding-agent/src/core/session-holder-republish.ts#heldRecords": {
+			"class": "per-copy-safe",
+			"reason": "the session holder records this copy's live holds published, for the put-back to restore; the lease files themselves coordinate processes"
+		},
+		"packages/coding-agent/src/core/session-holder-republish.ts#pendingPutBack": {
+			"class": "per-copy-safe",
+			"reason": "install-once guard or handle for a hook this copy installs; holds no A1-A3 asset"
+		},
+		"packages/coding-agent/src/core/session-holder-republish.ts#watches": {
+			"class": "per-copy-safe",
+			"reason": "this copy's directory watches for the holder records in heldRecords; another copy watches its own"
+		},
 		"packages/coding-agent/src/core/session-holders.ts#exitCleanupInstalled": {
 			"class": "per-copy-safe",
 			"reason": "install-once guard or handle for a hook this copy installs; holds no A1-A3 asset"
