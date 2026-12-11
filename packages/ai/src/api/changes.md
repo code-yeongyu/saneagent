@@ -1,3 +1,110 @@
+## 2026-12-11 - Codex retry sleeps remove their abort listener (senpi#8522)
+
+### What changed
+
+- `packages/ai/src/api/openai-codex-responses.ts`: the local `sleep` copy is deleted; the SSE retry loop waits with `utils/sleep.ts` (with `operationSignal` when the caller passed no signal), and an abort observed in the retry catch is reported as "Request was aborted" as before.
+
+### Why
+
+- The local copy added an abort listener per retry sleep and never removed it when the delay elapsed, so a caller signal that outlives the request collected one listener per retry (senpi#8522).
+
+### Why an extension could not handle it
+
+- The retry loop is internal to the provider's stream function; no extension point reaches its waits.
+
+### Expected merge conflict zones
+
+- LOW: the two `await sleep(...)` calls in the SSE retry loop and the import block of `openai-codex-responses.ts`.
+
+## 2026-12-08 - SIWC cut-off answers say how to recover (senpi#8386)
+
+### What changed
+
+- `packages/ai/src/api/openai-responses-shared.ts`: an SIWC `response.incomplete` for `max_output_tokens` names the recovery (ask the model to continue, or raise the output limit).
+
+### Why
+
+- `packages/ai/src/api/openai-responses-shared.ts`: the error gave no diagnostic for a cut-off answer (senpi#5107, from #5077).
+
+### Why an extension could not handle it
+
+- `packages/ai/src/api/openai-responses-shared.ts` is the shared Responses stream parser that handles terminal events.
+
+### Expected merge conflict zones
+
+- LOW: the `response.incomplete` branch in `packages/ai/src/api/openai-responses-shared.ts`.
+
+## 2026-11-19 - OpenAI Responses tools get an object root schema (senpi#7092)
+
+### What changed
+
+- `packages/ai/src/api/openai-responses-shared.ts`: `convertResponsesTools` sends function parameters through `normalizeToolParametersForObjectRoot` before strict conversion. Strict sampling is still decided on the original schema.
+- `packages/ai/src/api/bedrock-converse-stream.ts`: calls the renamed `normalizeToolParametersForObjectRoot` (formerly `normalizeToolParametersForBedrock`).
+- `packages/ai/src/api/devin-agent/request.ts`: calls the renamed `normalizeToolParametersForObjectRoot`.
+
+### Why
+
+- OpenAI rejects a function whose root schema has `oneOf`/`anyOf`/`allOf` with `invalid_function_parameters`, so every prompt on the `openai` provider failed on the `eval` tool's root union (senpi#7092).
+
+### Why an extension could not handle it
+
+- Tool parameters are serialized inside the provider wire builder; no extension hook rewrites the Responses tool list before it is sent.
+
+### Expected merge conflict zones
+
+- LOW: the `convertResponsesTools` function-tool branch in `openai-responses-shared.ts` and the tool-schema-compat import block.
+
+## 2026-11-02 - Responses sessions recover from reasoning issued to another caller (senpi#1836)
+
+### What changed
+
+- `packages/ai/src/api/openai-responses.ts`: the request is stripped of reasoning items this session already saw rejected on the route, and a 400 `reasoning encrypted_content was not issued to this caller` sends the request again without the reasoning items it replayed, around the existing `allowed_tools` fallback.
+- `packages/ai/src/api/openai-responses-unissued-reasoning.ts` (new): `UnissuedReasoningReplay` detects the rejection, drops whole reasoning items, and remembers their ids per session, base URL and model until session teardown.
+
+### Why
+
+- senpi#1836: same-model replay resent caller-bound `encrypted_content` every turn, so a session served as another caller failed every next turn with the same 400. Removing `encrypted_content` alone still fails while the item `id` remains.
+
+### Why an extension could not handle it
+
+- The rejection happens inside the provider request; no extension hook sees the outgoing payload again after the provider answers, so only the adapter can resend it.
+
+### Expected merge conflict zones
+
+- LOW: the `createRequest` / tool-limit block of `stream()` in `openai-responses.ts`.
+
+## 2026-10-30 - Anthropic message conversion exported as `toAnthropicMessageParams` (senpi#5091)
+
+### What changed
+
+- `packages/ai/src/api/anthropic-messages.ts`: new exported pure `toAnthropicMessageParams(messages, model, options)` = the request path's `transformMessages` + `normalizeToolCallId` step (extracted as `transformAnthropicMessages`, which `buildParams` now calls) followed by the same `convertMessages`, with no cache breakpoints. `convertMessages` also returns `assistantSources` (param index -> the transformed assistant message it came from); `buildParams` ignores it.
+
+### Why
+
+- `packages/ai/src/api/anthropic-messages.ts`: the anthropic-subscription cold seed replays history as a native Claude Code transcript (senpi#1977, #3231) and must apply exactly the Anthropic rules (tool-call id normalization and pairing, signed-thinking replay, tool-result images) instead of re-deriving them.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/api/anthropic-messages.ts`: `convertMessages` and its helpers are module-private; re-implementing them in the extension would fork the mapping.
+
+### Expected merge conflict zones
+
+- LOW: `buildParams`'s `transformMessages` call, the `ConvertedAnthropicMessages` interface and the two `return { messages: params, ... }` lines of `convertMessages`.
+
+## 2026-12-05 - Google/Vertex publish the open block's index on text and thinking events (#8142)
+
+### What changed
+- `packages/ai/src/api/google-generative-ai.ts` and `packages/ai/src/api/google-vertex.ts`: `text_delta`, `text_end`, `thinking_delta` and `thinking_end` now carry `contentIndex: currentIndex` (the open block's own index) instead of `blocks.length - 1`; the `pushOpen` capture-hint wrapper is removed because the published index is now the right one.
+
+### Why
+- A provider-native part or grounding/URL-context metadata block appended while text or thinking was open made those events name the native block (senpi#4288). #4285 fixed only the internal capture through a hint; public consumers still saw the drifted index.
+
+### Why an extension could not handle it
+- The index is assigned inside the adapters' stream state machines before any event leaves the provider module.
+
+### Expected merge conflict zones
+- LOW: the open-block event sites in `packages/ai/src/api/google-generative-ai.ts` and `packages/ai/src/api/google-vertex.ts`.
+
 ## 2026-11-30 - Gemini 3/4 replay unsigned tool calls as text in every turn (senpi#6369)
 
 ### What changed

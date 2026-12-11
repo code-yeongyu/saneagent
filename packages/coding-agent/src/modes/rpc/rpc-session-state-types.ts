@@ -6,6 +6,7 @@ import type { AgentSession, QueuedInput } from "../../core/agent-session.ts";
 import type { HoldKind } from "../../core/engine-turn-hold.ts";
 import type { EngineTurnCap } from "../../core/engine-turn-limit.ts";
 import type { PermissionMode } from "../../core/permission-mode.ts";
+import type { BlockedByHistory } from "../../core/policy-refusal-streak.ts";
 import type { ProviderOrigin } from "../../core/provider-origin.ts";
 import type { RetryWait } from "../../core/retry-wait.ts";
 
@@ -13,6 +14,7 @@ import type { ServiceTier } from "../../core/extensions/builtin/service-tier.ts"
 import type { ContextUsage } from "../../core/extensions/types.ts";
 
 import type { SessionEntry, UsageTotals } from "../../core/session-manager.ts";
+import type { ProjectTrustBasis } from "../../core/settings-manager.ts";
 import type { ThinkingLevelSource } from "../../core/session-thinking-memory.ts";
 import type { SourceInfo } from "../../core/source-info.ts";
 import type { RpcSessionLifecycle } from "./lifecycle-delivery.ts";
@@ -83,6 +85,8 @@ export interface RpcProviderAccount {
 	/** Epoch ms when the block lifts; absent for `disabled` and for a block that names no time. */
 	blockedUntil?: number;
 	pinned: boolean;
+	/** Epoch ms of the account's last request the pool saw succeed; absent when none is recorded (senpi#4092). */
+	lastSuccessAt?: number;
 	/** Same ChatGPT registration metadata rendered by /gpt-account. */
 	route?: "siwc" | "legacy";
 	planUsageEnabled?: boolean;
@@ -161,6 +165,8 @@ export interface RpcSessionState extends Partial<PermissionMode> {
 	holds: { kind: HoldKind; key: string; since: string; data?: unknown; sourceCounts: Record<string, number> }[];
 	/** Present while the engine-turn cap pauses automatic turns: the `engine-paused` reason and its count (senpi#7138). */
 	engineTurnCap?: EngineTurnCap;
+	/** Present while two policy refusals in a row on one model hold automatic turns on the history (senpi#8003). */
+	blockedByHistory?: BlockedByHistory;
 	lifecycle: RpcSessionLifecycle;
 	model?: Model<any>;
 	/**
@@ -209,6 +215,8 @@ export interface RpcSessionState extends Partial<PermissionMode> {
 	runPaused?: boolean;
 	/** The pause seq to send as `resume_session.expectedSeq`, and the live hold records (senpi#3811). */
 	pause?: {
+		/** Target session's own guarantee, never a reflected client capability. */
+		guardedResumeAdmission?: 1;
 		pauseSeq: number;
 		records: { kind: string; key: string; runRef?: { kind: string; id: string }; parentSessionId?: string }[];
 	};
@@ -219,8 +227,10 @@ export interface RpcSessionState extends Partial<PermissionMode> {
 	sessionId: string;
 	sessionName?: string;
 	cwd: string;
-	/** Whether project-scoped settings and resources are trusted by the host. */
+	/** The SAVED trust decision for this folder only (the trust store); not the trust this session runs with. */
 	projectTrusted: boolean;
+	/** The trust this session runs with: `trusted` is true only on a decided basis, which alone reads project content. */
+	effectiveProjectTrust: { trusted: boolean; basis: ProjectTrustBasis };
 	/** Authoritative entries for setup-only sessions whose deferred file does not exist yet. */
 	entries?: SessionEntry[];
 	favoriteModels: RpcSessionModelEntry[];

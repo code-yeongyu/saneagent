@@ -15,6 +15,13 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../../../src/cli/args.ts";
+import { showPermissionPrompt } from "../../../src/core/extensions/builtin/permission-system/prompt.ts";
+import type { Request } from "../../../src/core/extensions/builtin/permission-system/types.ts";
+import type {
+	ExtensionContext,
+	ExtensionUIDialogOptions,
+	PermissionPromptRequest,
+} from "../../../src/core/extensions/types.ts";
 import { createCliRuntimeFactory } from "../../../src/main.ts";
 import type { RpcCommand } from "../../../src/modes/rpc/rpc-types.ts";
 import { SessionCommandRouter } from "../../../src/modes/rpc/session-command-router.ts";
@@ -147,6 +154,28 @@ describe("a permission request names the tool call it approves (#2710)", () => {
 		);
 	});
 
+	it("each prompt carries its request as fields matching its title, so clients never parse the prose", async () => {
+		const { cwd, prompts } = await threeReadsInOneMessage("Deny");
+
+		expect(prompts).toHaveLength(3);
+		for (const [index, name] of ["a", "b", "c"].entries()) {
+			const path = join(cwd, `${name}.txt`);
+			const title = String(prompts[index]?.title);
+			const titlePatterns = title
+				.split("\n")
+				.filter((line) => line.startsWith("  - "))
+				.map((line) => line.slice("  - ".length));
+			expect(prompts[index]?.permissionRequest).toEqual({
+				permission: "read",
+				patterns: titlePatterns,
+				always: expect.any(Array),
+				target: { kind: "path", values: [path] },
+				pendingRejectCount: expect.any(Number),
+			});
+			expect(title).toContain(`Path: ${path}`);
+		}
+	});
+
 	it("answering by call id approves exactly that call: each allowed read returns its own file", async () => {
 		const { prompts, results } = await threeReadsInOneMessage("Allow once");
 
@@ -156,5 +185,180 @@ describe("a permission request names the tool call it approves (#2710)", () => {
 		expect(resultText("call-a")).toContain("a\\n");
 		expect(resultText("call-b")).toContain("b\\n");
 		expect(resultText("call-c")).toContain("c\\n");
+	});
+});
+
+/** The dialog a permission prompt raises, captured at the ExtensionContext boundary. */
+async function raised(request: Request, pendingRejectCount?: number) {
+	let shown: { title: string; options: ExtensionUIDialogOptions | undefined } | undefined;
+	const ctx = {
+		ui: {
+			select: async (title: string, _choices: string[], options?: ExtensionUIDialogOptions) => {
+				shown = { title, options };
+				return "Deny";
+			},
+			input: async () => undefined,
+		},
+	} as unknown as ExtensionContext;
+	await showPermissionPrompt(ctx, request, undefined, pendingRejectCount);
+	if (shown === undefined) throw new Error("no prompt raised");
+	return shown;
+}
+
+const base = { id: "req-1", sessionID: "session-1", tool: { callID: "call-1" } } as const;
+
+describe("the structured permission request matches the title for each kind (#2710)", () => {
+	const cases: Array<{ request: Request; expected: PermissionPromptRequest }> = [
+		{
+			request: {
+				...base,
+				permission: "edit",
+				patterns: ["src/a.ts"],
+				always: ["src/a.ts"],
+				metadata: { filepath: "/p/src/a.ts" },
+			},
+			expected: {
+				permission: "edit",
+				patterns: ["src/a.ts"],
+				always: ["src/a.ts"],
+				target: { kind: "file", values: ["/p/src/a.ts"] },
+				pendingRejectCount: 0,
+			},
+		},
+		{
+			request: {
+				...base,
+				permission: "read",
+				patterns: ["/p/a.txt"],
+				always: ["/p/a.txt"],
+				metadata: { filePath: "/p/a.txt" },
+			},
+			expected: {
+				permission: "read",
+				patterns: ["/p/a.txt"],
+				always: ["/p/a.txt"],
+				target: { kind: "path", values: ["/p/a.txt"] },
+				pendingRejectCount: 0,
+			},
+		},
+		{
+			request: { ...base, permission: "list", patterns: ["/p"], always: ["/p"], metadata: { path: "/p" } },
+			expected: {
+				permission: "list",
+				patterns: ["/p"],
+				always: ["/p"],
+				target: { kind: "path", values: ["/p"] },
+				pendingRejectCount: 0,
+			},
+		},
+		{
+			request: { ...base, permission: "grep", patterns: ["*"], always: ["*"], metadata: { pattern: "TODO" } },
+			expected: {
+				permission: "grep",
+				patterns: ["*"],
+				always: ["*"],
+				target: { kind: "pattern", values: ["TODO"] },
+				pendingRejectCount: 0,
+			},
+		},
+		{
+			request: {
+				...base,
+				permission: "bash",
+				patterns: ["git status"],
+				always: ["git status *"],
+				metadata: { command: "git status", description: "Show the tree" },
+			},
+			expected: {
+				permission: "bash",
+				patterns: ["git status"],
+				always: ["git status *"],
+				target: { kind: "command", values: ["git status"] },
+				description: "Show the tree",
+				preview: { language: "bash", text: "git status" },
+				pendingRejectCount: 0,
+			},
+		},
+		{
+			request: { ...base, permission: "websearch", patterns: ["*"], always: ["*"], metadata: { query: "vitest" } },
+			expected: {
+				permission: "websearch",
+				patterns: ["*"],
+				always: ["*"],
+				target: { kind: "query", values: ["vitest"] },
+				pendingRejectCount: 0,
+			},
+		},
+		{
+			request: {
+				...base,
+				permission: "external_directory",
+				patterns: ["/tmp/x.txt"],
+				always: ["/tmp/*"],
+				originalPaths: ["../tmp/x.txt"],
+				metadata: {},
+			},
+			expected: {
+				permission: "external_directory",
+				patterns: ["/tmp/x.txt"],
+				always: ["/tmp/*"],
+				target: { kind: "directory", values: ["/tmp/x.txt"] },
+				requestedPaths: ["../tmp/x.txt"],
+				pendingRejectCount: 0,
+			},
+		},
+		{
+			request: {
+				...base,
+				permission: "eval",
+				patterns: ["*"],
+				always: ["*"],
+				metadata: { language: "py", code: "print(1)" },
+			},
+			expected: {
+				permission: "eval",
+				patterns: ["*"],
+				always: ["*"],
+				target: { kind: "tool", values: ["eval"] },
+				preview: { language: "py", text: "print(1)" },
+				pendingRejectCount: 0,
+			},
+		},
+		{
+			request: {
+				...base,
+				permission: "webfetch",
+				patterns: ["https://example.com/a"],
+				always: ["https://example.com/a"],
+				widerAlways: { label: "Allow always for example.com", patterns: ["https://example.com"] },
+				metadata: { url: "https://example.com/a" },
+			},
+			expected: {
+				permission: "webfetch",
+				patterns: ["https://example.com/a"],
+				always: ["https://example.com/a"],
+				widerAlways: { label: "Allow always for example.com", patterns: ["https://example.com"] },
+				target: { kind: "tool", values: ["webfetch"] },
+				pendingRejectCount: 0,
+			},
+		},
+	];
+
+	it.each(cases)("$request.permission", async ({ request, expected }) => {
+		const { title, options } = await raised(request);
+		expect(options?.permissionRequest).toEqual(expected);
+		// Older clients keep reading the title: every structured value it carries is in it too.
+		for (const value of [...expected.target.values, ...expected.patterns]) expect(title).toContain(value);
+	});
+
+	it("counts the other pending requests a Deny would also refuse", async () => {
+		const request: Request = {
+			...base,
+			permission: "read",
+			patterns: ["/p/a"],
+			always: ["/p/a"],
+			metadata: { filePath: "/p/a" },
+		};
+		expect((await raised(request, 2)).options?.permissionRequest?.pendingRejectCount).toBe(2);
 	});
 });

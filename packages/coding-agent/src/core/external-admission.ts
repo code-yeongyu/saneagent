@@ -77,7 +77,12 @@ export interface ExternalAdmissionPort {
 	 */
 	readonly heldPeerDeliveries: () => readonly string[];
 	/** Synchronously enqueues into the runtime's own queue for `lane`. */
-	readonly enqueue: (message: SessionControlDeliveryMessage, lane: ExternalDeliverAs) => void;
+	readonly enqueue: (message: SessionControlDeliveryMessage, lane: Exclude<ExternalDeliverAs, "notice">) => void;
+	/**
+	 * Writes a notice's entry without a turn (senpi#7964): at once on an idle session, at the running run's next tool
+	 * boundary otherwise. Its custody stays open until the entry is written, so a restart writes it, still without a turn.
+	 */
+	readonly note: (message: SessionControlDeliveryMessage, ticket: string) => void;
 	/** Starts a turn carrying `message`; settles when that run is over, whether or not it wrote the entry. */
 	readonly start: (message: SessionControlDeliveryMessage, ticket: string) => Promise<void>;
 }
@@ -102,13 +107,30 @@ export interface DeliveryStamp {
  * `capped`: a start answered held with the engine-turn cap. `held`: a start answered held by a hold a peer cannot
  * release, until its held notice is written. Neither opens a run, so neither is busy nor joined (senpi#7628).
  */
-type PendingLane = ExternalDeliverAs | "start" | "capped" | "held" | (() => boolean);
+type PendingLane = ExternalDeliverAs | "start" | "capped" | "held" | "draft" | (() => boolean);
+
+/**
+ * A relayed delivery a submission in flight held (senpi#6258): its custody is already retained, so it replays after an
+ * unload, and the engine routes the retained carrier at the next edge.
+ */
+interface KeptDelivery {
+	readonly input: AdmitExternalMessageInput;
+	readonly carrier: RetainedCarrier;
+}
+
+/** A delivery whose custody is committed: its carrier names the ticket that replays it. */
+type RetainedCarrier = SessionControlDeliveryMessage & {
+	details: SessionControlDeliveryMessage["details"] & { readonly ticketId: string };
+};
+
+type Retain = (lane: ExternalDeliverAs | "start") => RetainedCarrier;
 
 export class ExternalAdmission {
 	private readonly epochs = new TurnEpochs();
 	/** The run count a delivery start was issued at; while no run has begun since, later deliveries join that start. */
 	private startIssuedAt: number | undefined;
 	private readonly pending = new Map<string, PendingLane>();
+	private readonly kept = new Map<string, KeptDelivery>();
 	private readonly emitted = new Set<string>();
 	private readonly failed = new Map<string, string>();
 	private fileTakesWrites = true;
@@ -241,7 +263,41 @@ export class ExternalAdmission {
 		}
 		// Every entry point shares the cap, and nothing is written past it, so the sender keeps the delivery (senpi#7628).
 		if (this.heldPeerDeliveryCount() >= MAX_HELD_PEER_DELIVERIES) return { kind: "held_deliveries_full", turn_epoch };
-		if (!this.gate().can_admit) return { kind: "held_draft", turn_epoch };
+		const message = deliveryMessage(input, stamp);
+		const retain: Retain = (lane) => {
+			this.pending.set(id, lane);
+			try {
+				const queueOnly = lane !== "notice" && input.whenIdle === "queue";
+				const ticketId = this.port.retain(message, lane, queueOnly, stamp.turnMark);
+				const carrier = { ...message, details: { ...message.details, ticketId } };
+				if (stamp.turnMark !== undefined) markInputTurnOrigin(carrier, stamp.turnMark);
+				return carrier;
+			} catch (cause) {
+				this.pending.delete(id);
+				throw new ExternalCustodyRefused(`Could not retain delivery ${id}: ${String(cause)}`, { cause });
+			}
+		};
+		if (!this.gate().can_admit) {
+			if (!keptThroughDraft(input, stamp)) return { kind: "held_draft", turn_epoch };
+			// Custody before the answer (senpi#7513): an unload before the edge replays the ticket; nothing is enqueued yet.
+			const carrier = retain(input.deliverAs === "notice" ? "notice" : "followUp");
+			this.pending.set(id, "draft");
+			this.kept.set(id, { input, carrier });
+			return { kind: "queued", turn_epoch, ...this.position(id) };
+		}
+		return this.route(input, turn_epoch, retain);
+	}
+
+	/** Places an admitted delivery: written as a notice, started, joined to a pending start, steered or queued. */
+	private route(input: AdmitExternalMessageInput, turn_epoch: number, retain: Retain): ExternalAdmissionAnswer {
+		const id = input.delivery_id;
+		// A notice takes no turn (senpi#7964): there is no turn to name, start, join or reserve, and no hold or engine-turn
+		// cap keeps it, since it needs none; the held-delivery cap above still bounds it.
+		if (input.deliverAs === "notice") {
+			const carrier = retain("notice");
+			this.port.note(carrier, carrier.details.ticketId);
+			return { kind: "queued", turn_epoch, ...this.position(id) };
+		}
 		// While a delivery start has not begun its run, the turn it opens is already the one its admission was answered
 		// with (senpi#7478), so a steer naming it is meant for that run, as one naming the current epoch always was.
 		if (
@@ -251,7 +307,6 @@ export class ExternalAdmission {
 		) {
 			return { kind: "turn_conflict", turn_epoch };
 		}
-		const message = deliveryMessage(input, stamp);
 		// A follow-up a gateway reserved a turn number for opens its own run at that number, or nothing happens and it
 		// waits with its sender: it never joins, queues into or is held by another run (omo#15871).
 		const reserved =
@@ -261,18 +316,6 @@ export class ExternalAdmission {
 		// A number a run already took cannot be promised again: the gateway reserves a fresh one and retries.
 		if (reserved !== undefined && this.epochs.taken(reserved)) return { kind: "turn_conflict", turn_epoch };
 		if (reserved !== undefined && (this.isBusy() || input.whenIdle === "queue")) return { kind: "busy", turn_epoch };
-		const retain = (lane: ExternalDeliverAs | "start") => {
-			this.pending.set(id, lane);
-			try {
-				const ticketId = this.port.retain(message, lane, input.whenIdle === "queue", stamp.turnMark);
-				const carrier = { ...message, details: { ...message.details, ticketId } };
-				if (stamp.turnMark !== undefined) markInputTurnOrigin(carrier, stamp.turnMark);
-				return carrier;
-			} catch (cause) {
-				this.pending.delete(id);
-				throw new ExternalCustodyRefused(`Could not retain delivery ${id}: ${String(cause)}`, { cause });
-			}
-		};
 		if (!this.isBusy() && input.whenIdle !== "queue") {
 			const holds = this.port.heldBy();
 			const cap = holds.length > 0 ? undefined : this.port.cappedBy();
@@ -384,12 +427,46 @@ export class ExternalAdmission {
 		if (this.fileTakesWrites) this.failed.clear();
 	}
 
-	/** Cleared carriers are no longer held; custody not yet enqueued for recovery still owns its delivery. */
+	/** Whether a queued (not started) delivery is still held: neither written, handled, nor cleared. */
+	holdsQueued(deliveryId: string): boolean {
+		const lane = this.pending.get(deliveryId);
+		return lane === "steer" || lane === "followUp";
+	}
+
+	/**
+	 * An `input` handler took a queued delivery (it answered a waiting question, senpi#3786): it never gets its own
+	 * transcript entry, so it is settled as emitted now and its sender learns it was delivered.
+	 */
+	observeHandled(deliveryId: string): void {
+		if (!this.pending.delete(deliveryId)) return;
+		this.emitted.add(deliveryId);
+		for (const listener of this.emittedListeners) listener(deliveryId);
+	}
+
+	/**
+	 * Cleared carriers are no longer held; custody not yet enqueued for recovery still owns its delivery, and a notice is
+	 * in no queue a clear empties: it is still written, so it stays held until then.
+	 */
 	dropQueued(): void {
 		this.releaseRestored();
 		for (const [id, lane] of this.pending) {
-			if (lane !== "start" && lane !== "capped" && lane !== "held" && typeof lane !== "function")
-				this.pending.delete(id);
+			if (lane === "steer" || lane === "followUp") this.pending.delete(id);
+		}
+	}
+
+	/**
+	 * Admits the relayed deliveries a submission in flight held (senpi#6258), once the gate is open: each enters the
+	 * runtime exactly once, behind the input that held it. One that still cannot enter stays kept for the next edge.
+	 */
+	readmitKept(): void {
+		if (this.kept.size === 0 || this.closedReason !== undefined || !this.gate().can_admit) return;
+		for (const [id, delivery] of [...this.kept]) {
+			this.kept.delete(id);
+			// Its custody is already retained: routing reuses that ticket instead of retaining a second one.
+			this.route(delivery.input, this.epochs.current, (lane) => {
+				this.pending.set(id, lane);
+				return delivery.carrier;
+			});
 		}
 	}
 
@@ -401,7 +478,11 @@ export class ExternalAdmission {
 
 	private endHold(state: InputHoldState): void {
 		if (!this.inputHolds.delete(state)) return;
-		if (this.inputHolds.size === 0) for (const listener of this.settledListeners) listener();
+		if (this.inputHolds.size > 0) return;
+		// Deferred like the endpoint's own edge: an accepted prompt marks its run active right after, and a kept delivery
+		// must queue behind that run, never start one ahead of it.
+		if (this.kept.size > 0) queueMicrotask(() => this.readmitKept());
+		for (const listener of this.settledListeners) listener();
 	}
 
 	/** The turn a delivery start that has not begun its run will open; `undefined` when no such start is pending. */
@@ -418,12 +499,13 @@ export class ExternalAdmission {
 	}
 
 	/**
-	 * The held notices written, plus the held starts whose notice is still on its way: a delivery is written only after
-	 * an await, so a burst of admissions would otherwise all see the count from before it.
+	 * The held notices written, plus the held starts whose notice is still on its way, plus the relayed deliveries a
+	 * submission in flight keeps (senpi#6258): a delivery is written only after an await, so a burst of admissions would
+	 * otherwise all see the count from before it.
 	 */
 	private heldPeerDeliveryCount(): number {
 		let inFlight = 0;
-		for (const lane of this.pending.values()) if (lane === "held") inFlight += 1;
+		for (const lane of this.pending.values()) if (lane === "held" || lane === "draft") inFlight += 1;
 		return this.port.heldPeerDeliveries().length + inFlight;
 	}
 }
@@ -437,6 +519,19 @@ export interface InputHold {
 	accepted(): void;
 	/** The submission ended without being accepted (it threw, was cancelled, or never submitted). */
 	end(): void;
+}
+
+/**
+ * A relayed delivery is kept through a submission in flight: its sender is another machine, which should not have to
+ * re-send. Only a plain follow-up or notice: a steer, a named turn or a reserved turn depends on the moment it arrives.
+ */
+function keptThroughDraft(input: AdmitExternalMessageInput, stamp: DeliveryStamp): boolean {
+	return (
+		stamp.remoteOrigin !== undefined &&
+		input.deliverAs !== "steer" &&
+		input.expected_turn_id === undefined &&
+		input.start_turn_epoch === undefined
+	);
 }
 
 function deliveryMessage(input: AdmitExternalMessageInput, stamp: DeliveryStamp): SessionControlDeliveryMessage {

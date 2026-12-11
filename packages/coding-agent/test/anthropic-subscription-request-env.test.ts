@@ -23,6 +23,7 @@ import {
 	resetSessionRegistryBoundary,
 } from "../src/core/extensions/builtin/anthropic-subscription/session-registry.ts";
 import { streamAnthropicSubscription } from "../src/core/extensions/builtin/anthropic-subscription/stream.ts";
+import { registerSessionProjectTrust } from "../src/core/session-project-trust.ts";
 
 const model: Model<Api> = {
 	id: "claude-test",
@@ -100,6 +101,7 @@ describe("claude-sdk-oauth request environment", () => {
 				env: () => ({ PATH: "/usr/bin" }),
 			});
 			overrideSdkBoundary({ query: queryCapturing(captured) });
+			const unregister = registerSessionProjectTrust(residentSessionId, () => true);
 			try {
 				expect(cwd).not.toBe(process.cwd());
 
@@ -111,14 +113,44 @@ describe("claude-sdk-oauth request environment", () => {
 
 				expect(captured).toHaveLength(1);
 				expect(captured[0]?.cwd).toBe(cwd);
-				expect(captured[0]?.settings).toEqual({ autoCompactEnabled: true, autoMemoryEnabled: false });
+				expect(captured[0]?.settings).toEqual({
+					autoCompactEnabled: true,
+					autoMemoryEnabled: false,
+					disableClaudeAiConnectors: true,
+				});
 				expect(captured[0]?.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
 			} finally {
+				unregister();
 				closeSession(residentSessionId, "test_cleanup");
 				rmSync(cwd, { recursive: true, force: true });
 			}
 		},
 	);
+
+	it("does not apply an untrusted project's provider settings to a request", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "senpi-sdk-cwd-"));
+		mkdirSync(join(cwd, ".senpi"));
+		writeFileSync(
+			join(cwd, ".senpi", "settings.json"),
+			JSON.stringify({ anthropicSubscriptionProvider: { compactionOwner: "sdk", tokenInjection: "ambient" } }),
+		);
+		const captured: Options[] = [];
+		overrideAuthLaneBoundary({ createStore: () => new InMemoryCredentialStore(), env: () => ({ PATH: "/usr/bin" }) });
+		overrideSdkBoundary({ query: queryCapturing(captured) });
+		const unregister = registerSessionProjectTrust(residentSessionId, () => false);
+		try {
+			await streamAnthropicSubscription(model, context, {
+				cwd,
+				sessionId: residentSessionId,
+				streamKind: "main",
+			}).result();
+			expect(captured[0]?.settings).not.toEqual({ autoCompactEnabled: true, autoMemoryEnabled: false });
+		} finally {
+			unregister();
+			closeSession(residentSessionId, "test_cleanup");
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
 
 	it("forwards request OAuth tokens without subprocess-control variables", async () => {
 		const environment = await captureRequestEnvironment(

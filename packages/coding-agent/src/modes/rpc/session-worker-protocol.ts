@@ -8,6 +8,8 @@ import type { ThreadSettledBy } from "../../core/session-settled.ts";
 import type { TranscriptTransition } from "../../core/session-transcript-journal.ts";
 import type { PromptSurface } from "../../core/dynamic-prompt/types.ts";
 import type { MirroredLimits } from "../../core/subscription-limits/limit-store.ts";
+import type { UsageProvider } from "../../core/subscription-limits/usage-endpoints.ts";
+import type { UsageRefreshOutcome } from "../../core/subscription-limits/usage-poller.ts";
 import type { CliRuntimeConfiguration } from "../../main.ts";
 import type { CanonicalRecord } from "./compact-lane-transitions.ts";
 import type { ExtensionOwnerIdentity, ExtensionOwnerWire } from "./extension-owner.ts";
@@ -15,6 +17,7 @@ import type { RpcSessionState } from "./rpc-types.ts";
 import type { SealedAnswer, SealedAnswerReply, SecretInputOutcome } from "./secret-input-requests.ts";
 import type { SessionBootstrap } from "./session-acceptance-lane.ts";
 import type { RpcSessionLaunchProfile } from "./session-registry.ts";
+import type { SessionPersona } from "../../core/session-persona.ts";
 import { RpcSessionRegistryError } from "./session-registry-types.ts";
 
 export const SESSION_WORKER_LIMITS = {
@@ -27,6 +30,10 @@ export const SESSION_WORKER_LIMITS = {
 	reservations: 64,
 	openMs: 30_000,
 	controlMs: 5_000,
+	// A worker waiting for host credit keeps waiting while the host lives: a host stall (GC, CPU starvation) only
+	// delays the answer, and a host that ends the worker interrupts the wait with the thread (senpi#4696). This is
+	// only the deadlock backstop, far past any real stall, and it fails as `session_worker_credit_deadlock`.
+	creditDeadlockMs: 120_000,
 	// Secret frames ride the control exchange, outside `outputBytes`, so the host bounds them itself (senpi#5192).
 	// One `secret_frame` record: a secret prompt's title and placeholder are a few hundred bytes, so 64 KiB is
 	// generous for any real prompt yet keeps the side channel far below the 16 MiB payload frame.
@@ -82,6 +89,8 @@ export interface WorkerSnapshot {
 	streaming: boolean;
 	/** The session file's archived flag, read in the isolate that owns the file. */
 	archived: boolean;
+	/** The persona the isolate's session runs under, its file's record included (senpi#7979). */
+	persona?: SessionPersona;
 	/** The session file's Done flag and how it was reached, read like `archived`. */
 	settled: boolean;
 	settledBy?: ThreadSettledBy;
@@ -147,6 +156,8 @@ export type HostToSessionWorker =
 	| { type: "secret_sealed_answer"; request: number; answer: SealedAnswer }
 	/** A change to the host's subscription limit records after `prepare`, mirrored into the isolate (senpi#3695). */
 	| { type: "subscription_limits"; accounts: readonly MirroredLimits[] }
+	/** The host's answer to `usage_refresh`, sent after the pass's mirror frames (senpi#3803). */
+	| { type: "usage_refreshed"; id: number; outcome: UsageRefreshOutcome }
 	| { type: "close" };
 
 export type SessionWorkerToHost =
@@ -259,6 +270,8 @@ export type SessionWorkerToHost =
 	| { type: "request_close" }
 	/** A record a turn in the isolate reported, mirrored into the host's store (senpi#3695). */
 	| { type: "subscription_limits"; limits: MirroredLimits }
+	/** A forced usage re-read asked for in the isolate; the host's poller runs it (senpi#3803). */
+	| { type: "usage_refresh"; id: number; provider: UsageProvider }
 	| { type: "failure"; error: string };
 
 /**

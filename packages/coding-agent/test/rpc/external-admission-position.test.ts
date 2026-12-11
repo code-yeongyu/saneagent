@@ -13,6 +13,7 @@ it("a direct queued admission's replay reports its current index rather than the
 		retain: (message) => `ticket-${message.details.delivery_id}`,
 		owns: () => true,
 		enqueue: () => {},
+		note: () => {},
 		start: async () => {},
 	});
 	const send = (delivery_id: string) => admission.admit({ delivery_id, text: "queued", deliverAs: "followUp" });
@@ -32,6 +33,7 @@ it("held deliveries keep their places across a restart, and a new one is held be
 		retain: (message) => `ticket-${message.details.delivery_id}`,
 		owns: () => true,
 		enqueue: () => {},
+		note: () => {},
 		start: async () => {},
 		projectedHold: (depth) => ({ kind: "session_hold", key: "session_hold", queueDepth: depth }),
 	});

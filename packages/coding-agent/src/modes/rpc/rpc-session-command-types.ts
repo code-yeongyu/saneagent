@@ -67,7 +67,7 @@ export type RpcSessionCommand =
 			id?: string;
 			type: "resume_session";
 			expectedSeq?: number;
-			mode?: "continue" | "release";
+			mode?: "continue" | "release" | "interrupted";
 			message?: string;
 			effectId?: string;
 			/** Answer `stopped` and resume nothing while a person's Stop or a parent's run hold is live (senpi#7016). */
@@ -119,7 +119,11 @@ export type RpcSessionCommand =
 			graceMs?: number;
 			/** `stop` is a user Stop: the session is paused until human input or resume_session (senpi#3811). */
 			intent?: "stop" | "abort";
-			/** Input queued behind the ended run and not yet delivered to it starts the next turn (capability `abort_keep_queued`). */
+			/**
+			 * Input queued behind the ended run and not yet delivered to it starts the next turn (capability
+			 * `abort_keep_queued`). With `intent: "stop"` only the person's queued input does, and the answer names it in
+			 * `keptClientMessageIds` (capability `stop_keep_person_queued`, senpi#7983).
+			 */
 			keepQueued?: boolean;
 	  }
 	| {
@@ -128,7 +132,7 @@ export type RpcSessionCommand =
 			turnId?: string;
 			intent?: "stop" | "abort";
 			background?: "stop";
-			/** As on `abort`; refused with `intent: "stop"`. */
+			/** As on `abort`; with `intent: "stop"` the person's queued input runs next (`stop_keep_person_queued`). */
 			keepQueued?: boolean;
 	  }
 	/** Human input held for a paused session, delivered when it resumes; idempotent by inputId (senpi#3811). */
@@ -429,6 +433,12 @@ export type RpcSessionCommand =
 			type: "set_client_info";
 			width: number;
 			capabilities?: string[];
+			/**
+			 * Who this client is, the same on every connection it opens (senpi#6443): an opaque string of 1-256
+			 * characters, compared byte for byte and never shown to a model. Holds of connections that share it are
+			 * this caller's own, for the `attached` refusal and the unload dry run. Capability `client_identity`.
+			 */
+			client_id?: string;
 			/** Declared by a relay forwarder for the remote device this connection speaks for (senpi#5475). */
 			remoteOrigin?: RpcRemoteOrigin;
 	  };

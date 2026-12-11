@@ -65,7 +65,7 @@ function layeredSettings(global: unknown = {}, project: unknown = {}): SettingsM
 	const storage = new InMemorySettingsStorage();
 	storage.withLock("global", () => JSON.stringify({ claudeSdkOauthProvider: global }));
 	storage.withLock("project", () => JSON.stringify({ claudeSdkOauthProvider: project }));
-	return SettingsManager.fromStorage(storage);
+	return SettingsManager.fromStorage(storage, { projectTrusted: true });
 }
 
 afterEach(() => {
@@ -110,9 +110,10 @@ describe("Claude SDK OAuth provider settings", () => {
 		["settingSources", "SENPI_CLAUDE_SDK_OAUTH_SETTING_SOURCES", ["user"], ["project"], "local,user", "bad"],
 		["pinnedAccount", "SENPI_CLAUDE_SDK_OAUTH_PINNED_ACCOUNT", "global", "project", "env", ""],
 		["compactionOwner", "SENPI_CLAUDE_SDK_OAUTH_COMPACTION_OWNER", "sdk", "senpi", "sdk", "bad"],
+		["claudeAiConnectors", "SENPI_CLAUDE_SDK_OAUTH_CLAUDEAI_CONNECTORS", true, false, "true", "bad"],
 	] as const)("applies env > project > global > default for %s", (key, envName, global, project, env, invalid) => {
 		const manager = layeredSettings({ [key]: global }, { [key]: project });
-		const expectedEnv = key === "settingSources" ? ["local", "user"] : env;
+		const expectedEnv = key === "settingSources" ? ["local", "user"] : key === "claudeAiConnectors" ? true : env;
 		expect(loadAnthropicSubscriptionProviderSettings(manager, { [envName]: env })[key]).toEqual(expectedEnv);
 		expect(loadAnthropicSubscriptionProviderSettings(manager, { [envName]: invalid })[key]).toEqual(project);
 		expect(loadAnthropicSubscriptionProviderSettings(manager, {})[key]).toEqual(project);
@@ -221,20 +222,34 @@ describe("Claude SDK OAuth query options", () => {
 	// One compaction owner per session: senpi owns by default, so native auto-compact is pinned off
 	// (overriding the user's global Claude Code preference) and back on only for the `sdk` opt-out.
 	it("pins native auto-compaction off by default and on for the sdk compaction owner", () => {
-		expect(optionsFor({}).settings).toEqual({ autoCompactEnabled: false });
-		expect(optionsFor({ compactionOwner: "senpi" }).settings).toEqual({ autoCompactEnabled: false });
-		expect(optionsFor({ compactionOwner: "sdk" }).settings).toEqual({ autoCompactEnabled: true });
+		expect(optionsFor({}).settings).toEqual({ autoCompactEnabled: false, disableClaudeAiConnectors: true });
+		expect(optionsFor({ compactionOwner: "senpi" }).settings).toEqual({
+			autoCompactEnabled: false,
+			disableClaudeAiConnectors: true,
+		});
+		expect(optionsFor({ compactionOwner: "sdk" }).settings).toEqual({
+			autoCompactEnabled: true,
+			disableClaudeAiConnectors: true,
+		});
+		expect(optionsFor({ claudeAiConnectors: true }).settings).toEqual({ autoCompactEnabled: false });
 	});
 
 	// Claude Code's per-turn token reminder rewrites the prompt each turn and defeats prompt-cache reuse.
 	it("turns Claude Code's total-tokens reminder and compaction off, at senpi's window, only while senpi owns compaction", () => {
 		expect(optionsFor({}).env).toEqual({
 			CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16384",
+			ENABLE_CLAUDEAI_MCP_SERVERS: "false",
 			CLAUDE_CODE_TOTAL_TOKENS_REMINDER: "off",
 			CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(claudeCodeMaxContextTokens(model().contextWindow)),
 			DISABLE_COMPACT: "1",
 		});
-		expect(optionsFor({ compactionOwner: "sdk" }).env).toEqual({ CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16384" });
+		expect(optionsFor({ compactionOwner: "sdk" }).env).toEqual({
+			CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16384",
+			ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+		});
+		expect(optionsFor({ compactionOwner: "sdk", claudeAiConnectors: true }).env).toEqual({
+			CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16384",
+		});
 	});
 
 	it("keeps preset-append as the Claude Code preset with the three extracted blocks joined", () => {
@@ -397,7 +412,9 @@ describe("Claude SDK OAuth query options", () => {
 				tokenInjection: "unmanaged",
 			},
 		};
-		const providerSettings = loadAnthropicSubscriptionProviderSettings(SettingsManager.inMemory(malformed));
+		const providerSettings = loadAnthropicSubscriptionProviderSettings(
+			SettingsManager.inMemory(malformed, { projectTrusted: true }),
+		);
 		const queryOptions = optionsFor(providerSettings);
 
 		expect(providerSettings).toEqual({});

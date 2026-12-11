@@ -102,6 +102,7 @@ function context(sessionId: string, path: string, branch: readonly unknown[] = [
 			getSessionFile: () => path,
 			getBranch: () => branch,
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 

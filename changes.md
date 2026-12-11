@@ -1,5 +1,115 @@
 # changes — senpi-monorepo root
 
+## 2026-12-10 - The protobufjs override moves to 7.6.6 (senpi#8492)
+
+### What changed
+
+- `package.json`: the `protobufjs` override moves from 7.6.5 to 7.6.6. `package-lock.json` and `bun.lock` change only the protobufjs entry.
+
+### Why
+
+- protobufjs 7.6.5 is affected by GHSA-vr58-973w-rrxh and GHSA-85hq-9rm8-3w8q, published 2026-12-09, which turned the scheduled npm audit on `main` red (senpi#8491). 7.6.6 is the patched release, so no audit exception is needed.
+
+### Why an extension could not handle it
+
+- Dependency overrides and lockfiles are not extension surfaces.
+
+### Expected merge conflict zones
+
+- LOW: the `protobufjs` line in the root `overrides` block and its lockfile entries.
+
+## 2026-12-07 - EQ record guard counts a failed golden once and takes --leave-unrecorded rest (senpi#8235)
+
+### What changed
+
+- `.agents/skills/senpi-qa/scripts/lib/equivalence-deferred.mjs`: `summarizeRun` counts a golden left unrecorded because its own case failed as that one failure, and fails a run in which no selected case executed. `unrecordedGoldens` honours `LEAVE_UNSELECTED` (`--leave-unrecorded rest`), leaving every golden the run did not select.
+- `.agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs`: the header documents `--leave-unrecorded rest`.
+
+### Why
+
+- The record-guard review found a double count in the summary line, a run with every case deferred or skipped passing, and a single-case re-record having to list every other golden (#5215).
+
+### Why an extension could not handle it
+
+- The fused-equivalence QA harness is repository tooling, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: `unrecordedGoldens` and `summarizeRun` in `equivalence-deferred.mjs`.
+
+## 2026-12-06 - Patch ws and node-forge overrides (senpi#8210)
+
+### What changed
+
+- `package.json`: pin the `ws` override to 8.23.1 and both scoped `node-forge` overrides to 1.4.4. Regenerate `package-lock.json`, `bun.lock`, and the coding-agent installer lock.
+
+### Why
+
+- `package.json`: the previous pins were affected by GHSA-37g9-w4hg-h9qr and GHSA-w73w-hhm4-q25p (senpi#8209). Both dependencies have published patches, so no audit exception is needed.
+
+### Why an extension could not handle it
+
+- `package.json`: the root manifest controls dependency resolution before extensions load.
+
+### Expected merge conflict zones
+
+- LOW: `package.json` `overrides`; regenerate the lockfiles after resolving any conflict.
+
+## 2026-12-01 - execa's cross-spawn copy moves past GHSA-ghv9-86vm-4v8m (senpi#7948)
+
+### What changed
+
+- `package.json` `overrides`: new scoped entry `execa > cross-spawn` 6.0.7. The lockfiles (`package-lock.json`, `bun.lock`) are regenerated to match.
+
+### Why
+
+- GHSA-ghv9-86vm-4v8m (critical): cross-spawn <6.0.7 and >=7.0.0 <7.1.0 allow command injection on Windows when spawning batch files. The dev-only `shelljs -> execa@1.0.0` chain requires `cross-spawn ^6.0.0` and resolved 6.0.6; no execa 1.x release moves it, so the override pins the patched 6.x release inside the range execa declares.
+
+### Why an extension could not handle it
+
+- Dependency resolution for the monorepo is set by the root manifest.
+
+### Expected merge conflict zones
+
+- LOW: the `execa` block in the root `overrides`; the lockfiles regenerate on any conflict.
+
+## 2026-12-06 - ws and node-forge overrides move to their patched releases (senpi#8209)
+
+### What changed
+
+- `package.json` `overrides`: `ws` 8.21.3 -> 8.23.1, and the scoped `node-forge` pins under `@anthropic-ai/sandbox-runtime` and `@earendil-works/gondolin` 1.4.3 -> 1.4.4. `package-lock.json`, `bun.lock` and `packages/coding-agent/install-lock/package-lock.json` are regenerated to match; only the `ws` and `node-forge` entries change.
+
+### Why
+
+- GHSA-37g9-w4hg-h9qr (high) covers ws `>=8.0.0 <8.23.0`, and the root override held the copy that `openai` and `@google/genai` resolve (`^8.18.0`) at 8.21.3. GHSA-w73w-hhm4-q25p covers node-forge `<=1.4.3`; it failed `scripts/npm-audit-gate.mjs` through the `@anthropic-ai/sandbox-runtime` finding, where only the zod advisory is excepted. Both have published fixes inside their dependents' ranges, so no audit exception is added.
+
+### Why an extension could not handle it
+
+- Dependency resolution for the monorepo is set by the root manifest.
+
+### Expected merge conflict zones
+
+- LOW: the `ws` line and the two `node-forge` lines in the root `overrides`; the lockfiles regenerate on any conflict.
+
+## 2026-11-22 - The root type check refuses an older Bun instead of recursing (senpi#4783)
+
+### What changed
+
+- `package.json`: the `check` script type-checks through `node scripts/bun-check.mjs` instead of bare `bun check --no-script`.
+- `scripts/bun-builtin.mjs`: one Bun >= 1.4.4 probe and runner for the `bun fmt` and `bun check` builtins; `scripts/bun-fmt.mjs` and the new `scripts/bun-check.mjs` wrap it.
+
+### Why
+
+- A Bun older than 1.4.4 resolves `bun check` to the package's own `check` script, which re-enters itself forever.
+
+### Why an extension could not handle it
+
+- Root package scripts and repository tooling are outside the extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the root `check` script in `package.json`.
+
 ## 2026-12-01 - CI blocks a direct PostHog sink (senpi#7932)
 
 ### What changed

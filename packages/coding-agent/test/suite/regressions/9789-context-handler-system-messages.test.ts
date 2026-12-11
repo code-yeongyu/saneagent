@@ -45,8 +45,9 @@ async function compactSession(harness: Harness): Promise<void> {
 	await harness.session.prompt("first");
 	await harness.session.prompt("second");
 	await harness.session.compact();
-	// C-AG-4: the fork keeps the prompt and tools in agent state; the compacted transcript leads with the summary.
-	expect(harness.session.messages[0]?.role).toBe("compactionSummary");
+	// C-AG-4: the fork keeps the prompt and tools in agent state; the compacted transcript leads with the pinned first
+	// user message (oh-my-openagent#9570), then the summary.
+	expect(harness.session.messages.slice(0, 2).map((message) => message.role)).toEqual(["user", "compactionSummary"]);
 	expect(harness.session.messages.some((message) => message.role === "system")).toBe(false);
 }
 

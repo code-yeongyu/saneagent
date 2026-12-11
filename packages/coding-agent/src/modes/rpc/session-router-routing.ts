@@ -1,8 +1,7 @@
 import { detachConnection } from "./connection-detach.ts";
 import { compactUpdatesEnabled } from "../../core/engine-socket-flag.ts";
-import { compactAdmissionGate, declareSocketClient } from "./compact-socket-commands.ts";
+import { compactAdmissionGate, declareSessionless, preDeclare } from "./compact-socket-commands.ts";
 import { invalidCompactAdmission, unknownCompactAdmission } from "./compact-admission-validation.ts";
-import { compactSubscribe } from "./compact-subscribe-admission.ts";
 import { withAdmissionRequest } from "./compact-admission-reply.ts";
 import { resetStream } from "./compact-reset-stream.ts";
 
@@ -15,7 +14,8 @@ import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 import { compactTransportDisabled } from "./compact-transport-refusal.ts";
 import { RPC_ERROR_MISSING_SESSION_ID } from "./rpc-types.ts";
 import { answerListHands, answerSelectHand } from "./hand-selection-commands.ts";
-import { attachSession, reclaimSession, releaseAttachment } from "./session-attachment-commands.ts";
+import { reclaimSession, releaseAttachment } from "./session-attachment-commands.ts";
+import { answerAttachSession } from "./session-attach-wake.ts";
 import { attachmentGate } from "./session-attachment-gate.ts";
 import { answererGate, withoutAnswerKey } from "./prompt-answerer-gate.ts";
 import { runWithSessionAttribution } from "./session-attribution.ts";
@@ -24,22 +24,21 @@ import { findSession } from "./find-session.ts";
 import { retireSessionById } from "./retire-session.ts";
 import { routeMoveSession } from "./session-move-router.ts";
 import { releaseSession } from "./session-release.ts";
-import { releaseConnection } from "./session-router-attachments.ts";
+import { otherAttachments, releaseConnection } from "./session-router-attachments.ts";
+import { liveIncarnation } from "./session-router-relocation.ts";
 import { close, tearDownUnloaded } from "./session-router-close.ts";
 import type { RouterContext } from "./session-router-context.ts";
+import { clearRetiredParks } from "./session-router-dormant.ts";
 import { code, detail, error } from "./session-router-errors.ts";
 import { answerListSessions, answerProtocolInfo, answerSubscriptionLimits } from "./session-router-host-reads.ts";
 import { acknowledgePrompt, otherRequestsSettled } from "./session-router-observation.ts";
 import { sweepDrain } from "./session-router-occupancy.ts";
+import { lateTurnRefusal } from "./session-drain-late-input.ts";
 import { openWithBarrier } from "./session-router-open.ts";
 import { claimSession, parkSession } from "./session-router-park.ts";
 import { syncRetainedRecord } from "./session-router-residency.ts";
-import {
-	answerSetSessionContext,
-	answerSubscribeSessions,
-	answerUnsubscribeSessions,
-	notAttachedRefusal,
-} from "./session-status-commands.ts";
+import { answerSetSessionContext, notAttachedRefusal } from "./session-status-commands.ts";
+import { routeSubscribe, routeUnsubscribe } from "./session-router-subscriptions.ts";
 import { unloadSession } from "./session-unload.ts";
 import { setTelemetryConsent } from "./session-router-telemetry.ts";
 import { readExtensionState } from "./session-router-extension-read.ts";
@@ -70,12 +69,10 @@ function admitted(host: RouterContext, command: RpcCommand): Promise<RpcResponse
 	// RULING-111 (LEAK-B/C): the host-side pre-declaration belongs to the compact negotiation; with the flag off a
 	// session-scoped declaration reaches its session exactly as on main.
 	if (command.type === "set_client_info" && compactUpdatesEnabled()) {
-		const reply = declareSocketClient(host, command);
-		if (!reply.success) return Promise.resolve(reply);
-		const peer = host.writer.currentConnection();
-		if (command.capabilities !== undefined && peer !== undefined)
-			command = { ...command, capabilities: [...(host.pendingCapabilities.get(peer) ?? [])] };
-		if (command.id === undefined && command.capabilities === undefined) return Promise.resolve(undefined);
+		const declared = preDeclare(host, command);
+		if (declared === "done") return Promise.resolve(undefined);
+		if ("success" in declared) return Promise.resolve(declared);
+		command = declared;
 	}
 	const sessionId = "sessionId" in command ? command.sessionId : undefined;
 	// A parked handle is answered by its terminal record and connection close, never unknown_session.
@@ -91,6 +88,8 @@ function admitted(host: RouterContext, command: RpcCommand): Promise<RpcResponse
 		!(host.writer.currentConnection()?.startsWith("generation-route-") && command.expectedHostInstance !== undefined)
 	)
 		return Promise.resolve(error(command.id, command.type, "host_draining"));
+	const late = lateTurnRefusal(host, command);
+	if (late) return Promise.resolve(late);
 	// A warm holds no session and no path, so it stays out of the accounting a drain waits on (senpi#2314).
 	if (command.type === "warm")
 		return answerWarm(command, {
@@ -110,12 +109,6 @@ function admitted(host: RouterContext, command: RpcCommand): Promise<RpcResponse
 			if (host.draining) void sweepDrain(host);
 		}),
 	);
-}
-
-/** Attachments held by connections other than the caller: every one of the caller's own holds is excluded. */
-function otherAttachments(host: RouterContext, caller: string | undefined, sessionId: string): number {
-	const own = caller === undefined ? 0 : (host.sessionsByConnection.get(caller)?.get(sessionId) ?? 0);
-	return Math.max(0, (host.registry.peek(sessionId)?.attachments ?? 0) - own);
 }
 
 async function dispatch(
@@ -147,22 +140,12 @@ async function dispatch(
 	if (command.type === "list_hands") return answerListHands(host, command);
 	if (command.type === "select_hand") return answerSelectHand(host, command);
 	if (command.type === "detach_connection")
-		return detachConnection(command, host.writer.currentConnection(), (id) => releaseConnection(host, id));
+		return detachConnection(command, host.writer.currentConnection(), (id) =>
+			releaseConnection(host, id, liveIncarnation(host, id)),
+		);
 	if (command.type === "open_session") return openWithBarrier(host, command);
 	if (command.type === "claim_session") return claimSession(host, command);
-	if (command.type === "attach_session") {
-		const reply = await attachSession(host, command);
-		if (
-			reply?.success === false &&
-			(reply.error === "unknown_session" || reply.error === "session_identity_mismatch")
-		)
-			try {
-				return await host.routes.attachByIdentity(command, reply);
-			} catch (cause) {
-				return error(command.id, command.type, code(cause));
-			}
-		return reply;
-	}
+	if (command.type === "attach_session") return answerAttachSession(host, command);
 	if (command.type === "release_attachment") return releaseAttachment(host, command);
 	if (command.type === "reclaim_session") return reclaimSession(host, command);
 	if (command.type === "find_session")
@@ -172,11 +155,16 @@ async function dispatch(
 			{ agentDir: host.registry.agentDir ?? host.defaults.agentDir, hosted: () => host.registry.list() },
 			command,
 		);
-	if (command.type === "retire_session")
-		return retireSessionById(
+	if (command.type === "retire_session") {
+		const retired = await retireSessionById(
 			{ agentDir: host.registry.agentDir ?? host.defaults.agentDir, hosted: () => host.registry.list() },
 			command,
 		);
+		// The retired session's park, an unload's or the idle sweep's, would keep it listed as a dormant row (senpi#8094).
+		if (retired.success && typeof command.durableSessionId === "string")
+			await clearRetiredParks(host, command.durableSessionId);
+		return retired;
+	}
 	if (command.type === "close_session") return close(host, command);
 	if (command.type === "release_session")
 		return releaseSession(
@@ -223,44 +211,9 @@ async function dispatch(
 			command,
 		);
 	}
-	if (command.type === "set_client_info" && !command.sessionId)
-		return command.id === undefined && compactUpdatesEnabled() ? undefined : declareSocketClient(host, command);
-	if (command.type === "subscribe_sessions") {
-		if (host.admissions && command.admissionId !== undefined) return compactSubscribe(host, command);
-		const connection = host.writer.currentConnection();
-		const { answer, activate } = answerSubscribeSessions(command, connection, host.writer.status);
-		// On a socket host the response is enqueued HERE, ahead of activation: a delta published
-		// while this dispatch awaited the route queues behind the snapshot it belongs after.
-		if (activate !== undefined && connection !== undefined) {
-			const enqueue = async () => {
-				// Two hops: the response must be enqueued onto the actor's FIFO before the
-				// subscription goes live, so a delta published between registration and here
-				// always lands behind the snapshot answer it follows.
-				await host.writer.enqueueControl(answer, connection);
-				await new Promise<void>((resolve) => queueMicrotask(resolve));
-				try {
-					// A connection that closed while this subscribe awaited dispatch already ran dropConnection,
-					// before this pending entry existed; drop it here or it holds deltas for the life of the host.
-					if (host.writer.hasConnection(connection)) host.writer.status.activate(activate);
-					else host.writer.status.unsubscribe(connection, activate);
-				} catch (cause) {
-					process.stderr.write(`senpi rpc subscription activation failed: ${String(cause)}\n`);
-				}
-			};
-			void enqueue().catch((cause: unknown) => {
-				host.writer.status.unsubscribe(connection, activate);
-				process.stderr.write(`senpi rpc subscribe answer could not be delivered: ${String(cause)}\n`);
-			});
-			return undefined;
-		}
-		return answer;
-	}
-	if (command.type === "unsubscribe_sessions") {
-		const peer = host.writer.currentConnection();
-		const answer = answerUnsubscribeSessions(command, peer, host.writer.status);
-		if (answer.success && peer !== undefined) host.writer.unregisterSubscription(peer, command.subscriptionId);
-		return answer;
-	}
+	if (command.type === "set_client_info" && !command.sessionId) return declareSessionless(host, command);
+	if (command.type === "subscribe_sessions") return routeSubscribe(host, command);
+	if (command.type === "unsubscribe_sessions") return routeUnsubscribe(host, command);
 	// A receipt of a session this host has not loaded is read from its transcript, never by loading it.
 	if (command.type === "get_effect_status" && !command.sessionId && command.sessionPath !== undefined)
 		return answerEffectFromTranscript(command.id, command.sessionPath, command.effectId);

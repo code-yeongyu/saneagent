@@ -7,8 +7,10 @@ import { ADMISSION_LIMITS, CompactAdmissions } from "./compact-admissions.ts";
 import { advertisedCompactCapabilities } from "./compact-negotiation.ts";
 import { latestSessionEffect } from "./effect-ledger.ts";
 import type { InheritedHandover } from "./host-handover-reopen.ts";
+import { DEFAULT_HANDOFF_GRACE_MS } from "./host-lifecycle-policy.ts";
 
 import { PromptAnswerers } from "./prompt-answerer.ts";
+import type { PromptPreflight } from "./prompt-preflights.ts";
 import type { RpcHostKernelMemory } from "./rpc-types.ts";
 
 import { createRpcSessionBinding, type RpcSessionBinding } from "./session-binding.ts";
@@ -43,6 +45,9 @@ export class RouterContext {
 
 	/** Session handles opened by each connection, with one count per attachment. */
 	readonly sessionsByConnection = new Map<string, Map<string, number>>();
+
+	/** The client each connection declared with `set_client_info { client_id }` (senpi#6443): two connections of one client share an id. */
+	readonly clientIds = new Map<string, string>();
 
 	/** When each connection first attached to each session: relocation asks the earliest offerer (senpi#3994). */
 	readonly attachOrder = new SessionAttachOrder();
@@ -117,6 +122,16 @@ export class RouterContext {
 	drainTimer: ReturnType<typeof setInterval> | undefined;
 
 	draining = false;
+	/** When this generation began its handoff drain, on `idleNow`'s clock. */
+	drainStartedAt: number | undefined;
+	/** The drain's wait on a prompt still in preflight (senpi#8061, `RpcSessionIdlePolicy.handoffGraceMs`). */
+	readonly handoffGraceMs: number;
+	/** When the supervisor retires a generation still draining (senpi#8511, `RpcSessionIdlePolicy.handoffRetireMs`). */
+	readonly handoffRetireMs: number;
+	/** When a drain pass first saw each open preflight, on `idleNow`'s clock: its own wait counts from here (senpi#8514). */
+	readonly preflightsSeenAt = new WeakMap<PromptPreflight, number>();
+	/** Idle sessions whose turn input this generation refused past its grace: the next drain pass parks them (senpi#8514). */
+	readonly refusedParks = new Set<string>();
 	/** A conditional drain admits no further requests, including on already accepted connections. */
 	conditionalDrain = false;
 
@@ -218,6 +233,8 @@ export class RouterContext {
 		this.onEmptyExit = idle?.onEmptyExit;
 		this.onTelemetryContainmentLost = idle?.onTelemetryContainmentLost ?? exitForTelemetryContainment;
 		this.onHandoffParked = idle?.onHandoffParked;
+		this.handoffGraceMs = idle?.handoffGraceMs ?? DEFAULT_HANDOFF_GRACE_MS;
+		this.handoffRetireMs = idle?.handoffRetireMs ?? Number.POSITIVE_INFINITY;
 		this.handoverParkedDir = idle?.handoverParkedDir;
 		this.canExitWhenEmpty = idle?.canExitWhenEmpty;
 		writer.status.setSource(registryStatusSource(registry));

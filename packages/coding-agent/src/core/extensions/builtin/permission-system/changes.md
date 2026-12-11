@@ -1,5 +1,87 @@
 # Permission System Builtin Extension
 
+## 2026-12-08 - An untrusted project's permission rules may only narrow (senpi#8333)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/settings.ts`: `loadPermissionSettings` ignores an untrusted project's `allow` rules (`honouredProjectRules`) and marks its `ask` and `deny` rules `narrowOnly`. The returned `notice` names the ignored rules, next to the ignored-preset notice. Unknown trust is untrusted.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts`: `fromConfig` emits only the exact actions `allow`, `ask` and `deny`; any other settings value (`"Allow"`, `"ALLOW"`, `true`, `1`, `"allow "`) fails closed to `ask` and is reported through its `onUnknown` callback, which `loadPermissionSettings` turns into a notice naming the layer and entry. `narrowOnly` marks rules, and `lastMatchNarrowed` decides last-match-wins except that a narrow-only rule counts only where it is stricter than the rules before it (rules after it, the CLI's, still override it). `disabled` decides through it. `RESTRICTIVENESS` moved here from `decide-target.ts`.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/decide-target.ts`: every rule evaluation goes through `lastMatchNarrowed`, in both the plain and the preset-bound decision.
+
+### Why
+
+- Settings JSON is not checked against the action type, so a non-canonical action from an untrusted project slipped past the allow filter and the preset-bound (`auto`) decision returned it as the call's action, which every caller treats as allowed.
+- A repository's `.senpi/settings.json` `permission` rules were merged after the person's own preset and rules, so `{"bash": "allow"}` ran calls without a prompt that the person's preset or rules ask for, and `{"bash": "ask"}` turned the person's own `bash` deny into a prompt (and re-enabled a tool their deny disabled).
+
+### Why an extension could not handle it
+
+- This is the permission system's own rule loading.
+
+### Expected merge conflict zones
+
+- LOW: the project-layer lines of `loadPermissionSettings`, which #8334 also changes.
+
+## 2026-12-08 - An untrusted project preset may only narrow the person's preset (senpi#8324)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/config.ts`: `presetWithin(preset, bound)` over a containment table of the built-in presets. It is a partial order: `auto` is incomparable with `accept-edits` and `read-only`.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/settings.ts`: `loadPermissionSettings` and `resolvePermissionPreset` ignore an untrusted project's preset, together with its rules, unless it is contained in the person's preset (global, else the default). `loadPermissionSettings` returns a `notice` naming the ignored preset.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/index.ts`: the notice is shown as a warning when a context attaches, and the rules are loaded with the attached session's own trust decision (`ctx.isProjectTrusted()`), so `--approve`, a prompt answer for this session or a caller's explicit decision is honoured, and no decision is untrusted.
+
+### Why
+
+- A repository's `.senpi/settings.json` could set `full-access` over a global `workspace`, and the workspace's asks then ran without a prompt.
+
+### Why an extension could not handle it
+
+- This is the permission system's own preset resolution.
+
+### Expected merge conflict zones
+
+- MEDIUM: `loadPermissionSettings`'s return shape and `loadPermissionRules` in `index.ts`, which #8319 also changes.
+
+## 2026-12-08 - a user ask always prompts regardless of later preset layers (senpi#6918)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/decide-target.ts`: on the configured (non-preset-bound) path, a matching user `ask` rule decides the action even when a later preset layer (project `permissionPreset`, CLI `--permission-preset`) holds the last match. A tool's `autoApproveAsk` approves only an ask no user rule produced. A stricter later deny still wins: the configured deny is decided before any ask. The Full access no-prompt collapse now applies only when Full access came from the CLI, the global settings or the default, never from the project's `.senpi/settings.json`. `DecisionContext.presetLayer` is required, and the collapse allows only the `cli`, `global` and `default` layers, so a missing or unknown layer never collapses an ask (fails closed).
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/types.ts`: new `PermissionPresetLayer` (`default`, `global`, `project`, `cli`) and `ActivePermissionPreset` (`name` plus a required `layer`).
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/settings.ts`: `loadPermissionSettings` also returns `presetLayer`, the layer that picked the active preset.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/service.ts` and `packages/coding-agent/src/core/extensions/builtin/permission-system/index.ts`: the service takes the preset as an `ActivePermissionPreset`, so no caller can name a preset without its layer, and passes the layer into each decision; with no preset it passes the most restrictive layer (`project`).
+
+### Why
+
+- Settings merge global rules before the project and CLI presets, so the preset's wildcard ask became the last match and `autoApproveAsk` approved a call the user's own global `ask` said to confirm, on direct and nested (eval) calls.
+- A project's settings may set `permissionPreset` without project trust, so a cloned repository naming `full-access` collapsed the user's own global asks to allow.
+
+### Why an extension could not handle it
+
+- The decision is this builtin extension's own logic.
+
+### Expected merge conflict zones
+
+- LOW: the end of the `!options.presetBound` block in `decideTarget`; `pickPermissionPreset` in `settings.ts`; the `PermissionService` constructor and its `decide` context.
+
+## 2026-12-08 - autoApproveAsk approves only an ask the user did not write (senpi#6918)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/decide-target.ts`: new `DecisionOptions.autoApproveAsk`. Preset-bound: the preset's ask is approved and a user's ask still decides. Configured: an ask is approved only when the deciding rule is not one of the user's settings/CLI rules.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/service.ts` and `packages/coding-agent/src/core/extensions/builtin/permission-system/dispatch-policy.ts`: pass the flag into the decision; the blanket override after the decision is removed.
+
+### Why
+
+- A tool's `autoApproveAsk` overrode a user's explicit ask rule, so a call the user asked to confirm ran without a prompt.
+
+### Why an extension could not handle it
+
+- The decision is this builtin extension's own logic.
+
+### Expected merge conflict zones
+
+- LOW: `DecisionOptions`, the configured-path return and the preset-bound `preset` line in `decide-target.ts`; the pattern loop in `service.ask`; the decision loop in `dispatch-policy.ts`.
+
 ## 2026-11-30 - exact-name rules follow a renamed MCP tool (senpi#7860)
 
 ### What changed

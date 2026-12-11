@@ -127,6 +127,7 @@ describe("Claude SDK OAuth tool integration", () => {
 		const sessionContext = {
 			model: { provider: "anthropic-subscription" },
 			sessionManager: { getSessionId: () => "session-1", getBranch: () => [] },
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 		registerToolWatch(extension, watch);
 		expect([...handlers.keys()]).toEqual(["session_start", "session_tree", "session_shutdown", "tool_execution_end"]);

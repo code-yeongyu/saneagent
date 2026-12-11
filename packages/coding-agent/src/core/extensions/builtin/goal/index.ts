@@ -41,6 +41,7 @@ import { collectTurnEndLivenessInput, reportTurnEndLiveness } from "./turn-end-l
 import { TurnUsageTracker } from "./turn-usage.ts";
 import type { Goal, GoalAccountingMode, GoalStoreRef } from "./types.ts";
 import { updateGoalUi } from "./ui.ts";
+import { registerGoalWaitInterrupt } from "./wait-interrupt.ts";
 import { GOAL_WAIT_STATUS_KEY, GoalWaitTicker } from "./wait-ticker.ts";
 
 const RESUME_GOAL_CHOICE = "Resume goal";
@@ -67,6 +68,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	let completedThisTurnGoalId: string | null = null;
 	let continuationPending = false;
 	let activeContext: ExtensionContext | undefined;
+	let unsubscribeWaitInterrupt: (() => void) | undefined;
 	let lastAgentEnd: AgentEndEvent | undefined;
 	let lastTodoOutcome: TodoOwedOutcome | undefined;
 	let retireLifecycleCollector: (() => void) | undefined;
@@ -179,6 +181,8 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		ctx.ui.setStatus("todo-waiting", undefined);
 		activeContext = ctx;
 		monitorContinuation.start(ctx);
+		unsubscribeWaitInterrupt?.();
+		unsubscribeWaitInterrupt = registerGoalWaitInterrupt(ctx, monitorContinuation, onUserAbort);
 		retireLifecycleCollector?.();
 		retireLifecycleCollector = registerGoalLifecycleCollector(
 			ctx.sessionManager,
@@ -312,7 +316,8 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		const goal = await readGoal(goalStoreRef(ctx));
 		if (goal?.status !== "active") return;
 		monitorContinuation.noteContinuationStarted();
-		await queueGoalContinuationForCurrentSession(pi, ctx, goal);
+		const trailing = readTrailingGoalContinuations(await ctx.sessionManager.getBranch());
+		await queueGoalContinuationForCurrentSession(pi, ctx, goal, trailing.waitingOutLimit);
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
@@ -335,14 +340,18 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	// When the model starts tracking new open todo work while the thread has no
 	// goal (or only a stale, already-complete one), append a system reminder to
 	// the todo result so the model registers the goal when the work warrants it.
-	pi.on("tool_result", async (event, ctx) => {
-		if (event.toolName !== "todo" || event.isError || staleGoalReminderSentThisTurn) return undefined;
-		if (!todoResultAddsOpenTasks(event.details)) return undefined;
-		const reminder = staleGoalTodoReminder(await readGoal(goalStoreRef(ctx)));
-		if (reminder === undefined) return undefined;
-		staleGoalReminderSentThisTurn = true;
-		return { content: [...event.content, { type: "text" as const, text: reminder }] };
-	});
+	pi.on(
+		"tool_result",
+		async (event, ctx) => {
+			if (event.toolName !== "todo" || event.isError || staleGoalReminderSentThisTurn) return undefined;
+			if (!todoResultAddsOpenTasks(event.details)) return undefined;
+			const reminder = staleGoalTodoReminder(await readGoal(goalStoreRef(ctx)));
+			if (reminder === undefined) return undefined;
+			staleGoalReminderSentThisTurn = true;
+			return { content: [...event.content, { type: "text" as const, text: reminder }] };
+		},
+		{ tools: ["todo"] },
+	);
 
 	pi.on("agent_start", async (_event, ctx) => {
 		lastAgentEnd = undefined;
@@ -436,6 +445,11 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_abort", async (_event, ctx) => {
+		await onUserAbort(ctx);
+	});
+
+	async function onUserAbort(ctx: ExtensionContext): Promise<void> {
+		monitorContinuation.cancelWait();
 		continuationPending = false;
 		const goal = await readGoal(goalStoreRef(ctx));
 		if (goal?.status !== "active") return;
@@ -445,11 +459,13 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			clearAgentGoalAccounting();
 			refreshGoalUiBestEffort(ctx, stopped);
 		}
-	});
+	}
 
 	pi.on("session_shutdown", async (event, ctx) => {
 		retireLifecycleCollector?.();
 		activeContext = undefined;
+		unsubscribeWaitInterrupt?.();
+		unsubscribeWaitInterrupt = undefined;
 		unsubscribeGoalStoreChanged();
 		if (agentGoalAccounting !== null) {
 			await accountCurrentAgentTurn(ctx, "active");
@@ -504,6 +520,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	): Promise<void> {
 		const continuedGoal = await queueGoalContinuation(extensionApi, ctx, goal, {
 			continuationPending,
+			idleReplyStreak: monitorContinuation.idleReplyStreak(),
 			markContinuationPending: () => {
 				continuationPending = true;
 			},

@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { normalizeServer } from "../../../src/core/extensions/builtin/mcp/config.ts";
 import { ServerConnection } from "../../../src/core/extensions/builtin/mcp/connection.ts";
 import { createMcpLogger } from "../../../src/core/extensions/builtin/mcp/log.ts";
+import { mcpElapsedClock } from "../../../src/core/extensions/builtin/mcp/wrap.ts";
+import { vi } from "vitest";
 
 export interface WireRequest {
 	id: string | number;
@@ -20,6 +22,8 @@ export async function openFixture(
 		capabilities?: Record<string, unknown>;
 		/** Answer the first request of this method with this status (`Retry-After: 0`). */
 		failOnce?: { method: string; status: number };
+		/** The connection's request admission (`ServerConnectionOptions.admit`). */
+		admit?: () => Promise<void>;
 	} = {},
 ) {
 	let failedOnce = false;
@@ -104,6 +108,7 @@ export async function openFixture(
 		serverName: "configured-fixture",
 		config: normalizeServer({ type: "http", url: `http://127.0.0.1:${address.port}/mcp`, auth: false }),
 		logger: createMcpLogger("triage", { logDir: root }),
+		...(options.admit === undefined ? {} : { admit: options.admit }),
 	});
 	/** Graceful server-side end of a listen stream: its final response, or a server `notifications/cancelled`. */
 	const endListen = (stream: { message: WireRequest; response: ServerResponse }, how: "response" | "cancelled") => {
@@ -129,4 +134,32 @@ export async function openFixture(
 		await close();
 		throw error;
 	}
+}
+
+/** Holds the connection's timers of the given delays so the test steps them; every other delay runs as usual. */
+export function holdTimers(...delays: number[]) {
+	const { schedule, cancel } = mcpElapsedClock;
+	const held = new Map<ReturnType<typeof setTimeout>, () => void>();
+	vi.spyOn(mcpElapsedClock, "schedule").mockImplementation((callback, ms) => {
+		if (!delays.includes(ms)) return schedule(callback, ms);
+		const timer = schedule(() => undefined, 2 ** 31 - 1);
+		timer.unref?.();
+		held.set(timer, callback);
+		return timer;
+	});
+	vi.spyOn(mcpElapsedClock, "cancel").mockImplementation((timer) => {
+		held.delete(timer);
+		cancel(timer);
+	});
+	return {
+		pending: () => held.size,
+		fire() {
+			const due = [...held];
+			held.clear();
+			for (const [timer, callback] of due) {
+				cancel(timer);
+				callback();
+			}
+		},
+	};
 }

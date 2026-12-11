@@ -115,6 +115,7 @@ describe("omo #9268 malformed ask-user resume", () => {
 			getAskUserSettings: () => ({ enabled: true, timeoutMinutes: 30 }),
 			mode: "tui",
 			hasUI: true,
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 
 		for (const handler of handlers) await handler({ type: "session_start", reason: "resume" }, context);

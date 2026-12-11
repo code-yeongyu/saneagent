@@ -15,6 +15,18 @@ export function deliveryIdOf(message: AgentMessage): string | undefined {
 }
 
 /**
+ * A notice delivery (senpi#7964): written into the transcript without a turn, never run as a turn's input. The message
+ * may come back from durable custody on disk, so only its own details decide.
+ */
+export function isNoticeDelivery(message: Pick<CustomMessage, "customType" | "details">): boolean {
+	return (
+		message.customType === SESSION_CONTROL_DELIVERY_TYPE &&
+		isSessionControlDeliveryDetails(message.details) &&
+		message.details.deliverAs === "notice"
+	);
+}
+
+/**
  * Every delivery a message's entry settles (senpi#7628): a delivery's own, then the ones a folded turn carries after it,
  * or every held delivery the one message of a Resume after a Stop carries. The message may come back from durable
  * custody on disk, so only a list of string ids counts as carried.

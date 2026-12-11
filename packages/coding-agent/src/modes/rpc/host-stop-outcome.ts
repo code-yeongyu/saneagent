@@ -3,7 +3,21 @@ import { HOST_EXIT_OK, HOST_EXIT_REFUSED, HOST_PROBE_TIMEOUT_MS, type HostOutcom
 import { probeProtocolInfo } from "./host-probe.ts";
 import type { HostRequest, HostTarget } from "./host-runner.ts";
 import { readSessionCounts } from "./host-status.ts";
-import { occupancyRefusal, staleStopGeneration, stopHost } from "./host-stop.ts";
+import { occupancyRefusal, staleStopGeneration, stopAllHosts, stopHost } from "./host-stop.ts";
+
+/**
+ * `stop --all` (senpi#8511): every proven generation is signalled and named. A generation left running because its
+ * identity could not be proven makes the answer a refusal, so a caller never reads "done" while one is still alive.
+ */
+async function stopAllOutcome(request: Extract<HostRequest, { action: "stop" }>): Promise<HostOutcome> {
+	const { target, force, immediate } = request;
+	const result = await stopAllHosts({ ...target, force, ...(immediate === true && { immediate }) });
+	if (result.action === "refuse")
+		return refusal("refuse", undefined, { reason: result.reason, socket: target.socket });
+	const payload = { ...result, socket: target.socket };
+	if (result.unproven.length === 0) return { exitCode: HOST_EXIT_OK, payload };
+	return refusal("refuse", undefined, { ...payload, reason: "unknown_owner" });
+}
 
 /** A host the runner's own reads could not prove: a typed refusal, never a host_error. */
 export function identityRefusal(
@@ -25,6 +39,7 @@ export async function stopOutcome(request: Extract<HostRequest, { action: "stop"
 		const result = await stopHost({ ...target, drain, instanceId, waitMs, ifIdle: true });
 		return { exitCode: result.action === "refuse" ? HOST_EXIT_REFUSED : HOST_EXIT_OK, payload: { ...result } };
 	}
+	if (request.all === true) return stopAllOutcome(request);
 	if (request.expectedGeneration !== undefined) {
 		const stale = await staleStopGeneration(target.socket, target.agentDir, request.expectedGeneration);
 		if (stale !== undefined) return refusal("refuse", undefined, { reason: stale.reason, socket: target.socket });

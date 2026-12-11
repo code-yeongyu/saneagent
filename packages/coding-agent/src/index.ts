@@ -188,6 +188,7 @@ export type {
 	ExtensionToolContext,
 	ExtensionUIContext,
 	ExtensionUIDialogOptions,
+	PermissionPromptRequest,
 	ExtensionUIInputOptions,
 	ExtensionVirtualModel,
 	ExtensionWidgetOptions,
@@ -248,6 +249,8 @@ export type {
 	SessionBeforeTreeResult,
 	SessionBoundaryDraft,
 	SessionCompactEvent,
+	SessionCompactRequestedEvent,
+	SessionCompactRequestedResult,
 	SessionCompactFailedEvent,
 	SessionInfoChangedEvent,
 	SessionParkedEvent,
@@ -310,6 +313,9 @@ export {
 	isReadToolResult,
 	isToolCallEventType,
 	isWriteToolResult,
+	UserFacingError,
+	type UserFacingErrorInfo,
+	userFacingErrorOf,
 	wrapRegisteredTool,
 	wrapRegisteredTools,
 } from "./core/extensions/index.ts";
@@ -337,6 +343,13 @@ export {
 export * from "./core/extensions/session-control-types.ts";
 // Footer data provider (git branch + extension statuses - data not otherwise available to extensions)
 export type { ReadonlyFooterDataProvider } from "./core/footer-data-provider.ts";
+// The handoff block as a typed reply part (senpi#4077): history readers parse stored replies the way `message_end` does
+export {
+	findHandoffBlocks,
+	type HandoffBlock,
+	type HandoffShape,
+	type MessageHandoffBlock,
+} from "./core/handoff-block.ts";
 export { convertToLlm } from "./core/messages.ts";
 export { ModelRegistry } from "./core/model-registry.ts";
 export {
@@ -501,6 +514,7 @@ export type {
 export { DeviceMachineConflictError } from "./core/extensions/types.ts";
 export { DeviceUnavailableError } from "./core/tools/bash.ts";
 export { createToolMachine, type ToolMachine, type ToolPathPolicy } from "./core/tools/machine.ts";
+export { isEmptyOutputPlaceholder } from "./core/tools/model-only-text.ts";
 // Tools
 export {
 	type BashOperations,
@@ -551,6 +565,7 @@ export {
 	type WriteToolOptions,
 	withFileMutationQueue,
 } from "./core/tools/index.ts";
+export { resolveToCwd } from "./core/tools/path-utils.ts";
 export {
 	type CompactReadClassification,
 	classifyRead,
@@ -567,6 +582,14 @@ export {
 	type RpcRemoteSubscription,
 	type RpcRemoteTarget,
 } from "./core/extensions/builtin/terminal/rpc-remote-source.ts";
+export {
+	classifyProjectPath,
+	isTrustGatedPath,
+	listTrustGatedProjectContent,
+	listTrustGatedProjectContentAsync,
+	type ProjectPathClass,
+	TRUST_GATED_PROJECT_CONTENT,
+} from "./core/trust-gated-content.ts";
 export {
 	hasTrustRequiringProjectResources,
 	type ProjectTrustDecision,
@@ -645,6 +668,7 @@ export {
 	type InteractiveModeOptions,
 	isTransportGoneError,
 	type JsonAgentSessionEvent,
+	type JsonMessageEndEvent,
 	listHostEndpoints,
 	loadHostLaunchSpec,
 	type ModelInfo,
@@ -668,6 +692,8 @@ export {
 	type RpcExtensionUIRequest,
 	type RpcExtensionUIResponse,
 	type RpcResponse,
+	type RpcSessionLifecycle,
+	type RpcSessionLifecycleEvent,
 	type RpcSessionState,
 	RpcTransportGoneError,
 	readAllHostStatus,

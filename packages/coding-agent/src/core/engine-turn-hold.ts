@@ -3,7 +3,7 @@ import type { CustomMessage } from "./messages.ts";
 import type { HistoryReducer } from "./session-history-reduce.ts";
 import type { SessionEntry } from "./session-manager.ts";
 
-export type HoldKind = "unattended" | "session_hold" | "run_fence" | "inherited_hold";
+export type HoldKind = "unattended" | "session_hold" | "run_fence" | "inherited_hold" | "blocked_by_history";
 export type HoldReleaseCause =
 	| "input"
 	| "resume_session"

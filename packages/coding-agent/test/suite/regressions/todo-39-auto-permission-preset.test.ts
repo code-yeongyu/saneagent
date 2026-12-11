@@ -39,6 +39,19 @@ describe("auto permission preset in a real host session", () => {
 		expect(await readFile(session.outsidePath, "utf8")).toBe("private outside content\n");
 	});
 
+	it("does not read an untrusted project's allow-all: auto still asks before a destructive delete outside it", async () => {
+		// Given a project that allows every command, in a folder nobody trusted.
+		const session = await host(undefined, {
+			projectSettings: { permission: { bash: "allow", "*": "allow" } },
+			projectTrusted: false,
+		});
+		// When the agent tries to delete a file outside the project.
+		const result = await session.run("auto", { name: "bash", args: { command: `rm -rf ${session.outsidePath}` } });
+		// Then the project's rules were never read: the user is asked and the file survives the denial.
+		expect(result.approvals.length).toBeGreaterThan(0);
+		expect(await readFile(session.outsidePath, "utf8")).toBe("private outside content\n");
+	});
+
 	it("asks when a network send is chained after a safe command", async () => {
 		// Given an auto session.
 		const session = await host();

@@ -1,3 +1,160 @@
+## 2026-11-07 - Cursor logins renew through the CLI refresh grant (senpi#6155)
+
+### What changed
+
+- `packages/ai/src/auth/oauth/cursor.ts`: a login session now renews with a `refresh_token` grant to `https://api2.cursor.sh/oauth/token` using the Cursor CLI's OAuth client id (`cli`, the client this provider's `redirectTarget=cli` login is issued to), and reads the snake_case `access_token`/`refresh_token` response. A `200` response with `shouldLogout: true` throws `OAuthReauthorizationRequiredError("invalid_grant")`, so the credential pool disables the row as a verdict on the login instead of retrying it as transient.
+- `packages/ai/src/auth/oauth/cursor.ts`: a dashboard user API key (stored refresh token starting with `crsr_`) still trades at `auth/exchange_user_api_key` with the previous Bearer exchange and camelCase response; login sessions never use that endpoint anymore. A DPoP-bound `session_rt_` refresh token (a newer CLI login) is never sent through the plain grant; it needs a re-login. A renewal keeps the stored refresh token unless Cursor rotates it, as upstream's final #14753 commit (f5b78e8) does. `packages/coding-agent/docs/providers.md` documents both paths.
+
+### Why
+
+- senpi#2919 (port of upstream oh-my-pi#14753): every Cursor refresh sent the session token to the API-key exchange, which answers "Invalid User API Key", so logins lapsed about 60 days after sign-in while staying listed as active.
+
+### Why an extension could not handle it
+
+- The Cursor OAuth flow is a bundled builtin in `packages/ai/src/auth/oauth/`; no extension hook owns the refresh grant, the token endpoint, or the reauthorization error mapping.
+
+### Expected merge conflict zones
+
+- LOW: `refreshCursorCredential` and the Cursor refresh tests in `packages/ai/test/cursor-oauth.test.ts`; MEDIUM if upstream reworks the Cursor OAuth flow (the client id and token endpoint are upstream's).
+
+## 2026-12-08 - Per-account sign-out scope and refused refresh tokens (senpi#8390)
+
+### What changed
+
+- `packages/ai/src/auth/sign-out-gate.ts` (new): `SignOutGate` decides which requests a running OAuth sign-out refuses and aborts. A sign-out of one account covers requests resolved to that account and requests that named no account; requests resolved to another account are untouched; a sign-out without an account covers the whole provider. Overlapping sign-outs are counted.
+- `packages/ai/src/auth/refused-refresh.ts` (new): `forgetRefusedRefresh` clears the refresh token the token endpoint refused (`OAuthReauthorizationRequiredError`) from the stored account, flat or pooled, through a compare-and-swap on the refused token; registration metadata stays.
+- `packages/ai/src/auth/oauth-refresh.ts`: `exchangeAndStore` calls `forgetRefusedRefresh` before rethrowing a failed exchange.
+
+### Why
+
+- `packages/ai/src/auth/sign-out-gate.ts`: senpi#5107 (from #5025): one account's sign-out refused auth for, and aborted, every account of the provider.
+- `packages/ai/src/auth/refused-refresh.ts`, `packages/ai/src/auth/oauth-refresh.ts`: senpi#5107 (from #5033): a refused refresh token stayed in storage and was sent again on every later refresh. The compare-and-swap keeps a concurrent successful rotation or sign-out.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/sign-out-gate.ts`, `packages/ai/src/auth/refused-refresh.ts` and `packages/ai/src/auth/oauth-refresh.ts` are the sign-out and shared refresh paths of `pi-ai` core.
+
+### Expected merge conflict zones
+
+- LOW: the exchange `catch` in `exchangeAndStore` in `packages/ai/src/auth/oauth-refresh.ts`; the other two files are new.
+
+## 2026-12-08 - SIWC re-login, sign-out and refresh follow-ups (senpi#8386)
+
+### What changed
+
+- `packages/ai/src/auth/pool/slots.ts`: a login that signs a saved account in again reports receipt origin `replaced`; SIWC tuple matching never rewrites an `env` account; a sign-in after a whole sign-out restores the same SIWC account in place and drops a pin on a signed-out account; a provider-owned pool login after sign-out re-projects a signed-in account and clears `signedOut`.
+- `packages/ai/src/auth/types.ts`: `AccountLoginReceipt.origin` adds `replaced`; `LoginOptions.planUsageConsent` is a boolean used with `reauthorize`.
+- `packages/ai/src/auth/credential-store.ts`: signing out an account name the provider does not hold throws `UnknownCredentialAccountError` and changes nothing.
+- `packages/ai/src/auth/oauth-refresh.ts`: a completed exchange is stored through the compare-and-swap even when its callers left or the refresh lock was lost; only a sign-out (which clears the slot) or a rotation discards it.
+
+### Why
+
+- `packages/ai/src/auth/pool/slots.ts`, `packages/ai/src/auth/types.ts`, `packages/ai/src/auth/credential-store.ts`, `packages/ai/src/auth/oauth-refresh.ts`: senpi#5107 (from #5080, #5025, #5024): a re-login read as a new account; a dead signed-out copy and its pin could outlive a sign-in; a typo in a sign-out read as an unconfirmed revocation; a cancelled or lock-lost refresh dropped or revoked the only usable token after spending the old one.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/auth/pool/slots.ts`, `packages/ai/src/auth/types.ts`, `packages/ai/src/auth/credential-store.ts` and `packages/ai/src/auth/oauth-refresh.ts` are the pool algebra, auth contracts, credential store and shared refresh path of `pi-ai` core.
+
+### Expected merge conflict zones
+
+- MEDIUM: `appendLoginSlot` in `packages/ai/src/auth/pool/slots.ts`.
+- LOW: `exchangeAndStore` in `packages/ai/src/auth/oauth-refresh.ts`; `revokeStoredOAuth` in `packages/ai/src/auth/credential-store.ts`; `AccountLoginReceipt` and `LoginOptions` in `packages/ai/src/auth/types.ts`.
+
+## 2026-11-02 - AuthResult says when the provider client authenticates at request time (senpi#3840)
+
+### What changed
+
+- `packages/ai/src/auth/types.ts`: `AuthResult` gains optional `requestTimeAuth: true`, documented as "the provider's client authenticates the request itself at send time", independent of `ambient`.
+
+### Why
+
+- senpi#3840: compaction's credential pre-check could tell a configured keyless provider (a Bedrock profile saved by `/login`, a bearer token env) from an unconfigured one only through `ambient`, which also ranks startup models (#2327) and must not mark a provider the user configured.
+
+### Why an extension could not handle it
+
+- The resolver result type is the contract between built-in providers and every consumer; an extension cannot add a field to it.
+
+### Expected merge conflict zones
+
+- LOW: the `AuthResult` interface body.
+
+## 2026-12-07 - CredentialSlot names its OAuth fields (senpi#8234)
+
+### What changed
+
+- `packages/ai/src/auth/pool/slots.ts`: `CredentialSlot` picks the named OAuth fields instead of `Partial<OAuthCredentials>`, and declares `signedOut`.
+
+### Why
+
+- `Partial<OAuthCredentials>` carried its `[key: string]: unknown` index signature, so a misspelled slot field compiled (#5107).
+
+### Why an extension could not handle it
+
+- `CredentialSlot` is the credential pool's own type.
+
+### Expected merge conflict zones
+
+- LOW: the `CredentialSlot` declaration.
+
+## 2026-11-26 - Reconcile OAuth refreshes by account identity (senpi#3407)
+
+### What changed
+
+- `packages/ai/src/auth/pool/slots.ts` and `packages/ai/src/auth/types.ts`: Match the flat OAuth credential to a unique slot by token or provider account identity. SIWC registrations use their issuer, subject and client ID. Carry refresh continuity metadata with the credential it describes.
+- `packages/ai/src/auth/oauth-refresh.ts` and `packages/ai/src/auth/oauth-refresh-continuity.ts`: Bind a completed refresh to its input and output tokens so another store can adopt that rotation without trusting a reused slot name. An unknown or copied marker fails closed when it does not match. Preserve the rotated token if computing the marker fails. A concurrent replacement on another route (legacy Codex versus Sign in with ChatGPT) or a SIWC registration with a different issuer, subject or client ID is a different account even when the provider identity matches, so it is never adopted on identity alone.
+- `packages/ai/src/auth/oauth-refresh.ts`: Refuse an ambiguous flat refresh before exchanging tokens; if a slot changes during the exchange, preserve both the replacement and the refreshed flat credential and report the ambiguity. A named refresh leaves a concurrently changed flat login untouched.
+- `packages/ai/src/auth/resolve.ts`: Surface an ambiguous account as an actionable authentication error.
+
+### Why
+
+An external write can leave the flat credential and its account slot with different tokens. A slot name or entry-wide login ID alone cannot distinguish a refresh from a different sign-in. A token-bound receipt identifies one completed refresh; older writers and changes spanning more than one refresh may still require a retry.
+
+### Why an extension could not handle it
+
+Extensions can provide an account identity, but refresh locking, storage updates and error propagation are owned by the shared authentication runtime.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/auth/pool/slots.ts` and `packages/ai/src/auth/types.ts`: flat-to-slot matching, credential metadata and refresh merges.
+- `packages/ai/src/auth/oauth-refresh.ts`: refresh locking and compare-and-swap storage.
+- `packages/ai/src/auth/resolve.ts`: refresh error classification.
+
+## 2026-12-06 - Export `clearTokens` for shadowed duplicate sign-out (senpi#6644)
+
+### What changed
+
+- `packages/ai/src/auth/credential-store.ts`: export `clearTokens` so `coding-agent` reuses the exact sign-out token clear (blanking `access`/`refresh`, zeroing `expires`, setting `signedOut: true`, and deleting `idToken`) when clearing a shadowed duplicate credential under another provider-id spelling.
+
+### Why
+
+- Duplicating the token-clearing shape in `auth-storage.ts` risks drifting from `credential-store.ts` (for example leaving `idToken` behind on shadowed duplicates during sign-out).
+
+### Why an extension could not handle it
+
+- `clearTokens` is an internal auth primitive owned by `packages/ai`'s credential store below the extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `clearTokens` declaration in `packages/ai/src/auth/credential-store.ts`.
+
+## 2026-12-04 - `isSignedOutRegistration` names a retained signed-out registration (senpi#6884)
+
+### What changed
+
+- `packages/ai/src/auth/pool/slots.ts`: new `isSignedOutRegistration(credential)`: true for an OAuth entry whose flat fields and every pooled account are `signedOut: true` or hold no access, refresh or key.
+
+### Why
+
+- The availability check, the credential store and the runtime's stored-provider set need one rule for "kept for re-login, not signed in"; a pool with one signed-in account must stay configured.
+
+### Why an extension could not handle it
+
+- The pool's slot shape is owned here and read by the pi-ai auth check and the coding-agent stores alike.
+
+### Expected merge conflict zones
+
+- LOW: the helpers above `findSlot` in `slots.ts`.
+
 ## 2026-11-24 - Logout can compare the confirmed sign-in before removing it (senpi#7406)
 
 ### What changed

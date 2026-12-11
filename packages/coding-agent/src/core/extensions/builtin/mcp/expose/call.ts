@@ -35,6 +35,8 @@ export async function callMcpTool(
 	| { kind: "refused"; error: McpInvocationError }
 > {
 	try {
+		// A project server's trust is read fresh at every call: one withdrawn after it connected refuses the call.
+		await entry.connection.admitRequest();
 		return await runMcpConnectionLifecycleCall(entry.connection, () =>
 			withMcpSessionExpiryRetry(entry.connection, async () => {
 				if (entry.invocation === undefined) {
@@ -113,5 +115,8 @@ export async function callMcpTool(
 function formatProgress(label: string, progress: Progress): string {
 	const total = progress.total === undefined ? "" : `/${progress.total}`;
 	const message = progress.message === undefined ? "" : ` ${progress.message}`;
-	return `${label} progress ${progress.progress}${total}${message}`.trim();
+	// A status-only update (an MCP task's status line, senpi#4376) carries no counter worth showing.
+	const statusOnly = progress.progress === 0 && progress.total === undefined && progress.message !== undefined;
+	const counter = statusOnly ? "" : ` progress ${progress.progress}${total}`;
+	return `${label}${counter}${message}`.trim();
 }

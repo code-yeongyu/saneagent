@@ -5,7 +5,7 @@
 // `{legacy:"7"}` is blocked by hook2, so its body never runs. trace.log (O5 tree) holds the order; the replaced result
 // and the block reason reach the next request (O1) and the transcript (O7).
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, symlinkSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { resolveBun } from "../../../scripts/lib/common.mjs";
 import { FIXTURES } from "./support/case-run.mjs";
@@ -19,6 +19,8 @@ export default {
 	observables: ALL_OBSERVABLES,
 	spec: {
 		extensions: [join(E04, "qa-extension.mjs"), join(E04, "block-extension.mjs")],
+		// The project ships its own hooks, so the folder needs the person's trust before they run.
+		extraArgs: ["--approve"],
 		turns: [
 			{
 				toolCalls: [
@@ -41,7 +43,9 @@ export default {
 		const command = (kind) => `.senpi/eq-node .senpi/eq-hook.mjs ${kind} trace.log`;
 		const setup = spawnSync(
 			resolveBun().command,
-			[join(E04, "write-hooks.ts"), run.box.cwd, command("pre"), command("post")],
+			// Trust is keyed by the hooks file's path under the engine's cwd, which is process.cwd(): the OS-resolved path.
+			// Hand the writer the same resolved path, or a box under a symlinked tmpdir (macOS /var) trusts nothing.
+			[join(E04, "write-hooks.ts"), realpathSync.native(run.box.cwd), command("pre"), command("post")],
 			{
 				encoding: "utf8",
 			},
@@ -50,6 +54,10 @@ export default {
 		await run.open();
 		await run.prompt("run qa twice");
 		await run.close();
+		const trace = readFileSync(join(run.box.cwd, "trace.log"), "utf8").split(/\r?\n/);
+		for (const required of ['pre({"value":42})', 'pre({"value":7})', 'post({"value":42})']) {
+			if (!trace.includes(required)) throw new Error(`E04 trace.log lacks command hook: ${required}`);
+		}
 		await run.reopenState();
 	},
 };

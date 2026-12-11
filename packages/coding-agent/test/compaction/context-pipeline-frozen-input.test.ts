@@ -83,6 +83,7 @@ async function run(
 		cwd: process.cwd(),
 		sessionManager: SessionManager.inMemory(),
 		getContextUsage: () => ({ tokens: options.usageTokens ?? 1_000, contextWindow: WINDOW, percent: 1 }),
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 	const event: ContextEvent = { type: "context", messages: deepFreeze(messages) };
 	return (await buildCompactionContext({

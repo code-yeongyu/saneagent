@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { compiledLoaderProbeSource, extensionSource } from "./compiled-extension-fixtures.ts";
 import { compiledExtensionPlatform } from "./compiled-extension-platform.ts";
+import { registerCompiledProviderCases } from "./compiled-provider-probe-cases.ts";
 import { bunReleaseExternalFlags } from "./bun-release-externals.mjs";
 import { renameSyncRetry } from "./rename-sync-retry.mjs";
 
@@ -68,6 +69,9 @@ afterAll(() => {
 	rmSync(probeEntry, { force: true });
 	rmSync(scratch, { recursive: true, force: true });
 });
+
+// #1946: the Windows job has already built pi.exe. Exercise its lazy Devin loader in both RPC isolates.
+if (process.platform === "win32") registerCompiledProviderCases(binary, scratch, [2]);
 
 test("excludes jiti implementation bytes when using the release entry graph and optimization flags", () => {
 	// Given
@@ -147,9 +151,19 @@ for (const shared of [false, true]) {
 			expect(reloaded.dynamicIdentity).toBe(true);
 			console.log(JSON.stringify({ mode: shared ? "shared" : "classic", sentinel: reloaded.sentinel, helper: reloaded.value, dynamicIdentity: reloaded.dynamicIdentity }));
 		} finally {
-			child.kill("SIGKILL");
-			await exit;
-			lines.close();
+			// senpi#5704: end the session the way a client does. Closing stdin runs RPC mode's own shutdown, which
+			// disposes everything the binary started before it exits, so no process outlives the test holding a handle
+			// in `scratch` (SIGKILL ends only the direct child on Windows). SIGKILL stays for a session that never exits.
+			child.stdin.end();
+			try {
+				const [code, signal] = await exit;
+				expect({ code, signal }, stderr).toEqual({ code: 0, signal: null });
+			} catch (error) {
+				child.kill("SIGKILL");
+				throw error;
+			} finally {
+				lines.close();
+			}
 		}
 	}, 190_000);
 }

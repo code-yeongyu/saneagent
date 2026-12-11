@@ -283,10 +283,16 @@ describe("Claude SDK OAuth auth lanes", () => {
 		expect(captured[0]?.env).not.toHaveProperty("CLAUDE_CODE_USE_VERTEX");
 	});
 
-	it("preserves the parent environment minus SENPI_* variables in ambient mode", async () => {
+	// senpi#1195: Claude Code prefers a host key or bearer over the claude.ai login, so the ambient lane would bill it.
+	it("hands the ambient lane the host environment minus SENPI_* and the host API and gateway auth", async () => {
 		const captured: Options[] = [];
 		const { CLAUDE_CODE_OAUTH_TOKEN: _oauthToken, ...ambientEnvironment } = managedEnvironment();
-		configureAuth(new InMemoryCredentialStore(), ambientEnvironment);
+		configureAuth(
+			new InMemoryCredentialStore(),
+			{ ...ambientEnvironment, ANTHROPIC_CUSTOM_HEADERS: "x-gateway-key: parent-header" },
+			undefined,
+			"ambient",
+		);
 		overrideSdkBoundary({ query: queryCapturing(captured) });
 
 		await streamAnthropicSubscription(model, context, { cwd: process.cwd() }).result();
@@ -294,7 +300,16 @@ describe("Claude SDK OAuth auth lanes", () => {
 		expect(captured).toHaveLength(1);
 		expect(captured[0]?.env).toBeDefined();
 		expect(captured[0]?.env?.PATH).toBe("/usr/bin");
-		expect(captured[0]?.env?.ANTHROPIC_API_KEY).toBe("parent-api-key");
+		expect(captured[0]?.env?.CLAUDE_CODE_USE_BEDROCK).toBe("1");
+		expect(captured[0]?.env?.CLAUDE_CODE_USE_VERTEX).toBe("1");
+		for (const name of [
+			"ANTHROPIC_API_KEY",
+			"ANTHROPIC_AUTH_TOKEN",
+			"ANTHROPIC_BASE_URL",
+			"ANTHROPIC_CUSTOM_HEADERS",
+		]) {
+			expect(captured[0]?.env).not.toHaveProperty(name);
+		}
 		expect(captured[0]?.env).not.toHaveProperty("SENPI_CLAUDE_SDK_OAUTH_SYSTEM_PROMPT_MODE");
 		expect(captured[0]?.env).not.toHaveProperty("SENPI_SEED");
 	});

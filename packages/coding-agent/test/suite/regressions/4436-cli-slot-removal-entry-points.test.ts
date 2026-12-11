@@ -66,6 +66,7 @@ const claudeAccountRemove: EntryPoint = {
 			sessionManager: { getSessionId: () => "session-4436" },
 			modelRegistry: { authStorage: storage },
 			ui: { notify: (message: string, type?: string) => notices.push({ message, type }) },
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionCommandContext;
 		return {
 			storage,

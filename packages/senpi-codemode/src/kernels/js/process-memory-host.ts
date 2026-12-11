@@ -1,5 +1,4 @@
 import type { KernelMemoryThresholds } from "../../bridge/memory-protocol.ts";
-import { restartNotice } from "../shared/kernel-death.ts";
 import { KernelMemoryPolicy } from "../shared/kernel-memory.ts";
 import type { ResultMessage } from "./kernel-contract.ts";
 
@@ -12,13 +11,11 @@ export type JavaScriptProcessFootprintReader = (pid: number) => { readonly bytes
 
 // Host-side memory for a process-mode js kernel: the in-heap worker reading cannot cross a process
 // boundary, so the host reads the child's footprint (the py/rb/jl pattern) and the shared policy
-// applies the notice and the ceiling. A crashed child re-announces itself through the restart notice
-// on the next result, mirroring ReplaceableKernel's restarted tag.
+// applies the notice and the ceiling.
 export class JavaScriptProcessMemoryHost {
 	readonly #policy: KernelMemoryPolicy;
 	readonly #readFootprint: JavaScriptProcessFootprintReader | undefined;
 	#lastLiveBytes: number | undefined;
-	#restarted: string | null = null;
 
 	constructor(thresholds: KernelMemoryThresholds, readFootprint?: JavaScriptProcessFootprintReader) {
 		this.#readFootprint = readFootprint;
@@ -44,27 +41,15 @@ export class JavaScriptProcessMemoryHost {
 	settled(message: ResultMessage, pid: () => number | undefined): ResultMessage {
 		const reading = this.#read(pid);
 		if (reading !== undefined) this.#lastLiveBytes = reading.liveBytes;
-		let result: ResultMessage = message;
-		if (reading !== undefined) {
-			const report = { liveBytes: reading.liveBytes, measure: "footprint" as const };
-			result = { ...result, memory: this.#policy.annotate(report) };
-		}
-		if (this.#restarted !== null) {
-			const notice = this.#restarted;
-			this.#restarted = null;
-			result = { ...result, notice, kernelState: "restarted" };
-		}
-		return result;
+		if (reading === undefined) return message;
+		const report = { liveBytes: reading.liveBytes, measure: "footprint" as const };
+		return { ...message, memory: this.#policy.annotate(report) };
 	}
 
 	claimRecycle(idle: boolean): boolean {
 		if (!idle || !this.#policy.recyclePending) return false;
 		this.#policy.recycleStarted();
 		return true;
-	}
-
-	markRestarted(error: Error): void {
-		this.#restarted = restartNotice("js", error.message);
 	}
 
 	workerLost(): void {

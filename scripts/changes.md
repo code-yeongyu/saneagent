@@ -1,3 +1,269 @@
+## 2026-12-10 - The install-lock install-script allowlist names protobufjs 7.6.6 (senpi#8492)
+
+### What changed
+
+- `scripts/generate-coding-agent-install-lock.mjs`: the reviewed install-script entry moves from `protobufjs@7.6.5` to `protobufjs@7.6.6`.
+
+### Why
+
+- The generator allowlists install scripts by exact version. 7.6.6's `scripts/postinstall.js` is byte-identical to 7.6.5's (it only warns about version scheme mismatches), so the reviewed reason still holds.
+
+### Why an extension could not handle it
+
+- Release tooling, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: one entry in `allowedInstallScriptPackages`.
+
+## 2026-12-09 - build-binaries.sh extracts the Windows zip without unzip (senpi#8474)
+
+### What changed
+
+- `scripts/build-binaries.sh`: the "Extracting archives for testing" loop extracts the Windows zip through a new `unzip_into_current_dir`, which uses Info-ZIP `unzip` where installed and otherwise `%SYSTEMROOT%\System32\tar.exe` (bsdtar), and stops with a clear error when neither exists. Linux and macOS keep `unzip -q`.
+
+### Why
+
+- `scripts/build-binaries.sh`: senpi#8474: the windows-latest image win25-vs2026/20261207.335 ships Git 2.56.1.windows.2, whose Git Bash no longer includes `unzip`, so `Windows combined (build)` failed with `unzip: command not found`. Git Bash's GNU tar cannot read zip; the bsdtar Windows ships can, the same fallback `zip_current_dir` uses for writing (senpi#7473).
+
+### Why an extension could not handle it
+
+- `scripts/build-binaries.sh` is the repository's binary build script, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: the helper functions above "# Create archives" and the Windows branch of the extraction loop in `scripts/build-binaries.sh`.
+
+## 2026-12-08 - `./models` entry budget for the sign-out and refused-refresh leaves (senpi#8390)
+
+### What changed
+
+- `scripts/check-entry-graphs.mjs`: the `packages/ai` `./models` budget rises from 37 to 39 files for `auth/sign-out-gate.ts` and `auth/refused-refresh.ts`. Measured: 39 files.
+
+### Why
+
+- `scripts/check-entry-graphs.mjs`: senpi#5107: both leaves are reached by `models.ts`; `sign-out-gate.ts` has no imports and `refused-refresh.ts` imports only modules already in this graph.
+
+### Why an extension could not handle it
+
+- `scripts/check-entry-graphs.mjs` is the repository's entry-point budget gate.
+
+### Expected merge conflict zones
+
+- LOW: the `./models` budget comment and `maxFiles` in `scripts/check-entry-graphs.mjs`.
+
+## 2026-12-08 - The pi-ai models entry graph gains the account-pool diagnostic leaf (senpi#8286)
+
+### What changed
+
+- `scripts/check-entry-graphs.mjs`: the `./models` budget of `packages/ai` goes from 36 to 37 files for `provider-diagnostic-account-pool.ts`, with a measured note.
+
+### Why
+
+- `provider-diagnostic.ts` validates an all-blocked pool's per-account list and next step with that new dependency-free leaf.
+
+### Why an extension could not handle it
+
+- The entry-graph budget is a repository gate, not runtime behaviour.
+
+### Expected merge conflict zones
+
+- LOW: the `./models` `maxFiles` note list in `check-entry-graphs.mjs`.
+
+## 2026-12-07 - Raw TLS guard catches the other global spellings and assignment aliases (senpi#3116)
+
+### What changed
+
+- `scripts/no-raw-tls-client.test-support.mjs`: `self`, `window` and `global` resolve to the global object like `globalThis`; a plain `=` assignment of a tracked value binds an alias in the same fixed point as declarations; the call-text normalizer strips whitespace after `{` so printed text is symmetric.
+- `scripts/no-raw-tls-client.test.mjs`: samples for each new shape; normalized-text expectations use the symmetric form.
+
+### Why
+
+- Follow-up hardening from the review of senpi#3106: these shapes reached `Bun.connect` without a hit, and the printed allowlist text was lopsided.
+
+### Why an extension could not handle it
+
+- This is a repository CI guard, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: the binding seed and alias fixed point in `findRawTlsClients`, and `normalized`; oh-my-openagent's `script/no-raw-tls-client.ts` port mirrors the same lines.
+
+## 2026-12-07 - The realm census classifies the kill-guard unrestored-directory set (senpi#8238)
+
+### What changed
+
+- `scripts/realm-census.json`: classifies the kill guard's once-per-directory `unrestored` warning set and its per-directory in-flight `restoring` map.
+
+### Why
+
+- The census must classify every module-level binding; both only dedupe per copy (#5364).
+
+### Why an extension could not handle it
+
+- The census is repository tooling.
+
+### Expected merge conflict zones
+
+- LOW: the kill-guard runtime entries in `realm-census.json`.
+
+## 2026-12-05 - Realm census: the imagegen native bypass is a per-session side table (senpi#5674)
+
+### What changed
+
+- `scripts/realm-census.json`: `imagegen/state.ts#nativeBypass` is replaced by `imagegen/state.ts#nativeBypassSessions`, classified `per-copy-safe` as a side table keyed by objects this copy creates and reads.
+
+### Why
+
+- senpi#5674: the bypass moved from a module-level flag to a `WeakSet` keyed by each session's `sessionManager`, and the census must name every module-scope binding.
+
+### Why an extension could not handle it
+
+- The census table is repository CI data, not runtime behaviour.
+
+### Expected merge conflict zones
+
+- LOW: the two imagegen `state.ts` rows in `scripts/realm-census.json`.
+
+## 2026-12-08 - ./models entry graph takes the OAuth refresh continuity leaf (senpi#3407)
+
+### What changed
+
+- `scripts/check-entry-graphs.mjs`: the `packages/ai` `./models` budget takes one more file for `auth/oauth-refresh-continuity.ts` (40 with senpi#5107's two auth leaves), with its justification line beside the earlier ones.
+
+### Why
+
+- `scripts/check-entry-graphs.mjs`: `auth/oauth-refresh.ts` binds a completed refresh to its tokens and compares the accounts of two credentials through that dependency-free leaf, which `./models` reaches through `auth/resolve.ts`.
+
+### Why an extension could not handle it
+
+- `scripts/check-entry-graphs.mjs`: the entry-point budget is a repository build gate, not an extension surface.
+
+### Expected merge conflict zones
+
+- `scripts/check-entry-graphs.mjs` (LOW): the `./models` comment block and `maxFiles`; another PR adding a `./models` file raises the same number.
+
+## 2026-11-13 - The Claude model support check refuses an empty catalog instead of passing vacuously (senpi#6586)
+
+### What changed
+
+- `scripts/check-claude-code-model-support.mjs`: `catalogClaudeIds` now reads the model id from each catalog row's `id` field and keeps only chat rows (rows with `type: "chat"` or a `chat:` key prefix), and the catalog/binary paths are overridable via `SENPI_CHECK_CATALOG_PATH` / `SENPI_CHECK_BINARY_PATH` test hooks.
+- `scripts/check-claude-code-model-support.mjs`: `checkCatalog()` prints a clear error and returns non-zero when `catalogClaudeIds` returns an empty list, so a future catalog key-format change fails loudly instead of printing "knows all 0 catalog Claude ids" and passing (senpi#6310 follow-up).
+- `scripts/check-claude-code-model-support.test.mjs`: new test — an empty `anthropic-messages` catalog plus a binary containing the control id exits 1 and names the empty catalog, in both `--strict` and report mode.
+
+### Why
+
+- The check still passed vacuously when it found no Claude ids at all: with the fixture hooks, an empty `anthropic-messages` catalog plus a binary containing the control id printed "knows all 0 catalog Claude ids" and exited 0. A future change to the key format would fail silently again instead of failing loudly.
+
+### Why an extension could not handle it
+
+- `scripts/check-claude-code-model-support.mjs`: release workflow tooling run by `.github/workflows/releasability.yml`.
+
+### Expected merge conflict zones
+
+- LOW: the `checkCatalog()` guard after `catalogClaudeIds` in `scripts/check-claude-code-model-support.mjs`, and the new test case in `scripts/check-claude-code-model-support.test.mjs`.
+
+## 2026-12-06 - Avoid hardcoded retired Anthropic model ID in treeshake smoke entry (senpi#8189)
+
+### What changed
+
+- `scripts/agent-treeshake-smoke-entry.ts`: select the first Anthropic model from the catalog (`models.getModels("anthropic")[0]`) instead of hardcoding `"claude-sonnet-4-5"`, so catalog refreshes that retire that ID pass static checks and browser smoke.
+
+### Why
+
+- Model catalog refresh (#7800) dropped `"claude-sonnet-4-5"`, breaking `ci / Static checks` and `check-browser-smoke.mjs`.
+
+### Why an extension could not handle it
+
+- `scripts/agent-treeshake-smoke-entry.ts` is a repo-level build/smoke verification entry point executed directly by `scripts/check-browser-smoke.mjs` during CI, outside the runtime extension surface.
+
+### Expected merge conflict zones
+
+- `scripts/agent-treeshake-smoke-entry.ts`
+
+## Release staging ships the imagegen skill beside the binary (2026-11-22)
+
+### What changed
+
+- `scripts/build-binaries.sh`: the per-platform staging block copies `dist/core/extensions/builtin/imagegen/skill/` to `skill/` beside each compiled binary, next to the theme and asset directories. `scripts/build-binaries-staging.test.mjs` runs the real staging block and asserts `skill/SKILL.md` lands in the archive.
+
+### Why
+
+- A compiled binary's embedded `type: "file"` import resolves to a Bun locator (`/$bunfs/…`, `B:\~BUN\…`) that no descriptor-based reader or external process can open (senpi#3799). The runtime resolves the skill from the shipped directory beside the executable, so the build must stage it there.
+
+### Why an extension could not handle it
+
+- Release staging is repository build tooling: it runs before any runtime extension loads, and an extension cannot add files to a compiled binary's archive.
+
+### Expected merge conflict zones
+
+- LOW: one staging line pair inside the `# Copy shared files` block, shared with any other lane adding staged assets.
+
+## 2026-12-03 - Standalone archives stage the native grep addon (senpi#3527)
+
+### What changed
+
+- `scripts/copy-native-pty-prebuilds.mjs`: new `--addon pty|grep` (default `pty`); `grep` stages and verifies `native/prebuilds/<target>/senpi_grep.<target>.node` from the merged artifact root under the same required/best-effort rules.
+- `scripts/build-binaries.sh`: each archive stages and, after extraction, verifies both the PTY and the grep addon.
+
+### Why
+
+- The archives carried no grep addon, so every standalone binary ran the rg fallback; the npm tarball was fixed by senpi#3513.
+
+### Why an extension could not handle it
+
+- Release packaging is repository build tooling.
+
+### Expected merge conflict zones
+
+- LOW: the PTY staging and `--verify` blocks of `build-binaries.sh`; argument parsing in `copy-native-pty-prebuilds.mjs`.
+
+## 2026-12-03 - Publish requires the native grep prebuilds in the senpi tarball (senpi#3513)
+
+### What changed
+
+- `.github/workflows/native-prebuilds.yml`: Stage artifact copies the grep addon to `native/prebuilds/<host>/senpi_grep.<host>.node` beside the PTY addon instead of leaving it flat at the artifact root under its napi tag name.
+- `.github/workflows/publish-npm.yml`: new publish-only step "Stage grep prebuilds into the coding-agent package" copies every downloaded target's grep addon into `packages/coding-agent/native/prebuilds/<target>/` and prints its sha256.
+- `scripts/senpi-publish-pack-checks.mjs`: `assertSenpiPackedWorkspaceFiles` takes `requiredNativePrebuildTargets` and throws, naming each missing `native/prebuilds/<target>/senpi_grep.<target>.node`; both pack checks share one supported-target validation.
+- `scripts/publish.mjs`: forwards `--require-native-prebuilds` to the senpi pack check too.
+- `scripts/native-prebuild-staging.test-support.mjs` (new): the workflow-step runner and fixtures shared by `native-prebuild-staging.test.mjs` and the new `native-grep-prebuild-staging.test.mjs`.
+
+### Why
+
+- The release built the grep addon for every target, but nothing staged it into the senpi package and no check required it, so every installed runtime ran the rg fallback and no release failed.
+
+### Why an extension could not handle it
+
+- Release packaging and its gates are repository build tooling.
+
+### Expected merge conflict zones
+
+- LOW: `NATIVE_PREBUILD_FILE_NAMES` and the end of `assertSenpiPackedWorkspaceFiles` in `senpi-publish-pack-checks.mjs`; `validatePack` in `publish.mjs`; the Stage artifact step and the publish-only staging steps in the two workflows.
+
+## 2026-12-01 - Release without the platform-red gate or CI-basis receipt; auto-revert tooling (senpi#7969)
+
+### What changed
+
+- `scripts/release.mjs`, `scripts/release-ci-evidence.mjs`, `scripts/release-preflight.mjs`: no `assertPlatformsGreen` / `platformBlockers`; `secureCiEvidence` takes no receipt and always waits for the commit's green "Check and test" unless `--force-tests`.
+- `scripts/release-cli-args.mjs`: `--ci-basis-receipt` is gone.
+- `scripts/ci-platform-scope.mjs`: `classify({ event })`; `FULL_CI_LABEL` and the `--labels` option are gone.
+- `scripts/publish-catalog-refresh.mjs`: the refresh PR no longer gets the `run-full-ci` label before auto-merge.
+- `scripts/auto-revert.mjs` (new): picks the merge that turned main red and opens its revert PR (idempotent, never a revert of a revert).
+- `scripts/exact-revert.mjs` (new), `scripts/check-pr-changelog.mjs`: a PR that exactly reverts a commit on its base passes the changelog gate.
+- Deleted: `scripts/ci-platform-red.mjs`, `scripts/cancel-closed-pr-runs.mjs`, `scripts/check-bot-branch-commits.mjs` and their tests.
+
+### Why
+
+- The release reads main's full CI result directly; the platform-red issue and the receipt waiver were parallel gates around it. An automatic revert must pass the changelog gate on its own or auto-merge would never land it.
+
+### Why an extension could not handle it
+
+- Release and CI tooling runs before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the evidence block of `release.mjs`, `secureCiEvidence`, `runPreflight`, `parseArgs` in `release-cli-args.mjs`, and `main()` of `check-pr-changelog.mjs`.
+
 ## 2026-11-30 - Standalone archives take the PTY addon from the CI artifact (senpi#7902)
 
 ### What changed

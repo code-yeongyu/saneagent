@@ -72,6 +72,7 @@ function createTodoHarness(
 			getSessionFile: () => undefined,
 			getBranch: () => [],
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 
 	todotoolsExtension(pi);

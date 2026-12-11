@@ -1,5 +1,23 @@
 # Cache Keep-Alive Extension Changes
 
+## 2026-12-11 - The keep-alive keeps no copy of a reopened session's context (senpi#8528)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/cache-keepalive/index.ts`: `session_start` reads only the last assistant usage and timestamp from the built session context and stores nothing else; `lastMessages` stays undefined until a turn ends. A ping that fires before any turn builds the context when it fires.
+
+### Why
+
+- `session_start` stored a freshly built copy of the whole context, image data included, which a reopened session that ran no turn kept until it closed. A host that reopens many sessions held each context twice (senpi#8525, oh-my-openagent#16561).
+
+### Why an extension could not handle it
+
+- The copy was made by this builtin extension itself; the fix is in the extension, not in core.
+
+### Expected merge conflict zones
+
+- LOW: the `lastMessages` declaration, the `session_start` handler and the first lines of `ping` in `cache-keepalive/index.ts`.
+
 ## 2026-11-06 - Keep-alive warms an opted-in Anthropic-compatible gateway (senpi#1248)
 
 ### What changed

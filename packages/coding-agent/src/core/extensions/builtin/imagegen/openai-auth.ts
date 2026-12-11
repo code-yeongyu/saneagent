@@ -70,6 +70,7 @@ export function configuredOpenAiTier<TModel extends ImageGenAuthModel>(
 
 export async function resolveConfiguredOpenAi<TModel extends ImageGenAuthModel>(
 	registry: ImageGenAuthRegistry<TModel>,
+	sessionId?: string,
 ): Promise<ConfiguredOpenAi | undefined> {
 	const stored = isStoredApiKey(registry.authStorage.get("openai"));
 	const model = registry.getAll().find((candidate) => candidate.provider === "openai" && nonEmpty(candidate.baseUrl));
@@ -78,7 +79,10 @@ export async function resolveConfiguredOpenAi<TModel extends ImageGenAuthModel>(
 	if (!tier) return undefined;
 	let resolved: Awaited<ReturnType<typeof registry.getApiKeyAndHeaders>>;
 	try {
-		resolved = await registry.getApiKeyAndHeaders(model);
+		resolved =
+			sessionId === undefined
+				? await registry.getApiKeyAndHeaders(model)
+				: await registry.getApiKeyAndHeaders(model, { sessionId });
 	} catch {
 		return undefined;
 	}

@@ -53,7 +53,9 @@ function eventOptionsToBuilderInput(
 }
 
 function getSettings(ctx: ExtensionContext): ReturnType<typeof loadPromptPresetSettings> {
-	return loadPromptPresetSettings(SettingsManager.create(ctx.cwd));
+	return loadPromptPresetSettings(
+		SettingsManager.create(ctx.cwd, undefined, { projectTrusted: ctx.isProjectTrusted() }),
+	);
 }
 
 function hasUserSystemPrompt(options: SystemPromptOptionsLike | undefined): boolean {

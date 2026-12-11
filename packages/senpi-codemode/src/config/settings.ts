@@ -42,6 +42,7 @@ export const codemodeSettingsSchema = Type.Object(
 			Type.Object(
 				{
 					headBytes: Type.Optional(Type.Number({ minimum: 0 })),
+					tailBytes: Type.Optional(Type.Number({ minimum: 0 })),
 					maxColumns: Type.Optional(Type.Number({ minimum: 0 })),
 				},
 				{ additionalProperties: false },
@@ -66,6 +67,7 @@ export interface CodemodeTaskTools {
 
 export interface CodemodeOutputSink {
 	readonly headBytes: number;
+	readonly tailBytes: number;
 	readonly maxColumns: number;
 }
 
@@ -116,6 +118,8 @@ export type ResolvedCodemodeSettings = CodemodeSettings & {
 export interface LoadCodemodeSettingsOptions {
 	readonly cwd?: string;
 	readonly homeDir?: string;
+	/** The session's decided project trust: the project's codemode file is read only when true. */
+	readonly projectTrusted: boolean;
 }
 
 export interface LoadedCodemodeSettings {
@@ -167,6 +171,7 @@ export const defaultCodemodeSettings: ResolvedCodemodeSettings = {
 	},
 	outputSink: {
 		headBytes: 20_480,
+		tailBytes: 16_384,
 		maxColumns: 768,
 	},
 	statusEvents: true,
@@ -174,10 +179,11 @@ export const defaultCodemodeSettings: ResolvedCodemodeSettings = {
 	memory: validatedMemorySettings(undefined).settings,
 };
 
-export async function loadCodemodeSettings(options: LoadCodemodeSettingsOptions = {}): Promise<LoadedCodemodeSettings> {
+export async function loadCodemodeSettings(options: LoadCodemodeSettingsOptions): Promise<LoadedCodemodeSettings> {
 	const cwd = options.cwd ?? process.cwd();
 	const homeDir = options.homeDir ?? homedir();
-	const candidates = [join(cwd, ".senpi", "codemode.json"), join(homeDir, ".senpi", "agent", "codemode.json")];
+	const userFile = join(homeDir, ".senpi", "agent", "codemode.json");
+	const candidates = options.projectTrusted ? [join(cwd, ".senpi", "codemode.json"), userFile] : [userFile];
 
 	for (const candidate of candidates) {
 		if (!(await fileExists(candidate))) {
@@ -241,6 +247,7 @@ function mergeSettings(input: CodemodeSettingsInput): ResolvedCodemodeSettings {
 		},
 		outputSink: {
 			headBytes: input.outputSink?.headBytes ?? defaultCodemodeSettings.outputSink.headBytes,
+			tailBytes: input.outputSink?.tailBytes ?? defaultCodemodeSettings.outputSink.tailBytes,
 			maxColumns: input.outputSink?.maxColumns ?? defaultCodemodeSettings.outputSink.maxColumns,
 		},
 		statusEvents: input.statusEvents ?? defaultCodemodeSettings.statusEvents,

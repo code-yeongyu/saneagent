@@ -67,6 +67,7 @@ function createExtensionContext(entries: SessionEntry[]): ExtensionContext {
 		getEntries: () => entries,
 		getBranch: () => entries,
 		reduceHistory: <S>(reducer: HistoryReducer<S>) => reduceEntries(entries, reducer),
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext["sessionManager"];
 
 	return {

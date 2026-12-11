@@ -5,6 +5,23 @@ import { isAbsolute, join, resolve as nodeResolvePath, relative, sep } from "nod
 import { fileURLToPath } from "node:url";
 import { spawnProcessSync } from "./child-process.ts";
 
+/**
+ * Shared key for the test preload's path canonicalization hook (senpi#6246). Keep it on this existing
+ * config dependency: a separate key module adds a load to the budgeted supervisor graph. This module
+ * does not import config.ts, so installing the hook cannot evaluate config before env quarantine.
+ * The synchronous canonicalization itself stays in test/support/agent-dir-guard-path-forms.ts.
+ */
+export const AGENT_DIR_GUARD_PATH_FORMS_KEY = Symbol.for("senpi.test.agentDirGuard.pathForms");
+
+/**
+ * Case folding for the guard's path comparison where the file system is case-insensitive: Windows, and macOS by
+ * default. A string operation, so config.ts applies it in every guarded process, with or without the preload's
+ * canonicalization, which shares it (senpi#8526). A false match on a case-sensitive macOS volume only blocks a test.
+ */
+export function foldAgentDirGuardCase(path: string): string {
+	return process.platform === "win32" || process.platform === "darwin" ? path.toLowerCase() : path;
+}
+
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
 export interface PathInputOptions {

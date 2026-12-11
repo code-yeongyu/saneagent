@@ -33,7 +33,7 @@ describe("vendored websearch config paths", () => {
 		await writeFile(join(cwd, ".senpi", "websearch.json"), websearchJson("project-senpi", "exa"));
 
 		// when
-		const result = await loadWebsearchConfig({ cwd, homeDir: home });
+		const result = await loadWebsearchConfig({ projectTrusted: true, cwd, homeDir: home });
 
 		// then
 		expect(result.ok).toBe(true);
@@ -51,7 +51,7 @@ describe("vendored websearch config paths", () => {
 		await writeFile(join(cwd, ".pi", "websearch.json"), websearchJson("project-pi", "brave"));
 
 		// when
-		const result = await loadWebsearchConfig({ cwd, homeDir: home });
+		const result = await loadWebsearchConfig({ projectTrusted: true, cwd, homeDir: home });
 
 		// then
 		expect(result.ok).toBe(true);
@@ -71,7 +71,7 @@ describe("vendored websearch config paths", () => {
 		await writeFile(join(home, ".senpi", "websearch.json"), websearchJson("home-senpi", "tavily"));
 
 		// when
-		const result = await loadWebsearchConfig({ cwd, homeDir: home });
+		const result = await loadWebsearchConfig({ projectTrusted: true, cwd, homeDir: home });
 
 		// then
 		expect(result.ok).toBe(true);

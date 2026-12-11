@@ -1,13 +1,18 @@
 import * as path from "node:path";
-import { isPresetRule } from "./config.ts";
+import { isPresetRule, lastMatchNarrowed, RESTRICTIVENESS } from "./config.ts";
 import { currentPathFacts, type PathFacts } from "./path-facts.ts";
 import { evaluate, evaluateExternalSpelling, evaluateWithIdentity, type IdentityMatcher } from "./evaluate.ts";
 import { type IdentityInput, PATH_PERMISSIONS } from "./identity-decision.ts";
-import type { PermissionPresetName, Rule, Ruleset } from "./types.ts";
+import type { PermissionPresetLayer, PermissionPresetName, Rule, Ruleset } from "./types.ts";
 import { Wildcard } from "./wildcard.ts";
 
 export interface DecisionOptions {
 	readonly approveBlanketAsk?: boolean;
+	/**
+	 * The tool asked for its `ask` to be approved (a tool-owned request's `autoApproveAsk`). Only an ask the user's own
+	 * settings or CLI rules did not produce is approved; a user's explicit ask still prompts (senpi#6918).
+	 */
+	readonly autoApproveAsk?: boolean;
 	readonly presetBound?: boolean;
 	readonly ruleAliases?: readonly string[] | undefined;
 	readonly originalPaths?: readonly string[] | undefined;
@@ -25,12 +30,11 @@ export interface DecisionContext {
 	readonly staticRuleset: Ruleset;
 	readonly approved: Ruleset;
 	readonly preset: PermissionPresetName | undefined;
+	/** Where `preset` came from; a project's own Full access never collapses the user's asks (senpi#6918). */
+	readonly presetLayer: PermissionPresetLayer;
 	readonly protectedStorePath: string | undefined;
 	identityMatcher(permission: string, identity: IdentityInput | undefined): IdentityMatcher | undefined;
 }
-
-/** deny > ask > allow. */
-const RESTRICTIVENESS: Readonly<Record<Rule["action"], number>> = { allow: 0, ask: 1, deny: 2 };
 
 const unresolvedPattern = (code: string) => `(path could not be resolved: ${code})`;
 
@@ -45,10 +49,13 @@ export function decideTarget(
 ): Decision {
 	const identity = permission === "external_directory" ? undefined : options.identity;
 	const matchesIdentity = context.identityMatcher(permission, identity);
+	// An untrusted project's rules only narrow the layers before them (senpi#8333).
 	const evaluateTarget = (ruleset: Ruleset) =>
-		preserveAncestry
-			? evaluateExternalSpelling(target, ruleset, canonicalCase)
-			: evaluateWithIdentity(permission, target, ruleset, matchesIdentity);
+		lastMatchNarrowed(ruleset, (rules) =>
+			preserveAncestry
+				? evaluateExternalSpelling(target, rules, canonicalCase)
+				: evaluateWithIdentity(permission, target, rules, matchesIdentity),
+		);
 	const evaluateApproved = (approvedRuleset: Ruleset) =>
 		preserveAncestry
 			? evaluate(permission, approvedTarget, approvedRuleset)
@@ -72,8 +79,11 @@ export function decideTarget(
 	if (!options.presetBound) {
 		// HIGH 2: a configured (settings/CLI) decision outranks the preset's wildcard and any
 		// approval. Evaluate the user's rules with their own last-match order; when the user's
-		// decision is a deny it wins outright, and a preset wildcard-ask never masks it. The preset
-		// only fills the gap the user left (no user rule matched, or the user decision is an ask).
+		// decision is a deny it wins outright, and a preset wildcard-ask never masks it. A user ask
+		// decides too, even when a later preset layer (project or CLI preset) holds the last match, so
+		// it always prompts and a tool's autoApproveAsk never approves it (senpi#6918). The preset
+		// only fills the gap the user left: no user rule matched, or a stricter later deny, which the
+		// `configured` deny return below decides before any ask is considered (deny > ask > allow).
 		const userRules = context.staticRuleset.filter((rule) => !isPresetRule(rule));
 		const userRule = evaluateTarget(userRules);
 		if (userRules.includes(userRule) && userRule.action === "deny") {
@@ -86,14 +96,26 @@ export function decideTarget(
 			return { action: "allow", rules: [{ ...approvedRule }] };
 		}
 		// Full access means no prompts: a settings/CLI ask collapses to allow here, while a deny
-		// stays denied. This is the one dedicated full-access decision (senpi#2465).
-		const action = context.preset === "full-access" && configured.action === "ask" ? "allow" : configured.action;
-		return { action, rules: [{ ...configured }] };
+		// stays denied. This is the one dedicated full-access decision (senpi#2465). It applies only
+		// when the person chose Full access (CLI, global settings or the default); a repository's own
+		// `.senpi/settings.json` naming it must not silence the user's asks (senpi#6918).
+		const userAsk = userRules.includes(userRule) && userRule.action === "ask";
+		const decided = userAsk ? userRule : configured;
+		const approvable = decided.action === "ask" && options.autoApproveAsk === true && !userAsk;
+		// An allowlist of the layers a person chooses: any other value, a missing one included, fails closed.
+		const userChosen =
+			context.presetLayer === "cli" || context.presetLayer === "global" || context.presetLayer === "default";
+		const fullAccess = context.preset === "full-access" && userChosen;
+		const action = (fullAccess && decided.action === "ask") || approvable ? "allow" : decided.action;
+		return { action, rules: [{ ...decided }] };
 	}
 	const presetRules = context.staticRuleset.filter((rule) => isPresetRule(rule));
 	const userRules = context.staticRuleset.filter((rule) => !isPresetRule(rule));
 	const presetRule = evaluateTarget(presetRules);
-	const preset = presetRule.action === "ask" && options.approveBlanketAsk ? "allow" : presetRule.action;
+	const preset =
+		presetRule.action === "ask" && (options.approveBlanketAsk || options.autoApproveAsk)
+			? "allow"
+			: presetRule.action;
 	const userRule = evaluateTarget(userRules);
 	const user = userRules.includes(userRule) ? userRule.action : undefined;
 	const combined = user === undefined || RESTRICTIVENESS[preset] >= RESTRICTIVENESS[user] ? preset : user;

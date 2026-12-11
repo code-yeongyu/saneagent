@@ -184,6 +184,7 @@ describe("X13: fused crash recovery today", () => {
 			getAskUserSettings: () => ({ enabled: true, timeoutMinutes: 30 }),
 			mode: "tui",
 			hasUI: true,
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 		return {
 			userMessages,

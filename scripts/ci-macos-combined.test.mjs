@@ -13,7 +13,7 @@ const combined = jobs["macos-combined"];
 // (senpi#7700), so this job owns those commands.
 const windowsPart = (job, ids) => jobs[job].steps.filter((step) => ids.includes(step.id));
 const originals = {
-	"windows-combined terminal": windowsPart("windows-combined", ["terminal_pty", "terminal_extension"]),
+	"windows-combined terminal": windowsPart("windows-combined", ["terminal_pty", "terminal_extension", "agent_dir_guard"]),
 	"windows-combined-build inspector": windowsPart("windows-combined-build", ["inspector"]),
 	"webview-kernel": jobs["webview-kernel"].steps,
 };
@@ -45,7 +45,7 @@ function assertSuiteConditions(steps) {
 test("CI allocates one macOS runner while retaining the other matrix legs", () => {
 	assert.ok(combined);
 	assert.equal(combined["runs-on"], "macos-latest");
-	// Pull requests run it only with the run-full-ci label (senpi#6834, ci-platform-scope.test.mjs).
+	// Pull requests never run it; every push to main does (senpi#6834, senpi#7969, ci-platform-scope.test.mjs).
 	assert.equal(combined.if, "needs.platform-scope.outputs.full == 'true'");
 	assert.deepEqual(Object.keys(jobs).filter((name) =>
 		JSON.stringify(jobs[name]["runs-on"]).includes("macos") ||
@@ -77,9 +77,10 @@ test("shared setup preserves the toolchain pins and installs and builds once", (
 
 test("all original commands and execution guards remain with WebView last", () => {
 	assert.deepEqual(suites.map((step) => step.id),
-		["process", "rpc", "terminal_pty", "terminal_extension", "inspector", "webview"]);
+		["process", "rpc", "terminal_pty", "terminal_extension", "agent_dir_guard", "inspector", "webview", "webview_launch"]);
 	// Keep the macOS suite budgets from #3939 until #7192; the Linux/Windows caps can change independently.
-	const macosSuiteCaps = { process: 12, rpc: 15, terminal_pty: 15, terminal_extension: 15, inspector: 20, webview: 12 };
+	// webview_launch: the senpi#4174 launch file alone, after the other WebView files (senpi#7984).
+	const macosSuiteCaps = { process: 12, rpc: 15, terminal_pty: 15, terminal_extension: 15, agent_dir_guard: 5, inspector: 20, webview: 12, webview_launch: 5 };
 	for (const steps of Object.values(originals)) {
 		for (const step of steps.filter((candidate) =>
 			/run-tests\.mjs|npm run test/.test(candidate.run ?? ""))) {
@@ -125,7 +126,8 @@ test("suite conditions survive earlier failures but refuse failed installs, snap
 			[name, { result: name === "macos-combined" ? result : "success" }]));
 		const script = gate.run
 			.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.full\s*\}\}/, full)
-			.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.heavy\s*\}\}/, "true");
+			.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.heavy\s*\}\}/, "true")
+			.replace(/\$\{\{\s*needs\.prompt-eq-scope\.outputs\.cases\s*\}\}/, "");
 		const run = spawnSync("bash", ["-c", script], {
 			cwd: new URL("..", import.meta.url), encoding: "utf8", timeout: 5000,
 			env: { ...process.env, NEEDS_JSON: JSON.stringify(needs) },
@@ -134,9 +136,14 @@ test("suite conditions survive earlier failures but refuse failed installs, snap
 	}
 });
 
-test("the WebView executed check runs only after a passing WebView suite, as on base", () => {
+test("the WebView executed check runs only after both passing WebView suite steps", () => {
 	const check = combined.steps.find((step) => step.name === "Require the WebView suites to have executed");
-	assert.equal(check.if, "${{ !cancelled() && steps.webview.outcome == 'success' }}");
+	assert.equal(check.if, "${{ !cancelled() && steps.webview.outcome == 'success' && steps.webview_launch.outcome == 'success' }}");
+	// senpi#7984: the senpi#4174 launch file runs alone, after every other Chrome-launching WebView file.
+	const ids = combined.steps.map((step) => step.id);
+	assert.ok(ids.indexOf("webview_launch") > ids.indexOf("webview"));
+	assert.ok(!suites.find((step) => step.id === "webview").run.includes("js-kernel-webview-launch.test.ts"));
+	assert.ok(suites.find((step) => step.id === "webview_launch").run.includes("vitest run test/js-kernel-webview-launch.test.ts "));
 });
 
 // The Windows-only suites on two shared-setup runners (senpi#7700), the way macos-combined combines the macOS legs:
@@ -164,6 +171,8 @@ const WINDOWS_PARTS = {
 		"terminal-cross-os": { suites: [
 			{ id: "terminal_pty", cap: 2, run: "npm run test --workspace @earendil-works/pi-pty" },
 			{ id: "terminal_extension", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/suite/terminal-extension.test.ts test/suite/terminal-settings-notify.test.ts test/suite/shell-config-kind.test.ts test/suite/regressions/issue-1229-win-fswatch-noncanonical-abort.test.ts" },
+			// senpi#8526: the guard's case-variant and directory-link cases need a case-insensitive file system.
+			{ id: "agent_dir_guard", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/suite/regressions/6246-project-settings-real-home.test.ts test/suite/regressions/4753-agent-directory-command.test.ts" },
 		] },
 	},
 	"windows-combined-build": {

@@ -4,20 +4,23 @@ import { grantHolds, SESSION_GRANT, sessionGrantSet } from "../../../session-gra
 import { claudeSettingSources } from "./claude-setting-sources.ts";
 import { sdkModelId } from "./context-window.ts";
 import { presetAppendDeprecationGuidance } from "./guidance.ts";
-import { extractAgentsAppend, extractProjectRulesAppend, extractSkillsAppend } from "./preset-append.ts";
-import { claudeCodeQueryEnvironment } from "./query-environment.ts";
+import { extractAgentsAppend, extractProjectRulesAppend } from "./preset-append.ts";
+import { claudeCodeInlineSettings, claudeCodeQueryEnvironment } from "./query-environment.ts";
 import { requireAnthropicSubscriptionCwd } from "./session-cwd.ts";
+import { extractSkillsAppend } from "./skill-locations.ts";
 import type { EffortLevel, Options, ThinkingConfig } from "./sdk-boundary.ts";
 import {
 	type AnthropicSubscriptionProviderSettings,
 	type AnthropicSubscriptionTokenInjection,
 	loadAnthropicSubscriptionProviderSettingsFromDisk,
 	loadInstructionScopeFromDisk,
+	resolveClaudeAiConnectorsEnabled,
 	resolveCompactionOwner,
 	resolveSystemPromptMode,
 } from "./settings.ts";
 import { loadOverrideSystemPrompt, resolveCustomSystemPrompt } from "./system-prompt.ts";
 import { BUILTIN_SDK_TOOLS, canUseTool, HOST_TOOL_DENIAL_HOOKS } from "./tools.ts";
+import { projectTrustFor } from "../../../session-project-trust.ts";
 
 /** `claude-cli`: a CLI-store account, whose own config dir links `projects` to the shared transcript root (senpi#4436). */
 export type AnthropicSubscriptionAuthLane = AnthropicSubscriptionTokenInjection | "claude-cli";
@@ -120,7 +123,9 @@ function mapThinkingTokens(reasoning: ThinkingLevel, thinkingBudgets: ThinkingBu
 
 export function buildAnthropicSubscriptionQueryOptions(input: AnthropicSubscriptionQueryOptionsInput): Options {
 	const cwd = requireAnthropicSubscriptionCwd(input.cwd);
-	const providerSettings = input.providerSettings ?? loadAnthropicSubscriptionProviderSettingsFromDisk(cwd);
+	const projectTrusted = projectTrustFor({ sessionId: input.sessionId, cwd });
+	const providerSettings =
+		input.providerSettings ?? loadAnthropicSubscriptionProviderSettingsFromDisk(cwd, projectTrusted);
 	const appendSystemPrompt = providerSettings.appendSystemPrompt !== false;
 	const resolvedMode = resolveSystemPromptMode(providerSettings);
 	const mode = resolvedMode.mode;
@@ -133,14 +138,14 @@ export function buildAnthropicSubscriptionQueryOptions(input: AnthropicSubscript
 		if (deprecation !== undefined) input.onGuidance(deprecation);
 	}
 	const authLane = input.authLane ?? providerSettings.tokenInjection ?? "ambient";
-	const scope = input.instructionScope ?? loadInstructionScopeFromDisk(cwd);
+	const scope = input.instructionScope ?? loadInstructionScopeFromDisk(cwd, projectTrusted);
 	// The session's own policy (senpi#7944): without `context.files` no AGENTS.md is appended and no setting source loads.
 	const grants = sessionGrantSet(input.streamOptions?.sessionGrants);
 	const append =
 		mode === "preset-append"
 			? [
 					grantHolds(grants, SESSION_GRANT.contextFiles) ? extractAgentsAppend(cwd, scope) : undefined,
-					extractSkillsAppend(input.context.systemPrompt, cwd),
+					extractSkillsAppend(input.context.systemPrompt, cwd, input.sessionId),
 					extractProjectRulesAppend(input.context.systemPrompt),
 				].filter((part): part is string => part !== undefined)
 			: [];
@@ -154,6 +159,7 @@ export function buildAnthropicSubscriptionQueryOptions(input: AnthropicSubscript
 	const emptyToolContext = (input.context.tools?.length ?? 0) === 0;
 	const strictMcpConfig = toolLessRequest || (providerSettings.strictMcpConfig ?? !appendSystemPrompt);
 	const senpiOwnsCompaction = resolveCompactionOwner(providerSettings) === "senpi";
+	const claudeAiConnectorsEnabled = resolveClaudeAiConnectorsEnabled(providerSettings);
 	const queryOptions: Options = {
 		cwd,
 		model: sdkModelId(input.model),
@@ -165,11 +171,16 @@ export function buildAnthropicSubscriptionQueryOptions(input: AnthropicSubscript
 		systemPrompt,
 		// Exactly one compaction owner: senpi by default, so Claude Code's native auto-compact is off
 		// (senpi's overflow recovery covers the hard limit); `compactionOwner: "sdk"` hands it back.
-		// configFingerprint hashes `settings`, so an owner change restarts the resident process.
-		settings: { autoCompactEnabled: !senpiOwnsCompaction },
+		// configFingerprint hashes `settings`, so an owner or connector change restarts the resident process.
+		settings: claudeCodeInlineSettings(senpiOwnsCompaction, claudeAiConnectorsEnabled),
 		settingSources: claudeSettingSources(providerSettings, { mode, authLane, scope, ...(grants ? { grants } : {}) }),
 	};
-	queryOptions.env = claudeCodeQueryEnvironment(input.model, senpiOwnsCompaction);
+	queryOptions.env = claudeCodeQueryEnvironment(
+		input.model,
+		senpiOwnsCompaction,
+		undefined,
+		claudeAiConnectorsEnabled,
+	);
 	if (input.pathToClaudeCodeExecutable) queryOptions.pathToClaudeCodeExecutable = input.pathToClaudeCodeExecutable;
 	if (toolLessRequest) queryOptions.maxTurns = 1;
 	if (strictMcpConfig) queryOptions.extraArgs = { "strict-mcp-config": null };

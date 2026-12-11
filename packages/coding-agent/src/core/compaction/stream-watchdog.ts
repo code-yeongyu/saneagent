@@ -179,6 +179,8 @@ export interface ConsumeStreamWithIdleTimeoutOptions<T, R = void> {
 const IDLE_TRIP = "idle-trip" as const;
 const BUDGET_TRIP = "budget-trip" as const;
 const CALLER_ABORTED = "caller-aborted" as const;
+type Trip = typeof IDLE_TRIP | typeof BUDGET_TRIP | typeof CALLER_ABORTED;
+type Watched<V> = { readonly kind: "value"; readonly value: V } | { readonly kind: "trip"; readonly trip: Trip };
 
 /**
  * Drain an event stream, failing with {@link StreamIdleTimeoutError} when no
@@ -199,112 +201,89 @@ export async function consumeStreamWithIdleTimeout<T, R>(
 ): Promise<R | undefined> {
 	const { idleTimeoutMs, maxDurationMs, abort, onEvent, signal, settle } = options;
 	let iterator: AsyncIterator<T> | undefined;
-	let removeAbortListener: (() => void) | undefined;
-	let callerAbortPromise: Promise<typeof CALLER_ABORTED> | undefined;
-	// One absolute deadline for the whole stream, not a per-read budget.
-	let budgetPromise: Promise<typeof BUDGET_TRIP> | undefined;
+	// The caller signal and the one absolute budget outlive every read, so they only wake the wait in
+	// progress. Racing each read against a promise that lives as long as the stream left a reaction
+	// holding that read's result until the stream ended (senpi#8522).
+	let wake: ((trip: Trip) => void) | undefined;
+	let budgetTripped = false;
 	let budgetTimer: ReturnType<typeof setTimeout> | undefined;
-	let budgetMs = 0;
+	const budgetMs = maxDurationMs ?? 0;
 	if (maxDurationMs !== undefined) {
-		budgetMs = maxDurationMs;
-		const { promise, resolve } = Promise.withResolvers<typeof BUDGET_TRIP>();
-		budgetTimer = setTimeout(() => resolve(BUDGET_TRIP), budgetMs);
+		budgetTimer = setTimeout(() => {
+			budgetTripped = true;
+			wake?.(BUDGET_TRIP);
+		}, budgetMs);
 		budgetTimer.unref?.();
-		budgetPromise = promise;
 	}
-	if (signal !== undefined && !signal.aborted) {
-		const { promise, resolve } = Promise.withResolvers<typeof CALLER_ABORTED>();
-		const onAbort = () => resolve(CALLER_ABORTED);
-		signal.addEventListener("abort", onAbort, { once: true });
-		removeAbortListener = () => signal.removeEventListener("abort", onAbort);
-		callerAbortPromise = promise;
-	}
+	/**
+	 * Waits for `work` under the budget, a fresh idle window when `idle`, and the caller signal when
+	 * `caller`. A trip that already fired loses to work that already settled, as in a race.
+	 */
+	const watch = async <V>(work: PromiseLike<V>, idle: boolean, caller: boolean): Promise<Watched<V>> => {
+		const { promise, resolve, reject } = Promise.withResolvers<Watched<V>>();
+		const trip = (reason: Trip) => resolve({ kind: "trip", trip: reason });
+		const onAbort = () => trip(CALLER_ABORTED);
+		const timer = idle ? setTimeout(() => trip(IDLE_TRIP), idleTimeoutMs) : undefined;
+		timer?.unref?.();
+		Promise.resolve(work).then((value) => resolve({ kind: "value", value }), reject);
+		if (caller && signal?.aborted) void Promise.resolve().then(onAbort);
+		else if (caller) signal?.addEventListener("abort", onAbort, { once: true });
+		if (budgetTripped) void Promise.resolve().then(() => trip(BUDGET_TRIP));
+		wake = trip;
+		try {
+			return await promise;
+		} finally {
+			wake = undefined;
+			clearTimeout(timer);
+			if (caller) signal?.removeEventListener("abort", onAbort);
+		}
+	};
+	const tripError = (trip: typeof IDLE_TRIP | typeof BUDGET_TRIP): Error =>
+		trip === IDLE_TRIP ? new StreamIdleTimeoutError(idleTimeoutMs) : new StreamDurationBudgetError(budgetMs);
 	// Settle the stream under the timers this call already armed. Every exit that
 	// is not a thrown watchdog error goes through here, so `result()` can never be
 	// awaited with no deadline in force.
 	const settleUnderWatchdogs = async (): Promise<R | undefined> => {
 		if (!settle) return undefined;
-		const { promise: idlePromise, resolve: resolveIdle } = Promise.withResolvers<typeof IDLE_TRIP>();
-		const timer = setTimeout(() => resolveIdle(IDLE_TRIP), idleTimeoutMs);
-		timer.unref?.();
-		const contenders: Array<Promise<{ settled: R } | typeof IDLE_TRIP | typeof BUDGET_TRIP>> = [
-			settle().then((value) => ({ settled: value })),
-			idlePromise,
-		];
-		if (budgetPromise) contenders.push(budgetPromise);
-		let outcome: { settled: R } | typeof IDLE_TRIP | typeof BUDGET_TRIP;
-		try {
-			outcome = await Promise.race(contenders);
-		} finally {
-			clearTimeout(timer);
-		}
-		if (outcome === IDLE_TRIP) {
-			abort();
-			throw new StreamIdleTimeoutError(idleTimeoutMs);
-		}
-		if (outcome === BUDGET_TRIP) {
-			abort();
-			throw new StreamDurationBudgetError(budgetMs);
-		}
-		return outcome.settled;
+		const outcome = await watch(settle(), true, false);
+		if (outcome.kind === "value") return outcome.value;
+		abort();
+		throw tripError(outcome.trip === IDLE_TRIP ? IDLE_TRIP : BUDGET_TRIP);
 	};
 	try {
 		// A caller that already cancelled still settles its stream - the terminal
 		// aborted message is what callers return - but under the same watchdogs.
 		if (signal?.aborted) return await settleUnderWatchdogs();
+		const caller = signal !== undefined;
 		let resolvedStream: AsyncIterable<T>;
 		if (Symbol.asyncIterator in stream) {
 			resolvedStream = stream;
 		} else {
-			const streamContenders: Array<Promise<AsyncIterable<T> | typeof BUDGET_TRIP | typeof CALLER_ABORTED>> = [
-				Promise.resolve(stream),
-			];
-			if (callerAbortPromise) streamContenders.push(callerAbortPromise);
-			if (budgetPromise) streamContenders.push(budgetPromise);
-			const resolution = await Promise.race(streamContenders);
-			if (resolution === BUDGET_TRIP) {
+			const acquired = await watch(stream, false, caller);
+			if (acquired.kind === "trip") {
+				if (acquired.trip === CALLER_ABORTED) return await settleUnderWatchdogs();
 				abort();
-				throw new StreamDurationBudgetError(budgetMs);
+				throw tripError(BUDGET_TRIP);
 			}
-			if (resolution === CALLER_ABORTED) return await settleUnderWatchdogs();
-			resolvedStream = resolution;
+			resolvedStream = acquired.value;
 		}
 		iterator = resolvedStream[Symbol.asyncIterator]();
 
 		while (true) {
-			const { promise: idlePromise, resolve: resolveIdle } = Promise.withResolvers<typeof IDLE_TRIP>();
-			const timer = setTimeout(() => resolveIdle(IDLE_TRIP), idleTimeoutMs);
-			timer.unref?.();
-			const contenders: Array<
-				Promise<IteratorResult<T> | typeof IDLE_TRIP | typeof BUDGET_TRIP | typeof CALLER_ABORTED>
-			> = [iterator.next(), idlePromise];
-			if (callerAbortPromise) contenders.push(callerAbortPromise);
-			if (budgetPromise) contenders.push(budgetPromise);
-			let result: IteratorResult<T> | typeof IDLE_TRIP | typeof BUDGET_TRIP | typeof CALLER_ABORTED;
-			try {
-				result = await Promise.race(contenders);
-			} finally {
-				clearTimeout(timer);
-			}
-			if (result === IDLE_TRIP) {
+			const read = await watch(iterator.next(), true, caller);
+			if (read.kind === "trip") {
+				if (read.trip === CALLER_ABORTED) {
+					void iterator.return?.();
+					return await settleUnderWatchdogs();
+				}
 				abort();
-				void iterator?.return?.();
-				throw new StreamIdleTimeoutError(idleTimeoutMs);
+				void iterator.return?.();
+				throw tripError(read.trip);
 			}
-			if (result === BUDGET_TRIP) {
-				abort();
-				void iterator?.return?.();
-				throw new StreamDurationBudgetError(budgetMs);
-			}
-			if (result === CALLER_ABORTED) {
-				void iterator?.return?.();
-				return await settleUnderWatchdogs();
-			}
-			if (result.done) return await settleUnderWatchdogs();
-			onEvent?.(result.value);
+			if (read.value.done) return await settleUnderWatchdogs();
+			onEvent?.(read.value.value);
 		}
 	} finally {
-		removeAbortListener?.();
 		if (budgetTimer !== undefined) clearTimeout(budgetTimer);
 	}
 }

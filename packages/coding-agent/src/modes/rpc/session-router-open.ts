@@ -8,7 +8,7 @@ import { CompactAdmissionError } from "./compact-admission-error.ts";
 import { runAdmissionProducer } from "./compact-admission-producer.ts";
 
 import type { HandoverParkedEntry } from "./host-handover-parked.ts";
-import { parkedOpenCommand } from "./host-handover-parked-open.ts";
+import { openUnderDormantHandle } from "./session-dormant-handles.ts";
 
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 
@@ -70,23 +70,6 @@ function openPhysicalWithBarrier(
 	// abandonment), so the late response itself owns nothing to release here.
 	const opened = signal === undefined ? start() : runAdmissionProducer(signal, start, async () => {});
 	return opened.finally(releaseBarrier);
-}
-
-/**
- * The successor's reopen of a handoff-parked session: the same open as an `open_session`, with no
- * requesting connection and nothing to reply to (senpi#3368). Resolves `undefined` on success and
- * the failure response otherwise, exactly as an open does. A session that was live when its host ended
- * continues as that host left it (senpi#7020); any other park reopens unattended, holding automatic turns.
- */
-export function reopenParked(host: RouterContext, entry: HandoverParkedEntry): Promise<RpcResponse | undefined> {
-	const command = parkedOpenCommand(entry);
-	return open(host, entry.live === true ? command : { ...command, attended: false }, undefined, {
-		reply: false,
-		defaults: false,
-		contextOverlay: entry.contextOverlay,
-		unattached: true,
-		...(entry.live === true ? { continued: true } : {}),
-	});
 }
 
 export async function open(
@@ -153,17 +136,20 @@ export async function open(
 		const agentDir = host.registry.agentDir ?? host.defaults.agentDir;
 		retirement = await admitRetirement(agentDir, command, options?.explicitReopen);
 		const ancestry = command.spawnedBy;
-		opened = await host.registry.openSession(
-			ancestry ? { ...profile, spawnedBy: ancestry } : profile,
-			// Host lifecycle policy, deliberately outside the immutable launch profile.
-			{
-				routedHandle: host.routes.handleFor(command.sessionPath),
-				retainOnDisconnect: command.retain_on_disconnect === true,
-				attachOnly: command.expectedHostInstance !== undefined,
-				...(options?.park ? { speculative: true } : {}),
-				// The successor's restore has no requesting connection to own an attachment (senpi#7020).
-				...(options?.unattached === true ? { unattached: true } : {}),
-			},
+		const routed = host.routes.handleFor(command.sessionPath);
+		opened = await openUnderDormantHandle(host, command.sessionPath, routed, (routedHandle) =>
+			host.registry.openSession(
+				ancestry ? { ...profile, spawnedBy: ancestry } : profile,
+				// Host lifecycle policy, deliberately outside the immutable launch profile.
+				{
+					routedHandle,
+					retainOnDisconnect: command.retain_on_disconnect === true,
+					attachOnly: command.expectedHostInstance !== undefined,
+					...(options?.park ? { speculative: true } : {}),
+					// The successor's restore has no requesting connection to own an attachment (senpi#7020).
+					...(options?.unattached === true ? { unattached: true } : {}),
+				},
+			),
 		);
 		timer.mark("registry_open");
 		options?.signal?.throwIfAborted();

@@ -5,6 +5,7 @@ registry. This enforces ordinary APIs, not adversarial Python introspection.
 """
 import builtins
 import _imp
+import _thread
 from collections.abc import MutableMapping, MutableSequence
 import contextvars
 import contextlib
@@ -45,8 +46,49 @@ with open(_sqlite_uri_path, "rb") as _sqlite_uri_source:
 parse_sqlite_uri = _sqlite_uri_namespace["parse_sqlite_uri"]
 
 
-def install(check, enforcing, refuse, runtime):
+def _load_private(name):
+    path = os.path.join(os.path.dirname(__file__), name)
+    namespace = {"__builtins__": __builtins__, "__file__": path}
+    with open(path, "rb") as source:
+        exec(compile(source.read(), path, "exec"), namespace)
+    return namespace
+
+
+_exact = _load_private("exact_arguments.py")
+_region = _load_private("trusted_region.py")
+create_trusted_region, trusted_codes = _region["create_trusted_region"], _region["trusted_codes"]
+create_program_lookup = _load_private("program_path.py")["create_program_lookup"]
+create_registry_ledger = _load_private("registry_ledger.py")["create_registry_ledger"]
+# senpi#4507: what the layer's own guarded paths import on first use, made before the registry ledger is taken.
+# Measured under enforcement with an import audit hook on every guarded path: only importlib.resources.files imports
+# (importlib.readers, and from 3.13 importlib.resources._adapters, which _common.from_package defers until first
+# use); _posixsubprocess is subprocess's own fork_exec, loaded with it and held as subprocess._fork_exec.
+FIRST_USE_IMPORTS = (
+    "importlib.readers",
+    *(("importlib.resources._adapters",) if sys.version_info >= (3, 13) else ()),
+    *(("_posixsubprocess",) if os.name == "posix" else ()),
+)
+
+
+def install(check, enforcing, refuse, tamper, runtime, outer_layer=None):
     identity = create_identity(runtime)
+    exact_path, exact_text, exact_int, exact_flag = (_exact[name] for name in (
+        "exact_path", "exact_text", "exact_int", "exact_flag"))
+    exact_command, exact_paths, exact_file_actions = (_exact[name] for name in (
+        "exact_command", "exact_paths", "exact_file_actions"))
+    exact_environment, exact_handle, exact_descriptors = (_exact[name] for name in (
+        "exact_environment", "exact_handle", "exact_descriptors"))
+    # senpi#6592 class 4: a relative path and a spawned program resolve against the working directory, so another
+    # thread may not change it between the check and the run. os.chdir/fchdir take this lock; an enforced operation
+    # holds it from the check until its original returns.
+    cwd_lock = _thread.RLock()
+    # senpi#6592 class 1: the implementations allowed to run authorized are captured now, before any wrapper replaces
+    # them; their bindings are recorded at the end of install, once every wrapper is in place.
+    region_roots = [subprocess, os, importlib.import_module(os.name), sys.modules["importlib._bootstrap_external"]]
+    if pty is not None:
+        region_roots.append(pty)
+    region_codes = trusted_codes(region_roots)
+    region = {}
     # Private dependency references are captured before cell code can rebind modules.
     fsdecode, fspath, PathLike, getcwd = os.fsdecode, os.fspath, os.PathLike, os.getcwd
     join_path, dirname, basename, isabs = os.path.join, os.path.dirname, os.path.basename, os.path.isabs
@@ -71,6 +113,10 @@ def install(check, enforcing, refuse, runtime):
     path_os = types.SimpleNamespace(fspath=fspath)
     def capture(function, **dependencies):
         function = getattr(function, "__wrapped__", function)
+        # A C builtin (Windows ntpath.isfile is nt._path_isfile since Python 3.12) reads no module globals, so there
+        # is nothing to freeze, and it has no __code__ to rebind.
+        if not isinstance(function, function_type):
+            return function
         captured = function_type(function.__code__, {**function.__globals__, "__builtins__": __builtins__, **dependencies},
                                  function.__name__, function.__defaults__, function.__closure__)
         captured.__kwdefaults__ = function.__kwdefaults__
@@ -82,6 +128,9 @@ def install(check, enforcing, refuse, runtime):
     isabs = capture(isabs, os=path_os)
     quote = capture(quote)
     resolve_name = capture(resolve_name)
+    lookup_program = create_program_lookup(
+        os.get_exec_path, fsdecode, join_path, isabs, capture(os.path.isfile, os=types.SimpleNamespace(stat=os.stat)),
+        tuple(separator for separator in (os.sep, os.altsep) if separator), getcwd)
     grants = {}
     modules = sys.modules
     # The interpreter's own registries, never replaced: CPython's C-level import
@@ -91,8 +140,6 @@ def install(check, enforcing, refuse, runtime):
     # Captured here, before anything can reach a decision point, so every
     # enforced decision can re-verify them.
     meta_path, path_hooks = sys.meta_path, sys.path_hooks
-    registry_entries = tuple(modules.items())
-    meta_entries, path_entries = tuple(meta_path), tuple(path_hooks)
     internal = contextvars.ContextVar("senpi_operation_internal", default=False)
     engine_modules = frozenset(id(module) for module in sys.modules.values())
     import_codes = frozenset(
@@ -100,32 +147,39 @@ def install(check, enforcing, refuse, runtime):
         for module in (sys.modules["importlib._bootstrap"], sys.modules["importlib._bootstrap_external"])
         for function in vars(module).values() if isinstance(function, types.FunctionType)
     )
+    for name in FIRST_USE_IMPORTS:
+        importlib.import_module(name)
+    registry_tampering, registry_settle = create_registry_ledger(
+        sys, sys.modules["importlib._bootstrap"], _thread.allocate_lock)
     original_import = builtins.__import__
     original_import_module = importlib.import_module
     original_close = os.close
     original_open = builtins.open
 
     def shielding():
-        return False if internal.get() else enforcing()
-
-    def intact(registry, entries):
-        return len(registry) == len(entries) and all(item is entry for item, entry in zip(registry, entries))
+        # An authorized implementation's own operations are not checked again, but only when its own code performs
+        # them with the helpers it had at install (trusted_region.py); cell code running inside the region is checked.
+        if internal.get() and "honors" in region and region["honors"]():
+            return False
+        if enforcing():
+            return True
+        registry_settle()
+        return False
 
     def active():
-        # Each enforced decision re-verifies the registries: they must still be
-        # the interpreter's own objects holding their captured entries. Cells
-        # reach them only through the views below, which refuse; this also
-        # refuses the decision when a reference obtained past those views (a
-        # base descriptor such as types.ModuleType.__getattribute__) was used to
-        # tamper with one, so no checked operation proceeds on a changed registry.
+        # Each enforced decision re-verifies the registries (registry_ledger.py): they must still be the interpreter's
+        # own objects, the hooks holding their captured entries, the module dict exactly what the import machinery made
+        # it, and the recording load the one the interpreter calls. Cells reach them only through the views below,
+        # which refuse; this also refuses the decision when a reference obtained past those views (a base descriptor
+        # such as types.ModuleType.__getattribute__) was used to tamper with one, so no checked operation proceeds on a
+        # changed registry. A module-entry mismatch refuses while it stands and the registry decides again once restored
+        # to the ledger by identity; tampering with the recording load or the hook lists latches once a decision
+        # detects it. A change made and undone between two decisions is not observed.
         if not shielding():
             return False
-        if (module_getattribute(sys, "modules") is not modules
-                or module_getattribute(sys, "meta_path") is not meta_path
-                or module_getattribute(sys, "path_hooks") is not path_hooks
-                or not all(modules.get(name) is module for name, module in registry_entries)
-                or not intact(meta_path, meta_entries) or not intact(path_hooks, path_entries)):
-            refuse("import registry mutation")
+        change = registry_tampering()
+        if change is not None:
+            tamper(*change)
         return True
 
     def path_input(requested):
@@ -139,20 +193,27 @@ def install(check, enforcing, refuse, runtime):
         executed = requested if isabs(requested) else join_path(getcwd(), requested)
         return {"path": requested, "executedPath": executed, **identity(executed)}
 
-    def path_call(tool, path, *, dir_fd=None):
-        if isinstance(path, int):
+    def check_path(tool, target, dir_fd=None):
+        # `target` and `dir_fd` are exact values (exact_arguments.py), the ones the original will receive.
+        if isinstance(target, int):
             if tool == "ls":
-                resource(path, "read")
-                check("ls", path_input(grants[path][0]))
+                resource(target, "read")
+                check("ls", path_input(grants[target][0]))
             else:
-                resource(path, tool)
+                resource(target, tool)
             return
-        requested = fsdecode(fspath(path))
+        requested = fsdecode(target)
         if dir_fd is not None:
             # Relative dir-fd resolution cannot be attributed without a recorded directory.
             resource(dir_fd, "read")
             requested = join_path(grants[dir_fd][0], requested)
         check(tool, path_input(requested))
+
+    def path_call(tool, path, *, dir_fd=None):
+        # Converts the argument once, checks that value and returns it for the original (senpi#6592 class 2).
+        target = exact_path(path)
+        check_path(tool, target, None if dir_fd is None else exact_int(dir_fd))
+        return target
 
     def resource(fd, mode):
         if not active():
@@ -169,15 +230,21 @@ def install(check, enforcing, refuse, runtime):
             return ("read", "write") if access == O_RDWR else (("write",) if access == O_WRONLY else ("read",))
         return ("read", "write") if "+" in mode else (("read",) if mode.startswith("r") else ("write",))
 
-    def opening(path, mode, kwargs):
-        allowed = modes(mode)
+    def required_modes(mode):
+        required = modes(mode)
+        if isinstance(mode, int) and mode & (O_CREAT | O_TRUNC) and "write" not in required:
+            required = (*required, "write")
+        return required
+
+    def opening(path, mode, dir_fd=None):
+        # The mode is judged from an exact str or int, never through the cell's object (senpi#6592 class 3), and the
+        # path is converted once; both exact values go to the original.
+        mode = exact_int(mode) if isinstance(mode, int) else exact_text(mode)
+        target = exact_path(path)
         if active():
-            required = allowed
-            if isinstance(mode, int) and mode & (O_CREAT | O_TRUNC) and "write" not in required:
-                required = (*required, "write")
-            for operation in required:
-                path_call(operation, path, dir_fd=kwargs.get("dir_fd"))
-        return allowed
+            for operation in required_modes(mode):
+                check_path(operation, target, dir_fd)
+        return target, mode, modes(mode)
 
     class File:
         """Retains the file interface while checking retained handles after revocation."""
@@ -228,10 +295,11 @@ def install(check, enforcing, refuse, runtime):
         def opened(file, mode="r", *args, **kwargs):
             if not active() and not internal.get():
                 return original(file, mode, *args, **kwargs)
-            allowed = opening(file, mode, kwargs)
-            value = original(file, mode, *args, **kwargs)
+            with cwd_lock:
+                target, mode, allowed = opening(file, mode)
+                value = original(target, mode, *args, **kwargs)
             fd = value.fileno()
-            grants[fd] = (fsdecode(fspath(file)) if not isinstance(file, int) else grants.get(file, ("", ()))[0],
+            grants[fd] = (fsdecode(target) if not isinstance(target, int) else grants.get(target, ("", ()))[0],
                           allowed, reference(value))
             # Zero-deny sessions receive the exact original object.
             if not active():
@@ -246,8 +314,13 @@ def install(check, enforcing, refuse, runtime):
     original_fileio = io.FileIO
     class FileIO(File, io.RawIOBase):
         def __init__(self, file, mode="r", closefd=True, opener=None):
-            allowed = opening(file, mode, {"opener": opener})
-            value = original_fileio(file, mode, closefd, opener)
+            if active():
+                with cwd_lock:
+                    file, mode, allowed = opening(file, mode)
+                    value = original_fileio(file, mode, closefd, opener)
+            else:
+                allowed = modes(mode)
+                value = original_fileio(file, mode, closefd, opener)
             File.__init__(self, value, allowed)
             grants[value.fileno()] = (fsdecode(fspath(file)) if not isinstance(file, int) else "", allowed,
                                       reference(value))
@@ -268,9 +341,11 @@ def install(check, enforcing, refuse, runtime):
     def os_open(path, flags, mode=0o777, *, dir_fd=None):
         if not active() and not internal.get():
             return original_os_open(path, flags, mode, dir_fd=dir_fd)
-        allowed = opening(path, flags, {"dir_fd": dir_fd})
-        fd = original_os_open(path, flags, mode, dir_fd=dir_fd)
-        grants[fd] = (fsdecode(fspath(path)), allowed)
+        dir_fd = None if dir_fd is None else exact_int(dir_fd)
+        with cwd_lock:
+            target, flags, allowed = opening(path, flags, dir_fd)
+            fd = original_os_open(target, flags, exact_int(mode), dir_fd=dir_fd)
+        grants[fd] = (fsdecode(target), allowed)
         return fd
     os.open = os_open
     def close(fd):
@@ -283,27 +358,47 @@ def install(check, enforcing, refuse, runtime):
             continue
         def fd_method(original, grant):
             def wrapped(fd, *args, **kwargs):
+                if active():
+                    fd = exact_int(fd)
                 resource(fd, grant)
                 return original(fd, *args, **kwargs)
             return wrapped
         setattr(os, name, fd_method(getattr(os, name), grant))
     original_fdopen = os.fdopen
     def fdopen(fd, *args, **kwargs):
-        mode = args[0] if args else kwargs.get("mode", "r")
+        if not active():
+            return original_fdopen(fd, *args, **kwargs)
+        fd = exact_int(fd)
+        mode = exact_text(args[0] if args else kwargs.get("mode", "r"))
+        if args:
+            args = (mode, *args[1:])
+        else:
+            kwargs["mode"] = mode
         for grant in modes(mode):
             resource(fd, grant)
         return original_fdopen(fd, *args, **kwargs)
     os.fdopen = fdopen
 
+    path_class = type(pathlib.Path("."))
     def wrap_paths(owner, name, operations):
         original = getattr(owner, name)
+        # A path method's `self` runs as a fresh concrete path of the checked string, never the cell's own object.
+        rebuild = path_class if owner is pathlib.Path else (lambda target: target)
         def wrapped(*args, **kwargs):
-            if active():
+            if not active():
+                return original(*args, **kwargs)
+            args = list(args)
+            with cwd_lock:
                 for index, key, tool in operations:
-                    path = args[index] if len(args) > index else kwargs[key]
-                    path_call(tool, path, dir_fd=kwargs.get("src_dir_fd" if index == 0 and len(operations) > 1
-                                                           else "dst_dir_fd" if index == 1 else "dir_fd"))
-            return original(*args, **kwargs)
+                    dir_key = ("src_dir_fd" if index == 0 and len(operations) > 1
+                               else "dst_dir_fd" if index == 1 else "dir_fd")
+                    if kwargs.get(dir_key) is not None:
+                        kwargs[dir_key] = exact_int(kwargs[dir_key])
+                    if len(args) > index:
+                        args[index] = rebuild(path_call(tool, args[index], dir_fd=kwargs.get(dir_key)))
+                    else:
+                        kwargs[key] = rebuild(path_call(tool, kwargs[key], dir_fd=kwargs.get(dir_key)))
+                return original(*args, **kwargs)
         setattr(owner, name, wrapped)
 
     for name in ("remove", "unlink", "rmdir", "mkdir", "makedirs", "chmod", "truncate",
@@ -318,9 +413,10 @@ def install(check, enforcing, refuse, runtime):
         original = getattr(os, name)
         def listing(original):
             def wrapped(path=".", *args, **kwargs):
-                if active():
-                    path_call("ls", path)
-                return original(path, *args, **kwargs)
+                if not active():
+                    return original(path, *args, **kwargs)
+                with cwd_lock:
+                    return original(path_call("ls", path), *args, **kwargs)
             return wrapped
         setattr(os, name, listing(original))
     for name in ("copyfile", "copy", "copy2", "copymode", "copystat", "copytree"):
@@ -331,15 +427,21 @@ def install(check, enforcing, refuse, runtime):
         original = getattr(glob, name)
         def globbing(original):
             def wrapped(pathname, *args, **kwargs):
-                if active():
-                    prefix = pathname
+                if not active():
+                    return original(pathname, *args, **kwargs)
+                with cwd_lock:
+                    pathname = exact_path(pathname)
+                    prefix = fsdecode(pathname)
                     for wildcard in ("*", "?", "["):
                         prefix = prefix.split(wildcard, 1)[0]
                     root = dirname(prefix) or "."
                     if kwargs.get("root_dir"):
-                        root = join_path(fspath(kwargs["root_dir"]), root)
+                        kwargs["root_dir"] = exact_path(kwargs["root_dir"])
+                        root = join_path(fsdecode(kwargs["root_dir"]), root)
+                    if kwargs.get("dir_fd") is not None:
+                        kwargs["dir_fd"] = exact_int(kwargs["dir_fd"])
                     path_call("ls", root, dir_fd=kwargs.get("dir_fd"))
-                return original(pathname, *args, **kwargs)
+                    return original(pathname, *args, **kwargs)
             return wrapped
         setattr(glob, name, globbing(original))
     for name in ("iterdir", "glob", "rglob"):
@@ -360,8 +462,9 @@ def install(check, enforcing, refuse, runtime):
         return join_command([fsdecode(fspath(arg)) for arg in argv])
 
     def perform(original, args, kwargs):
-        # Trusted implementation internals (fork/exec in os.spawn, pty, Popen) have already
-        # been authorized. No user callback may run inside this region.
+        # Trusted implementation internals (fork/exec in os.spawn, pty, Popen) have already been authorized. Their
+        # helpers must still be the ones captured at install, and only their own code runs unchecked here.
+        region["verify"]()
         scope = internal.set(True)
         try:
             return original(*args, **kwargs)
@@ -386,18 +489,48 @@ def install(check, enforcing, refuse, runtime):
                 internal.reset(scope)
         return wrapped
 
+    def popen_program(bound):
+        # Pins the program a PATH lookup finds (program_path.py) and returns the executable the host is shown.
+        executable, args = bound["executable"], bound["args"]
+        if executable is not None:
+            program = executable
+        elif bound["shell"]:
+            return None
+        else:
+            program = args if isinstance(args, (str, bytes)) else args[0] if args else None
+            if program is None:
+                return None
+        found, checked = lookup_program(program, bound["env"], bound["cwd"])
+        if bound["shell"] and checked is not program:
+            refuse("unsupported shell")
+        bound["executable"] = found
+        return executable if checked is program else checked
+
     original_popen_init = subprocess.Popen.__init__
-    popen_signature = __import__("inspect").signature(original_popen_init)
+    bind_popen = _exact["popen_binder"](original_popen_init)
     def popen_init(self, *args, **kwargs):
         if not active():
             return original_popen_init(self, *args, **kwargs)
-        binding = popen_signature.bind(self, *args, **kwargs)
-        bound = binding.arguments
-        if bound.get("preexec_fn") is not None:
-            bound["preexec_fn"] = user_callback(bound["preexec_fn"])
-        check("bash", {"command": shell_command(bound["args"], bound.get("shell", False), bound.get("executable"))},
-              fsdecode(bound["cwd"]) if bound.get("cwd") is not None else None)
-        return perform(original_popen_init, binding.args, binding.kwargs)
+        with cwd_lock:
+            bound = bind_popen((self, *args), kwargs)
+            instance = bound.pop("self")
+            bound["args"] = exact_command(bound["args"])
+            bound["shell"] = exact_flag(bound["shell"])
+            for name in ("executable", "cwd"):
+                if bound[name] is not None:
+                    bound[name] = exact_path(bound[name])
+            # Plain values before the region (senpi#6592 class 1): no method of the cell's environment, standard
+            # handles or descriptors runs once the original has started.
+            bound["env"] = exact_environment(bound["env"])
+            for name in ("stdin", "stdout", "stderr"):
+                bound[name] = exact_handle(bound[name])
+            bound["pass_fds"] = exact_descriptors(bound["pass_fds"])
+            if bound["preexec_fn"] is not None:
+                bound["preexec_fn"] = user_callback(bound["preexec_fn"])
+            shown = popen_program(bound) if platform_name != "nt" else bound["executable"]
+            check("bash", {"command": shell_command(bound["args"], bound["shell"], shown)},
+                  fsdecode(bound["cwd"]) if bound["cwd"] is not None else None)
+            return perform(original_popen_init, (instance,), bound)
     subprocess.Popen.__init__ = popen_init
     for name in ("system", "popen"):
         original = getattr(os, name)
@@ -407,8 +540,10 @@ def install(check, enforcing, refuse, runtime):
                     return original(command, *args, **kwargs)
                 if platform_name == "nt":
                     refuse("unsupported shell")
-                check("bash", {"command": fsdecode(command)})
-                return perform(original, (command, *args), kwargs)
+                with cwd_lock:
+                    command = exact_text(command)
+                    check("bash", {"command": fsdecode(command)})
+                    return perform(original, (command, *args), kwargs)
             return wrapped
         setattr(os, name, shell(original))
     for name in dir(os):
@@ -421,16 +556,39 @@ def install(check, enforcing, refuse, runtime):
             def wrapped(*args, **kwargs):
                 if not active():
                     return original(*args, **kwargs)
-                offset = 1 if name.startswith("spawn") else 0
-                executable = args[offset]
-                rest = args[offset + 1:]
-                argv = rest[0] if name.startswith("posix_spawn") or name[offset + 4:offset + 5] == "v" else None
-                if name.startswith("exec"):
-                    argv = rest[0] if name[4] == "v" else rest[:-1] if name.endswith("e") else rest
-                elif name.startswith("spawn"):
-                    argv = rest[0] if name[5] == "v" else rest[:-1] if name.endswith("e") else rest
-                check("bash", {"command": shell_command(argv, executable=executable)})
-                return perform(original, args, kwargs)
+                spawn = name.startswith("spawn")
+                offset = 1 if spawn else 0
+                posix = name.startswith("posix_spawn")
+                vector = posix or name[5 if spawn else 4] == "v"
+                environment_last = not posix and name.endswith("e")
+                searches = "p" in name[len("posix_spawn"):] if posix else "p" in name[5 if spawn else 4:]
+                args = list(args)
+                with cwd_lock:
+                    # Exact copies before the check: the program, every argv element and each file action
+                    # (senpi#6592 classes 2 and 4); the original receives these copies.
+                    executable = args[offset] = exact_path(args[offset])
+                    environment_index = 2 if posix else len(args) - 1 if environment_last else None
+                    if environment_index is not None and len(args) > environment_index:
+                        args[environment_index] = exact_environment(args[environment_index])
+                    shown = executable
+                    if searches:
+                        # posix_spawnp searches the kernel's own environment, exec*pe/spawn*pe the one passed.
+                        args[offset], shown = lookup_program(
+                            executable, args[environment_index] if environment_last else None)
+                    if vector:
+                        argv = args[offset + 1] = exact_paths(args[offset + 1])
+                    else:
+                        end = len(args) - 1 if environment_last else len(args)
+                        argv = exact_paths(args[offset + 1:end])
+                        args[offset + 1:end] = argv
+                    opened = ()
+                    if kwargs.get("file_actions") is not None:
+                        kwargs["file_actions"], opened = exact_file_actions(kwargs["file_actions"])
+                    check("bash", {"command": shell_command(argv, executable=shown)})
+                    for path, flags in opened:
+                        for operation in required_modes(flags):
+                            check_path(operation, path)
+                    return perform(original, tuple(args), kwargs)
             return wrapped
         setattr(os, name, spawning(original, name))
     if pty is not None:
@@ -440,8 +598,15 @@ def install(check, enforcing, refuse, runtime):
                 return original_pty_spawn(argv, *args, **kwargs)
             args = tuple(user_callback(callback, True) for callback in args)
             kwargs = {name: user_callback(callback, True) for name, callback in kwargs.items()}
-            check("bash", {"command": shell_command(argv)})
-            return perform(original_pty_spawn, (argv, *args), kwargs)
+            with cwd_lock:
+                argv = exact_command(argv)
+                argv = [argv] if isinstance(argv, (str, bytes)) else argv
+                # pty.spawn runs os.execlp(argv[0], *argv): the program the lookup finds is pinned as argv[0].
+                shown = None
+                if argv:
+                    argv[0], shown = lookup_program(argv[0], None)
+                check("bash", {"command": shell_command(argv, executable=shown)})
+                return perform(original_pty_spawn, (argv, *args), kwargs)
         setattr(pty, "spawn", pty_spawn)
 
     def forbidden(original, capability):
@@ -453,6 +618,14 @@ def install(check, enforcing, refuse, runtime):
     for name in ("fork", "forkpty"):
         if hasattr(os, name):
             setattr(os, name, forbidden(getattr(os, name), f"os.{name}"))
+    for name in ("chdir", "fchdir"):
+        def changing(original):
+            def wrapped(*args, **kwargs):
+                with cwd_lock:
+                    return original(*args, **kwargs)
+            return wrapped
+        if hasattr(os, name):
+            setattr(os, name, changing(getattr(os, name)))
     importlib.reload = forbidden(importlib.reload, "importlib.reload")
     importlib.machinery.ExtensionFileLoader.create_module = forbidden(
         importlib.machinery.ExtensionFileLoader.create_module, "extension-module loading")
@@ -474,8 +647,11 @@ def install(check, enforcing, refuse, runtime):
         def open_code(original):
             def wrapped(path):
                 if active():
-                    path_call("read", path)
-                value = original(path)
+                    with cwd_lock:
+                        path = path_call("read", path)
+                        value = original(path)
+                else:
+                    value = original(path)
                 grants[value.fileno()] = (fsdecode(fspath(path)), ("read",), reference(value))
                 return File(value, ("read",)) if active() else value
             return wrapped
@@ -500,7 +676,8 @@ def install(check, enforcing, refuse, runtime):
             # A direct call to set_data still crosses the ordinary write gate.
             return perform(original_set_data, (self, path, data, *args), kwargs)
         if active():
-            path_call("write", path)
+            with cwd_lock:
+                return original_set_data(self, path_call("write", path), data, *args, **kwargs)
         return original_set_data(self, path, data, *args, **kwargs)
     source_loader.set_data = set_data
 
@@ -572,7 +749,7 @@ def install(check, enforcing, refuse, runtime):
         def open(self, mode="r", *args, **kwargs):
             if not active():
                 return self._value.open(mode, *args, **kwargs)
-            allowed = opening(str(self._value), mode, {})
+            _, mode, allowed = opening(str(self._value), mode)
             result = self._value.open(mode, *args, **kwargs)
             wrapped = File(result, allowed)
             if wrapped._fd is not None:
@@ -619,6 +796,13 @@ def install(check, enforcing, refuse, runtime):
                 return None, ()
         read_only = bool(modes) and all(mode == "ro" for mode in modes)
         return path, ("read",) if read_only else ("read", "write")
+    def exact_database(database, args, kwargs):
+        # The database and its `uri` flag are judged once, from exact values the connection then receives.
+        if len(args) > 6:
+            args = (*args[:6], exact_flag(args[6]), *args[7:])
+        elif "uri" in kwargs:
+            kwargs = {**kwargs, "uri": exact_flag(kwargs["uri"])}
+        return exact_path(database), args, kwargs
     class Cursor(sqlite3.Cursor):
         pass
     for name in ("execute", "executemany", "executescript", "fetchone", "fetchmany", "fetchall", "__next__"):
@@ -636,12 +820,15 @@ def install(check, enforcing, refuse, runtime):
         setattr(Cursor, name, cursor_method(getattr(sqlite3.Cursor, name)))
     class Connection(original_connection):
         def __init__(self, database, *args, **kwargs):
+            if active():
+                database, args, kwargs = exact_database(database, args, kwargs)
             uri = kwargs.get("uri", args[6] if len(args) > 6 else False)
             path, allowed = database_path(database, uri)
-            if active() and path is not None:
-                for mode in allowed:
-                    path_call(mode, path)
-            super().__init__(database, *args, **kwargs)
+            with cwd_lock:
+                if active() and path is not None:
+                    for mode in allowed:
+                        path_call(mode, path)
+                super().__init__(database, *args, **kwargs)
             databases[self] = path
             self.set_authorizer(None)
         def set_authorizer(self, callback):
@@ -683,6 +870,7 @@ def install(check, enforcing, refuse, runtime):
     def connect(database, *args, **kwargs):
         if not active():
             return original_connect(database, *args, **kwargs)
+        database, args, kwargs = exact_database(database, args, kwargs)
         factory = kwargs.get("factory", args[4] if len(args) > 4 else original_connection)
         if factory not in (original_connection, Connection):
             if isinstance(factory, type) and issubclass(factory, Connection):
@@ -765,3 +953,11 @@ def install(check, enforcing, refuse, runtime):
         return HookView()
     module_view, meta_view, path_view = ModuleView(), hook_view(meta_path), hook_view(path_hooks)
     setattr(sys, "__class__", Sys)
+
+    # senpi#8460: another senpi layer (the kill guard) wraps the same helpers; it installs here, before the bindings
+    # are recorded, so its wrappers are recorded as in force and its frames count as layer code, never as a rebinding.
+    layer_codes = [install.__code__]
+    if outer_layer is not None:
+        layer_codes.append(outer_layer())
+    region["honors"], region["verify"] = create_trusted_region(region_roots, region_codes, layer_codes,
+                                                                perform.__code__, getframe, refuse)

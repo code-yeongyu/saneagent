@@ -158,6 +158,11 @@ Extensions are auto-discovered from trusted locations. Project-local `.senpi/ext
 | `.senpi/extensions/*.ts` | Project-local |
 | `.senpi/extensions/*/index.ts` | Project-local (subdirectory) |
 
+Direct files may use `.ts`, `.js`, `.mts`, or `.mjs`. Automatic discovery skips other
+direct files, including `.cjs` and `.cts`, and reports their paths. Subdirectory entry
+points are unchanged: use `index.ts`, `index.js`, or declare `pi.extensions` in the
+package manifest.
+
 Additional paths via `settings.json`:
 
 ```json
@@ -499,8 +504,9 @@ emits no `session_paused`/`session_resumed` and no `session_hold_changed`; each 
 `ctx.registerRunBackgroundJob({ kind, id, description?, stop })` records a background job under the turn running at
 that moment (outside a turn it records nothing), and returns the release to call once the job ended on its own. An RPC
 `interrupt` with `background: "stop"` calls `stop(turnId)` for each job that turn recorded and names it in its answer;
-`stop` ends the job without waking the session and rejects with the reason it could not. The terminal builtin records
-every background bash session this way.
+`stop` ends the job without waking the session and rejects with the reason it could not. `kind` is `"bash"` or
+`"eval_cell"`: the terminal builtin records every background bash session this way, and senpi-codemode every cell that
+detached during a turn.
 
 #### held_wakes_released
 
@@ -696,6 +702,22 @@ pi.on("session_compact_failed", async (event, ctx) => {
 ```
 
 This accepted/rejected contract has been emitted since [#248](https://github.com/code-yeongyu/senpi/pull/248): accepted events carry `compactionEntry`, while rejected events carry `accepted: false` and `rejectionCause` with no compaction entry. Built-in handlers are required to guard on `event.accepted`; for example, the `claude-sdk-oauth` session registry now does so before recording a compaction fork.
+
+#### session_compact_requested
+
+Fired by manual compaction (`/compact`, RPC) and `ctx.compact()` when native preparation finds nothing to summarize, so `session_before_compact` cannot fire: the branch already ends in a compaction entry, or it is too small for the native cut. It fires inside the compaction lifecycle, after the active turn is aborted and `compaction_start` is emitted, with the same `requestId`. An extension that owns compaction can serve the request by returning a `compaction`; the first handler that returns one wins, and the result is applied like a `session_before_compact` result (it passes the same staleness checks, and `session_compact` reports `fromExtension: true`). With no result the native "Already compacted" / "Nothing to compact (session too small)" refusal stands. When no handler is registered, an empty preparation is refused before the active turn is aborted, as before. `session_before_compact` is unchanged, so an owner subscribes to both events.
+
+```typescript
+pi.on("session_compact_requested", async (event, ctx) => {
+  // event.reason - "manual" (/compact, RPC, interactive ctx.compact()) or "extension" (headless ctx.compact())
+  // event.nativeOutcome - "already-compacted" or "too-small"
+  // event.requestId, event.branchEntries, event.customInstructions
+  // event.signal - aborted when the compaction is aborted or superseded
+  return {
+    compaction: { summary: "...", firstKeptEntryId: "...", tokensBefore: 0 },
+  };
+});
+```
 
 #### session_before_tree / session_tree
 
@@ -940,8 +962,10 @@ Track blocked IDs as a set, not a boolean: requests can overlap. Each question r
 
 Question registration also retains an `ask-user:question` custom session entry containing `{ requestId, headers }`. This is display-only metadata, excluded from model context, for labeling compact answer chips during replay; it is not another bus event. The model-facing `[Answer to question ...]` message keeps the frame and the answer's structure in its first text block; each of the user's own words (a comment, a typed answer) follows after its own label block (`[The user's comment for question <id>]`). A blocking answer keeps its words in the tool result's `details.userWords` (`{ label, text }[]`), and the session's message conversion sends them as a user message after that batch's tool results instead of inside the result. A tool of your own can do the same by setting `details.userWords`.
 
-`resolvedBy` is `local_ui` for a terminal answer, `rpc_connection` for an RPC client answer, and
-`control_endpoint` for an answer through the terminal control endpoint. It is absent for a question
+`resolvedBy` is `local_ui` for a terminal answer, `rpc_connection` for an RPC client answer,
+`control_endpoint` for an answer through the terminal control endpoint, and `typed_message` when a
+regular message the user submitted while the blocking question waited became its answer (the
+`input` it arrived as is handled, never queued as a steer). It is absent for a question
 that ends without an answer. Blocking tool results carry it in their details too. Reload preserves
 pending questions and does not emit `closed` merely for detaching the old UI; an outcome that ends
 while detached is published once on the next live binding.
@@ -1199,6 +1223,8 @@ pi.on("provider_login_start", async (event) => {
 
 Fired after `tool_execution_start`, before the tool executes. **Can block.** Use `isToolCallEventType` to narrow and get typed inputs.
 
+Both `tool_call` and `tool_result` registrations accept `{ tools: ["bash", "powershell"] }` as their third argument. Omit `tools` for a handler that observes every tool. When present, it must be a nonempty list of exact tool names. Direct and nested calls use the same selection and preserve registration order. An unrelated handler receives no context or hook lifecycle event.
+
 Before `tool_call` runs, senpi waits for previously emitted Agent events to finish draining through `AgentSession`. This means `ctx.sessionManager` is up to date through the current assistant tool-calling message.
 
 In the default parallel tool execution mode, sibling tool calls from the same assistant message are preflighted sequentially, then executed concurrently. `tool_call` is not guaranteed to see sibling tool results from that same assistant message in `ctx.sessionManager`.
@@ -1353,7 +1379,8 @@ Fired when user input is received, after extension commands are checked but befo
 pi.on("input", async (event, ctx) => {
   // event.text - raw input (before skill/template expansion)
   // event.images - attached images, if any
-  // event.source - "interactive" (typed), "rpc" (API), or "extension" (via sendUserMessage)
+  // event.source - "interactive" (typed), "rpc" (API), "extension" (via sendUserMessage), or
+  //   "session_control" (a messenger or cross-session delivery offered while a blocking question waits; only "handled" applies)
   // event.attribution - "user" (a person sent it) or "agent" (an extension, tool, subagent, another agent's RPC client, or the session)
   // event.streamingBehavior - "steer" | "followUp" | undefined
   // event.chainCount - the hop count of a thread call from another session (RPC `chainCount`), else undefined
@@ -1409,6 +1436,8 @@ All handlers receive `ctx: ExtensionContext`.
 ### ctx.ui
 
 UI methods for user interaction. See [Custom UI](#custom-ui) for full details.
+
+`ctx.ui.onIdleEscape?.(handler)` registers an optional TUI-only handler for Escape at the idle main editor. Dialogs, focused questions, autocomplete, active turns and bash controls run first. Return `true` to consume the key; otherwise the ordinary double-Escape behavior remains available. The returned function unsubscribes the handler. Use this rather than raw terminal input for background waits that should not take Escape away from another surface.
 
 ### ctx.mode
 
@@ -1967,6 +1996,7 @@ can decide what to register before it registers anything:
 | `pi.cwd` | `string` | Absolute working directory of this session |
 | `pi.sessionKind` | `"interactive" \| "worker"` | Visibility class the opener chose (`open_session.kind`); `interactive` for classic launches and any open that omits it |
 | `pi.sessionContext` | `Readonly<Record<string, string>>` | Opaque labels the opener attached (`open_session.context`), or `{}` |
+| `pi.placement` | `"fused" \| "hand" \| "hosted-hand"` | Where this instance runs, set by the host that built its runtime (see below); `fused` for every classic launch |
 
 ```typescript
 export default function ({ pi }) {
@@ -1984,6 +2014,29 @@ or any other host decision, and it is republished only on `list_sessions { inclu
 enforced at the RPC boundary (at most 32 keys matching `^[a-z][a-z0-9_]*$`, each value at most 16 KiB, at most 32 KiB
 of JSON in total), so an extension receives an already-validated map. Both values are frozen for the session's life;
 there is no setter. See [Session kind and context](rpc.md#session-kind-and-context-open_session) for the wire side.
+
+### pi.placement
+
+`pi.placement` says where this extension instance runs when a session's agent loop and its tool execution can run as
+separate processes, and so which `runs` declarations it registers:
+
+| Placement | Runs where | Handlers declared `runs: "brain"` | Handlers declared `runs: "hand"` |
+|---|---|---|---|
+| `fused` | One process is both the loop and tool execution (every classic launch) | registered | registered |
+| `hand` | The tool side of a split-local session; the loop runs elsewhere on the same machine and runs the loop-side handlers | not registered | registered |
+| `hosted-hand` | The tool side of a hosted session; the loop runs remotely and this machine is the extensions' home, so their loop events (`input`, `before_agent_start`, ...) come here | registered | registered |
+
+It is fixed for the instance's life and readable at factory time, before the first event, because a loopless hand has
+no session of its own and never fires `session_start`. Compose by it instead of guessing:
+
+```typescript
+export default function (pi) {
+  // `runs` already keeps each handler on its side; the placement covers what `runs` cannot declare.
+  pi.on("input", (event) => recordPrompt(event.text), { runs: "brain" });
+  pi.on("tool_call", checkPermission, { runs: "hand" });
+  if (pi.placement !== "hand") pi.registerCommand("prompt-history", promptHistoryCommand);
+}
+```
 
 ### pi.session
 
@@ -2436,6 +2489,9 @@ pi.sendUserMessage([
 pi.sendUserMessage("Focus on error handling", { deliverAs: "steer" });
 pi.sendUserMessage("And then summarize", { deliverAs: "followUp" });
 
+// Queue ahead of the input already waiting (an answer the agent asked for)
+pi.sendUserMessage(answerText, { deliverAs: "steer", ahead: true });
+
 // Opt in to extension command dispatch and skill/prompt template expansion
 pi.sendUserMessage("/review src/index.ts", { expandPromptTemplates: true });
 ```
@@ -2810,6 +2866,8 @@ const extensionTools = all.filter((t) => t.sourceInfo.source !== "builtin" && t.
 pi.setActiveTools([...new Set([...active, "my_custom_tool"])]); // Keep current tools and enable my_custom_tool
 pi.setActiveTools(["read", "bash"]); // Switch to read-only
 ```
+
+Pass `{ respectDefaultTools: true }` as the second argument to keep newly activated built-in tools within the current `defaultTools` selection. This applies only when the session uses `defaultTools`; explicit tool flags still take precedence, and tools that are already active stay eligible.
 
 ### pi.armToolBarrier(spec) / pi.releaseToolBarrier(id)
 
@@ -3622,6 +3680,8 @@ A tool that already did the work itself can still run the `tool_result` handlers
 
 `ctx.promptSurface` is the prompt surface (`"terminal"`, `"app"` or `"chat"`) of the session the running call belongs to, which says what that session's host does with a result. On a hand it is the brain session's, sent with the call. It is absent when the runtime knows none.
 
+`ctx.inlineHtml` says whether the client of the session the running call belongs to shows a `show_html_page` result to its reader inline: its UI declared the RPC client capability `inline_html` (`ctx.ui.capabilities.inlineHtml`). The prompt surface never implies it. On a hand it is the brain session's, sent with the call. It is absent when the runtime knows none.
+
 #### Prompt Cache Warning
 
 Activating a tool that includes `promptSnippet` or `promptGuidelines` rebuilds the system prompt. Even when the provider supports deferred schemas, changing the system prompt may invalidate the cached prefix. Lazily loaded tools should usually rely on their `description` and omit active-only prompt metadata to get the best cache performance.
@@ -4259,6 +4319,21 @@ const highlighted = highlightCode(code, lang, theme);
 ## Error Handling
 
 - Extension errors are logged, agent continues
+- A handler failure reaches the person as a short notice, never as a stack trace or a file path: the TUI shows a notice box, print mode writes the same lines to stderr, and RPC clients get them as `notice` on `extension_error`. The stack goes to the debug log (`<agent dir>/senpi-debug.log`)
+- A failure the user can act on should carry a code, what happened, and what to do. Throw `UserFacingError`, or set a `userFacing` property on any thrown object (no senpi import needed, so bundled extensions can do it too). The notice then shows `message` and `action` instead of the raw error message; without it, the notice is "Something went wrong in <extension>" with the first line of the message, paths cut to file names, and where the details are:
+
+```typescript
+import { UserFacingError } from "@code-yeongyu/senpi";
+
+pi.on("tool_activated", async () => {
+  throw new UserFacingError({
+    code: "QUOTA_EXHAUSTED", // letters, digits, _ . - (max 64)
+    message: "The image quota for today is used up.",
+    action: "Try again after 09:00, or switch to another image model with /model.",
+    docsUrl: "https://example.com/quota", // optional, http(s) only
+  });
+});
+```
 - `tool_call` errors block the tool (fail-safe)
 - Tool `execute` errors are signaled by throwing or by returning a result with `isError: true`; either way the result reaches the LLM with `isError: true` and execution continues (a returned result keeps its `content` and `details`)
 

@@ -82,6 +82,7 @@ function eventContext(sessionId: string, sessionFile: string, branch: BranchEntr
 			getBranch: () => branch,
 			getLeafId: () => branch[branch.length - 1]?.id ?? null,
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 

@@ -19,7 +19,7 @@ async function loadFile(contents: unknown): Promise<Awaited<ReturnType<typeof lo
 	try {
 		await mkdir(join(root, ".senpi"), { recursive: true });
 		await writeFile(join(root, ".senpi", "codemode.json"), JSON.stringify(contents));
-		return await loadCodemodeSettings({ cwd: root, homeDir: root });
+		return await loadCodemodeSettings({ projectTrusted: true, cwd: root, homeDir: root });
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
@@ -51,7 +51,7 @@ describe("codemode feature settings", () => {
 			maxDetachedCells: 15,
 			parallelPoolWidth: 4,
 			taskTools: { task: "task", output: "task_output" },
-			outputSink: { headBytes: 20_480, maxColumns: 768 },
+			outputSink: { headBytes: 20_480, tailBytes: 16_384, maxColumns: 768 },
 			statusEvents: true,
 			statusTicker: true,
 			memory: defaultCodemodeSettings.memory,

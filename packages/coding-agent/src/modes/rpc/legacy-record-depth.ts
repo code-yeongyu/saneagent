@@ -44,6 +44,13 @@ export class LegacyRecordRefusals {
 			`senpi rpc host: ${command} response unwritable (${causeLine(cause)}); answered ${RPC_ERROR_RESPONSE_UNWRITABLE} (session ${sessionId})\n`,
 		);
 	}
+
+	reportUnanswered(sessionId: string, command: string, cause: unknown): void {
+		this.count += 1;
+		process.stderr.write(
+			`senpi rpc host: ${command} ${RPC_ERROR_RESPONSE_UNWRITABLE} answer not written (${causeLine(cause)}) (session ${sessionId})\n`,
+		);
+	}
 }
 
 /** A reply record: what a caller is waiting for, keyed by its request `id`. */
@@ -72,7 +79,9 @@ function unwritableReply(record: { id?: unknown; command?: unknown }, cause: unk
  * typed `response_unwritable` error for its id and reported (senpi#5702, LEAD ruling superseding RULING-68's "refused,
  * never delivered" for replies). Any other record whose path overflows the stack is refused and reported, never thrown:
  * the session (and the worker carrying it) keeps running and the next record is delivered. Returns `enqueue`'s answer,
- * or true for a refused record, which is consumed (the session is neither closed nor over its output limit).
+ * or true for a refused record, which is consumed (the session is neither closed nor over its output limit). A writer
+ * that cannot take even the small, flat substitute answer is failing: that is counted and reported as well, and answers
+ * false, the closed-or-overflowing answer its callers already handle, instead of throwing into them (senpi#5708).
  */
 export function enqueueLegacyRecord(
 	writer: Pick<SessionEventWriter, "enqueue" | "legacyRefusals">,
@@ -84,8 +93,14 @@ export function enqueueLegacyRecord(
 	} catch (cause) {
 		if (isReply(record)) {
 			const answer = unwritableReply(record, cause);
-			writer.legacyRefusals.reportReply(sessionId, Reflect.get(answer, "command") as string, cause);
-			return writer.enqueue(sessionId, answer);
+			const command = Reflect.get(answer, "command") as string;
+			writer.legacyRefusals.reportReply(sessionId, command, cause);
+			try {
+				return writer.enqueue(sessionId, answer);
+			} catch (answerCause) {
+				writer.legacyRefusals.reportUnanswered(sessionId, command, answerCause);
+				return false;
+			}
 		}
 		const refusal = isStackOverflow(cause) ? new LegacyRecordDepthError(record, cause) : cause;
 		if (!(refusal instanceof LegacyRecordDepthError)) throw cause;

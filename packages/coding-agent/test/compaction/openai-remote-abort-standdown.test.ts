@@ -169,6 +169,7 @@ function createRemoteAbortHarness(options?: {
 			reduceHistory: (reducer: HistoryReducer<unknown>) => reduceEntries(branch, reducer),
 			getBranch: () => branch,
 			getSessionId: () => "remote-abort-session",
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext["sessionManager"],
 		modelRegistry,
 		model: OPENAI_NATIVE_LEGACY_MODEL,

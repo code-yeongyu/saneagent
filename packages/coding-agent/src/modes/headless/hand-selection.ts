@@ -14,6 +14,8 @@ import {
 	type Transport,
 } from "@earendil-works/pi-agent-core";
 import type { PromptSurface } from "../../core/dynamic-prompt/build.ts";
+import type { ExtensionRunner } from "../../core/extensions/runner.ts";
+import { sessionUiPlanes } from "../../core/extensions/ui-presentation.ts";
 import { withHandPageBudget } from "../../extensions/html-render/hand-page-budget.ts";
 import type { SessionManager } from "../../core/session-manager.ts";
 
@@ -51,6 +53,10 @@ export interface HandSession {
 	readonly sessionManager: Pick<SessionManager, "appendCustomEntry" | "entries">;
 	/** Sent with each call to the hand, so a tool there reports what this session's host does (senpi#6921). */
 	readonly promptSurface: PromptSurface;
+	/** Sent with each call too, so show_html_page on the hand says whether this session's client showed the page. */
+	readonly rendersHtmlInline: boolean;
+	/** Its UI presents what the hand's calls present and asks the dialogs they raise (S30, S26b). */
+	readonly extensionRunner: Pick<ExtensionRunner, "getUIContext">;
 }
 
 export interface HandSelection {
@@ -82,8 +88,11 @@ interface SessionHands {
 	readonly linked: boolean;
 }
 
+/** A host that runs a session's calls on a hand, its file operations included: never this machine's files. */
+type HandHost = ToolHost & Required<Pick<ToolHost, "deviceFiles">> & { close(): void };
+
 interface Remote {
-	readonly host: ToolHost & { close(): void };
+	readonly host: HandHost;
 	readonly linked: boolean;
 }
 
@@ -97,7 +106,7 @@ export interface HandSelectionOptions {
 }
 
 /** A remote host on a transport that never connects: each call it gets ends as "The hand is unreachable". */
-function unreachableHost(): ToolHost & { close(): void } {
+function unreachableHost(): HandHost {
 	const transport = createReliableTransport({
 		clock: { now: () => Date.now(), setTimer: () => () => {} },
 		onHandlerError: () => {},
@@ -145,10 +154,51 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 	};
 
 	const unreachable = (): Remote => ({ host: unreachableHost(), linked: false });
+	/**
+	 * A recorded hand that was gone when the session reopened (senpi#6026): each tool batch links it once the directory
+	 * lists it reachable again, so a session whose batches presence paused resumes on its hand without a new choice.
+	 * Until then a batch ends as "The hand is unreachable"; nothing runs in this process.
+	 */
+	const relinkOnReturn = (durableSessionId: string, device: string, session: HandSession): Remote => {
+		const gone = unreachableHost();
+		let link: HandHost | undefined;
+		let closed = false;
+		const current = (): HandHost => {
+			if (link !== undefined || closed) return link ?? gone;
+			if (directory.list().find((hand) => hand.device === device)?.reachable !== true) return gone;
+			const remote = linkTo(device, session);
+			if (!remote.linked) {
+				remote.host.close();
+				return gone;
+			}
+			link = remote.host;
+			const state = sessions.get(durableSessionId);
+			if (state?.device === device) sessions.set(durableSessionId, { ...state, linked: true });
+			return link;
+		};
+		return {
+			linked: false,
+			host: {
+				execute: (call, options) => current().execute(call, options),
+				// File reads can come before any tool batch (an extension's ctx.deviceFiles): they link a returned hand too.
+				deviceFiles: (scope) => current().deviceFiles(scope),
+				close: () => {
+					closed = true;
+					gone.close();
+					link?.close();
+				},
+			},
+		};
+	};
 	const linkTo = (device: string, session: HandSession): Remote => {
 		try {
 			return {
-				host: createRemoteToolHost({ ...directory.link(device), promptSurface: () => session.promptSurface }),
+				host: createRemoteToolHost({
+					...directory.link(device),
+					promptSurface: () => session.promptSurface,
+					inlineHtml: () => session.rendersHtmlInline,
+					planes: sessionUiPlanes(session.extensionRunner),
+				}),
 				linked: true,
 			};
 		} catch {
@@ -197,8 +247,17 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 			const row = directory.list().find((hand) => hand.device === device);
 			// A persona session reopened on a file that recorded a hand never runs there: its calls fail visibly instead of
 			// running on a runtime without its tool policy, or silently moving to this machine (omo#13057).
-			const linkable = row?.reachable === true && personaBound !== true;
-			install(durableSessionId, session, device, linkable ? linkTo(device, session) : unreachable());
+			if (personaBound === true) return install(durableSessionId, session, device, unreachable());
+			// A hand listed reachable can still fail to link now (a carrier mid-reconnect): it relinks at the next batch
+			// like a hand that was gone, never staying unreachable for the life of the session.
+			const linked = row?.reachable === true ? linkTo(device, session) : undefined;
+			if (linked !== undefined && !linked.linked) linked.host.close();
+			install(
+				durableSessionId,
+				session,
+				device,
+				linked?.linked === true ? linked : relinkOnReturn(durableSessionId, device, session),
+			);
 		},
 		release: (durableSessionId) => {
 			sessions.get(durableSessionId)?.remote?.close();

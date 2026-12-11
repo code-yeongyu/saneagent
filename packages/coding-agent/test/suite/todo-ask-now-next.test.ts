@@ -293,6 +293,7 @@ describe("todo compaction snapshot", () => {
 	function contextFor(branch: SessionEntry[]): ExtensionContext {
 		return {
 			sessionManager: { getBranch: () => branch, getEntries: () => branch },
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 	}
 

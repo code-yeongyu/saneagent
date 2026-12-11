@@ -204,6 +204,7 @@ async function fixture(
 		hasUI: true,
 		cwd: dir,
 		agentDir: join(dir, "agent"),
+		isProjectTrusted: () => true,
 		isIdle: () => idle,
 		hasPendingMessages: () => pending,
 		ui: {

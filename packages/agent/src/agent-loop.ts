@@ -21,12 +21,14 @@ import {
 	isCursorExecResolved,
 	isAssistantProgress,
 	normalizeContext,
+	sendsTransportKeepAlives,
 	type SystemMessage,
 	supportsAllowedToolChoice,
 	type Tool,
 	type ToolResultMessage,
 	type ToolStateChanges,
 	type TranscriptContext,
+	usageAtPush,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
 import {
@@ -42,6 +44,7 @@ import { type InternalLoopConfig, internalProgressSink } from "./internal-events
 import { getDefaultStreamFn, withEmptyAssistantRecovery } from "./stream-fn.ts";
 import { createTransportLiveness, StreamKeepAliveTimeoutError, type TransportLiveness } from "./stream-keepalive.ts";
 import { prepareAgentToolCallArguments } from "./tool-arguments.ts";
+import { StreamTransportSilentError, type TransportSilenceWatch, watchTransportSilence } from "./transport-silence.ts";
 import { withToolNameCorrection } from "./tool-name-alias.ts";
 import { createPreparedToolHost } from "./execution/prepared/pipeline-prepared.ts";
 import { BatchStoreMissingError, PreflightCarryMissingError, type ToolHost } from "./execution/tool-host.ts";
@@ -595,10 +598,11 @@ function withToolChanges(message: SystemMessage, { toolsAdded, toolsRemoved }: T
 
 /**
  * senpi#2095: a model that accepts an allowed-tools restriction receives every declared tool plus the
- * callable subset by name; any other model receives the callable tools alone, as before.
+ * callable subset by name; any other model receives the callable tools alone, as before. Admission estimates
+ * read the same selection so they count exactly the schemas the request sends (senpi#3159).
  */
-function providerTools(
-	context: AgentContext,
+export function providerTools(
+	context: Pick<AgentContext, "tools" | "declaredTools">,
 	model: AgentLoopConfig["model"] | undefined,
 ): Pick<Context, "tools" | "activeToolNames"> {
 	const declaredTools = context.declaredTools;
@@ -637,6 +641,12 @@ export async function buildProviderContext(
  * Stream an assistant response from the LLM.
  * This is where AgentMessage[] gets transformed to Message[] for the LLM.
  */
+/** The partial as its event saw it: the provider keeps writing usage while subscribers run (senpi#8230). */
+function snapshotAtPush(event: object, partial: AssistantMessage): AssistantMessage {
+	const usage = usageAtPush(event);
+	return usage ? { ...partial, usage } : { ...partial };
+}
+
 async function streamAssistantResponse(
 	context: AgentContext,
 	config: InternalLoopConfig,
@@ -674,6 +684,7 @@ async function streamAssistantResponse(
 	// request down itself (idle timeout), not only when the caller aborts.
 	const requestAbortController = new AbortController();
 	const liveness = createTransportLiveness(normalizeTimeoutMs(config.streamKeepAliveTimeoutMs));
+	let silence: TransportSilenceWatch | undefined;
 	let detachCallerAbort: (() => void) | undefined;
 	if (signal !== undefined) {
 		if (signal.aborted) {
@@ -701,6 +712,14 @@ async function streamAssistantResponse(
 			(config.getApiKey ? await preStream.run(config.getApiKey(config.model.provider)) : undefined) || config.apiKey;
 
 		const reasoning = sendableReasoning(config.model, config.reasoning);
+		const requestSilence = watchTransportSilence({
+			timeoutMs: sendsTransportKeepAlives(config.model)
+				? normalizeTimeoutMs(config.transportSilenceTimeoutMs)
+				: undefined,
+			onExpire: (error) => requestAbortController.abort(error),
+			onStatus: config.onTransportSilence,
+		});
+		silence = requestSilence;
 		responseTiming.requested();
 		const response = await preStream.run(
 			streamFunction(config.model, llmContext, {
@@ -710,6 +729,7 @@ async function streamAssistantResponse(
 				apiKey: resolvedApiKey,
 				signal: requestAbortController.signal,
 				onTransportActivity: () => {
+					requestSilence.activity();
 					liveness.noteActivity();
 					config.onTransportActivity?.();
 				},
@@ -751,109 +771,104 @@ async function streamAssistantResponse(
 			normalizeTimeoutMs(config.streamStartTimeoutMs),
 			liveness,
 		);
-		try {
-			while (true) {
-				const next = await eventReader.next();
-				if (next.done) break;
-				const event = next.value;
-				if (isAssistantProgress(event)) {
-					await sink?.(event);
-					continue;
-				}
-				switch (event.type) {
-					case "start":
-						responseTiming.started();
+		while (true) {
+			const next = await eventReader.next();
+			if (next.done) break;
+			requestSilence.activity();
+			const event = next.value;
+			if (isAssistantProgress(event)) {
+				await sink?.(event);
+				continue;
+			}
+			switch (event.type) {
+				case "start":
+					responseTiming.started();
+					partialMessage = event.partial;
+					context.messages.push(partialMessage);
+					addedPartial = true;
+					await emit(
+						carryAssistantCapture(event, {
+							type: "message_start",
+							message: snapshotAtPush(event, partialMessage),
+							streaming: true,
+						}),
+					);
+					break;
+
+				case "text_start":
+				case "text_delta":
+				case "text_end":
+				case "thinking_start":
+				case "thinking_delta":
+				case "thinking_end":
+				case "toolcall_start":
+				case "toolcall_delta":
+				case "toolcall_end":
+					if (partialMessage) {
 						partialMessage = event.partial;
-						context.messages.push(partialMessage);
-						addedPartial = true;
+						responseTiming.observe(event);
+						let timingProgress: AssistantProgress | undefined;
+						if (
+							event.type === "thinking_start" ||
+							event.type === "thinking_delta" ||
+							event.type === "thinking_end"
+						) {
+							let timing = thinkingTiming.get(event.contentIndex);
+							if (event.type === "thinking_start" && timing === undefined) {
+								timing = { startedAt: Date.now() };
+								thinkingTiming.set(event.contentIndex, timing);
+							}
+							if (event.type === "thinking_end" && timing !== undefined) timing.endedAt = Date.now();
+							const block = partialMessage.content[event.contentIndex];
+							if (block?.type === "thinking" && timing !== undefined) {
+								block.startedAt = timing.startedAt;
+								if (timing.endedAt !== undefined) block.endedAt = timing.endedAt;
+								// Stamped after provider capture: it amends this event's seed or end block, so it follows it.
+								if (getAssistantCapture(event) && event.type !== "thinking_delta")
+									timingProgress = Object.freeze({
+										type: "message_block_metadata",
+										contentIndex: event.contentIndex,
+										...timing,
+									});
+							}
+						}
+						context.messages[context.messages.length - 1] = partialMessage;
 						await emit(
 							carryAssistantCapture(event, {
-								type: "message_start",
-								message: { ...partialMessage },
-								streaming: true,
+								type: "message_update",
+								assistantMessageEvent: event,
+								message: snapshotAtPush(event, partialMessage),
 							}),
 						);
-						break;
-
-					case "text_start":
-					case "text_delta":
-					case "text_end":
-					case "thinking_start":
-					case "thinking_delta":
-					case "thinking_end":
-					case "toolcall_start":
-					case "toolcall_delta":
-					case "toolcall_end":
-						if (partialMessage) {
-							partialMessage = event.partial;
-							responseTiming.observe(event);
-							let timingProgress: AssistantProgress | undefined;
-							if (
-								event.type === "thinking_start" ||
-								event.type === "thinking_delta" ||
-								event.type === "thinking_end"
-							) {
-								let timing = thinkingTiming.get(event.contentIndex);
-								if (event.type === "thinking_start" && timing === undefined) {
-									timing = { startedAt: Date.now() };
-									thinkingTiming.set(event.contentIndex, timing);
-								}
-								if (event.type === "thinking_end" && timing !== undefined) timing.endedAt = Date.now();
-								const block = partialMessage.content[event.contentIndex];
-								if (block?.type === "thinking" && timing !== undefined) {
-									block.startedAt = timing.startedAt;
-									if (timing.endedAt !== undefined) block.endedAt = timing.endedAt;
-									// Stamped after provider capture: it amends this event's seed or end block, so it follows it.
-									if (getAssistantCapture(event) && event.type !== "thinking_delta")
-										timingProgress = Object.freeze({
-											type: "message_block_metadata",
-											contentIndex: event.contentIndex,
-											...timing,
-										});
-								}
-							}
-							context.messages[context.messages.length - 1] = partialMessage;
-							await emit(
-								carryAssistantCapture(event, {
-									type: "message_update",
-									assistantMessageEvent: event,
-									message: { ...partialMessage },
-								}),
-							);
-							if (timingProgress) await sink?.(timingProgress);
-						}
-						break;
-
-					case "done":
-					case "error": {
-						const finalMessage = settleStopReason(normalizeTerminalAssistantMessage(await result(), event));
-						stampTiming(finalMessage);
-						if (addedPartial) {
-							context.messages[context.messages.length - 1] = finalMessage;
-						} else {
-							context.messages.push(finalMessage);
-						}
-						if (!addedPartial) {
-							await emit(
-								carryAssistantCapture(
-									event,
-									{
-										type: "message_start",
-										message: { ...finalMessage },
-									},
-									finalMessage,
-								),
-							);
-						}
-						await emit(
-							carryAssistantCapture(event, { type: "message_end", message: finalMessage }, finalMessage),
-						);
-						return { message: finalMessage, providerToolResults };
+						if (timingProgress) await sink?.(timingProgress);
 					}
+					break;
+
+				case "done":
+				case "error": {
+					const finalMessage = settleStopReason(normalizeTerminalAssistantMessage(await result(), event));
+					stampTiming(finalMessage);
+					if (addedPartial) {
+						context.messages[context.messages.length - 1] = finalMessage;
+					} else {
+						context.messages.push(finalMessage);
+					}
+					if (!addedPartial) {
+						await emit(
+							carryAssistantCapture(
+								event,
+								{
+									type: "message_start",
+									message: { ...finalMessage },
+								},
+								finalMessage,
+							),
+						);
+					}
+					await emit(carryAssistantCapture(event, { type: "message_end", message: finalMessage }, finalMessage));
+					return { message: finalMessage, providerToolResults };
 				}
 			}
-		} finally {
-			eventReader.dispose();
 		}
 
 		const finalMessage = settleStopReason(await result());
@@ -906,6 +921,7 @@ async function streamAssistantResponse(
 			signal?.aborted === true &&
 			(error instanceof StreamStartTimeoutError ||
 				error instanceof StreamKeepAliveTimeoutError ||
+				error instanceof StreamTransportSilentError ||
 				isStreamIdleTimeoutError(error) ||
 				error === signal.reason);
 		const finalMessage = createTerminalFailureAssistantMessage(
@@ -924,6 +940,7 @@ async function streamAssistantResponse(
 		await emit({ type: "message_end", message: finalMessage });
 		return { message: finalMessage, providerToolResults };
 	} finally {
+		silence?.dispose();
 		requestAbortController.abort();
 		detachCallerAbort?.();
 	}
@@ -933,7 +950,6 @@ const ABORTED = Symbol("aborted");
 
 type AssistantEventReader = {
 	next(): Promise<IteratorResult<AssistantRecord>>;
-	dispose(): void;
 };
 
 const MAX_ABORT_REASON_CHARS = 500;
@@ -1050,21 +1066,6 @@ function createAssistantEventReader(
 	let sawFirstEvent = false;
 	// Provider silence since the last public event: internal progress records re-arm neither bound.
 	let silentMs = 0;
-	let removeAbortListener: (() => void) | undefined;
-	let abortPromise: Promise<typeof ABORTED> | undefined;
-
-	if (signal !== undefined) {
-		if (signal.aborted) {
-			abortPromise = Promise.resolve(ABORTED);
-		} else {
-			abortPromise = new Promise<typeof ABORTED>((resolve) => {
-				const abortHandler = () => resolve(ABORTED);
-				signal.addEventListener("abort", abortHandler, { once: true });
-				removeAbortListener = () => signal.removeEventListener("abort", abortHandler);
-			});
-		}
-	}
-
 	return {
 		next: async () => {
 			if (signal?.aborted) {
@@ -1085,7 +1086,6 @@ function createAssistantEventReader(
 				iterator,
 				readTimeoutMs === undefined ? undefined : Math.max(1, readTimeoutMs - silentMs),
 				makeTimeoutError,
-				abortPromise,
 				onIdleTimeout,
 				stream,
 				signal,
@@ -1101,7 +1101,6 @@ function createAssistantEventReader(
 			}
 			return result;
 		},
-		dispose: () => removeAbortListener?.(),
 	};
 }
 
@@ -1109,13 +1108,12 @@ async function readNextAssistantEvent(
 	iterator: AsyncIterator<AssistantRecord>,
 	idleTimeoutMs: number | undefined,
 	makeTimeoutError: (timeoutMs: number) => Error,
-	abortPromise: Promise<typeof ABORTED> | undefined,
 	onIdleTimeout?: (error: Error) => void,
 	stream?: Pick<AssistantMessageEventStream, "hasPendingLocalWork">,
 	signal?: AbortSignal,
 	keepAlive?: { liveness: TransportLiveness; windowMs: number },
 ): Promise<IteratorResult<AssistantRecord>> {
-	if (idleTimeoutMs === undefined && abortPromise === undefined) {
+	if (idleTimeoutMs === undefined && signal === undefined) {
 		return iterator.next();
 	}
 
@@ -1123,14 +1121,26 @@ async function readNextAssistantEvent(
 	let settled = false;
 
 	return new Promise<IteratorResult<AssistantRecord>>((resolve, reject) => {
+		// One listener per read, removed when the read settles: racing every read against one promise that only abort
+		// settles left a reaction holding each streamed event for the whole turn (oh-my-openagent#16561).
+		const onAbort = (): void => {
+			closeAssistantIterator(iterator);
+			settle(() => reject(abortError(signal?.reason)));
+		};
 		const settle = (complete: () => void): void => {
 			if (settled) return;
 			settled = true;
 			if (timeout !== undefined) {
 				clearTimeout(timeout);
 			}
+			signal?.removeEventListener("abort", onAbort);
 			complete();
 		};
+		if (signal?.aborted) {
+			onAbort();
+			return;
+		}
+		signal?.addEventListener("abort", onAbort, { once: true });
 
 		if (idleTimeoutMs !== undefined) {
 			const onIdleDeadline = () => {
@@ -1158,16 +1168,8 @@ async function readNextAssistantEvent(
 			timeout = setTimeout(onIdleDeadline, idleTimeoutMs);
 		}
 
-		const next = abortPromise ? Promise.race([iterator.next(), abortPromise]) : iterator.next();
-		void next.then(
-			(result) => {
-				if (result === ABORTED) {
-					closeAssistantIterator(iterator);
-					settle(() => reject(abortError(signal?.reason)));
-					return;
-				}
-				settle(() => resolve(result));
-			},
+		void iterator.next().then(
+			(result) => settle(() => resolve(result)),
 			(error: unknown) => settle(() => reject(error)),
 		);
 	});
@@ -1235,12 +1237,14 @@ async function executeToolCalls(
 			scope: config.executionScope ?? { id: crypto.randomUUID(), root: "" },
 			calls: toolCalls,
 			mode: config.toolExecution ?? "parallel",
+			turn: `${assistantMessage.timestamp}:${assistantMessage.responseId ?? ""}`,
 		},
 		{
 			signal,
 			emit,
 			recordWitness: config.onExecutionPipeline,
 			local: { context: currentContext, assistantMessage },
+			...(config.messageRecorded === undefined ? {} : { recorded: config.messageRecorded }),
 		},
 	);
 
@@ -1421,16 +1425,26 @@ async function prepareResolvedToolCall(
  * idle, and every queued prompt parks behind the session work barrier while the
  * TUI shows "Running <tool>" with a dead ESC.
  */
-function abortReleasePromise(signal: AbortSignal | undefined): Promise<typeof ABORTED> | undefined {
+function abortRelease(
+	signal: AbortSignal | undefined,
+): { readonly aborted: Promise<typeof ABORTED>; readonly release: () => void } | undefined {
 	if (signal === undefined) return undefined;
-	if (signal.aborted) return Promise.resolve(ABORTED);
-	return new Promise<typeof ABORTED>((resolve) => {
-		signal.addEventListener("abort", () => resolve(ABORTED), { once: true });
+	if (signal.aborted) return { aborted: Promise.resolve(ABORTED), release: () => {} };
+	// The listener goes when the call settles: one per call left on the run's signal kept every call's race, and the
+	// result it settled with, for the whole run (senpi#8522).
+	let release = (): void => {};
+	const aborted = new Promise<typeof ABORTED>((resolve) => {
+		const onAbort = (): void => resolve(ABORTED);
+		signal.addEventListener("abort", onAbort, { once: true });
+		release = () => signal.removeEventListener("abort", onAbort);
 	});
+	return { aborted, release };
 }
 
 /** Options for {@link runToolCall}. */
 export interface RunToolCallOptions extends ToolCallHooks {
+	/** Boundaries for callers recording nested-call stage timings. Immediate outcomes stay in preflight. */
+	onStage?: (stage: "execute" | "after") => void;
 	/** Tools the call resolves against. */
 	tools: readonly AgentTool<any>[];
 	/** Passed to the hooks as the message that issued the call. */
@@ -1457,7 +1471,9 @@ export async function runToolCall(toolCall: AgentToolCall, options: RunToolCallO
 	if (preparation.kind === "immediate") {
 		return { toolCall, result: preparation.result, isError: preparation.isError };
 	}
+	options.onStage?.("execute");
 	const executed = await executePreparedToolCall(preparation, signal, options.onUpdate ?? (() => {}));
+	options.onStage?.("after");
 	return finalizeExecutedToolCall(context, assistantMessage, preparation, executed, options, signal);
 }
 
@@ -1474,8 +1490,10 @@ async function executePreparedToolCall(
 			if (!acceptingUpdates) return;
 			updateEvents.push(Promise.resolve(onUpdate(partialResult)));
 		});
-		const abortRelease = abortReleasePromise(signal);
-		const settled = abortRelease ? await Promise.race([execution, abortRelease]) : await execution;
+		const release = abortRelease(signal);
+		const settled = release
+			? await Promise.race([execution, release.aborted]).finally(release.release)
+			: await execution;
 		if (settled === ABORTED) {
 			void Promise.resolve(execution).catch(() => undefined);
 			acceptingUpdates = false;
