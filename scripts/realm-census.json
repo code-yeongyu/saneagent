@@ -7251,10 +7251,6 @@
 			"class": "per-copy-safe",
 			"reason": "install-once guard or handle for a hook this copy installs; holds no A1-A3 asset"
 		},
-		"packages/coding-agent/src/core/session-holder-republish.ts#PUT_BACK_DELAY_MS": {
-			"class": "constant",
-			"reason": "primitive literal"
-		},
 		"packages/coding-agent/src/core/session-holder-republish.ts#watches": {
 			"class": "per-copy-safe",
 			"reason": "this copy's directory watches for the holder records in heldRecords; another copy watches its own"
