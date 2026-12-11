@@ -2101,8 +2101,8 @@ client's sessions. A GENERATION HANDOFF replaces the process while its sessions 
    already started is never cut short (senpi#8061, senpi#8514).
    Once the drain has run for the whole grace, a `prompt` or a `steer`/`follow_up` with `whenIdle: "start"` sent to
    an idle session the generation still holds is refused with the same `errorCode: "handoff_preflight_expired"`
-   before the session sees it, and that session is parked at once, so the client reattaches to the successor and
-   sends it there. Input into a turn that is still running is admitted as before (senpi#8514).
+   before the session sees it, and the next drain pass parks that session (even while an open in flight holds the rest
+   of the drain back), so the client reattaches to the successor and sends it there. Input into a turn that is still running is admitted as before (senpi#8514).
    While the successor is still taking over (parks it has not reopened yet, or a predecessor that still runs),
    its `list_sessions` answer carries `handover: { pending, predecessor_draining }` beside `sessions`: the
    listing is not yet the endpoint's whole set, so a reader must not treat a missing session as gone. The field
