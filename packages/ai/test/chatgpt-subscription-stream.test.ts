@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { arch, platform, release, tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
@@ -3131,6 +3132,40 @@ describe("openai-codex streaming", () => {
 		const result = await resultPromise;
 		expect(result.content.find((content) => content.type === "text")?.text).toBe("Hello");
 		expect(codexRequests).toBe(2);
+	});
+
+	// senpi#8522: each retry sleep left its abort listener on the caller's signal after the delay elapsed.
+	it("leaves no abort listener on the caller signal after its retry sleeps", async () => {
+		const token = mockToken();
+		const fetchMock = vi.fn(
+			async () => new Response("unavailable", { status: 503, headers: { "retry-after-ms": "1" } }),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const model: Model<"openai-codex-responses"> = {
+			id: "gpt-5.1-codex",
+			name: "GPT-5.1 Codex",
+			api: "openai-codex-responses",
+			provider: "chatgpt-subscription",
+			baseUrl: "https://chatgpt.com/backend-api",
+			reasoning: true,
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 400000,
+			maxTokens: 128000,
+		};
+		const context = normalizeContext({ messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }] });
+		const caller = new AbortController();
+
+		const result = await streamOpenAICodexResponses(model, context, {
+			apiKey: token,
+			transport: "sse",
+			maxRetries: 5,
+			signal: caller.signal,
+		}).result();
+
+		expect(result.stopReason).toBe("error");
+		expect(fetchMock).toHaveBeenCalledTimes(6);
+		expect(getEventListeners(caller.signal, "abort")).toHaveLength(0);
 	});
 
 	it.each([429, 503])("fails immediately when a %i retry delay exceeds the limit", async (status) => {
