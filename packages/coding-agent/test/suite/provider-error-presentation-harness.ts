@@ -60,7 +60,7 @@ export function createPresentationHarness() {
 		pendingTools: new Map(),
 		assistantTextSegments: new Map(),
 		pendingUserInputs: [],
-		toolOutputExpanded: false,
+		toolOutputMode: "collapsed",
 		hideThinkingBlock: false,
 		outputPad: 1,
 		hiddenThinkingLabel: "Thinking",

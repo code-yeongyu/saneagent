@@ -41,8 +41,9 @@ function isSemanticRead(args: unknown, cwd: string): boolean {
  * tools stay cards.
  */
 export function explorationCall(component: ToolExecutionComponent): ExplorationCall | undefined {
-	const { identity, state, presentation } = component.presentationSnapshot;
-	if (presentation !== "classic") return undefined;
+	const { identity, state, presentation, atomic } = component.presentationSnapshot;
+	// Atomic mode shows one row per call, so nothing is grouped.
+	if (presentation !== "classic" || atomic) return undefined;
 	const toolName = identity.toolName;
 	if (toolName !== "read" && toolName !== "grep" && toolName !== "find" && toolName !== "ls") return undefined;
 	const expected = BUILT_IN_RENDERERS[toolName];

@@ -7,6 +7,7 @@ import type { SessionEntry } from "../../../src/core/session-manager.ts";
 import type { ToolExecutionComponent } from "../../../src/modes/interactive/components/tool-execution.ts";
 import { InteractiveMode } from "../../../src/modes/interactive/interactive-mode.ts";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.ts";
+import { ToolCallProvenance } from "../../../src/modes/interactive/tool-call-provenance.ts";
 import { stripAnsi } from "../../../src/utils/ansi.ts";
 
 const TOOL_CALL_ID = "tool-4167";
@@ -51,7 +52,8 @@ type RenderSessionContextThis = {
 		getImageWidthCells(): number;
 		getShowCacheMissNotices(): boolean;
 	};
-	sessionManager: { getCwd(): string; getEntries(): SessionEntry[] };
+	sessionManager: { getCwd(): string; getEntries(): SessionEntry[]; getSessionId(): string };
+	toolCallProvenance: ToolCallProvenance;
 	session: {
 		retryAttempt: number;
 		modelRegistry: { find(provider: string, modelId: string): undefined };
@@ -92,7 +94,8 @@ function createFakeInteractiveModeThis(): RenderSessionContextThis {
 			getImageWidthCells: () => 60,
 			getShowCacheMissNotices: () => false,
 		},
-		sessionManager: { getCwd: () => process.cwd(), getEntries: () => [] },
+		sessionManager: { getCwd: () => process.cwd(), getEntries: () => [], getSessionId: () => "session" },
+		toolCallProvenance: new ToolCallProvenance(),
 		session: {
 			retryAttempt: 0,
 			modelRegistry: { find: () => undefined },

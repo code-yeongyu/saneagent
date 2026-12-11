@@ -55,9 +55,11 @@ export class ToolExecutionRenderer extends Container {
 	private readonly contentText: Text;
 	private readonly selfRenderContainer = new Container();
 	private readonly rendererState: Record<string, unknown> = {};
+	private readonly disposedRendererComponents = new WeakSet<Component>();
 	private readonly onInvalidate: () => void;
 	private readonly onToggleExpanded: (() => void) | undefined;
 	private state: ToolExecutionRenderState;
+	private suspended = false;
 	private callRendererComponent?: Component;
 	private resultRendererComponent?: Component;
 
@@ -109,6 +111,7 @@ export class ToolExecutionRenderer extends Container {
 	}
 
 	update(state: ToolExecutionRenderState): void {
+		this.suspended = false;
 		this.state = state;
 		const background = state.isPartial
 			? (text: string) => theme.bg("toolPendingBg", text)
@@ -144,6 +147,25 @@ export class ToolExecutionRenderer extends Container {
 		// The last render state held its own filtered copy of the result (about 2 KB per card); the card keeps the
 		// original and passes a fresh state to `update` when it is painted again (#2537).
 		this.state = RELEASED_STATE;
+	}
+
+	/**
+	 * `releaseContent` plus the resources the renderers own, for a view that is hidden or going away: render state
+	 * (timers) and components are disposed. The next `update` builds everything again.
+	 */
+	suspend(): void {
+		if (this.suspended) return;
+		this.suspended = true;
+		const components = new Set([this.callRendererComponent, this.resultRendererComponent]);
+		this.releaseContent();
+		this.disposeRenderState(this.identity.toolDefinition);
+		if (this.builtInDefinition !== this.identity.toolDefinition) this.disposeRenderState(this.builtInDefinition);
+		for (const component of components) this.disposeRendererComponent(component);
+	}
+
+	override dispose(): void {
+		this.suspend();
+		super.dispose();
 	}
 
 	private getCallRenderer(): ToolRenderers["renderCall"] {
@@ -185,7 +207,7 @@ export class ToolExecutionRenderer extends Container {
 			const component = renderer(this.state.args, theme, this.getRenderContext(this.callRendererComponent));
 			this.addRendererComponent(container, "call", component, fallback);
 		} catch {
-			this.callRendererComponent = undefined;
+			this.setRendererComponent("call", undefined);
 			container.addChild(this.clickToExpand(fallback));
 		}
 	}
@@ -207,7 +229,7 @@ export class ToolExecutionRenderer extends Container {
 			);
 			this.addRendererComponent(container, "result", component, fallback);
 		} catch {
-			this.resultRendererComponent = undefined;
+			this.setRendererComponent("result", undefined);
 			if (fallback) container.addChild(this.clickToExpand(fallback));
 		}
 	}
@@ -226,9 +248,15 @@ export class ToolExecutionRenderer extends Container {
 		this.setRendererComponent(slot, value);
 		container.addChild(
 			this.clickToExpand(
-				new ToolRendererBoundary(value, fallback, () => {
-					if (this.getRendererComponent(slot) === value) this.setRendererComponent(slot, undefined);
-				}),
+				new ToolRendererBoundary(
+					value,
+					fallback,
+					() => {
+						if (this.callRendererComponent === value) this.callRendererComponent = undefined;
+						if (this.resultRendererComponent === value) this.resultRendererComponent = undefined;
+					},
+					() => this.disposeRendererComponent(value),
+				),
 			),
 		);
 	}
@@ -238,7 +266,30 @@ export class ToolExecutionRenderer extends Container {
 	}
 
 	private setRendererComponent(slot: RendererSlot, component: Component | undefined): void {
+		const previous = this.getRendererComponent(slot);
+		const other = slot === "call" ? this.resultRendererComponent : this.callRendererComponent;
 		if (slot === "call") this.callRendererComponent = component;
 		else this.resultRendererComponent = component;
+		if (previous && previous !== component && previous !== other) this.disposeRendererComponent(previous);
+	}
+
+	private disposeRenderState(definition: ToolRenderers | undefined): void {
+		try {
+			definition?.disposeRenderState?.(this.rendererState);
+		} catch {
+			// Extension cleanup is a boundary: a throwing hook must not stop the remaining cleanup.
+		}
+	}
+
+	/** Both slots may share one component, and a failed boundary disposes early: dispose each only once. */
+	private disposeRendererComponent(component: Component | undefined): void {
+		if (!component || this.disposedRendererComponents.has(component)) return;
+		this.disposedRendererComponents.add(component);
+		try {
+			const dispose: unknown = Reflect.get(component, "dispose");
+			if (typeof dispose === "function") Reflect.apply(dispose, component, []);
+		} catch {
+			// Same boundary as above: `dispose` may be a throwing accessor or method.
+		}
 	}
 }

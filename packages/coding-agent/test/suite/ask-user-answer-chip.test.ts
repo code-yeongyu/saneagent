@@ -66,7 +66,7 @@ function replayHost(sessionManager: SessionManager) {
 		ui: { requestRender: vi.fn() },
 		editor: { addToHistory: vi.fn() },
 		outputPad: 1,
-		toolOutputExpanded: false,
+		toolOutputMode: "collapsed",
 		hideThinkingBlock: false,
 		clearPendingTools: vi.fn(),
 		maybeShowAssistantDiagnostics: vi.fn(),
