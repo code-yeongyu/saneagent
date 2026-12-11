@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, unlinkSync, watch } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { republishLostHolderRecords } from "../../../src/core/session-holder-republish.ts";
@@ -34,12 +34,46 @@ describe("issue 16533: a live holder re-publishes a record another process remov
 		const record = join(holdersRoot, sessionDir, `${process.pid}.json`);
 		const content = readFileSync(record, "utf8");
 		rmSync(holdersRoot, { recursive: true, force: true });
-		expect(await liveSessionHolders(sessionFile, SESSION_ID)).toEqual([]);
+		expect(existsSync(record)).toBe(false);
 
 		expect(republishLostHolderRecords()).toBe(1);
 
 		expect(readFileSync(record, "utf8")).toBe(content);
 		expect((await liveSessionHolders(sessionFile, SESSION_ID)).map(({ pid }) => pid)).toEqual([process.pid]);
+		hold.release();
+	});
+
+	it("puts a removed record back on its own, with no timer to run", async () => {
+		const { cwd, sessionFile } = heldSession();
+		const hold = await holdSessionFile(sessionFile, SESSION_ID, { cwd, expectExisting: true });
+		const holdersRoot = join(dirname(sessionFile), "session-holders");
+		const [sessionDir = ""] = readdirSync(holdersRoot);
+		const holderDir = join(holdersRoot, sessionDir);
+		const record = join(holderDir, `${process.pid}.json`);
+		const restored = Promise.withResolvers<void>();
+		const timeout = setTimeout(() => restored.reject(new Error("record was not put back within 5 s")), 5_000);
+		const probe = watch(holderDir, () => {
+			if (existsSync(record)) restored.resolve();
+		});
+		try {
+			unlinkSync(record);
+			await restored.promise;
+		} finally {
+			clearTimeout(timeout);
+			probe.close();
+		}
+
+		expect((await liveSessionHolders(sessionFile, SESSION_ID)).map(({ pid }) => pid)).toEqual([process.pid]);
+		hold.release();
+	});
+
+	it("never brings back a session whose directory was removed", async () => {
+		const { cwd, sessionFile } = heldSession();
+		const hold = await holdSessionFile(sessionFile, SESSION_ID, { cwd, expectExisting: true });
+		rmSync(dirname(sessionFile), { recursive: true, force: true });
+
+		expect(republishLostHolderRecords()).toBe(0);
+		expect(existsSync(dirname(sessionFile))).toBe(false);
 		hold.release();
 	});
 
