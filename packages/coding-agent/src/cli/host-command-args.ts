@@ -87,7 +87,7 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 			json = true;
 		} else if (flag === "--include-workers") {
 			includeWorkers = true;
-		} else if (flag === "--all" && subcommand === "status") {
+		} else if (flag === "--all" && (subcommand === "status" || subcommand === "stop")) {
 			all = true;
 		} else if (flag === "--kind" && subcommand === "shard-path" && (value === "p" || value === "i")) {
 			kind = value;
@@ -149,6 +149,8 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 	if (expectedGeneration !== undefined && drain)
 		return "Error: --expected-generation is for a hard stop, not --drain.";
 	if (immediate && drain) return "Error: --immediate is for a hard stop, not --drain.";
+	if (subcommand === "stop" && all && (drain || expectedGeneration !== undefined))
+		return "Error: --all stops every generation; it takes neither --drain nor --expected-generation.";
 	if (parsedWaitMs !== undefined && (!Number.isSafeInteger(parsedWaitMs) || parsedWaitMs <= 0)) {
 		return `Error: "${APP_NAME} host stop --wait-ms" needs a positive whole number of milliseconds.`;
 	}

@@ -2285,8 +2285,9 @@ owns the operation:
    successor) to reopen by path, so a session runs on one generation at a time. Opening a session by path
    through the successor while this host still runs it reaches this host's live runtime, never a second one.
    The host exits after its last session and machine terminal. The drain's bound is the handoff grace
-   (`SENPI_RPC_HANDOFF_GRACE_MS`, 10 minutes): past it the supervisor records `rpc-host-drain-overdue` and
-   no turn is ended.
+   (`SENPI_RPC_HANDOFF_GRACE_MS`, 10 minutes): past it the supervisor records `rpc-host-drain-overdue`. Past the
+   retirement deadline (`SENPI_RPC_HANDOFF_RETIRE_MS`, default three grace periods) the generation retires through
+   its ordinary shutdown, so it never runs on beside its successor (senpi#8511).
 
 The answer is exit 0 `{ action: "handover_completed" | "handover_pending", operationId, handover, ... }`: the
 host hands over before answering (`handover_pending` comes only from a host before senpi#8345, which waited
@@ -2430,13 +2431,21 @@ daemon the same way instead of each re-implementing the decision:
 senpi host ensure     [--json] [--launch-spec <file>] [--policy upgrade|fallback|never] [--socket <path>]
 senpi host status     [--json] [--include-workers] [--all] [--socket <path>]
 senpi host stop       [--json] [--drain [--instance <id>] [--wait-ms <n>] [--if-idle]] [--force] [--immediate]
-                      [--expected-generation <json>] [--socket <path>]
+                      [--expected-generation <json>] [--all] [--socket <path>]
 senpi host handoff    [--json] [--launch-spec <file>] [--socket <path>] [--allow-downgrade]
                       [--when idle --operation <id> --if-instance <id> --if-generation <n> --target-build <id>]
 senpi host shard-path --kind <p|i> --owner <id> [--root <dir>] [--json]
 senpi host gc         [--json] [--agent-dir <dir>]
 senpi host session <open|close|model|prompt|steer|abort|read|state|list|wait> ...   (see "Driving sessions from the CLI")
 ```
+
+`host stop --all [--force]` stops every live generation of the endpoint, not only the one the pointer names, under the
+endpoint lock (senpi#8511). Without `--force` every target generation must be proven empty: a published session
+claim refuses `sessions_live`, and a superseded generation (nothing can ask it) or a current one that does not answer
+its count refuses `sessions_unknown`, because a missing claim never proves a generation empty. The answer is
+`{ action: "stopped_all", stopped: [{ instanceId, pid, current }], unproven: [{ instanceId, pid }], socket }`; a
+generation whose identity cannot be proven is never signalled, and any `unproven` entry makes the answer exit 3
+`unknown_owner`. It takes neither `--drain` nor `--expected-generation`.
 
 `host stop --immediate` is an owner's stop: the supervisor sends its host child SIGTERM and SIGKILL after the ordinary
 5 s window, without the stall wait it gives a measurably stalled child on any other stop (senpi#7811). It is for a hard
@@ -4050,7 +4059,10 @@ arrival, with the start of the drain (senpi#5188). A client that connected after
    This is a soft grace, not an abort deadline or a delay before parking. At every expiry while the generation
    still drains it appends `{ kind: "rpc-host-drain-overdue", generation, drainingForMs }` to the endpoint's
    `crashes.jsonl` (the alarm host monitors read; it is not a death) and requests another drain pass. Sessions
-   still mid-turn or handling requests remain alive even beyond grace; no turn is cut short. Parkable sessions never wait for grace. A bare socket host has no supervisor grace timer,
+   still mid-turn or handling requests remain alive beyond grace until the retirement deadline
+   (`SENPI_RPC_HANDOFF_RETIRE_MS`, default three grace periods, counted from the start of the drain): then the
+   supervisor retires the generation through its ordinary shutdown (stop intent, SIGTERM, the bounded stall wait,
+   SIGKILL), whether the drain began with a handoff or with the loss of the public socket (senpi#8511). Parkable sessions never wait for grace. A bare socket host has no supervisor grace timer,
    but follows the same announce/park/settle sequence.
 5. Once every session has parked and its terminal records have drained, the generation exits even if an observer
    or client never voluntarily disconnects. Neither the normal idle timeout nor persistent-host mode can pin it.

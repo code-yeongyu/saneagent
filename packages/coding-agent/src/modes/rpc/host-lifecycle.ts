@@ -244,6 +244,7 @@ export async function runHostSupervisor(launch: SupervisorLaunch): Promise<void>
 		{ file: generation.childDrainRequestFile, sender: supervisorSender(instanceId) },
 		(drainingForMs) => recordDrainOverdue(paths.dir, instanceId, drainingForMs),
 		identity,
+		(drainingForMs) => void shutdown(`drain still running after ${drainingForMs}ms: retiring this generation`, 0),
 	);
 	const server = createPublicProxy({
 		internalSocket,
