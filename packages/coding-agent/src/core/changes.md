@@ -1,3 +1,40 @@
+## 2026-12-11 - A live session holder re-publishes a record another process removed (senpi#8510)
+
+### What changed
+
+- `packages/coding-agent/src/core/session-holders.ts`: `holdSessionFile()` registers each record it publishes with the new fork-only `session-holder-republish.ts`, which watches each held record's directory (and the session directory, for a removal of the whole `session-holders` tree) and puts a missing record back 250 ms after the removal settles. The put-back is asynchronous, recreates only the holder directories and never the session's own directory, and leaves a record another writer replaced alone; it stops once the last hold is released. A watch, not a repeating timer: a test that runs every pending timer never ends on a repeating one (`issue-3140-runtime-prewarm`).
+
+### Why
+
+- A record was published once at open and never checked again. When another process removed it (a second host opening and then unloading the same session took the emptied directory with it), nothing proved that the live process still held the session, and seat registries refused it until that process exited (oh-my-openagent#16533).
+
+### Why an extension could not handle it
+
+- Holder records are written and released inside core `holdSessionFile()`; an extension can neither see the record path nor rewrite it with the holder's identity.
+
+### Expected merge conflict zones
+
+- LOW: two added lines in `holdSessionFile()` around `publishHolderRecord` and the release path.
+
+## 2026-12-10 - A person-kind run cut by a planned host handoff continues on the successor (senpi#8500)
+
+### What changed
+
+- `packages/coding-agent/src/core/host-restart-continuation.ts`: `restartRelease` treats a `host-drain` hold among the session's holds as the record of a planned generation change and passes it to `restartVerdict`, which then continues a cut run whoever started it (a command-line or external delivery, or a typed prompt). A crash (no `host-drain`) keeps the senpi#7768 rule. `restartHoldData` takes the same flag.
+- `packages/coding-agent/src/core/agent-session.ts`: `_addInterruptedRunHold` passes whether the `host-drain` hold is present to `restartHoldData`.
+
+### Why
+
+- After an orderly handoff, a gateway-driven session whose run an external delivery started stayed under `interrupted-run`, and every later delivery was kept as a notice, until a person prompted it (oh-my-openagent#15674). The handoff is the host's own decision; the run should continue on the successor, still bounded by the senpi#7079 limit and the senpi#7449 provider-error rule and never over a person's Stop.
+
+### Why an extension could not handle it
+
+- The restart continuation decision runs inside `AgentSession` while the session binds on the successor, before any extension sees a turn; no extension hook can release the engine's interrupted-run hold on that path.
+
+### Expected merge conflict zones
+
+- LOW: `agent-session.ts` `_addInterruptedRunHold` (one call's arguments).
+
 ## 2026-11-20 - Stop wins while a peer resume is being admitted (senpi#7104)
 
 ### What changed

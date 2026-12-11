@@ -1,3 +1,21 @@
+## 2026-12-10 - Google per-user quota terminal errors (senpi#8487)
+
+### What changed
+
+- `packages/ai/src/utils/retry.ts`: "Monthly Google AI Ultra plan allowance reached" joins `QUOTA_EXHAUSTION_PATTERNS`, and "is not supported/available on the Google AI Ultra plan" joins `NON_QUOTA_NON_RETRYABLE_PATTERNS`. The new exported `GOOGLE_PLAN_RATE_LIMIT_MARKER` ("Per-minute limit on the Google AI Ultra plan") outranks both: `classifyErrorMessage` returns `retryable` and `isQuotaExhaustionMessage` returns false for a message that carries it.
+
+### Why
+
+- senpi#8485: the plan's monthly allowance is shared by all plan models and lasts until it resets, and a model or feature outside the plan is refused on every attempt, so retrying or falling back within the plan only burns the turn. Google words a per-minute burst limit as "Quota exceeded for quota metric ...PerMinute", which the generic `quota exceeded` pattern would treat as a spent account; the route's classifier marks that 429 so it stays retryable.
+
+### Why an extension could not handle it
+
+- The terminal-error classifier is the single shared retry authority in `packages/ai`.
+
+### Expected merge conflict zones
+
+- LOW: the ends of `QUOTA_EXHAUSTION_PATTERNS` and `NON_QUOTA_NON_RETRYABLE_PATTERNS` in `packages/ai/src/utils/retry.ts`.
+
 ## 2026-12-08 - Typed refresh errors keep the endpoint response (senpi#8386)
 
 ### What changed

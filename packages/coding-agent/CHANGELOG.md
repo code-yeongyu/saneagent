@@ -1,14 +1,24 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.11] - 2026-12-11
 
 ### Breaking Changes
 
 ### Added
 
+- A two-line footer extension example (`examples/extensions/two-line-footer/`) that keeps extension statuses at the right edge and elides long paths before dropping session details, by @stevenahhh ([#8482](https://github.com/code-yeongyu/senpi/pull/8482))
+- Google per-user quota (Google AI Ultra plan) provider, off by default: registered only when the host app sets `<PREFIX>GOOGLE_PER_USER_QUOTA=1` with its own `..._CLIENT_ID` and `..._CLIENT_SECRET`; tokens and the DPoP key live in the OS keyring (`Bun.secrets`), requests carry the app's `<product>/<version>` User-Agent (or `..._USER_AGENT`), and Google's 7-day grant asks for a new `/login` ([#8488](https://github.com/code-yeongyu/senpi/pull/8488))
+
 ### Changed
 
 ### Fixed
+
+- Stop runaway MCP resource-list calls that repeatedly switch between all servers and one named server, while still allowing a different lookup.
+- `senpi --hand` keeps at most 8 parked device transports: minting more device keys evicts the least recently served parked device, and that device returning on its original transport is refused at once instead of running or hanging ([#8361](https://github.com/code-yeongyu/senpi/pull/8361))
+- The bundled `protobufjs` moves to 7.6.6, which fixes advisories GHSA-vr58-973w-rrxh and GHSA-85hq-9rm8-3w8q ([#8492](https://github.com/code-yeongyu/senpi/pull/8492))
+- A run a command-line or external delivery started, cut by the host's own planned handoff, continues on the successor instead of waiting for a person ([#8501](https://github.com/code-yeongyu/senpi/pull/8501))
+- A process holding a session re-publishes its holder record when another process removed it, so holder proofs stop failing for long-running sessions ([#8510](https://github.com/code-yeongyu/senpi/pull/8510))
+- An rpc host generation still draining past `SENPI_RPC_HANDOFF_RETIRE_MS` (default three handoff grace periods), after a handoff or after losing its public socket, now retires instead of running beside its successor; `senpi host stop --all` stops every live generation of an endpoint and names each one ([#8511](https://github.com/code-yeongyu/senpi/issues/8511))
 
 ### Removed
 

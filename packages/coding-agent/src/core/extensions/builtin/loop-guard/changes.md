@@ -1,5 +1,23 @@
 # loop-guard changes
 
+## 2026-11-30 - stop repeated scoped and unscoped MCP resource discovery
+
+### What changed
+
+- The builtin loop guard recognizes repeated `mcp_list_resources` calls for the same named server interspersed with unscoped list calls. It counts exact argument variants, not tool-call IDs. Other tools and new server scopes remain available.
+
+### Why
+
+- Neither exact argument variant needs to repeat consecutively. The generic cycle detector could therefore keep issuing warnings without ever invoking the hard stop.
+
+### Why an extension could not handle it
+
+- The fix is entirely in the existing builtin extension, where the guard owns the tool preflight, recovery turn, and continuation hold. No agent-core or TODO policy change is required.
+
+### Expected merge conflict zones
+
+- The loop guard's detection union, notice admission, preflight escalation and notice formatting.
+
 ## 2026-12-06 - The loop guard ignores a delivered message (senpi#8229)
 
 ### What changed
