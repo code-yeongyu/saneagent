@@ -60,8 +60,9 @@ export function sweepDrain(host: RouterContext): Promise<void> {
 
 async function drainOnce(host: RouterContext): Promise<void> {
 	abandonOverduePreflights(host);
-	// An accepted open can still be constructing a runtime or binding.
-	if (host.activeRequests.has(undefined) || host.opensInFlight > 0) return;
+	// An accepted open can still be constructing a runtime or binding: the pass waits for it, except for the sessions
+	// whose late turn input was refused, which park now so their clients' reattach reaches the successor (senpi#8514).
+	if ((host.activeRequests.has(undefined) || host.opensInFlight > 0) && host.refusedParks.size === 0) return;
 	// Whether a transcript directory is gone is checked off the host thread (senpi#4565). A pass that cannot list the
 	// sessions failed as a whole, exactly like one whose verdicts throw: the drain timer retries it (senpi#2285).
 	let removed: ReadonlySet<string>;
@@ -71,17 +72,22 @@ async function drainOnce(host: RouterContext): Promise<void> {
 		process.stderr.write(`senpi rpc handoff drain pass failed, retrying: ${String(cause)}\n`);
 		return;
 	}
-	if (host.activeRequests.has(undefined) || host.opensInFlight > 0) return;
+	const opening = host.activeRequests.has(undefined) || host.opensInFlight > 0;
+	if (opening && host.refusedParks.size === 0) return;
+	const refused = new Set(host.refusedParks);
 	// A pass that failed as a whole is retried by the drain timer armed before it (senpi#2285).
 	const verdicts = readDrainVerdicts(
 		host.registry,
-		(sessionId) => requestInFlight(host, sessionId),
+		(sessionId) => (opening && !refused.has(sessionId)) || requestInFlight(host, sessionId),
 		sessionDirectoryRemovedIn(removed),
 	);
 	if (!verdicts) return;
+	// A refused session this pass did not park is busy again; the drain parks it once it settles, like any other.
+	for (const sessionId of refused) host.refusedParks.delete(sessionId);
 	holdDrainedTurns(host);
 	for (const sessionId of verdicts.gone) parkForHandoff(host, sessionId, "session_dir_removed");
 	for (const sessionId of verdicts.park) parkForHandoff(host, sessionId, "handoff_parked");
+	if (opening) return;
 	if (host.registry.size > 0 || host.parks.size > 0 || host.handoffParks > 0 || host.finalizations.size > 0) return;
 	// A drain ends no work: work outside the registry (machine terminals, senpi#6752) holds the host as a turn does.
 	if (!(host.canExitWhenEmpty?.() ?? true)) return;
@@ -123,7 +129,7 @@ function abandonOverduePreflights(host: RouterContext): void {
 	}
 }
 
-export function parkForHandoff(
+function parkForHandoff(
 	host: RouterContext,
 	sessionId: string,
 	reason: "handoff_parked" | "session_dir_removed",
@@ -176,7 +182,7 @@ export function sweepIdleSessions(host: RouterContext): Promise<void> {
  * A request the host still owes `sessionId` an outcome for. A `prompt` leaves `activeRequests` once its handler returns,
  * before its preflight starts the turn: until then only the binding's unsettled prompts show it (senpi#8057).
  */
-export function requestInFlight(host: RouterContext, sessionId: string): boolean {
+function requestInFlight(host: RouterContext, sessionId: string): boolean {
 	return host.activeRequests.has(sessionId) || (host.bindings.get(sessionId)?.pendingPrompts?.().length ?? 0) > 0;
 }
 

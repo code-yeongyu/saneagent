@@ -65,24 +65,30 @@ describe("senpi#8514 a draining generation past its handoff grace", () => {
 				},
 			);
 			const { sessionId } = opened(await rig.open("client", { cwd: dir, sessionPath }), 0);
+			const bystander = opened(await rig.open("client", { cwd: dir, sessionPath: join(dir, "bystander.jsonl") }), 1);
 			const turn = rig.turns.get(sessionPath);
 			if (turn === undefined) throw new Error("The rig created no turn for the session");
-			// A running turn keeps the session on this generation past the grace.
+			// A running turn keeps the session on this generation past the grace, and an open in flight holds every other
+			// park of the drain back (the holder the issue observed).
 			turn.start();
+			const host: { opensInFlight: number } = Reflect.get(rig.router, "context");
+			host.opensInFlight++;
 			await rig.router.beginDrain();
 			now = GRACE_MS;
 
 			// When: the turn ends, and the input arrives before any drain pass parks the now idle session.
 			turn.finish();
 			const response = await rig.send("client", { ...input, id: "late", sessionId } as RpcCommand & { id: string });
+			await rig.router.beginDrain();
 
 			// Then
 			expect(response).toMatchObject({ success: false, errorCode: "handoff_preflight_expired" });
 			expect(received.filter((command) => command.type === input.type)).toEqual([]);
 			await parked.promise;
-			expect(rig.recordsFor("client")).toContainEqual(
-				expect.objectContaining({ type: "session_closed", sessionId, reason: "handoff_parked", sessionPath }),
-			);
+			const closed = rig.recordsFor("client").filter((record) => record.type === "session_closed");
+			expect(closed).toEqual([expect.objectContaining({ sessionId, reason: "handoff_parked", sessionPath })]);
+			expect(closed.some((record) => record.sessionId === bystander.sessionId)).toBe(false);
+			host.opensInFlight--;
 			expect(await readFile(sessionPath, "utf8")).not.toContain(REFUSED);
 		},
 	);

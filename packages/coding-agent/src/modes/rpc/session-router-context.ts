@@ -130,6 +130,8 @@ export class RouterContext {
 	readonly handoffRetireMs: number;
 	/** When a drain pass first saw each open preflight, on `idleNow`'s clock: its own wait counts from here (senpi#8514). */
 	readonly preflightsSeenAt = new WeakMap<PromptPreflight, number>();
+	/** Idle sessions whose turn input this generation refused past its grace: the next drain pass parks them (senpi#8514). */
+	readonly refusedParks = new Set<string>();
 	/** A conditional drain admits no further requests, including on already accepted connections. */
 	conditionalDrain = false;
 
