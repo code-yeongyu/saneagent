@@ -231,6 +231,11 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
 				if (startMs === undefined) throw new Error("fixture child start time unreadable");
 				await writeJsonAtomic(r.generation.childPidFile, {
 					pid: r.hostPid,
+					// #3067: Linux reuse evidence is boot-relative ticks, never a shifted wall time.
+					osStart:
+						process.platform === "linux" && (identity === "same" || identity === "reused")
+							? String(BigInt(recorded.osStart) - (identity === "reused" ? 1n : 0n))
+							: null,
 					processStartTime:
 						identity === "unreadable" || identity === "unreadable-heartbeat-stopped"
 							? null
