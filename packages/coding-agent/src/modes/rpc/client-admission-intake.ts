@@ -45,8 +45,9 @@ export async function admitClientInput(
 	await this.ready;
 	this.hasIdentities ||= command.clientMessageId !== undefined || command.clientTurnId !== undefined;
 	// An id-less steer/follow_up is still made durable under a host-minted id, so a reopen restores it;
-	// that id is never answered back as the client's own. An id-less prompt keeps today's path.
-	const hostMinted = command.clientMessageId === undefined && command.type !== "prompt";
+	// that id is never answered back as the client's own. An id-less prompt keeps today's path, except on a draining
+	// generation, which may hold it for its successor and must make it durable to do so (senpi#8533).
+	const hostMinted = command.clientMessageId === undefined && (command.type !== "prompt" || this.session.drainHeld);
 	if (command.clientMessageId === undefined && !hostMinted) {
 		await invoke({ identity: {}, queued: () => {}, accepted: () => undefined });
 		return undefined;

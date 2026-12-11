@@ -1675,6 +1675,10 @@ export class AgentSession {
 	private _engineResumeWindow: boolean;
 	/** The one continuation a host restart owes this session has been made (senpi#7020). */
 	private _restartContinued = false;
+	/** senpi#8533: the hand-over of input a draining generation held, once its hold is released and the ledger restored. */
+	private _handOver = { drainReleased: false, inputRestored: false, ran: false };
+	/** Set by `holdAutomaticTurns`: this process drains the session for a successor. A reopened hold record never sets it. */
+	private _drainingHere = false;
 	private readonly _engineTurnHold: EngineTurnHold;
 	/** Consecutive policy refusals on one model (senpi#8003); two for different inputs mean the history is refused. */
 	private readonly _policyRefusals = new PolicyRefusalStreak();
@@ -6667,6 +6671,20 @@ export class AgentSession {
 				options?.preflightResult?.(true);
 				return;
 			}
+			if (origin === "person" && this._drainHoldsNextTurn()) {
+				// senpi#8533: the drained generation's last turn already settled. The input is journaled as queued input
+				// and the session parks with it; the successor's reopen restores it and runs it there.
+				const disposition = await this._admitQueuedInput(
+					text,
+					options?.images,
+					options?.streamingBehavior ?? "followUp",
+					options,
+				);
+				hold.accepted();
+				options?.promptDisposition?.(disposition);
+				options?.preflightResult?.(true);
+				return;
+			}
 			if (origin === "person") {
 				// The last run already settled; its notification-only agent_settled handlers must not hold a person's next
 				// input. Stop waiting on them (they keep running, logged as released) so this turn starts now (omo#11419).
@@ -6712,13 +6730,46 @@ export class AgentSession {
 		}
 	}
 
+	/** Whether a draining generation holds this session: input admitted now may be handed to its successor (senpi#8533). */
+	get drainHeld(): boolean {
+		return this._drainingHere;
+	}
+
+	/** Whether a draining generation holds this session with no run left that input could join (senpi#8533). */
+	private _drainHoldsNextTurn(): boolean {
+		return this.drainHeld && !this._isAgentRunActive;
+	}
+
+	/** Called by the RPC admission ledger once its queued input is restored into this session. */
+	queuedInputRestored(): void {
+		this._handOver.inputRestored = true;
+		this._runHandedOverInput();
+	}
+
+	/**
+	 * senpi#8533: input the previous generation held while it drained is this session's next turn here. It starts once
+	 * the drain hold is released and the ledger restored the input, in whichever order the two arrive, and only once.
+	 */
+	private _runHandedOverInput(): void {
+		const handOver = this._handOver;
+		if (!handOver.inputRestored || handOver.ran || this._drainingHere) return;
+		if (this.isStreaming || this.pendingMessageCount === 0) return;
+		const drainHold = this._engineTurnHold.getHold(HOST_DRAIN_HOLD_KEY) !== undefined;
+		if (!drainHold && !handOver.drainReleased) return;
+		handOver.ran = true;
+		// The held input is a person's: here it releases the drain hold exactly as it would have on arrival.
+		if (drainHold) this._engineTurnHold.release([HOST_DRAIN_HOLD_KEY], "input");
+		this._drainJoinedInput();
+	}
+
 	/** A person's input (prompt, steer, follow-up, answer) attends the session and releases what it holds. */
 	private _beginPersonInput(): void {
 		emitUserActivity(this, "prompt");
 		this._deadlineTracker.clearHold();
 		this._engineResumeWindow = false;
 		this._captureReleaseExtras();
-		this._engineTurnInput.begin({ consumeAtSettlement: this._stopHoldLive() });
+		// A draining generation's hold is released only on its successor (senpi#8533).
+		if (!this._drainingHere) this._engineTurnInput.begin({ consumeAtSettlement: this._stopHoldLive() });
 	}
 
 	/**
@@ -8500,6 +8551,7 @@ export class AgentSession {
 		return holdsKeepingPeerDelivery(
 			this._engineTurnHold.holds,
 			this._lifecycleBinding.controller.requiresHumanContinuation,
+			this._drainingHere,
 		);
 	}
 
@@ -8941,6 +8993,7 @@ export class AgentSession {
 	 * host and it parks when that turn settles. A person's input or resume_session releases the hold.
 	 */
 	holdAutomaticTurns(): void {
+		this._drainingHere = true;
 		// Its own key (senpi#7020): the successor releases exactly this hold, never an unattended hold the session had.
 		this._engineTurnHold.addHold("unattended", { key: HOST_DRAIN_HOLD_KEY });
 	}
@@ -8957,6 +9010,8 @@ export class AgentSession {
 		if (release === undefined) return;
 		if ("release" in release) {
 			this._engineTurnHold.release([...release.release], "resume_session");
+			this._handOver.drainReleased = release.release.includes(HOST_DRAIN_HOLD_KEY);
+			this._runHandedOverInput();
 			return;
 		}
 		if (release.interruptedRun) this._lifecycleBinding.controller.continueAfterRestart();
@@ -13863,7 +13918,7 @@ export class AgentSession {
 					this._humanInputAdmitted("answer");
 					// Under the parent's run pause the answer is held like every person input: nothing is released or run (senpi#3811).
 					// The runner captured the answer's person origin before this call, so prompt()'s run hold still holds it.
-					if (this._runHolds.inheritedOwner() === undefined) {
+					if (this._runHolds.inheritedOwner() === undefined && !this._drainingHere) {
 						this._captureReleaseExtras();
 						this._engineTurnInput.begin({ consumeAtSettlement: this._stopHoldLive() });
 						this._engineResumeWindow = false;

@@ -12,8 +12,12 @@ export function holdDrainedTurns(host: RouterContext): void {
 	for (const { sessionId, status } of host.registry.list()) {
 		if (status !== "open" || host.drainHeldSessions.has(sessionId)) continue;
 		const session = host.registry.peek(sessionId)?.runtime?.session;
-		if (session === undefined) continue;
 		host.drainHeldSessions.add(sessionId);
+		if (session === undefined) {
+			// senpi#8533: a worker-backed session has no in-process runtime to hold; it may still chain automatic turns here.
+			process.stderr.write(`senpi rpc handoff cannot hold automatic turns of ${sessionId}: no in-process runtime\n`);
+			continue;
+		}
 		try {
 			session.holdAutomaticTurns();
 		} catch (cause) {
