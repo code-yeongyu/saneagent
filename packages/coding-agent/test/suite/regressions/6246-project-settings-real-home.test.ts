@@ -161,3 +161,22 @@ describe("without the preload's canonicalization, as in a process a test spawns 
 		expect(refusedIn(home)(join(home, ".senpi", "settings.json"))).toThrow(RealAgentDirInTestError);
 	});
 });
+
+describe("the home the harness recorded is guarded beside the lookup (senpi#8527)", () => {
+	test("its config dir is refused when the lookup answers another home, as Bun does under a redirected HOME", () => {
+		const redirected = tempDir("senpi-8527-redirected-");
+		const account = tempDir("senpi-8527-account-");
+		const env = { ...underTest, SENPI_TEST_AGENT_DIR_GUARD_HOME: account };
+		const refused = (path: string) => () => assertSettingsWriteAllowedInTests(path, env, () => redirected);
+		expect(refused(join(account, ".senpi", "settings.json"))).toThrow(RealAgentDirInTestError);
+		expect(refused(join(redirected, ".senpi", "settings.json"))).toThrow(RealAgentDirInTestError);
+		expect(refused(join(account, "project", "settings.json"))).not.toThrow();
+	});
+
+	test("an empty recorded home adds no guarded directory", () => {
+		const home = tempDir("senpi-8527-home-");
+		const env = { ...underTest, SENPI_TEST_AGENT_DIR_GUARD_HOME: "" };
+		const inWorkingDir = join(process.cwd(), ".senpi", "settings.json");
+		expect(() => assertSettingsWriteAllowedInTests(inWorkingDir, env, () => home)).not.toThrow();
+	});
+});
