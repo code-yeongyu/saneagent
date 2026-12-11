@@ -114,5 +114,5 @@ describe.skipIf(process.platform === "win32")("senpi#8533: input held by a drain
 		expect(dataOf(await fresh.request({ id: "state", type: "get_state", sessionId: reopened }))).toMatchObject({
 			isStreaming: false,
 		});
-	}, 240_000);
+	});
 });

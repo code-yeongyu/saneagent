@@ -17,7 +17,9 @@ afterEach(() => {
 });
 
 async function drainedAfterOneTurn(): Promise<Harness> {
-	const h = await createHarness();
+	const h = await createHarness({
+		extensionFactories: [(pi) => pi.registerCommand("late-cmd", { description: "late", handler: async () => {} })],
+	});
 	harnesses.push(h);
 	h.setResponses([fauxAssistantMessage([fauxText("first")]), fauxAssistantMessage([fauxText("late")])]);
 	const unsubscribe = h.session.subscribe((event) => {
@@ -71,6 +73,34 @@ describe("senpi#8533: input reaching a drained session after its last turn settl
 		]);
 		expect(h.session.holds.map((hold) => hold.key)).toContain("host-drain");
 		expect(h.session.isSessionBusy).toBe(false);
+	});
+
+	// Input with no ledger record (an answer's follow-on carries no client id) and an extension command cannot be handed
+	// to the successor, so the drained session refuses them, naming the hand-over, instead of losing them at the park.
+	it.each([
+		["an id-less prompt", { text: "late", clientMessageId: undefined }],
+		["an extension command", { text: "/late-cmd", clientMessageId: "m-cmd" }],
+	])("%s is refused and starts no turn", async (_label, input) => {
+		const h = await drainedAfterOneTurn();
+		const queued: PreparedClientInput[] = [];
+		let late: Promise<unknown> | undefined;
+		const unsubscribe = h.session.subscribe((event) => {
+			if (event.type === "agent_idle" && late === undefined)
+				late = h.session.prompt(input.text, {
+					source: "rpc",
+					...(input.clientMessageId === undefined ? {} : { clientMessageId: input.clientMessageId }),
+					onQueuedInput: (prepared) => queued.push(prepared),
+				});
+		});
+		await h.session.prompt("first", { source: "rpc" });
+		await h.session.waitForIdle();
+		unsubscribe();
+
+		await expect(late).rejects.toThrow(/handing the session to its successor/);
+		await h.session.waitForIdle();
+		expect(h.faux.state.callCount).toBe(1);
+		expect(queued).toEqual([]);
+		expect(h.session.holds.map((hold) => hold.key)).toContain("host-drain");
 	});
 
 	// Only the process that drains holds input: a session reopened elsewhere with the drain's hold record on disk still

@@ -1679,8 +1679,12 @@ export class AgentSession {
 	private _engineResumeWindow: boolean;
 	/** The one continuation a host restart owes this session has been made (senpi#7020). */
 	private _restartContinued = false;
-	/** senpi#8533: the hand-over of input a draining generation held, once its hold is released and the ledger restored. */
-	private _handOver = { drainReleased: false, inputRestored: false, ran: false };
+	/**
+	 * senpi#8533: the hand-over of input a draining generation held. `reopenedDrained` is set when extension binding
+	 * finished (session_start handlers, default tools, the restart continuation) on a session that came back under the
+	 * drain hold; `inputRestored` when the ledger restored its queue.
+	 */
+	private _handOver = { reopenedDrained: false, inputRestored: false, ran: false };
 	/** Set by `holdAutomaticTurns`: this process drains the session for a successor. A reopened hold record never sets it. */
 	private _drainingHere = false;
 	private readonly _engineTurnHold: EngineTurnHold;
@@ -6721,7 +6725,13 @@ export class AgentSession {
 			}
 			if (origin === "person" && this._drainHoldsNextTurn()) {
 				// senpi#8533: the drained generation's last turn already settled. The input is journaled as queued input
-				// and the session parks with it; the successor's reopen restores it and runs it there.
+				// and the session parks with it; the successor's reopen restores it and runs it there. Only input with a
+				// client message id has a ledger record to restore, and an extension command cannot be queued at all, so
+				// either is refused here instead of being lost at the park.
+				if (options?.clientMessageId === undefined || this._isExtensionCommandText(text, options))
+					throw new Error(
+						"This host is handing the session to its successor; send the input again once the session reopens there.",
+					);
 				const disposition = await this._admitQueuedInput(
 					text,
 					options?.images,
@@ -6796,15 +6806,15 @@ export class AgentSession {
 
 	/**
 	 * senpi#8533: input the previous generation held while it drained is this session's next turn here. It starts once
-	 * the drain hold is released and the ledger restored the input, in whichever order the two arrive, and only once.
+	 * binding finished on a session reopened under the drain hold and the ledger restored the input, in whichever order
+	 * the two arrive, and only once.
 	 */
 	private _runHandedOverInput(): void {
 		const handOver = this._handOver;
-		if (!handOver.inputRestored || handOver.ran || this._drainingHere) return;
+		if (!handOver.inputRestored || !handOver.reopenedDrained || handOver.ran || this._drainingHere) return;
+		handOver.ran = true;
 		if (this.isStreaming || this.pendingMessageCount === 0) return;
 		const drainHold = this._engineTurnHold.getHold(HOST_DRAIN_HOLD_KEY) !== undefined;
-		if (!drainHold && !handOver.drainReleased) return;
-		handOver.ran = true;
 		// The held input is a person's: here it releases the drain hold exactly as it would have on arrival.
 		if (drainHold) this._engineTurnHold.release([HOST_DRAIN_HOLD_KEY], "input");
 		this._drainJoinedInput();
@@ -9058,8 +9068,6 @@ export class AgentSession {
 		if (release === undefined) return;
 		if ("release" in release) {
 			this._engineTurnHold.release([...release.release], "resume_session");
-			this._handOver.drainReleased = release.release.includes(HOST_DRAIN_HOLD_KEY);
-			this._runHandedOverInput();
 			return;
 		}
 		if (release.interruptedRun) this._lifecycleBinding.controller.continueAfterRestart();
@@ -13712,7 +13720,12 @@ export class AgentSession {
 		await Promise.all(bindingPromptReadiness);
 		if (this._lifecycleBinding.isRestored) await this._lifecycleBinding.refreshFacts();
 		if (this._lifecycleBinding.needsRestore) await this._lifecycleBinding.restore();
+		const reopenedDrained = this._engineTurnHold.getHold(HOST_DRAIN_HOLD_KEY) !== undefined;
 		this._continueAfterHostRestart();
+		if (reopenedDrained) {
+			this._handOver.reopenedDrained = true;
+			this._runHandedOverInput();
+		}
 	}
 
 	private _beginSessionStartSettlement(): () => void {
