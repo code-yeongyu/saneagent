@@ -124,7 +124,7 @@ export async function holdSessionFile(
 	const shared = holderRecordRefCounts.get(record) ?? 0;
 	if (shared === 0) {
 		publishHolderRecord(dir, record, identity);
-		keepHolderRecordPublished(record, identity, () => publishHolderRecord(dir, record, identity));
+		keepHolderRecordPublished(record, identity);
 		installExitCleanup();
 	}
 	holderRecordRefCounts.set(record, shared + 1);

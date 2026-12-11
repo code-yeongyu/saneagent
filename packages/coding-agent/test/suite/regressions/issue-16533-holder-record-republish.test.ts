@@ -36,7 +36,7 @@ describe("issue 16533: a live holder re-publishes a record another process remov
 		rmSync(holdersRoot, { recursive: true, force: true });
 		expect(existsSync(record)).toBe(false);
 
-		expect(republishLostHolderRecords()).toBe(1);
+		expect(await republishLostHolderRecords()).toBe(1);
 
 		expect(readFileSync(record, "utf8")).toBe(content);
 		expect((await liveSessionHolders(sessionFile, SESSION_ID)).map(({ pid }) => pid)).toEqual([process.pid]);
@@ -72,7 +72,7 @@ describe("issue 16533: a live holder re-publishes a record another process remov
 		const hold = await holdSessionFile(sessionFile, SESSION_ID, { cwd, expectExisting: true });
 		rmSync(dirname(sessionFile), { recursive: true, force: true });
 
-		expect(republishLostHolderRecords()).toBe(0);
+		expect(await republishLostHolderRecords()).toBe(0);
 		expect(existsSync(dirname(sessionFile))).toBe(false);
 		hold.release();
 	});
@@ -82,7 +82,7 @@ describe("issue 16533: a live holder re-publishes a record another process remov
 		const hold = await holdSessionFile(sessionFile, SESSION_ID, { cwd, expectExisting: true });
 		hold.release();
 
-		expect(republishLostHolderRecords()).toBe(0);
+		expect(await republishLostHolderRecords()).toBe(0);
 		expect(await liveSessionHolders(sessionFile, SESSION_ID)).toEqual([]);
 		expect(existsSync(sessionFile)).toBe(true);
 	});
