@@ -7,7 +7,7 @@ import { type BrandProfile, brandProfile, envValue } from "./core/brand.ts";
 import { findNearestParentConfigDir } from "./nearest-parent-config.ts";
 import { resolveInstallPath } from "./runtime-snapshot/marker.ts";
 import { spawnProcessSync } from "./utils/child-process.ts";
-import { AGENT_DIR_GUARD_PATH_FORMS_KEY, normalizePath } from "./utils/paths.ts";
+import { AGENT_DIR_GUARD_PATH_FORMS_KEY, foldAgentDirGuardCase, normalizePath } from "./utils/paths.ts";
 import { stripBom } from "./utils/text.ts";
 
 // =============================================================================
@@ -769,10 +769,14 @@ function isGuardPathForms(value: unknown): value is GuardPathForms {
 	return typeof value === "function";
 }
 
-/** The forms the test preload's canonicalization gives a path; without it, the absolute path as written. */
+/**
+ * The forms the test preload's canonicalization gives a path. A process a test spawns has no preload, and a hook may
+ * answer nothing: both compare the absolute path as written, case-folded where the file system is (senpi#8526).
+ */
 function guardPathForms(path: string): readonly string[] {
 	const installed: unknown = Reflect.get(globalThis, AGENT_DIR_GUARD_PATH_FORMS_KEY);
-	return isGuardPathForms(installed) ? installed(path) : [resolve(path)];
+	const forms = isGuardPathForms(installed) ? installed(path) : [];
+	return forms.length > 0 ? forms : [foldAgentDirGuardCase(resolve(path))];
 }
 
 /** Get the agent config directory (e.g., ~/.senpi/agent/) */

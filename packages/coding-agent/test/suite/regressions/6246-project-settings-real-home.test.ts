@@ -9,6 +9,7 @@ import {
 	RealAgentDirInTestError,
 } from "../../../src/config.ts";
 import { SettingsManager } from "../../../src/core/settings-manager.ts";
+import { AGENT_DIR_GUARD_PATH_FORMS_KEY } from "../../../src/utils/paths.ts";
 
 // senpi#6246: a settings-manager fixture (`npm:test-pkg`) landed in a real `~/.senpi/settings.json`, the PROJECT
 // settings path of a project rooted at the home directory, and broke every later session opened there.
@@ -123,5 +124,40 @@ describe("the account-home lookup runs only inside a guarded run (senpi#6246 rev
 
 		expect(() => assertSettingsWriteAllowedInTests(path, underTest, lookup)).toThrow(RealAgentDirInTestError);
 		expect(lookup).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("without the preload's canonicalization, as in a process a test spawns (senpi#8526)", () => {
+	const installed: unknown = Reflect.get(globalThis, AGENT_DIR_GUARD_PATH_FORMS_KEY);
+	const platform = Object.getOwnPropertyDescriptor(process, "platform");
+
+	afterEach(() => {
+		Reflect.set(globalThis, AGENT_DIR_GUARD_PATH_FORMS_KEY, installed);
+		if (platform) Object.defineProperty(process, "platform", platform);
+	});
+
+	function asSpawnedOn(os: NodeJS.Platform): void {
+		Reflect.deleteProperty(globalThis, AGENT_DIR_GUARD_PATH_FORMS_KEY);
+		Object.defineProperty(process, "platform", { ...platform, value: os });
+	}
+
+	test.each(["win32", "darwin"] as const)("a case variant of the config dir is refused on %s", (os) => {
+		const home = tempDir("senpi-8526-home-");
+		asSpawnedOn(os);
+		expect(refusedIn(home)(join(home.toUpperCase(), ".SENPI", "settings.json"))).toThrow(RealAgentDirInTestError);
+		expect(refusedIn(home)(join(home, "project", "settings.json"))).not.toThrow();
+	});
+
+	test("on a case-sensitive platform a case variant is another directory", () => {
+		const home = tempDir("senpi-8526-home-");
+		asSpawnedOn("linux");
+		expect(refusedIn(home)(join(home, ".SENPI", "settings.json"))).not.toThrow();
+		expect(refusedIn(home)(join(home, ".senpi", "settings.json"))).toThrow(RealAgentDirInTestError);
+	});
+
+	test("a hook that answers nothing leaves the path as written, never unguarded", () => {
+		const home = tempDir("senpi-8526-home-");
+		Reflect.set(globalThis, AGENT_DIR_GUARD_PATH_FORMS_KEY, () => []);
+		expect(refusedIn(home)(join(home, ".senpi", "settings.json"))).toThrow(RealAgentDirInTestError);
 	});
 });

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { windowsSystemEnvironment } from "../../support/windows-system-env.ts";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const fixtureRoots: string[] = [];
@@ -27,6 +28,7 @@ function fixture(input: { readonly selector?: string; readonly project?: boolean
 	const configDir = input.branded ? ".omo" : ".senpi";
 	if (input.project) mkdirSync(join(home, "project", configDir, "agent"), { recursive: true });
 	const env: NodeJS.ProcessEnv = {
+		...windowsSystemEnvironment(),
 		PATH: process.env.PATH,
 		HOME: home,
 		USERPROFILE: home,
@@ -146,5 +148,22 @@ describe("read-only agent-directory command", () => {
 			expect(result.stderr).toMatch(/^senpi test guard: refused the real agent directory [^\n]+\n$/);
 			expect(tree(box.home)).toEqual(before);
 		});
+
+		// senpi#8526: a spawned CLI has no test preload, and on a case-insensitive file system a case variant of the
+		// config directory is the same directory.
+		it.runIf(process.platform === "win32" || process.platform === "darwin")(
+			"refuses a case variant of the config directory",
+			() => {
+				const box = fixture({ branded: true });
+				box.env.SENPI_TEST_AGENT_DIR_GUARD = "1";
+				box.env.OMO_CODING_AGENT_DIR = join(box.home, ".OMO", "agent");
+				const before = tree(box.home);
+				const result = run(entry, box);
+				expect(result.status, result.stderr).toBe(1);
+				expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, code: "selection_failed" });
+				expect(result.stderr).toMatch(/^senpi test guard: refused the real agent directory [^\n]+\n$/);
+				expect(tree(box.home)).toEqual(before);
+			},
+		);
 	});
 });
