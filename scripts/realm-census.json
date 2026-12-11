@@ -9434,6 +9434,14 @@
 			"class": "per-copy-safe",
 			"reason": "warn-once or report-once dedupe; a split only repeats a diagnostic"
 		},
+		"packages/coding-agent/src/modes/rpc/host-supervisor-log.ts#processLine": {
+			"class": "per-copy-safe",
+			"reason": "fd-2 line state of the one copy a supervisor or host child installs its log prefix from at entry"
+		},
+		"packages/coding-agent/src/modes/rpc/host-supervisor-log.ts#processPrefix": {
+			"class": "per-copy-safe",
+			"reason": "the generation a supervisor or host child names once at entry; no second engine copy runs in either process"
+		},
 		"packages/coding-agent/src/modes/rpc/internal-bootstrap.ts#internalHostBootstrap": {
 			"class": "per-copy-safe",
 			"reason": "one-shot host bootstrap result of the internal host process entry"

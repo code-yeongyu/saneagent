@@ -88,7 +88,7 @@ describe.skipIf(process.platform === "win32")("senpi#8515: the shared host stder
 			agentDir: qa.agentDir,
 			hostArgs: [...GENERATION_HOST_ARGS, "--session-runtime", "in-process", "--extension", extension],
 			env: generationEnv(qa),
-			_test: { readinessTimeoutMs: 60_000, launch: supervisorLaunch },
+			_test: { readinessTimeoutMs: 20_000, launch: supervisorLaunch },
 		};
 		const openSession = async (name: string) => {
 			const peer = await JsonlPeer.connect(qa.socket);
@@ -109,13 +109,19 @@ describe.skipIf(process.platform === "win32")("senpi#8515: the shared host stder
 		const paths = createHostDaemonPaths({ socket: qa.socket, agentDir: qa.agentDir });
 		const probesOf = (text: string, gen: string) =>
 			parseLog(text).lines.filter((line) => line.gen === gen && line.text.startsWith("8515 probe"));
-		const text = await logState(paths.stderrLog, (log) => gens.every((gen) => probesOf(log, gen).length >= 2), 60_000);
+		const text = await logState(
+			paths.stderrLog,
+			(log) => gens.every((gen) => probesOf(log, gen).length >= 2),
+			20_000,
+		);
 		const { lines, unprefixed } = parseLog(text);
 
 		expect(unprefixed).toEqual([]);
 		expect(new Set(gens).size).toBe(2);
 		const childPids = gens.map((gen) => {
-			const ready = lines.filter((line) => line.gen === gen && line.text.startsWith("senpi rpc host ready on unix://"));
+			const ready = lines.filter(
+				(line) => line.gen === gen && line.text.startsWith("senpi rpc host ready on unix://"),
+			);
 			expect(ready).toHaveLength(1);
 			const probes = probesOf(text, gen);
 			expect(probes.map((line) => line.text)).toEqual(["8515 probe first line", "8515 probe second line"]);
@@ -125,5 +131,5 @@ describe.skipIf(process.platform === "win32")("senpi#8515: the shared host stder
 			return probes[0]?.pid;
 		});
 		expect(childPids[0]).not.toBe(childPids[1]);
-	}, 180_000);
+	});
 });

@@ -81,7 +81,8 @@ export async function startHost(
 	// Always O_APPEND: a fresh start's offset-based writes would overwrite what a later generation appended (senpi#8515).
 	const fresh = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_APPEND;
 	const stderr = await open(paths.stderrLog, generation === 0 ? fresh : "a", 0o600);
-	if (notKept !== undefined) await stderr.write(prefixLines(`${notKept}\n`, () => hostLogPrefix(instanceId, process.pid)));
+	if (notKept !== undefined)
+		await stderr.write(prefixLines(`${notKept}\n`, () => hostLogPrefix(instanceId, process.pid)));
 	let pidFile: DaemonPidFile | undefined;
 	let child: ReturnType<typeof spawn> | undefined;
 	let exitedEarly: ChildExit | undefined;
