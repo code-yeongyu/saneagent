@@ -27,7 +27,18 @@ export interface StopAllResult {
 	readonly unproven: readonly { readonly instanceId: string; readonly pid: number }[];
 }
 
-/** Signals every proven live generation of this endpoint. The caller holds the ensure lock and owns the occupancy gate. */
+/**
+ * Whether any live generation still claims a session. The public socket reaches only the current generation, so a
+ * superseded one is judged by the session claims it published in `reservations/`, which need no answer from it.
+ */
+export async function anyGenerationClaimsSessions(paths: HostDaemonPaths): Promise<boolean> {
+	return (await readGenerationRows(paths)).some((row) => row.sessions > 0);
+}
+
+/**
+ * Signals every proven live generation of this endpoint. The caller holds the ensure lock and has already refused an
+ * occupied endpoint (every generation, not only the current one) unless forced.
+ */
 export async function stopAllGenerations(
 	paths: HostDaemonPaths,
 	socket: string,

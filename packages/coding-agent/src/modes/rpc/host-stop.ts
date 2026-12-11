@@ -30,7 +30,7 @@ import { isIdentityRefusal, probeOrIdentityRefusal } from "./host-identity-refus
 import type { RpcEndpointAuthErrorCode } from "./rpc-auth-proof.ts";
 import { rpcKeyRoot, withRpcKeyRoot } from "./rpc-auth-client.ts";
 import type { HostProtocolInfo } from "./host-protocol-info.ts";
-import { type StopAllResult, stopAllGenerations } from "./host-stop-all.ts";
+import { anyGenerationClaimsSessions, type StopAllResult, stopAllGenerations } from "./host-stop-all.ts";
 import { type DrainHostResult, drainHost } from "./host-stop-drain.ts";
 import { compareStopGeneration, type HostStopGeneration } from "./host-stop-generation.ts";
 import { writeStopIntent } from "./host-stop-intent.ts";
@@ -190,6 +190,9 @@ async function stopAllLocked(options: StopAllHostsOptions): Promise<StopAllResul
 	if (isIdentityRefusal(sessions)) return { action: "refuse", reason: sessions.refused, detail: sessions.detail };
 	const refusal = occupancyRefusal(options.force === true, host !== undefined, sessions);
 	if (refusal !== undefined) return refusal;
+	// The probes reach only the current generation: a superseded one that still holds sessions refuses the stop too.
+	if (options.force !== true && (await anyGenerationClaimsSessions(paths)))
+		return { action: "refuse", reason: "sessions_live" };
 	return stopAllGenerations(paths, options.socket, {
 		signal: signalGeneration,
 		...(options.immediate === true && { immediate: true }),

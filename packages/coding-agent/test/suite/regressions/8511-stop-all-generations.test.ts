@@ -1,11 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createHostDaemonPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
 import { writeHostRegistration } from "../../../src/modes/rpc/host-daemon-registration.ts";
+import { reservationFile } from "../../../src/modes/rpc/host-reservations.ts";
 import { stopAllHosts } from "../../../src/modes/rpc/host-stop.ts";
 import { readProcessStartTime } from "../../../src/utils/process-identity.ts";
 
@@ -31,6 +32,49 @@ async function liveGeneration(): Promise<{ child: ChildProcess; pid: number; pro
 	const processStartTime = (await readProcessStartTime(pid, process.platform, 5_000)) as string;
 	return { child, pid, processStartTime };
 }
+
+// The public socket only reaches the successor: an idle successor must not authorize killing a predecessor that still
+// holds sessions (review of #8512). Its claims in reservations/ are what prove it occupied.
+it.skipIf(process.platform === "win32")(
+	"refuses without force while a superseded generation still claims a session",
+	async () => {
+		const socket = join(root, "rpc.sock");
+		const paths = createHostDaemonPaths({ socket, agentDir: root });
+		const predecessor = await liveGeneration();
+		const successor = await liveGeneration();
+		for (const [instanceId, generation, host] of [
+			["predecessor", 1, predecessor],
+			["successor", 2, successor],
+		] as const) {
+			await writeHostRegistration(paths, {
+				socket,
+				instanceId,
+				generation,
+				record: { pid: host.pid, processStartTime: host.processStartTime },
+				launchProfileId: "test",
+			});
+		}
+		const sessionPath = join(root, "held.jsonl");
+		await mkdir(paths.reservationsDir, { recursive: true });
+		await writeFile(
+			reservationFile(paths.reservationsDir, sessionPath),
+			JSON.stringify({
+				instanceId: "predecessor",
+				pid: predecessor.pid,
+				processStartTime: predecessor.processStartTime,
+				sessionPath,
+				attached: false,
+			}),
+		);
+
+		const result = await stopAllHosts({ socket, agentDir: root, timeoutMs: 1_000 });
+
+		expect(result).toMatchObject({ action: "refuse", reason: "sessions_live" });
+		expect([predecessor, successor].every(({ child }) => child.exitCode === null && child.signalCode === null)).toBe(
+			true,
+		);
+	},
+);
 
 it.skipIf(process.platform === "win32")(
 	"stops the superseded generation beside the current one and names both",
