@@ -307,10 +307,8 @@ export async function expandMcpResourceMentions(
 		}
 		try {
 			const body = await readMcpResourceAsText(entry, uri);
-			expanded = expanded.replace(
-				mention,
-				`<mcp-resource server="${serverName}" uri="${uri}">\n${body}\n</mcp-resource>`,
-			);
+			const block = `<mcp-resource server="${serverName}" uri="${uri}">\n${body}\n</mcp-resource>`;
+			expanded = expanded.replace(mention, () => block);
 		} catch (error) {
 			if (
 				error instanceof McpMrtrError &&
