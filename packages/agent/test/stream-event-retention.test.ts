@@ -86,7 +86,7 @@ describe("streamed event retention (oh-my-openagent#16561)", () => {
 		}
 		await reached(3001);
 		// A WeakRef keeps its target alive until the job that created it ends.
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		await new Promise((resolve) => setImmediate(resolve));
 		collectGarbage();
 		collectGarbage();
 		expect(first.deref()).toBeUndefined();
