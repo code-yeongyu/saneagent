@@ -1,7 +1,7 @@
 import { getEventListeners } from "node:events";
 import type { AssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
-import { createAbortion } from "../../src/core/egress/device-proxy-waits.ts";
+import { untilAborted } from "../../src/core/egress/device-proxy-waits.ts";
 import { storeFixture } from "./device-proxy-doubles.ts";
 import { fauxModel, handOf, probeUntilSettled, rig, transcript } from "./device-proxy-fixture.ts";
 
@@ -74,10 +74,9 @@ describe("device-proxy egress: liveness over an unreliable events stream (CK9; d
 		expect(hand.openReaders()).toBe(0);
 	});
 
-	it("adds one abort listener per signal however many waits race it", () => {
+	it("leaves no abort listener behind however many waits settled on one signal", async () => {
 		const controller = new AbortController();
-		const abortion = createAbortion();
-		for (let wait = 0; wait < 50; wait++) void abortion(controller.signal);
-		expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
+		for (let wait = 0; wait < 50; wait++) await untilAborted(Promise.resolve(wait), controller.signal);
+		expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
 	});
 });
