@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import { Worker } from "node:worker_threads";
 import { INTERNAL_KEY_STDIN_ENV } from "./host-identity-env.ts";
+import { installSupervisedHostLogPrefix } from "./host-supervisor-log.ts";
 
 const INTERNAL_KEY_DEADLINE_MS = 2000;
 // Runs on its own thread: a launcher that keeps stdin open without sending the key leaves the main thread blocked in
@@ -57,9 +58,14 @@ function bootstrap(): InternalHostBootstrap | undefined {
 	if (process.platform === "win32" || process.env[INTERNAL_KEY_STDIN_ENV] !== "1") return undefined;
 	// Launchers forward stdin; only the engine consumes it. Descendants must never bootstrap again.
 	delete process.env[INTERNAL_KEY_STDIN_ENV];
+	// This process's first stderr lines are written here, into its generation's shared log (senpi#8515).
+	installSupervisedHostLogPrefix();
 	const key = Buffer.alloc(32);
 	const deadline = Date.now() + INTERNAL_KEY_DEADLINE_MS;
 	const keyWorker = armKeyDeadline();
+	// senpi#4853: the read below blocks with no bound of its own; only a running deadline Worker bounds it, so its
+	// readiness is required before the read, not after it.
+	keyWorker.parked();
 	const pause = new Int32Array(new SharedArrayBuffer(4));
 	let offset = 0;
 	let lifetimeFd: number | undefined;
@@ -92,7 +98,6 @@ function bootstrap(): InternalHostBootstrap | undefined {
 	// Runs on success and failure alike: descendants must inherit /dev/null, never the key pipe. fd 0 is free between
 	// the close and the open, and the lowest free descriptor goes to whichever thread opens next. Require this Worker's
 	// readiness before the swap and release it only after restoration; unrelated allocators remain a separate race.
-	keyWorker.parked();
 	fs.closeSync(0);
 	const restored = fs.openSync("/dev/null", "r");
 	keyWorker.release();

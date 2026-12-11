@@ -2,13 +2,15 @@
  * HOW a supervisor leaves without ending work: the handoff drain (SIGUSR1 to its child, a soft grace
  * that never kills busy sessions), the watch that turns a lost public entry into a drain, and the win32
  * identity watchdog that notices a child gone without an exit event. Split out of `host-lifecycle.ts`,
- * which keeps the supervisor's orchestration (senpi#2566). Nothing here sends a terminating signal.
+ * which keeps the supervisor's orchestration (senpi#2566). Nothing here sends a terminating signal: a drain past
+ * its retirement deadline hands the generation to the supervisor's ordinary shutdown (senpi#8511).
  */
 import type { ChildProcess } from "node:child_process";
 import { readProcessStartTime } from "../../utils/process-identity.ts";
+import { type ChildPresenceProbe, HostChildIdentity, signalProvenChild } from "./host-child-identity.ts";
 import { type HostStopSender, recordHostCrash } from "./host-crash-record.ts";
 import type { HostGenerationPaths } from "./host-daemon-paths.ts";
-import { DEFAULT_HANDOFF_GRACE_MS, HANDOFF_GRACE_MS_ENV, parseIdleExitMs } from "./host-lifecycle-policy.ts";
+import { handoffGraceMs, handoffRetireMs } from "./host-lifecycle-policy.ts";
 import { watchDrainRequest, writeDrainRequest, writeDrainWatch } from "./host-stop-intent.ts";
 import { type SupersessionPointer, watchForSupersession } from "./host-supersession.ts";
 import { errorMessage, supervisorLog } from "./host-supervisor-log.ts";
@@ -17,16 +19,20 @@ import type { SocketFileIdentity } from "./socket-ownership.ts";
 export class SupervisorDrain {
 	private draining = false;
 	private graceTimer: ReturnType<typeof setTimeout> | undefined;
+	private retireTimer: ReturnType<typeof setTimeout> | undefined;
 	private readonly child: ChildProcess;
 	private readonly shuttingDown: () => boolean;
 	private readonly beginStopping: () => void;
 	private readonly relay: { readonly file: string; readonly sender: HostStopSender } | undefined;
 	private readonly overdue: ((drainingForMs: number) => void) | undefined;
+	private readonly identity: ChildPresenceProbe;
+	private readonly retire: ((drainingForMs: number) => void) | undefined;
 
 	/**
 	 * `relay` is the child's drain-request file (host-stop-intent.ts): the one way to reach a child
 	 * on every platform. Without it the request is the POSIX signal alone. `overdue` hears every grace
-	 * period the child is still draining (senpi#7098).
+	 * period the child is still draining (senpi#7098). `identity` proves the pid before SIGUSR1 (senpi#7525). `retire`
+	 * hears the retirement deadline pass while the child still drains, once (senpi#8511).
 	 */
 	constructor(
 		child: ChildProcess,
@@ -34,7 +40,11 @@ export class SupervisorDrain {
 		beginStopping: () => void = () => {},
 		relay?: { readonly file: string; readonly sender: HostStopSender },
 		overdue?: (drainingForMs: number) => void,
+		identity: ChildPresenceProbe = new HostChildIdentity(child.pid),
+		retire?: (drainingForMs: number) => void,
 	) {
+		this.retire = retire;
+		this.identity = identity;
 		this.child = child;
 		this.shuttingDown = shuttingDown;
 		this.beginStopping = beginStopping;
@@ -56,8 +66,9 @@ export class SupervisorDrain {
 		this.draining = true;
 		this.beginStopping();
 		supervisorLog("draining into the next generation");
-		const graceMs = parseIdleExitMs(process.env[HANDOFF_GRACE_MS_ENV]) ?? DEFAULT_HANDOFF_GRACE_MS;
+		const graceMs = handoffGraceMs(process.env);
 		this.armGrace(graceMs, graceMs);
+		this.armRetirement(handoffRetireMs(process.env));
 		// The listening handle is deliberately NOT closed: libuv unlinks a pipe's bound NAME when it
 		// closes, and after a handoff that name is the successor's entry. Nothing can reach this
 		// listener by path any more (the rename moved the name), and the accept guard turns away
@@ -68,6 +79,23 @@ export class SupervisorDrain {
 
 	stop(): void {
 		if (this.graceTimer) clearTimeout(this.graceTimer);
+		if (this.retireTimer) clearTimeout(this.retireTimer);
+	}
+
+	/**
+	 * An overdue drain is not a resting state: a predecessor whose child cannot settle (stalled, wedged, or never told)
+	 * would otherwise hold every session beside its successor indefinitely (21 h measured, senpi#8511).
+	 */
+	private armRetirement(retireMs: number): void {
+		if (this.retire === undefined) return;
+		const retire = this.retire;
+		this.retireTimer = setTimeout(() => {
+			const { child } = this;
+			if (this.shuttingDown() || child.exitCode !== null || child.signalCode !== null) return;
+			supervisorLog(JSON.stringify({ event: "handoff_retire_deadline", drainingForMs: retireMs }));
+			retire(retireMs);
+		}, retireMs);
+		this.retireTimer.unref();
 	}
 
 	/** Every expiry while the child still runs is reported and re-asks for a drain; nothing is ever cut short. */
@@ -109,11 +137,7 @@ export class SupervisorDrain {
 		}
 		// win32 has no SIGUSR1; on POSIX it stays the immediate wake ahead of the next poll of the relay.
 		if (process.platform === "win32") return;
-		try {
-			process.kill(child.pid, "SIGUSR1");
-		} catch (cause) {
-			supervisorLog(`could not ask the host to drain: ${errorMessage(cause)}`);
-		}
+		void signalProvenChild(child, this.identity, "SIGUSR1");
 	}
 }
 

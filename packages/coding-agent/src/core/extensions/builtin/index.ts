@@ -6,6 +6,7 @@ import anthropicWebSearchExtension from "./anthropic-web-search/index.ts";
 import askUserExtension from "./ask-user/index.ts";
 import bashTimeoutExtension from "./bash-timeout/index.ts";
 import btwExtension from "./btw/index.ts";
+import stopExtension from "./stop/index.ts";
 import cacheKeepAliveExtension from "./cache-keepalive/index.ts";
 import chatReplyScrubExtension from "./chat-reply-scrub/index.ts";
 import compactionExtension from "./compaction/index.ts";
@@ -47,6 +48,7 @@ import repositoryIdentityExtension from "./repository-identity.ts";
 import piRulesExtension from "./rules/index.ts";
 import scheduleExtension from "./schedule/index.ts";
 import serviceTierExtension from "./service-tier.ts";
+import sessionLivenessExtension from "./session-liveness/index.ts";
 import terminalExtension from "./terminal/index.ts";
 import todowriteExtension from "./todotools/index.ts";
 import toolPairGuardExtension from "./tool-pair-guard/index.ts";
@@ -54,16 +56,25 @@ import toolSearchExtension from "./tool-search/index.ts";
 import tpsExtension from "./tps.ts";
 import ttsrExtension from "./ttsr/index.ts";
 import vertexModelGardenExtension from "./vertex-model-garden/index.ts";
+import googlePerUserQuotaExtension from "./google-per-user-quota/index.ts";
 import videoInExtension from "./video-in/index.ts";
 import webfetchExtension from "./webfetch/index.ts";
 import websearchExtension from "./websearch/index.ts";
+import { globalDefaultExtensionIds } from "./global-default-extension-ids.ts";
 
 export interface BuiltinExtensionFactory {
 	id: string;
 	factory: ExtensionFactory;
+	/** Internal builtins this one needs; the loader loads them whenever this one is selected. */
+	requires?: readonly string[];
+	/**
+	 * Not selectable: `enabledBuiltinExtensions` / `disabledBuiltinExtensions` never name it. It loads exactly when a
+	 * selected builtin `requires` it, at its own position in this list.
+	 */
+	internal?: true;
 }
 
-export const globalDefaultExtensionIds = ["diff", "files", "prompt-url-widget", "tps"] as const;
+export { globalDefaultExtensionIds };
 
 export const globalDefaultExtensionFactories = {
 	diff: diffExtension,
@@ -84,15 +95,19 @@ export const builtinExtensions: BuiltinExtensionFactory[] = [
 	{ id: "hooks", factory: hooksExtension },
 	{ id: "permission-system", factory: permissionSystemExtension },
 	{ id: "gpt-apply-patch", factory: gptApplyPatchExtension },
+	// Internal, required by herdr and todowrite. Ahead of every builtin that publishes liveness (ask-user is the
+	// first), so its session_start fold is listening before any owner re-publishes its state there, whichever of
+	// its consumers is selected; behind the guards and policy above, which keep the first veto.
+	{ id: "session-liveness", factory: sessionLivenessExtension, internal: true },
 	{ id: "ask-user", factory: askUserExtension },
-	{ id: "herdr", factory: herdrExtension },
+	{ id: "herdr", factory: herdrExtension, requires: ["session-liveness"] },
 	{ id: "imagegen", factory: imageGenExtension },
 	// Follows imagegen so the native injector's bypass wiring observes the registered client tool.
 	{ id: "openai-image-gen", factory: openaiImageGenExtension },
 	{ id: "prompt-preset", factory: promptPresetExtension },
 	// Follows prompt-preset (both key on the prompt surface) so later message_end handlers see the scrubbed reply.
 	{ id: "chat-reply-scrub", factory: chatReplyScrubExtension },
-	{ id: "todowrite", factory: todowriteExtension },
+	{ id: "todowrite", factory: todowriteExtension, requires: ["session-liveness"] },
 	{ id: "redraws", factory: redrawsExtension },
 	{ id: "anthropic-web-search", factory: anthropicWebSearchExtension },
 	{ id: "anthropic-bash", factory: anthropicBashExtension },
@@ -122,6 +137,8 @@ export const builtinExtensions: BuiltinExtensionFactory[] = [
 	{ id: "nested-agents-md", factory: nestedAgentsMdExtension },
 	{ id: "rules", factory: piRulesExtension },
 	{ id: "goal", factory: goalExtension },
+	// One stop for everything the session owns (oh-my-openagent#14390); owners answer `session_stop`, so order is not load-bearing.
+	{ id: "stop", factory: stopExtension },
 	{ id: "loop", factory: loopExtension },
 	// Durable counterpart of `loop`: writes job files a separate `senpi schedule run` fires later.
 	{ id: "schedule", factory: scheduleExtension },
@@ -142,6 +159,7 @@ export const builtinExtensions: BuiltinExtensionFactory[] = [
 	// Provider-only lane beside the other provider registrations; no hooks, so order is not load-bearing.
 	{ id: "vertex-model-garden", factory: vertexModelGardenExtension },
 	{ id: "cmd-cli", factory: cmdCliExtension },
+	{ id: "google-per-user-quota", factory: googlePerUserQuotaExtension },
 	// Config reload follows settings-dependent builtins so reloads rebuild their resolved settings before catalog feeders observe them.
 	{ id: "config-reload", factory: configReloadExtension },
 	// Shared catalog wiring loads before MCP, which feeds its tools into the shared catalog as the final builtin.

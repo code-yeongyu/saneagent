@@ -1,3 +1,4 @@
+import { projectTrustFilePath } from "../../../project-executable-settings.ts";
 import { getAgentDir } from "../../../../config.ts";
 import { getFileContentRevision } from "../../../../utils/paths.ts";
 import {
@@ -226,21 +227,27 @@ function settingsFingerprint(path: string): string {
 
 let cachedCursorCliOauthManager: { cwd: string; key: string; manager: SettingsManager } | undefined;
 
-/** Load global and project settings afresh, with env values taking final precedence. */
-export function loadCursorCliOauthProviderSettingsFromDisk(cwd: string): CursorCliOauthProviderSettings {
+/**
+ * Load global and project settings afresh, with env values taking final precedence. Project settings count only when
+ * `projectTrusted` (the caller's decided trust); a caller with no trust source passes false.
+ */
+export function loadCursorCliOauthProviderSettingsFromDisk(
+	cwd: string,
+	projectTrusted: boolean,
+): CursorCliOauthProviderSettings {
 	// fallbackEligible() calls this per candidate probe during retry-fallback; a fresh
 	// SettingsManager per call drove locked disk reads hundreds of times per provider
 	// error. Cache the manager by (cwd, settings content revision) and re-apply env live.
 	const agentDir = getAgentDir();
-	const key = `${cwd}|${settingsFingerprint(getSettingsPath(cwd, agentDir, "global"))}|${settingsFingerprint(
+	const key = `${cwd}|${projectTrusted ? "trusted" : "untrusted"}|${settingsFingerprint(getSettingsPath(cwd, agentDir, "global"))}|${settingsFingerprint(
 		getSettingsPath(cwd, agentDir, "project"),
-	)}`;
+	)}|${settingsFingerprint(projectTrustFilePath(agentDir))}`;
 	let settingsManager =
 		cachedCursorCliOauthManager?.cwd === cwd && cachedCursorCliOauthManager.key === key
 			? cachedCursorCliOauthManager.manager
 			: undefined;
 	if (!settingsManager) {
-		settingsManager = SettingsManager.create(cwd, agentDir);
+		settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted });
 		cachedCursorCliOauthManager = { cwd, key, manager: settingsManager };
 	}
 	const global = settingsManager.getGlobalSettings() as SettingsWithCursorCliOauthProvider;

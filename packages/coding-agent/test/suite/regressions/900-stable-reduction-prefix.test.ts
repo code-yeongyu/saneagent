@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readContextReductionState } from "../../../src/core/extensions/builtin/compaction/context-reduction-state.ts";
-import { estimateTotalTokens } from "../../../src/core/extensions/builtin/compaction/overflow-retry.ts";
+import { estimateTotalTokens } from "../../../src/core/compaction/overflow-retry.ts";
 import { convertToLlm } from "../../../src/core/messages.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import { createReductionHarness, renderReduction } from "../../support/context-reduction-fixture.ts";
@@ -79,9 +79,9 @@ function render(h: Harness) {
 	return renderReduction(h);
 }
 
-function frontierRecords(h: Harness) {
+async function frontierRecords(h: Harness) {
 	let previous = "";
-	return h.sessionManager.getBranch().filter((entry) => {
+	return (await h.sessionManager.getBranch()).filter((entry) => {
 		if (entry.type !== "custom" || entry.customType !== stateType) return false;
 		const state = readContextReductionState(entry.data);
 		if (!state) return false;
@@ -100,16 +100,16 @@ function bytes(value: unknown) {
 describe("stable request-local reduction prefix", () => {
 	it.each(["write", "read"])("keeps every previously sent byte until a block step with %s results", async (name) => {
 		const h = await harness();
-		vi.spyOn(h.session, "getContextUsage").mockReturnValue({ tokens: 55_000, contextWindow: window, percent: 55 });
+		vi.spyOn(h.session, "getContextUsage").mockResolvedValue({ tokens: 55_000, contextWindow: window, percent: 55 });
 		append(h, history(name));
 		let previous = await render(h);
-		let records = frontierRecords(h).length;
+		let records = (await frontierRecords(h)).length;
 		let stable = 0;
 		let steps = 0;
 		for (let turn = 0; turn < 40; turn++) {
 			append(h, pair(100 + turn, name === "read" ? "read" : turn % 4 === 0 ? "read" : "write", 300));
 			const current = await render(h);
-			const nextRecords = frontierRecords(h).length;
+			const nextRecords = (await frontierRecords(h)).length;
 			if (nextRecords === records) {
 				expect(bytes(current.slice(0, previous.length))).toBe(bytes(previous));
 				stable++;
@@ -131,20 +131,22 @@ describe("stable request-local reduction prefix", () => {
 		append(h, history());
 		const shapes = new Set<string>();
 		for (const tokens of [49_000, 51_000, 20_000, 50_001, 0, 49_999]) {
-			usage.mockReturnValue({ tokens, contextWindow: window, percent: tokens / 1_000 });
+			usage.mockResolvedValue({ tokens, contextWindow: window, percent: tokens / 1_000 });
 			shapes.add(JSON.stringify(await render(h)));
 		}
 		expect(shapes.size).toBe(1);
-		expect([...shapes][0]).not.toBe(JSON.stringify(convertToLlm(h.sessionManager.buildSessionContext().messages)));
+		expect([...shapes][0]).not.toBe(
+			JSON.stringify(convertToLlm((await h.sessionManager.buildSessionContext()).messages)),
+		);
 	});
 
 	it("keeps the latch when the model window grows until history resets", async () => {
 		const h = await harness();
 		const usage = vi.spyOn(h.session, "getContextUsage");
-		usage.mockReturnValue({ tokens: 55_000, contextWindow: window, percent: 55 });
+		usage.mockResolvedValue({ tokens: 55_000, contextWindow: window, percent: 55 });
 		append(h, history());
 		const previous = await render(h);
-		usage.mockReturnValue({ tokens: 10_000, contextWindow: 200_000, percent: 5 });
+		usage.mockResolvedValue({ tokens: 10_000, contextWindow: 200_000, percent: 5 });
 		expect(bytes(await render(h))).toBe(bytes(previous));
 	});
 
@@ -152,14 +154,14 @@ describe("stable request-local reduction prefix", () => {
 		const h = await harness({ maxTokens: 48_000 });
 		append(h, history());
 		await render(h);
-		expect(frontierRecords(h).length).toBeGreaterThan(0);
-		const initialRecords = frontierRecords(h).length;
+		expect((await frontierRecords(h)).length).toBeGreaterThan(0);
+		const initialRecords = (await frontierRecords(h)).length;
 		// Less than the 10k block budget, but near the 52k prompt window. The system prompt counts toward that window, so
 		// the padding grew when the shared system prompt got shorter (senpi#5335): 1_000 per pair no longer reached the
 		// ceiling. 1_800-3_300 per pair hits this branch today; 2_400 sits mid-range so a modest prompt change keeps it.
 		append(h, [...pair(200, "write", 2_400), ...pair(201, "write", 2_400), ...pair(202, "write", 2_400)]);
 		const outgoing = await render(h);
-		expect(frontierRecords(h).length).toBe(initialRecords);
+		expect((await frontierRecords(h)).length).toBe(initialRecords);
 		expect(h.compactions).toHaveBeenCalledTimes(1);
 		expect(h.aborts).toHaveBeenCalled();
 		expect(estimateTotalTokens(outgoing)).toBeLessThan(52_000);
@@ -176,7 +178,7 @@ describe("stable request-local reduction prefix", () => {
 		const reopened = SessionManager.open(file);
 		const resumed = await harness({ sessionManager: reopened, siblingOf: h });
 		expect(bytes(await render(resumed))).toBe(bytes(previous));
-		expect(frontierRecords(resumed).length).toBe(frontierRecords(h).length);
+		expect((await frontierRecords(resumed)).length).toBe((await frontierRecords(h)).length);
 	});
 
 	it("resets on accepted compaction and branch navigation but not rejected compaction", async () => {
@@ -198,12 +200,12 @@ describe("stable request-local reduction prefix", () => {
 		h.sessionManager.resetLeaf();
 		append(h, [{ role: "user", content: "New branch.", timestamp: 400 }]);
 		await runner.emit({ type: "session_tree", oldLeafId, newLeafId: h.sessionManager.getLeafId() });
-		expect(await render(h)).toEqual(convertToLlm(h.sessionManager.buildSessionContext().messages));
+		expect(await render(h)).toEqual(convertToLlm((await h.sessionManager.buildSessionContext()).messages));
 		append(h, history());
 		await render(h);
 		const kept = h.sessionManager.appendMessage({ role: "user", content: "Kept.", timestamp: 500 });
 		const compactId = h.sessionManager.appendCompaction("Summary.", kept, 60_000);
-		const compactionEntry = h.sessionManager.getEntry(compactId);
+		const compactionEntry = await h.sessionManager.getEntry(compactId);
 		if (compactionEntry?.type !== "compaction") throw new Error("Expected compaction");
 		await runner.emit({
 			type: "session_compact",
@@ -214,8 +216,8 @@ describe("stable request-local reduction prefix", () => {
 			fromExtension: true,
 			willRetry: false,
 		});
-		expect(await render(h)).toEqual(convertToLlm(h.sessionManager.buildSessionContext().messages));
-		const records = frontierRecords(h);
+		expect(await render(h)).toEqual(convertToLlm((await h.sessionManager.buildSessionContext()).messages));
+		const records = await frontierRecords(h);
 		expect(records.length).toBeGreaterThan(0);
 	});
 });

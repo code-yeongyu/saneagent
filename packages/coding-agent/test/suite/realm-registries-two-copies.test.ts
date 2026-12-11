@@ -5,7 +5,7 @@
  * between the imports gives copy B its own module graph while both share the realm's `globalThis`, which is exactly the
  * two-copy arrangement. Design: approved #12965 class fix, tests T-A, T-B and the T-C payload cases.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -245,6 +245,53 @@ describe.skipIf(process.platform === "win32")("T-B kill-guard runtimes across tw
 		expect(b.activeKillGuardEnvironment({ PATH: "" })).toEqual({});
 	});
 
+	// senpi#5369: the copy that builds a kernel's env may hold no record for the session's agent dir itself.
+	it("gives an agent dir its own layer in a copy that holds none, while another dir activated later", async () => {
+		const [a, b] = await twoCopies(load);
+		const first = tempDir("x5369-kg-1-");
+		const second = tempDir("x5369-kg-2-");
+		const [h1, h2] = [{}, {}];
+
+		const r1 = a.activateKillGuardRuntime({ holder: h1, agentDir: first, protectedPids });
+		const r2 = a.activateKillGuardRuntime({ holder: h2, agentDir: second, protectedPids });
+
+		expect(r1?.bashEnv.startsWith(join(first, "kill-guard"))).toBe(true);
+		expect(b.activeKillGuardEnvironment({ PATH: "" }, first).BASH_ENV).toBe(r1?.bashEnv);
+		expect(b.activeKillGuardEnvironment({ PATH: "" }).BASH_ENV).toBe(r2?.bashEnv);
+		a.releaseKillGuardRuntime(h1);
+		expect(b.activeKillGuardEnvironment({ PATH: "" }, first).BASH_ENV).toBe(r2?.bashEnv);
+		a.releaseKillGuardRuntime(h2);
+	});
+
+	// senpi#7311: a malformed record the registry holds for a dir is never handed out, nor is another dir's layer.
+	it("(payload) refuses a held malformed record for an agent dir when this copy holds none, and says why", async () => {
+		const [a, b] = await twoCopies(load);
+		const bad = tempDir("x7311-kg-bad-");
+		const other = tempDir("x7311-kg-other-");
+		const runtimes = registryAt("@code-yeongyu/senpi/kill-guard/v1");
+		const [planter, holder] = [{}, {}];
+		(runtimes.activate as (holder: object, agentDir: string, make: () => unknown) => unknown)(planter, bad, () =>
+			Object.freeze({
+				dir: join(bad, "kill-guard", "x"),
+				bashEnv: "b",
+				exec: "e",
+				agentPid: 1,
+				protectedPids: ["1"],
+			}),
+		);
+		const active = a.activateKillGuardRuntime({ holder, agentDir: other, protectedPids });
+		const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+		expect(() => b.activeKillGuardEnvironment({ PATH: "" }, bad)).toThrow(
+			/refusing the runtime layer for .*x7311-kg-bad-/,
+		);
+		expect(stderr).toHaveBeenCalledWith(expect.stringContaining("its shared record is unreadable"));
+		expect(b.activeKillGuardEnvironment({ PATH: "" }).BASH_ENV).toBe(active?.bashEnv);
+		stderr.mockRestore();
+		a.releaseKillGuardRuntime(holder);
+		(runtimes.release as (holder: object) => void)(planter);
+	});
+
 	it("(payload) an unreadable shared record keeps the guard on with this copy's own record and says so", async () => {
 		const [, b] = await twoCopies(load);
 		const dir = tempDir("x12965-kg-bad-");
@@ -264,6 +311,7 @@ describe.skipIf(process.platform === "win32")("T-B kill-guard runtimes across tw
 
 		expect(runtime?.dir.startsWith(dir)).toBe(true);
 		expect(b.activeKillGuardEnvironment({ PATH: "" }).BASH_ENV).toBe(runtime?.bashEnv);
+		expect(b.activeKillGuardEnvironment({ PATH: "" }, dir).BASH_ENV).toBe(runtime?.bashEnv);
 		expect(warnings).toEqual([expect.stringContaining("shared record unreadable; local record in use")]);
 		b.releaseKillGuardRuntime(holder);
 		(runtimes.release as (holder: object) => void)(planter);
@@ -399,5 +447,33 @@ describe("T-B kernel-tools contexts across two copies (omo#12965)", () => {
 		const [a, b] = await twoCopies(load);
 		const malformed = { capabilities: { invokeScope: true } } as unknown as typeof tools;
 		expect(b.kernelToolsStorage.run(malformed, () => a.activeKernelTools())).toBeUndefined();
+	});
+});
+
+describe("T-B fallback log first-start removal across two copies (senpi#6351)", () => {
+	const load = async () => import("../../src/core/retry-fallback/log.ts");
+
+	it("lets copy B's logger join copy A's removal in flight instead of starting a second one", async () => {
+		const [a, b] = await twoCopies(load);
+		const agentDir = tempDir("x6351-copies-");
+		const once = registryAt("@code-yeongyu/senpi/fallback-log-retirements/v1").once as (
+			filePath: string,
+			start: () => Promise<void>,
+		) => Promise<void>;
+		const secondRemoval = vi.fn(async () => {});
+
+		const first = a.createFallbackLogger(agentDir);
+		const second = b.createFallbackLogger(agentDir);
+		first.info("from_copy_a");
+		second.info("from_copy_b");
+		await once(join(agentDir, "logs", "fallback.log"), secondRemoval);
+		await Promise.all([first.settled(), second.settled()]);
+
+		expect(secondRemoval).not.toHaveBeenCalled();
+		const events = readFileSync(join(agentDir, "logs", "fallback.log"), "utf8")
+			.trimEnd()
+			.split("\n")
+			.map((line) => (JSON.parse(line) as { event: string }).event);
+		expect(events.sort()).toEqual(["from_copy_a", "from_copy_b"]);
 	});
 });

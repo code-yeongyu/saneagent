@@ -7,7 +7,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { SessionMovedAwayError } from "../../src/core/session-move/ownership.ts";
 import type { RpcCommand } from "../../src/modes/rpc/rpc-types.ts";
@@ -18,6 +18,7 @@ import { createInProcessRig, type FakeTurn } from "./rpc-inprocess-host-support.
 const scratches: string[] = [];
 
 afterEach(async () => {
+	vi.restoreAllMocks();
 	await Promise.all(scratches.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -73,7 +74,7 @@ describe("release_session", () => {
 		const reply = await release(rig, sessionId, { reason: "move", moveId: "move-7", target: "laptop" });
 
 		expect(reply).toMatchObject({ success: true, data: { released: true, session_path: sessionPath } });
-		const released = standaloneEntries(sessionPath).filter(
+		const released = (await standaloneEntries(sessionPath)).filter(
 			(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
 		);
 		expect(released).toEqual([
@@ -110,7 +111,7 @@ describe("release_session", () => {
 
 		expect((await rig.list()).map((row) => row.sessionId)).toContain(sessionId);
 		expect(
-			standaloneEntries(sessionPath).some(
+			(await standaloneEntries(sessionPath)).some(
 				(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
 			),
 		).toBe(false);
@@ -133,10 +134,43 @@ describe("release_session", () => {
 
 		const reply = await release(rig, session.sessionId, { reason: "move", moveId: "move-8", target: "laptop" });
 
-		expect(reply).toMatchObject({ success: false, error: "release_unsupported" });
+		expect(reply).toMatchObject({
+			success: false,
+			error: "release_unsupported",
+			errorData: { detail: "session_id_not_plain" },
+		});
 		expect((await rig.list()).map((row) => row.sessionId)).toContain(session.sessionId);
 		expect(
-			standaloneEntries(sessionPath).some(
+			(await standaloneEntries(sessionPath)).some(
+				(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
+			),
+		).toBe(false);
+	});
+
+	// senpi#3680: the seal names the session id read after the interrupt's awaits, so that is the one checked.
+	it("#given a move release that interrupts #when the session id stops being plain during the interrupt #then nothing seals the file", async () => {
+		const dir = await rigDir();
+		await using rig = createInProcessRig(dir);
+		const { sessionId, sessionPath, turn } = await openExchange(rig, dir, "id-change");
+		await rig.drop("conn-a");
+		turn.start();
+		const manager = rig.registry.peek(sessionId)?.runtime?.session.sessionManager;
+		if (!manager) throw new Error("no session manager for the opened session");
+
+		const settling = rig.teardown.hold();
+		const replying = release(rig, sessionId, { reason: "move", moveId: "move-9", target: "laptop", interrupt: true });
+		await settling;
+		vi.spyOn(manager, "getSessionId").mockReturnValue("a".repeat(129));
+		rig.teardown.release();
+		const reply = await replying;
+
+		expect(reply).toMatchObject({
+			success: false,
+			error: "release_unsupported",
+			errorData: { detail: "session_id_not_plain", interrupted: true },
+		});
+		expect(
+			(await standaloneEntries(sessionPath)).some(
 				(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
 			),
 		).toBe(false);
@@ -167,7 +201,7 @@ describe("release_session", () => {
 			sessionPath,
 		});
 		// And: the same JSONL opens standalone, holding the exchange and the release bookkeeping entry.
-		const entries = standaloneEntries(sessionPath);
+		const entries = await standaloneEntries(sessionPath);
 		expect(entries.some((entry) => entry.type === "message" && entry.message.role === "assistant")).toBe(true);
 		const released = entries.filter(
 			(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
@@ -197,12 +231,12 @@ describe("release_session", () => {
 		await rig.settle();
 		expect(await rig.list()).toEqual([expect.objectContaining({ sessionId, sessionPath, status: "open" })]);
 		expect(
-			standaloneEntries(sessionPath).filter(
+			(await standaloneEntries(sessionPath)).filter(
 				(entry) => entry.type === "message" && entry.message.role === "assistant",
 			),
 		).toHaveLength(2);
 		expect(
-			standaloneEntries(sessionPath).some(
+			(await standaloneEntries(sessionPath)).some(
 				(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
 			),
 		).toBe(false);
@@ -224,7 +258,7 @@ describe("release_session", () => {
 		expect(reply).toMatchObject({ success: true, data: { released: true, session_path: sessionPath } });
 		expect(await rig.list()).toEqual([]);
 		expect(
-			standaloneEntries(sessionPath).filter(
+			(await standaloneEntries(sessionPath)).filter(
 				(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
 			),
 		).toEqual([expect.objectContaining({ data: expect.objectContaining({ interrupted: true }) })]);

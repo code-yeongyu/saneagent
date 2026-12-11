@@ -140,7 +140,7 @@ describe("project settings discovery", () => {
 		writeFileSync(projectSettingsPath, JSON.stringify({ theme: "project" }));
 
 		expect(getSettingsPath(cwd, agentDir, "project", home)).toBe(projectSettingsPath);
-		expect(SettingsManager.create(cwd, agentDir).getTheme()).toBe("project");
+		expect(SettingsManager.create(cwd, agentDir, { projectTrusted: true }).getTheme()).toBe("project");
 	});
 
 	it("writes project settings to the nearest config within the fixture", async () => {
@@ -155,7 +155,9 @@ describe("project settings discovery", () => {
 		mkdirSync(cwd, { recursive: true });
 		mkdirSync(join(root, CONFIG_DIR_NAME), { recursive: true });
 		mkdirSync(join(project, CONFIG_DIR_NAME), { recursive: true });
-		const manager = SettingsManager.fromStorage(new FileSettingsStorage(cwd, agentDir, home));
+		const manager = SettingsManager.fromStorage(new FileSettingsStorage(cwd, agentDir, home), {
+			projectTrusted: true,
+		});
 
 		manager.setProjectPackages([{ source: "npm:test-pkg" }]);
 		await manager.flush();

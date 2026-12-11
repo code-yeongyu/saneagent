@@ -67,6 +67,7 @@ describe("#1511 oversized resume admission", () => {
 		});
 		harnesses.push(harness);
 		const model = harness.getModel();
+		harness.sessionManager.appendMessage({ role: "user", content: "session brief", timestamp: 0 });
 		harness.sessionManager.appendMessage({
 			role: "user",
 			// Genuinely over the resume budget (about 89K tokens in a 100K window): a requirement that the
@@ -91,7 +92,7 @@ describe("#1511 oversized resume admission", () => {
 			provider: model.provider,
 			model: model.id,
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		const projection = projectModelUsabilityBudget({
 			model,
 			systemPrompt: harness.session.agent.state.systemPrompt,
@@ -109,7 +110,9 @@ describe("#1511 oversized resume admission", () => {
 		await harness.session.prompt("continue");
 
 		expect(harness.eventsOfType("compaction_end").some((event) => event.accepted === true)).toBe(true);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			1,
+		);
 		expect(harness.faux.getCallLog().length).toBeGreaterThan(0);
 		const providerCall = harness.faux.getCallLog().at(-1);
 		if (!providerCall) throw new Error("expected a provider request after required compaction");

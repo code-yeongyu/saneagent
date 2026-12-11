@@ -1,4 +1,5 @@
 import { subscriptionLimits } from "../../core/subscription-limits/limit-store.ts";
+import { readUnattachedOptOut } from "./session-attachment-gate.ts";
 
 import { ConnectionRoles } from "./connection-roles.ts";
 import { compactUpdatesEnabled } from "../../core/engine-socket-flag.ts";
@@ -6,7 +7,10 @@ import { ADMISSION_LIMITS, CompactAdmissions } from "./compact-admissions.ts";
 import { advertisedCompactCapabilities } from "./compact-negotiation.ts";
 import { latestSessionEffect } from "./effect-ledger.ts";
 import type { InheritedHandover } from "./host-handover-reopen.ts";
+import { DEFAULT_HANDOFF_GRACE_MS } from "./host-lifecycle-policy.ts";
 
+import { PromptAnswerers } from "./prompt-answerer.ts";
+import type { PromptPreflight } from "./prompt-preflights.ts";
 import type { RpcHostKernelMemory } from "./rpc-types.ts";
 
 import { createRpcSessionBinding, type RpcSessionBinding } from "./session-binding.ts";
@@ -26,6 +30,7 @@ import { HostParkLedger } from "./host-park-ledger.ts";
 import { closePark } from "./session-router-park.ts";
 import { PredecessorRoutes } from "./predecessor-routes.ts";
 import { hostGeneration } from "./protocol-identity.ts";
+import { exitForTelemetryContainment } from "./session-router-telemetry.ts";
 export class RouterContext {
 	readonly routes = new PredecessorRoutes(this);
 	readonly parks = new HostParkLedger((opened) => closePark(this, opened));
@@ -41,11 +46,16 @@ export class RouterContext {
 	/** Session handles opened by each connection, with one count per attachment. */
 	readonly sessionsByConnection = new Map<string, Map<string, number>>();
 
+	/** The client each connection declared with `set_client_info { client_id }` (senpi#6443): two connections of one client share an id. */
+	readonly clientIds = new Map<string, string>();
+
 	/** When each connection first attached to each session: relocation asks the earliest offerer (senpi#3994). */
 	readonly attachOrder = new SessionAttachOrder();
 
 	/** Opens currently awaiting runtime/binding setup, keyed by connection. */
 	readonly opensByConnection = new Map<string, Set<Promise<void>>>();
+	/** Every physical open, including a clientless retained-session reopen before its registry row exists. */
+	opensInFlight = 0;
 
 	/** Connections whose socket has already been detached. */
 	readonly releasedConnections = new Set<string>();
@@ -87,12 +97,17 @@ export class RouterContext {
 	readonly pendingCapabilities = new Map<string, string[]>();
 	/** Roles each connection declared through set_client_info (senpi#3811). */
 	readonly connectionRoles = new ConnectionRoles();
+	/** senpi#6245: read once at host start; true only under the dated migration opt-out. */
+	readonly allowUnattached = readUnattachedOptOut(process.env);
+	/** Who may answer each run's prompts (senpi#7572); memory only. */
+	readonly answerers = new PromptAnswerers();
 
 	readonly finalizations = new Map<string, { promise: Promise<void>; resolve: () => void }>();
 
 	readonly idleNow: () => number;
 
 	readonly idleEvictionMs: number;
+	readonly onTelemetryContainmentLost: (sessionId: string) => void;
 
 	readonly emptyExitMs: number;
 
@@ -107,10 +122,27 @@ export class RouterContext {
 	drainTimer: ReturnType<typeof setInterval> | undefined;
 
 	draining = false;
+	/** When this generation began its handoff drain, on `idleNow`'s clock. */
+	drainStartedAt: number | undefined;
+	/** The drain's wait on a prompt still in preflight (senpi#8061, `RpcSessionIdlePolicy.handoffGraceMs`). */
+	readonly handoffGraceMs: number;
+	/** When the supervisor retires a generation still draining (senpi#8511, `RpcSessionIdlePolicy.handoffRetireMs`). */
+	readonly handoffRetireMs: number;
+	/** When a drain pass first saw each open preflight, on `idleNow`'s clock: its own wait counts from here (senpi#8514). */
+	readonly preflightsSeenAt = new WeakMap<PromptPreflight, number>();
+	/** Idle sessions whose turn input this generation refused past its grace: the next drain pass parks them (senpi#8514). */
+	readonly refusedParks = new Set<string>();
+	/** A conditional drain admits no further requests, including on already accepted connections. */
+	conditionalDrain = false;
 
 	handoffParks = 0;
 
 	drainExitRequested = false;
+	/** A drain pass awaiting its transcript-directory checks, and whether another was asked for meanwhile. */
+	drainPass: Promise<void> | undefined;
+	drainPassAgain = false;
+	/** An occupancy sweep awaiting its transcript-directory checks; the next tick retries while it runs. */
+	idleSweep: Promise<void> | undefined;
 
 	readonly handoffClosed = new Set<string>();
 
@@ -199,7 +231,10 @@ export class RouterContext {
 		this.idleEvictionMs = idle?.idleEvictionMs ?? Number.POSITIVE_INFINITY;
 		this.emptyExitMs = idle?.emptyExitMs ?? Number.POSITIVE_INFINITY;
 		this.onEmptyExit = idle?.onEmptyExit;
+		this.onTelemetryContainmentLost = idle?.onTelemetryContainmentLost ?? exitForTelemetryContainment;
 		this.onHandoffParked = idle?.onHandoffParked;
+		this.handoffGraceMs = idle?.handoffGraceMs ?? DEFAULT_HANDOFF_GRACE_MS;
+		this.handoffRetireMs = idle?.handoffRetireMs ?? Number.POSITIVE_INFINITY;
 		this.handoverParkedDir = idle?.handoverParkedDir;
 		this.canExitWhenEmpty = idle?.canExitWhenEmpty;
 		writer.status.setSource(registryStatusSource(registry));
@@ -228,7 +263,11 @@ export class RouterContext {
 		if (Number.isFinite(this.idleEvictionMs) || Number.isFinite(this.emptyExitMs)) {
 			// Unref'd: occupancy hygiene must never be the reason the event loop stays open.
 			const tickMs = Math.max(20, Math.min(5_000, Math.min(this.idleEvictionMs, this.emptyExitMs) / 4));
-			this.sweepTimer = setInterval(() => sweepIdleSessions(this), tickMs);
+			this.sweepTimer = setInterval(() => {
+				sweepIdleSessions(this).catch((cause: unknown) => {
+					process.stderr.write(`senpi rpc occupancy sweep failed, retrying on the next tick: ${String(cause)}\n`);
+				});
+			}, tickMs);
 			this.sweepTimer.unref?.();
 		}
 	}

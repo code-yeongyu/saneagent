@@ -70,14 +70,12 @@ function todoResults(
 	);
 }
 
-function stateAsks(harness: Harness): Array<string | undefined> {
-	return harness.sessionManager
-		.getBranch()
-		.flatMap((entry) =>
-			entry.type === "custom" && entry.customType === TODO_STATE_ENTRY_TYPE
-				? [(entry.data as { ask?: TodoAsk }).ask?.text]
-				: [],
-		);
+async function stateAsks(harness: Harness): Promise<Array<string | undefined>> {
+	return (await harness.sessionManager.getBranch()).flatMap((entry) =>
+		entry.type === "custom" && entry.customType === TODO_STATE_ENTRY_TYPE
+			? [(entry.data as { ask?: TodoAsk }).ask?.text]
+			: [],
+	);
 }
 
 const STAMP = "2026-09-24T00:00:00.000Z";
@@ -130,7 +128,7 @@ describe("todo Ask anchor through the real AgentSession", () => {
 		await promptWithTodo(harness, "switch to the signup flow", { op: "init", items: ["Audit signup"] });
 
 		// then
-		expect(stateAsks(harness)).toEqual(["fix the login bug", "switch to the signup flow"]);
+		expect(await stateAsks(harness)).toEqual(["fix the login bug", "switch to the signup flow"]);
 	}, 20_000);
 
 	it("keeps the anchor across start, done, and append", async () => {
@@ -147,7 +145,7 @@ describe("todo Ask anchor through the real AgentSession", () => {
 		);
 
 		// then
-		expect(stateAsks(harness)).toEqual(["fix the login bug", "fix the login bug", "fix the login bug"]);
+		expect(await stateAsks(harness)).toEqual(["fix the login bug", "fix the login bug", "fix the login bug"]);
 		expect(todoResults(harness).map((result) => result.details?.ask?.text)).toEqual([
 			"fix the login bug",
 			"fix the login bug",
@@ -164,7 +162,7 @@ describe("todo Ask anchor through the real AgentSession", () => {
 		await promptWithTodo(harness, "[Answer to question q-1]\nCSV", { op: "init", items: ["Write the CSV encoder"] });
 
 		// then
-		expect(stateAsks(harness)).toEqual(["build the export feature", "build the export feature"]);
+		expect(await stateAsks(harness)).toEqual(["build the export feature", "build the export feature"]);
 	}, 20_000);
 
 	it("names Now and Next after an out-of-order start", async () => {
@@ -295,12 +293,15 @@ describe("todo compaction snapshot", () => {
 	function contextFor(branch: SessionEntry[]): ExtensionContext {
 		return {
 			sessionManager: { getBranch: () => branch, getEntries: () => branch },
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 	}
 
-	it("carries the ask into the snapshot and re-emits it on restore", () => {
+	it("carries the ask into the snapshot and re-emits it on restore", async () => {
 		// given
-		const snapshot = createTodoSnapshot(contextFor([userEntry("u-1", ASK.text), stateEntry("s-1", PHASES, ASK)]));
+		const snapshot = await createTodoSnapshot(
+			contextFor([userEntry("u-1", ASK.text), stateEntry("s-1", PHASES, ASK)]),
+		);
 		const snapshotEntry: CustomEntry = {
 			type: "custom",
 			id: "snap-1",
@@ -315,7 +316,7 @@ describe("todo compaction snapshot", () => {
 		} as unknown as ExtensionAPI;
 
 		// when
-		restoreTodosIfMissing(pi, contextFor([snapshotEntry]));
+		await restoreTodosIfMissing(pi, contextFor([snapshotEntry]));
 
 		// then
 		expect(snapshot.ask).toEqual(ASK);

@@ -26,6 +26,8 @@ export type SessionStartContinuationOptions = {
 	readonly markContinuationPending: () => void;
 	/** The session opened in the middle of a limit wait, so this wake re-checks that limit (senpi#4085). */
 	readonly limitWait?: boolean;
+	/** The monitor's live idle-reply count (#5160), so every admission path reads the same value. */
+	readonly idleReplyStreak: number;
 };
 
 /**
@@ -57,11 +59,46 @@ export function readTrailingGoalContinuations(entries: readonly SessionEntry[]):
 	return { counted, waitingOutLimit: waitingOutLimit ?? false };
 }
 
+export type TrailingProviderFailure = {
+	/** The newest answer in the branch, which ended on a provider error. */
+	readonly failure: AssistantAgentMessage;
+	/** Runs in a row that ended on a provider error, newest included: the retry attempt the backoff had reached. */
+	readonly attempts: number;
+};
+
+/**
+ * Reads whether the branch's newest run ended on a provider error (senpi#7449), and how many runs before it did too,
+ * back to the last real user message or the last run that ended otherwise. A run is bounded by goal continuations.
+ */
+export function readTrailingProviderFailure(entries: readonly SessionEntry[]): TrailingProviderFailure | undefined {
+	let failure: AssistantAgentMessage | undefined;
+	let attempts = 0;
+	let newestOfRun: AssistantAgentMessage | undefined;
+	for (let index = entries.length - 1; index >= -1; index--) {
+		const entry = entries[index];
+		if (entry?.type === "message" && entry.message.role === "assistant") {
+			newestOfRun ??= entry.message;
+			continue;
+		}
+		const userMessage = entry?.type === "message" && entry.message.role === "user";
+		const continuation = entry?.type === "custom_message" && entry.customType === GOAL_CONTINUATION_MESSAGE_TYPE;
+		if (entry !== undefined && !userMessage && !continuation) continue;
+		if (newestOfRun?.stopReason !== "error") break;
+		failure ??= newestOfRun;
+		attempts += 1;
+		newestOfRun = undefined;
+		if (!continuation) break;
+	}
+	return failure === undefined ? undefined : { failure, attempts };
+}
+
 function wasRefusedForLimit(turn: readonly AssistantAgentMessage[]): boolean {
+	// The branch is scanned backwards: the first error here ended the fallback ladder.
+	const lastAnswer = turn[0];
 	return (
-		turn.length > 0 &&
+		lastAnswer !== undefined &&
 		turn.every((message) => message.stopReason === "error") &&
-		turn.some((message) => isLimitRefusal([message]))
+		isLimitRefusal([lastAnswer])
 	);
 }
 
@@ -72,8 +109,8 @@ export async function queueGoalContinuation(
 	goal: Goal,
 	options: SessionStartContinuationOptions,
 ): Promise<Goal | null> {
-	const lastAssistant = lastAssistantFromEntries(ctx.sessionManager.getBranch());
-	const signature = buildCurrentGoalContinuationSignature(
+	const lastAssistant = lastAssistantFromEntries(await ctx.sessionManager.getBranch());
+	const signature = await buildCurrentGoalContinuationSignature(
 		ctx,
 		goal,
 		lastAssistant === undefined ? "" : lastAssistantText([lastAssistant]),
@@ -91,6 +128,7 @@ export async function queueGoalContinuation(
 			consecutiveLengthRecoveries: 0,
 			recentNormalizedOutputHashes: [],
 			toollessContinuationStreak: 0,
+			idleReplyStreak: options.idleReplyStreak,
 			continuationPending: options.continuationPending,
 			lastTurnStuckOnContextOverflow: isLastTurnStuckOnContextOverflow(ctx, lastAssistant),
 			...(options.limitWait === true ? { limitWait: true } : {}),

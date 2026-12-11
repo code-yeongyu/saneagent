@@ -131,6 +131,7 @@ describe("#2549 retired extension context detection", () => {
 				isIdle: () => {
 					throw reloadError;
 				},
+				isProjectTrusted: () => true,
 			} as unknown as ExtensionContext;
 
 			expect(() => ticker.sync(retired, wait)).not.toThrow();

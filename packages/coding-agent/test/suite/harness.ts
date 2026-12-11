@@ -124,6 +124,8 @@ export interface HarnessOptions {
 	fauxStreamOptions?: { tokensPerSecond?: number };
 	settings?: Partial<Settings>;
 	systemPrompt?: string;
+	/** The resource loader's system prompt, which replaces the built one for the session's requests. */
+	loaderSystemPrompt?: string;
 	tools?: AgentTool[];
 	initialActiveToolNames?: string[];
 	allowedToolNames?: string[];
@@ -146,6 +148,8 @@ export interface HarnessOptions {
 	transportImageBudget?: { budgetBytes: number; alwaysKeepNewest: number };
 	modelsJson?: Record<string, unknown>;
 	fileSettings?: boolean;
+	/** The trust decision the harness session's caller made for its temp project (default: trusted). */
+	projectTrusted?: boolean;
 	settingsFileName?: "settings.json" | "settings.jsonc";
 	settingsContent?: string;
 	retryProfile?: RetryPolicyProfile;
@@ -160,11 +164,15 @@ export interface HarnessOptions {
 	siblingFreshRuntime?: boolean;
 	/** Session to continue, for example to test a resume. Default: a new in-memory session. */
 	sessionManager?: SessionManager;
+	/** Restore `sessionManager`'s context into the agent before the session is built, as `createAgentSession` does. */
+	restoreSessionContext?: boolean;
 	/** Working directory tools and extensions see as `ctx.cwd`. Default: the harness temp dir. */
 	cwd?: string;
 	/** Tool runtime for the session (senpi#3566); absent means `in-process`. */
 	toolRuntime?: ToolRuntimeKind;
 	sessionStartEvent?: SessionStartEvent;
+	/** Caller env the opener gives the session (`ctx.sessionEnv`); absent means none. */
+	sessionEnv?: Readonly<Record<string, string>>;
 }
 
 export interface Harness {
@@ -223,9 +231,11 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 			options.settingsContent ?? JSON.stringify(options.settings ?? {}, null, 2),
 		);
 	}
+	// The harness stands for a session in a folder the user trusted; a test of the untrusted path passes false.
+	const projectTrusted = options.projectTrusted ?? true;
 	const settingsManager = options.fileSettings
-		? SettingsManager.create(tempDir, agentDir)
-		: SettingsManager.inMemory(options.settings);
+		? SettingsManager.create(tempDir, agentDir, { projectTrusted })
+		: SettingsManager.inMemory(options.settings, { projectTrusted });
 
 	const authStorage = sibling?.authStorage ?? options.authStorage ?? AuthStorage.inMemory();
 	if (withConfiguredAuth && !sibling && !options.authStorage) {
@@ -314,8 +324,16 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		}
 	}
 	const resourceLoader =
-		options.resourceLoader ?? createTestResourceLoader(extensionsResult ? { extensionsResult } : undefined);
+		options.resourceLoader ??
+		createTestResourceLoader({
+			...(extensionsResult ? { extensionsResult } : {}),
+			...(options.loaderSystemPrompt !== undefined ? { systemPrompt: options.loaderSystemPrompt } : {}),
+		});
 
+	if (options.restoreSessionContext) {
+		const existing = await sessionManager.buildSessionContext();
+		if (existing.messages.length > 0) agent.state.messages = existing.messages;
+	}
 	const session = new AgentSession({
 		agent,
 		sessionManager,
@@ -337,6 +355,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		environmentContext: options.environmentContext ?? false,
 		...(options.toolRuntime !== undefined ? { toolRuntime: options.toolRuntime } : {}),
 		...(options.sessionStartEvent !== undefined ? { sessionStartEvent: options.sessionStartEvent } : {}),
+		...(options.sessionEnv !== undefined ? { sessionEnv: options.sessionEnv } : {}),
 	});
 
 	// The session's fallback logger removes earlier log generations asynchronously on its first start and queues the

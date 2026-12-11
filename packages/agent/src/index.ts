@@ -44,7 +44,16 @@ export * from "./egress/types.ts";
 export { isStepCommitError, StepCommitError, type StepCommitFailure } from "./step-commit.ts";
 export { Agent, agentLoop, agentLoopContinue, runAgentLoop, runAgentLoopContinue } from "./public-entry.ts";
 export { createInternalAgentChannel, type InternalAgentChannel, type OrderedAgentRecord } from "./internal-events.ts";
-export { EMPTY_TOOL_USE_DEMOTION_DIAGNOSTIC, ProviderRetryWatchdogAbortError } from "./assistant-terminal-state.ts";
+export {
+	CompactionAbortError,
+	EMPTY_TOOL_USE_DEMOTION_DIAGNOSTIC,
+	ProviderRetryWatchdogAbortError,
+} from "./assistant-terminal-state.ts";
+export {
+	StreamTransportSilentError,
+	TRANSPORT_SILENCE_NOTICE_MS,
+	type TransportSilenceStatus,
+} from "./transport-silence.ts";
 export {
 	createRemoteExecutor,
 	type HandCall,
@@ -133,6 +142,11 @@ export {
 	HAND_SELF_SENDER,
 	type HandEpochFence,
 	type HandEpochFenceOptions,
+	OWNER_RECORD_READ_ATTEMPTS,
+	OWNER_RECORD_READ_BACKOFF_MS,
+	OWNER_RECORD_READ_TIMEOUT_MS,
+	OwnerRecordReadError,
+	type ScopeOwner,
 } from "./execution/remote-epoch.ts";
 export {
 	base64Length,
@@ -193,19 +207,37 @@ export {
 	PlaneRefusedError,
 } from "./execution/plane.ts";
 export {
+	askRemoteDialog,
+	DIALOG_METHODS,
+	type DialogAnswer,
+	type DialogMethod,
+	type DialogOutcome,
+	type DialogRequest,
+	decodeDialogAnswer,
+	decodeDialogRequest,
+	isDialogMethod,
+	serveDialogPlane,
+	UI_DIALOG_PLANE,
+} from "./execution/remote-ui.ts";
+export {
 	createLoopHookHost,
+	loopHookCallKey,
 	type LoopHookHost,
 	type LoopHookHostOptions,
+	LoopHookClosedError,
 	LoopHookFailedError,
+	LoopHookRefusedError,
 	LoopHookRestartedError,
 } from "./execution/loop-hook-host.ts";
 export {
 	type LoopHookHand,
 	type LoopHookHandOptions,
 	type LoopHookPoint,
+	type LoopHookRecord,
 	type LoopHookRunner,
 	serveLoopHooks,
 } from "./execution/loop-hook-host-hand.ts";
+export type { LoopHookRefusal } from "./execution/loop-hook-host-protocol.ts";
 export {
 	type BrainWakeLink,
 	type BrainWakeLinkOptions,
@@ -256,7 +288,13 @@ export {
 	type WakeReceipt,
 	type WakeRefusal,
 } from "./execution/wake-types.ts";
-export { createRemoteToolHost, type HandPlacement, type RemoteToolHostOptions } from "./execution/remote-tool-host.ts";
+export type { OpenScopeResult } from "./execution/remote-link.ts";
+export {
+	createRemoteToolHost,
+	type HandPlacement,
+	type RemoteToolHostOptions,
+	remoteExecutionId,
+} from "./execution/remote-tool-host.ts";
 export { canonicalJson } from "./execution/canonical-digest.ts";
 export { toStoreValue } from "./execution/prepared/executor-freeze.ts";
 export type { ConsentClassifier } from "./execution/prepared/executor-types.ts";

@@ -162,7 +162,7 @@ describe("RPC attachment edge regressions", () => {
 			type: "response",
 			command: "open_session",
 			success: true,
-			data: { sessionId: "rpc-1", state: {} as never, attached: true },
+			data: { sessionId: "rpc-1", durableSessionId: "durable-1", state: {} as never, attached: true },
 		};
 		expect((response as Extract<RpcResponse, { command: "open_session"; success: true }>).data.attached).toBe(true);
 	});

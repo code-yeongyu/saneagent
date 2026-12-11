@@ -7,6 +7,7 @@ import {
 	defaultJsIsolation,
 	resolveAdvertiseHelpers,
 	resolveEnvironments,
+	resolveJsCells,
 	resolveJsIsolation,
 	resolveKernelToolsEnabled,
 	resolveSandbox,
@@ -18,7 +19,7 @@ async function loadFile(contents: unknown): Promise<Awaited<ReturnType<typeof lo
 	try {
 		await mkdir(join(root, ".senpi"), { recursive: true });
 		await writeFile(join(root, ".senpi", "codemode.json"), JSON.stringify(contents));
-		return await loadCodemodeSettings({ cwd: root, homeDir: root });
+		return await loadCodemodeSettings({ projectTrusted: true, cwd: root, homeDir: root });
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
@@ -33,6 +34,7 @@ describe("codemode feature settings", () => {
 		expect(resolveEnvironments(settings)).toEqual({ autoProvision: true, jsInstaller: "auto", pyInstaller: "pip" });
 		expect(resolveAdvertiseHelpers(settings)).toBe(false);
 		expect(resolveKernelToolsEnabled(settings)).toBe(true);
+		expect(resolveJsCells(settings)).toEqual({ typescript: false, scope: false });
 		expect(settings.languages.pyInterpreter).toBeUndefined();
 	});
 
@@ -49,8 +51,9 @@ describe("codemode feature settings", () => {
 			maxDetachedCells: 15,
 			parallelPoolWidth: 4,
 			taskTools: { task: "task", output: "task_output" },
-			outputSink: { headBytes: 20_480, maxColumns: 768 },
+			outputSink: { headBytes: 20_480, tailBytes: 16_384, maxColumns: 768 },
 			statusEvents: true,
+			statusTicker: true,
 			memory: defaultCodemodeSettings.memory,
 		};
 
@@ -65,6 +68,7 @@ describe("codemode feature settings", () => {
 		["sandbox", { sandbox: { futureNested: true } }],
 		["prompt", { prompt: { futureNested: true } }],
 		["kernelTools", { kernelTools: { futureNested: true } }],
+		["jsCells", { jsCells: { futureNested: true } }],
 		["environments.js", { environments: { js: { installer: "bun", futureNested: true } } }],
 	])(
 		"Given an unknown key inside %s when settings load then that object stays strict and the file falls back to defaults with a warning",
@@ -88,6 +92,7 @@ describe("codemode feature settings", () => {
 			sandbox: { enabled: true, memoryMb: 128, timeoutSeconds: 60 },
 			prompt: { advertiseHelpers: true },
 			kernelTools: { enabled: false },
+			jsCells: { typescript: true, scope: true },
 			languages: { pyInterpreter: "/usr/bin/python3" },
 		});
 
@@ -102,6 +107,7 @@ describe("codemode feature settings", () => {
 		});
 		expect(resolveAdvertiseHelpers(loaded.settings)).toBe(true);
 		expect(resolveKernelToolsEnabled(loaded.settings)).toBe(false);
+		expect(resolveJsCells(loaded.settings)).toEqual({ typescript: true, scope: true });
 		expect(loaded.settings.languages.pyInterpreter).toBe("/usr/bin/python3");
 		// The env overrides apply to the four enable flags only; languages.pyInterpreter survives them (#2763).
 		expect(resolveEnabledLanguages(loaded.settings, {})).toEqual({
@@ -156,7 +162,7 @@ describe("codemode feature settings", () => {
 	] as const)(
 		"Given the host executable %s on %s when the isolation host is read then its executable is %s",
 		(execPath, platform, executable) => {
-			expect(currentJsIsolationHost(execPath, platform)).toEqual({ executable, platform });
+			expect(currentJsIsolationHost(execPath, platform)).toEqual({ executable, platform, engineOnlyEnv: false });
 		},
 	);
 
@@ -164,6 +170,7 @@ describe("codemode feature settings", () => {
 		expect(currentJsIsolationHost()).toEqual({
 			executable: process.versions.bun === undefined ? "node" : "bun",
 			platform: process.platform,
+			engineOnlyEnv: false,
 		});
 	});
 

@@ -34,7 +34,7 @@ function text(message: { content: string | Array<{ type: string; text?: string }
 }
 
 describe("session context edits", () => {
-	it("omits a target only from model projection", () => {
+	it("omits a target only from model projection", async () => {
 		const session = SessionManager.inMemory();
 		session.appendMessage({ role: "user", content: "request", timestamp: Date.now() });
 		const assistantId = session.appendMessage(assistant("partial"));
@@ -51,30 +51,30 @@ describe("session context edits", () => {
 		session.appendContextEdit(assistantId, null);
 		session.appendContextEdit(resultId, null);
 
-		expect(session.getBranch().filter((entry) => entry.type === "message")).toHaveLength(3);
-		expect(session.buildSessionProjection().messages.map((message) => message.role)).toEqual(["user"]);
+		expect((await session.getBranch()).filter((entry) => entry.type === "message")).toHaveLength(3);
+		expect((await session.buildSessionProjection()).messages.map((message) => message.role)).toEqual(["user"]);
 		// The fork resident store returns a materialized copy of the stored entry, not the live object.
-		const stored = (session.getEntry(resultId) as { message: ToolResultMessage }).message;
+		const stored = ((await session.getEntry(resultId)) as { message: ToolResultMessage }).message;
 		expect(stored).toEqual(result);
 		expect(stored).not.toBe(result);
 	});
 
-	it("replaces only content and lets the latest edit win", () => {
+	it("replaces only content and lets the latest edit win", async () => {
 		const session = SessionManager.inMemory();
 		const targetId = session.appendMessage(assistant("original"));
 		session.appendContextEdit(targetId, { content: [{ type: "text", text: "first" }] });
 		session.appendContextEdit(targetId, null);
 		session.appendContextEdit(targetId, { content: [{ type: "text", text: "restored" }] });
 
-		const projected = session.buildSessionProjection().messages[0];
+		const projected = (await session.buildSessionProjection()).messages[0];
 		expect(projected.role).toBe("assistant");
 		if (projected.role !== "assistant") throw new Error("expected assistant");
 		expect(text(projected)).toBe("restored");
 		expect(projected.usage.totalTokens).toBe(11);
-		expect(text((session.getEntry(targetId) as { message: AssistantMessage }).message)).toBe("original");
+		expect(text(((await session.getEntry(targetId)) as { message: AssistantMessage }).message)).toBe("original");
 	});
 
-	it("normalizes string replacements for array-only assistant and tool-result roles", () => {
+	it("normalizes string replacements for array-only assistant and tool-result roles", async () => {
 		const session = SessionManager.inMemory();
 		const assistantId = session.appendMessage(assistant("original"));
 		const resultId = session.appendMessage({
@@ -88,13 +88,13 @@ describe("session context edits", () => {
 		const assistantEditId = session.appendContextEdit(assistantId, { content: "assistant replacement" });
 		const resultEditId = session.appendContextEdit(resultId, { content: "result replacement" });
 
-		expect(session.getEntry(assistantEditId)).toMatchObject({
+		expect(await session.getEntry(assistantEditId)).toMatchObject({
 			replacement: { content: [{ type: "text", text: "assistant replacement" }] },
 		});
-		expect(session.getEntry(resultEditId)).toMatchObject({
+		expect(await session.getEntry(resultEditId)).toMatchObject({
 			replacement: { content: [{ type: "text", text: "result replacement" }] },
 		});
-		const projected = session.buildSessionProjection().messages;
+		const projected = (await session.buildSessionProjection()).messages;
 		expect(projected[0]).toMatchObject({
 			role: "assistant",
 			content: [{ type: "text", text: "assistant replacement" }],
@@ -105,75 +105,75 @@ describe("session context edits", () => {
 		});
 	});
 
-	it("normalizes imported string replacements while projecting array-only roles", () => {
+	it("normalizes imported string replacements while projecting array-only roles", async () => {
 		// Import the edit as stored entries: the fork resident store hands out copies, so mutating
 		// getEntry()'s result would not reach the session.
 		const source = SessionManager.inMemory();
 		const assistantId = source.appendMessage(assistant("original"));
 		const editId = source.appendContextEdit(assistantId, null);
-		const entries = source
-			.getEntries()
-			.map((entry) =>
-				entry.id === editId && entry.type === "context_edit"
-					? { ...entry, replacement: { content: "imported replacement" } }
-					: entry,
-			);
+		const entries = (await source.getEntries()).map((entry) =>
+			entry.id === editId && entry.type === "context_edit"
+				? { ...entry, replacement: { content: "imported replacement" } }
+				: entry,
+		);
 		const session = SessionManager.inMemory(process.cwd(), undefined, entries);
 
-		expect(session.getEntry(editId)).toMatchObject({
+		expect(await session.getEntry(editId)).toMatchObject({
 			type: "context_edit",
 			replacement: { content: "imported replacement" },
 		});
-		expect(session.buildSessionProjection().messages[0]).toMatchObject({
+		expect((await session.buildSessionProjection()).messages[0]).toMatchObject({
 			role: "assistant",
 			content: [{ type: "text", text: "imported replacement" }],
 		});
 	});
 
-	it("keeps edits branch-relative", () => {
+	it("keeps edits branch-relative", async () => {
 		const session = SessionManager.inMemory();
 		const targetId = session.appendMessage({ role: "user", content: "original", timestamp: Date.now() });
 		session.appendContextEdit(targetId, { content: "edited" });
-		expect(text(session.buildSessionProjection().messages[0] as { content: string })).toBe("edited");
+		expect(text((await session.buildSessionProjection()).messages[0] as { content: string })).toBe("edited");
 
 		session.branch(targetId);
-		expect(text(session.buildSessionProjection().messages[0] as { content: string })).toBe("original");
+		expect(text((await session.buildSessionProjection()).messages[0] as { content: string })).toBe("original");
 	});
 
-	it("uses a self-referencing compaction to retain no preceding entries", () => {
+	it("uses a self-referencing compaction to retain no preceding entries", async () => {
 		const session = SessionManager.inMemory();
-		session.appendMessage({ role: "user", content: "discarded", timestamp: Date.now() });
+		session.appendMessage({ role: "user", content: "pinned brief", timestamp: Date.now() });
+		session.appendMessage(assistant("discarded"));
 		const compactionId = session.appendCompaction("exact handoff", null, 100);
 		session.appendMessage({ role: "user", content: "after", timestamp: Date.now() });
 
-		const compaction = session.getEntry(compactionId);
+		const compaction = await session.getEntry(compactionId);
 		expect(compaction).toMatchObject({ type: "compaction", firstKeptEntryId: compactionId });
-		expect(session.buildSessionProjection().messages.map((message) => message.role)).toEqual([
+		expect((await session.buildSessionProjection()).messages.map((message) => message.role)).toEqual([
+			"user",
 			"compactionSummary",
 			"user",
 		]);
 		expect(
-			session
-				.buildSessionProjection()
-				.messages.map((message) => ("summary" in message ? message.summary : text(message as { content: string }))),
-		).toEqual(["exact handoff", "after"]);
+			(await session.buildSessionProjection()).messages.map((message) =>
+				"summary" in message ? message.summary : text(message as { content: string }),
+			),
+		).toEqual(["pinned brief", "exact handoff", "after"]);
 	});
 
-	it("applies post-compaction edits to retained pre-compaction entries", () => {
+	it("applies post-compaction edits to retained pre-compaction entries", async () => {
 		const session = SessionManager.inMemory();
-		session.appendMessage({ role: "user", content: "summarized", timestamp: Date.now() });
+		session.appendMessage({ role: "user", content: "pinned brief", timestamp: Date.now() });
 		const retainedId = session.appendMessage({ role: "user", content: "original retained", timestamp: Date.now() });
 		session.appendCompaction("summary", retainedId, 100);
 		session.appendContextEdit(retainedId, { content: "edited retained" });
 
 		expect(
-			session
-				.buildSessionProjection()
-				.messages.map((message) => ("summary" in message ? message.summary : text(message as { content: string }))),
-		).toEqual(["summary", "edited retained"]);
+			(await session.buildSessionProjection()).messages.map((message) =>
+				"summary" in message ? message.summary : text(message as { content: string }),
+			),
+		).toEqual(["pinned brief", "summary", "edited retained"]);
 	});
 
-	it("uses only the newest summary when a repeated compaction retains entries before the older compaction", () => {
+	it("uses only the newest summary when a repeated compaction retains entries before the older compaction", async () => {
 		const session = SessionManager.inMemory();
 		session.appendMessage({ role: "user", content: "summarized first", timestamp: Date.now() });
 		const retainedId = session.appendMessage({ role: "user", content: "retained", timestamp: Date.now() });
@@ -182,31 +182,33 @@ describe("session context edits", () => {
 		session.appendCompaction("second summary", retainedId, 80);
 		session.appendMessage({ role: "user", content: "new tail ".repeat(100), timestamp: Date.now() });
 
-		const summaries = session
-			.buildSessionProjection()
-			.messages.flatMap((message) => ("summary" in message ? [message.summary] : []));
+		const summaries = (await session.buildSessionProjection()).messages.flatMap((message) =>
+			"summary" in message ? [message.summary] : [],
+		);
 		expect(summaries).toEqual(["second summary"]);
-		const preparation = prepareCompaction(session.getBranch(), {
+		const preparation = prepareCompaction(await session.getBranch(), {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1,
 		});
 		expect(preparation?.previousSummary).toBe("second summary");
 	});
 
-	it("supports repeated retain-none compactions", () => {
+	it("supports repeated retain-none compactions", async () => {
 		const session = SessionManager.inMemory();
-		session.appendMessage({ role: "user", content: "discarded", timestamp: Date.now() });
+		session.appendMessage({ role: "user", content: "pinned brief", timestamp: Date.now() });
 		session.appendCompaction("first handoff", null, 100);
 		session.appendMessage({ role: "user", content: "also discarded", timestamp: Date.now() });
 		const secondId = session.appendCompaction("second handoff", null, 50);
 
-		expect(session.getEntry(secondId)).toMatchObject({ firstKeptEntryId: secondId });
+		expect(await session.getEntry(secondId)).toMatchObject({ firstKeptEntryId: secondId });
 		expect(
-			session.buildSessionProjection().messages.map((message) => ("summary" in message ? message.summary : "")),
-		).toEqual(["second handoff"]);
+			(await session.buildSessionProjection()).messages.map((message) =>
+				"summary" in message ? message.summary : text(message as { content: string }),
+			),
+		).toEqual(["pinned brief", "second handoff"]);
 	});
 
-	it("does not trust pre-edit assistant usage for projected context estimates", () => {
+	it("does not trust pre-edit assistant usage for projected context estimates", async () => {
 		const session = SessionManager.inMemory();
 		const largeUserId = session.appendMessage({
 			role: "user",
@@ -218,15 +220,20 @@ describe("session context edits", () => {
 		const assistantId = session.appendMessage(response);
 		session.appendContextEdit(largeUserId, null);
 
-		const editedEstimate = estimateProjectedContextTokens(session.buildSessionProjection(), session.getBranch());
+		const editedEstimate = estimateProjectedContextTokens(
+			await session.buildSessionProjection(),
+			await session.getBranch(),
+		);
 		expect(editedEstimate.usageTokens).toBe(0);
 		expect(editedEstimate.tokens).toBeLessThan(100);
 
 		session.appendContextEdit(assistantId, null);
-		expect(estimateProjectedContextTokens(session.buildSessionProjection(), session.getBranch()).tokens).toBe(0);
+		expect(
+			estimateProjectedContextTokens(await session.buildSessionProjection(), await session.getBranch()).tokens,
+		).toBe(0);
 	});
 
-	it("uses assistant usage captured after the latest context edit", () => {
+	it("uses assistant usage captured after the latest context edit", async () => {
 		const session = SessionManager.inMemory();
 		const userId = session.appendMessage({ role: "user", content: "original", timestamp: Date.now() });
 		session.appendContextEdit(userId, { content: "edited" });
@@ -235,13 +242,16 @@ describe("session context edits", () => {
 		session.appendMessage(response);
 		session.appendMessage({ role: "user", content: "next", timestamp: Date.now() });
 
-		const estimate = estimateProjectedContextTokens(session.buildSessionProjection(), session.getBranch());
+		const estimate = estimateProjectedContextTokens(
+			await session.buildSessionProjection(),
+			await session.getBranch(),
+		);
 		expect(estimate.usageTokens).toBe(4_100);
 		expect(estimate.trailingTokens).toBe(1);
 		expect(estimate.tokens).toBe(4_101);
 	});
 
-	it("does not reuse post-edit assistant usage after a later compaction", () => {
+	it("does not reuse post-edit assistant usage after a later compaction", async () => {
 		const session = SessionManager.inMemory();
 		const userId = session.appendMessage({ role: "user", content: "small input", timestamp: Date.now() });
 		session.appendContextEdit(userId, { content: "edited input" });
@@ -250,12 +260,15 @@ describe("session context edits", () => {
 		session.appendMessage(response);
 		session.appendCompaction("small summary", userId, 50_001);
 
-		const estimate = estimateProjectedContextTokens(session.buildSessionProjection(), session.getBranch());
+		const estimate = estimateProjectedContextTokens(
+			await session.buildSessionProjection(),
+			await session.getBranch(),
+		);
 		expect(estimate.usageTokens).toBe(0);
 		expect(estimate.tokens).toBeLessThan(100);
 	});
 
-	it("includes effective system and tool context in edited estimates", () => {
+	it("includes effective system and tool context in edited estimates", async () => {
 		const session = SessionManager.inMemory();
 		session.appendMessage({
 			role: "system",
@@ -274,11 +287,11 @@ describe("session context edits", () => {
 		session.appendContextEdit(userId, { content: "ask" });
 
 		expect(
-			estimateProjectedContextTokens(session.buildSessionProjection(), session.getBranch()).tokens,
+			estimateProjectedContextTokens(await session.buildSessionProjection(), await session.getBranch()).tokens,
 		).toBeGreaterThan(10_000);
 	});
 
-	it("does not advance past a boundary replacement of the candidate input", () => {
+	it("does not advance past a boundary replacement of the candidate input", async () => {
 		const session = SessionManager.inMemory();
 		session.appendMessage({ role: "user", content: "old request", timestamp: Date.now() });
 		session.appendMessage(assistant("old answer"));
@@ -292,7 +305,7 @@ describe("session context edits", () => {
 		session.appendContextEdit(assistantId, null);
 		session.appendCustomEntry("bookkeeping", { source: "test" });
 
-		const preparation = prepareCompaction(session.getBranch(), {
+		const preparation = prepareCompaction(await session.getBranch(), {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1,
 		});
@@ -301,14 +314,14 @@ describe("session context edits", () => {
 		expect(JSON.stringify(preparation?.turnPrefixMessages)).not.toContain("NEW-INSTRUCTION");
 	});
 
-	it("does not let metadata move the cut past unsent boundary input", () => {
+	it("does not let metadata move the cut past unsent boundary input", async () => {
 		const session = SessionManager.inMemory();
 		session.appendMessage({ role: "user", content: "old request", timestamp: Date.now() });
 		session.appendMessage(assistant("old answer"));
 		const instructionId = session.appendCustomMessageEntry("next-work", "UNSENT-INSTRUCTION ".repeat(100), false);
 		session.appendCustomEntry("bookkeeping", { source: "test" });
 
-		const preparation = prepareCompaction(session.getBranch(), {
+		const preparation = prepareCompaction(await session.getBranch(), {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1,
 		});
@@ -317,7 +330,7 @@ describe("session context edits", () => {
 		expect(JSON.stringify(preparation?.turnPrefixMessages)).not.toContain("UNSENT-INSTRUCTION");
 	});
 
-	it("does not treat an omitted custom message as a recovery attempt", () => {
+	it("does not treat an omitted custom message as a recovery attempt", async () => {
 		const session = SessionManager.inMemory();
 		session.appendMessage({
 			role: "user",
@@ -327,14 +340,14 @@ describe("session context edits", () => {
 		const customId = session.appendCustomMessageEntry("temporary", "temporary context", false);
 		session.appendContextEdit(customId, null);
 
-		const preparation = prepareCompaction(session.getBranch(), {
+		const preparation = prepareCompaction(await session.getBranch(), {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1,
 		});
 		expect(preparation).toBeUndefined();
 	});
 
-	it("advances past input for an omitted assistant recovery suffix with metadata", () => {
+	it("advances past input for an omitted assistant recovery suffix with metadata", async () => {
 		const session = SessionManager.inMemory();
 		const userId = session.appendMessage({
 			role: "user",
@@ -345,7 +358,7 @@ describe("session context edits", () => {
 		session.appendContextEdit(attemptId, null);
 		session.appendCustomEntry("bookkeeping", { source: "test" });
 
-		const preparation = prepareCompaction(session.getBranch(), {
+		const preparation = prepareCompaction(await session.getBranch(), {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1,
 		});
@@ -359,7 +372,7 @@ describe("session context edits", () => {
 		expect(userId).not.toBe(attemptId);
 	});
 
-	it("prepares compaction from edited model content", () => {
+	it("prepares compaction from edited model content", async () => {
 		const session = SessionManager.inMemory();
 		const omittedId = session.appendMessage({ role: "user", content: "OMIT-ME ".repeat(100), timestamp: Date.now() });
 		session.appendMessage(assistant("old answer ".repeat(100)));
@@ -367,7 +380,7 @@ describe("session context edits", () => {
 		session.appendMessage({ role: "user", content: "keep", timestamp: Date.now() });
 		session.appendMessage(assistant("suffix"));
 
-		const preparation = prepareCompaction(session.getBranch(), {
+		const preparation = prepareCompaction(await session.getBranch(), {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1,
 		});

@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -23,7 +23,7 @@ import {
 
 describe("SettingsManager", () => {
 	it("isolates changelog seen versions by source and persists them", async () => {
-		const manager = SettingsManager.inMemory({ lastChangelogVersion: "1.0.0" });
+		const manager = SettingsManager.inMemory({ lastChangelogVersion: "1.0.0" }, { projectTrusted: true });
 		expect(manager.getChangelogSeen("engine")).toBe("1.0.0");
 		expect(manager.getChangelogSeen("omo")).toBeUndefined();
 		manager.setChangelogSeen("omo", "5.0.0-beta.2");
@@ -39,7 +39,7 @@ describe("SettingsManager", () => {
 		try {
 			process.env.SENPI_HYPERLINKS = "0";
 			process.env.PI_HYPERLINKS = "1";
-			const manager = SettingsManager.inMemory();
+			const manager = SettingsManager.inMemory({}, { projectTrusted: true });
 			expect(manager.getTerminalCapabilityOverrides().hyperlinks).toBe(false);
 
 			delete process.env.SENPI_HYPERLINKS;
@@ -52,15 +52,16 @@ describe("SettingsManager", () => {
 		}
 	});
 
-	const testDir = join(tmpdir(), `senpi-settings-${process.pid}`);
-	const agentDir = join(testDir, "agent");
-	const projectDir = join(testDir, "project");
+	// A fresh mkdtemp root per test (senpi#6246): a fixed, predictable path let a stale or shared root decide where
+	// project settings were written.
+	let testDir = "";
+	let agentDir = "";
+	let projectDir = "";
 
 	beforeEach(() => {
-		// Clean up and create fresh directories
-		if (existsSync(testDir)) {
-			rmSync(testDir, { recursive: true });
-		}
+		testDir = mkdtempSync(join(tmpdir(), "senpi-settings-"));
+		agentDir = join(testDir, "agent");
+		projectDir = join(testDir, "project");
 		mkdirSync(agentDir, { recursive: true });
 		mkdirSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
 	});
@@ -84,7 +85,7 @@ describe("SettingsManager", () => {
 				}`,
 			);
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getTheme()).toBe("dark");
 			expect(manager.getShellCommandPrefix()).toBe("echo // literal /* text */");
@@ -95,7 +96,7 @@ describe("SettingsManager", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "light" }));
 			writeFileSync(join(agentDir, "settings.jsonc"), '{ "theme": "dark", }');
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getTheme()).toBe("dark");
 			expect(manager.getSelectedSettingsSources()).toContainEqual({
@@ -109,7 +110,7 @@ describe("SettingsManager", () => {
 		it("keeps settings.json as the source when it is the only settings file", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "light" }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getTheme()).toBe("light");
 			expect(manager.getSelectedSettingsSources()).toContainEqual({
@@ -123,7 +124,7 @@ describe("SettingsManager", () => {
 		it("writes back to the loaded JSONC path without creating settings.json", async () => {
 			const jsoncPath = join(agentDir, "settings.jsonc");
 			writeFileSync(jsoncPath, '{ "theme": "dark", }');
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			manager.setDefaultModel("gpt-5.5");
 			await manager.flush();
@@ -139,7 +140,7 @@ describe("SettingsManager", () => {
 			const jsonPath = join(agentDir, "settings.json");
 			const jsoncPath = join(agentDir, "settings.jsonc");
 			writeFileSync(jsonPath, JSON.stringify({ theme: "light" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			writeFileSync(jsoncPath, '{ "theme": "dark", }');
 
 			await manager.reload();
@@ -152,89 +153,83 @@ describe("SettingsManager", () => {
 		});
 	});
 
+	// A save writes only the fields this session modified; every other field keeps the file's current value, so an
+	// external edit made after startup survives a save of an unrelated setting (global and project scope alike).
 	describe("preserves externally added settings", () => {
-		it("should preserve enabledModels when changing thinking level", async () => {
-			// Create initial settings file
-			const settingsPath = join(agentDir, "settings.json");
-			writeFileSync(
-				settingsPath,
-				JSON.stringify({
+		it.each([
+			{
+				name: "keeps an externally added enabledModels when the thinking level changes",
+				scope: "global",
+				initial: { theme: "dark", defaultModel: "claude-sonnet" },
+				external: { enabledModels: ["claude-opus-4-5", "gpt-5.2-codex"] },
+				change: (manager: SettingsManager) => manager.setDefaultThinkingLevel("high"),
+				saved: {
+					enabledModels: ["claude-opus-4-5", "gpt-5.2-codex"],
+					defaultThinkingLevel: "high",
 					theme: "dark",
 					defaultModel: "claude-sonnet",
-				}),
-			);
-
-			// Create SettingsManager (simulates pi starting up)
+				},
+			},
+			{
+				name: "keeps externally added custom settings when the theme changes",
+				scope: "global",
+				initial: { defaultModel: "claude-sonnet" },
+				external: { shellPath: "/bin/zsh", extensions: ["/path/to/extension.ts"] },
+				change: (manager: SettingsManager) => manager.setTheme("light"),
+				saved: { shellPath: "/bin/zsh", extensions: ["/path/to/extension.ts"], theme: "light" },
+			},
+			{
+				name: "keeps an externally emptied packages array when the theme changes",
+				scope: "global",
+				initial: { theme: "dark", packages: ["npm:pi-mcp-adapter"] },
+				external: { packages: [] },
+				change: (manager: SettingsManager) => manager.setTheme("light"),
+				saved: { packages: [], theme: "light" },
+			},
+			{
+				name: "keeps an externally replaced extensions array when the thinking level changes",
+				scope: "global",
+				initial: { theme: "dark", extensions: ["/old/extension.ts"] },
+				external: { extensions: ["/new/extension.ts"] },
+				change: (manager: SettingsManager) => manager.setDefaultThinkingLevel("high"),
+				saved: { extensions: ["/new/extension.ts"] },
+			},
+			{
+				name: "lets an in-memory change win over an external edit of the same key",
+				scope: "global",
+				initial: { theme: "dark" },
+				external: { defaultThinkingLevel: "low" },
+				change: (manager: SettingsManager) => manager.setDefaultThinkingLevel("high"),
+				saved: { defaultThinkingLevel: "high" },
+			},
+			{
+				name: "keeps an external project edit when an unrelated project field changes",
+				scope: "project",
+				initial: { extensions: ["./old-extension.ts"], prompts: ["./old-prompt.md"] },
+				external: { prompts: ["./new-prompt.md"] },
+				change: (manager: SettingsManager) => manager.setProjectExtensionPaths(["./updated-extension.ts"]),
+				saved: { prompts: ["./new-prompt.md"], extensions: ["./updated-extension.ts"] },
+			},
+			{
+				name: "lets an in-memory project change win over an external edit of the same field",
+				scope: "project",
+				initial: { extensions: ["./initial-extension.ts"] },
+				external: { extensions: ["./external-extension.ts"] },
+				change: (manager: SettingsManager) => manager.setProjectExtensionPaths(["./in-memory-extension.ts"]),
+				saved: { extensions: ["./in-memory-extension.ts"] },
+			},
+		])("$name", async ({ scope, initial, external, change, saved }) => {
+			const settingsPath =
+				scope === "global" ? join(agentDir, "settings.json") : join(projectDir, CONFIG_DIR_NAME, "settings.json");
+			writeFileSync(settingsPath, JSON.stringify(initial));
 			const manager = SettingsManager.create(projectDir, agentDir);
 
-			// Simulate user editing settings.json externally to add enabledModels
-			const currentSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-			currentSettings.enabledModels = ["claude-opus-4-5", "gpt-5.2-codex"];
-			writeFileSync(settingsPath, JSON.stringify(currentSettings, null, 2));
-
-			// User changes thinking level via Shift+Tab
-			manager.setDefaultThinkingLevel("high");
+			const edited = { ...JSON.parse(readFileSync(settingsPath, "utf-8")), ...external };
+			writeFileSync(settingsPath, JSON.stringify(edited, null, 2));
+			change(manager);
 			await manager.flush();
 
-			// Verify enabledModels is preserved
-			const savedSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-			expect(savedSettings.enabledModels).toEqual(["claude-opus-4-5", "gpt-5.2-codex"]);
-			expect(savedSettings.defaultThinkingLevel).toBe("high");
-			expect(savedSettings.theme).toBe("dark");
-			expect(savedSettings.defaultModel).toBe("claude-sonnet");
-		});
-
-		it("should preserve custom settings when changing theme", async () => {
-			const settingsPath = join(agentDir, "settings.json");
-			writeFileSync(
-				settingsPath,
-				JSON.stringify({
-					defaultModel: "claude-sonnet",
-				}),
-			);
-
-			const manager = SettingsManager.create(projectDir, agentDir);
-
-			// User adds custom settings externally
-			const currentSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-			currentSettings.shellPath = "/bin/zsh";
-			currentSettings.extensions = ["/path/to/extension.ts"];
-			writeFileSync(settingsPath, JSON.stringify(currentSettings, null, 2));
-
-			// User changes theme
-			manager.setTheme("light");
-			await manager.flush();
-
-			// Verify all settings preserved
-			const savedSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-			expect(savedSettings.shellPath).toBe("/bin/zsh");
-			expect(savedSettings.extensions).toEqual(["/path/to/extension.ts"]);
-			expect(savedSettings.theme).toBe("light");
-		});
-
-		it("should let in-memory changes override file changes for same key", async () => {
-			const settingsPath = join(agentDir, "settings.json");
-			writeFileSync(
-				settingsPath,
-				JSON.stringify({
-					theme: "dark",
-				}),
-			);
-
-			const manager = SettingsManager.create(projectDir, agentDir);
-
-			// User externally sets thinking level to "low"
-			const currentSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-			currentSettings.defaultThinkingLevel = "low";
-			writeFileSync(settingsPath, JSON.stringify(currentSettings, null, 2));
-
-			// But then changes it via UI to "high"
-			manager.setDefaultThinkingLevel("high");
-			await manager.flush();
-
-			// In-memory change should win
-			const savedSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-			expect(savedSettings.defaultThinkingLevel).toBe("high");
+			expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toMatchObject(saved);
 		});
 	});
 
@@ -246,16 +241,35 @@ describe("SettingsManager", () => {
 				join(projectDir, CONFIG_DIR_NAME, "settings.json"),
 				JSON.stringify({ deviceId: "project-device" }),
 			);
-			const first = SettingsManager.create(projectDir, agentDir);
+			const first = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			const deviceId = first.getOrCreateDeviceId();
 			await first.flush();
 
 			expect(deviceId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 			expect(first.getOrCreateDeviceId()).toBe(deviceId);
-			expect(SettingsManager.create(projectDir, agentDir).getOrCreateDeviceId()).toBe(deviceId);
+			expect(SettingsManager.create(projectDir, agentDir, { projectTrusted: true }).getOrCreateDeviceId()).toBe(
+				deviceId,
+			);
 			expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual({ theme: "dark", deviceId });
 		});
+
+		// senpi#5107: Sign in with ChatGPT needs a v4 UUID; a hand-edited or corrupt id is replaced, not kept.
+		it.each(["not-a-uuid", "00000000-0000-1000-8000-000000000000", ""])(
+			"replaces a stored device ID %j that is not a v4 UUID",
+			async (stored) => {
+				const settingsPath = join(agentDir, "settings.json");
+				writeFileSync(settingsPath, JSON.stringify({ deviceId: stored }));
+				const manager = SettingsManager.create(projectDir, agentDir);
+
+				const deviceId = manager.getOrCreateDeviceId();
+				await manager.flush();
+
+				expect(deviceId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+				expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual({ deviceId });
+				expect(SettingsManager.create(projectDir, agentDir).getOrCreateDeviceId()).toBe(deviceId);
+			},
+		);
 	});
 
 	describe("packages migration", () => {
@@ -268,7 +282,7 @@ describe("SettingsManager", () => {
 				}),
 			);
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getPackages()).toEqual([]);
 			expect(manager.getExtensionPaths()).toEqual(["/local/ext.ts", "./relative/ext.ts"]);
@@ -290,7 +304,7 @@ describe("SettingsManager", () => {
 				}),
 			);
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			const packages = manager.getPackages();
 			expect(packages).toHaveLength(2);
@@ -306,7 +320,7 @@ describe("SettingsManager", () => {
 	describe("reload", () => {
 		it("should default steering mode to all when unset", () => {
 			// given
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			// when
 			const steeringMode = manager.getSteeringMode();
@@ -325,7 +339,7 @@ describe("SettingsManager", () => {
 				}),
 			);
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			writeFileSync(
 				settingsPath,
@@ -347,7 +361,7 @@ describe("SettingsManager", () => {
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ theme: "dark" }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			writeFileSync(settingsPath, "{ invalid json");
 			await manager.reload();
@@ -362,7 +376,7 @@ describe("SettingsManager", () => {
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ theme: "light/dark" }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getTheme()).toBeUndefined();
 			expect(manager.getThemeSetting()).toBe("light/dark");
@@ -382,7 +396,7 @@ describe("SettingsManager", () => {
 			writeFileSync(globalSettingsPath, "{ invalid global json");
 			writeFileSync(projectSettingsPath, "{ invalid project json");
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			const errors = manager.drainErrors();
 
 			expect(errors).toHaveLength(2);
@@ -399,7 +413,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ theme: "dark" }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			const thenRetrySettings = whenManager.getProviderRetrySettings();
 
 			expect(thenRetrySettings.timeoutMs).toBeUndefined();
@@ -409,7 +423,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ retry: { provider: { timeoutMs: 12_345 } } }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			const thenRetrySettings = whenManager.getProviderRetrySettings();
 
 			expect(thenRetrySettings.timeoutMs).toBe(12_345);
@@ -419,7 +433,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ theme: "dark" }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getProviderStreamRetryTimeoutMs()).toBe(30_000);
 		});
@@ -428,7 +442,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ retry: { provider: { streamRetryTimeoutMs: 45_000 } } }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getProviderStreamRetryTimeoutMs()).toBe(45_000);
 		});
@@ -437,7 +451,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ retry: { provider: { streamRetryTimeoutMs: 0 } } }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getProviderStreamRetryTimeoutMs()).toBeUndefined();
 		});
@@ -446,7 +460,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ theme: "dark" }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getAgentStreamIdleTimeoutMs()).toBe(300_000);
 		});
@@ -455,7 +469,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ httpIdleTimeoutMs: 60_000 }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getAgentStreamIdleTimeoutMs()).toBe(60_000);
 		});
@@ -464,7 +478,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ httpIdleTimeoutMs: 0 }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getAgentStreamIdleTimeoutMs()).toBeUndefined();
 		});
@@ -476,7 +490,7 @@ describe("SettingsManager", () => {
 				JSON.stringify({ httpIdleTimeoutMs: 0, retry: { provider: { timeoutMs: 5_000 } } }),
 			);
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getAgentStreamIdleTimeoutMs()).toBe(5_000);
 		});
@@ -485,7 +499,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ theme: "dark" }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getRetrySettings().maxRetries).toBe(5);
 		});
@@ -494,7 +508,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ retry: { maxRetries: 2 } }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getRetrySettings().maxRetries).toBe(2);
 		});
@@ -503,7 +517,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ theme: "dark" }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getAgentStreamStartTimeoutMs()).toBe(300_000);
 		});
@@ -511,7 +525,7 @@ describe("SettingsManager", () => {
 		it("should default the keep-alive-only cap to 15 minutes", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "dark" }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getAgentStreamKeepAliveTimeoutMs()).toBe(900_000);
 		});
@@ -525,16 +539,31 @@ describe("SettingsManager", () => {
 				JSON.stringify({ retry: { provider: { keepAliveTimeoutMs: configured } } }),
 			);
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getAgentStreamKeepAliveTimeoutMs()).toBe(expected);
+		});
+
+		it.each([
+			[undefined, 60_000],
+			[30_000, 30_000],
+			[0, undefined],
+		])("should read retry.provider.transportSilenceTimeoutMs %s as a bound of %s", (configured, expected) => {
+			writeFileSync(
+				join(agentDir, "settings.json"),
+				JSON.stringify({ retry: { provider: { transportSilenceTimeoutMs: configured } } }),
+			);
+
+			const whenManager = SettingsManager.create(projectDir, agentDir);
+
+			expect(whenManager.getAgentTransportSilenceTimeoutMs()).toBe(expected);
 		});
 
 		it("should prefer retry.provider.streamStartTimeoutMs for the agent stream start timeout", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ retry: { provider: { streamStartTimeoutMs: 30_000 } } }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getAgentStreamStartTimeoutMs()).toBe(30_000);
 		});
@@ -543,7 +572,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ retry: { provider: { streamStartTimeoutMs: 0 } } }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getAgentStreamStartTimeoutMs()).toBeUndefined();
 		});
@@ -552,7 +581,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ httpIdleTimeoutMs: 0 }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getAgentStreamStartTimeoutMs()).toBeUndefined();
 		});
@@ -561,7 +590,7 @@ describe("SettingsManager", () => {
 			const givenSettingsPath = join(agentDir, "settings.json");
 			writeFileSync(givenSettingsPath, JSON.stringify({ httpIdleTimeoutMs: 60_000 }));
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getAgentStreamStartTimeoutMs()).toBe(60_000);
 		});
@@ -573,7 +602,7 @@ describe("SettingsManager", () => {
 				JSON.stringify({ httpIdleTimeoutMs: 60_000, retry: { provider: { streamStartTimeoutMs: 120_000 } } }),
 			);
 
-			const whenManager = SettingsManager.create(projectDir, agentDir);
+			const whenManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(whenManager.getAgentStreamStartTimeoutMs()).toBe(120_000);
 		});
@@ -623,7 +652,7 @@ describe("SettingsManager", () => {
 				JSON.stringify({ defaultProjectTrust: "never" }),
 			);
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getDefaultProjectTrust()).toBe("always");
 		});
@@ -631,7 +660,7 @@ describe("SettingsManager", () => {
 		it("should default invalid project trust settings to ask", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProjectTrust: "sometimes" }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getDefaultProjectTrust()).toBe("ask");
 		});
@@ -639,18 +668,18 @@ describe("SettingsManager", () => {
 		it("should read a non-negative historical image limit", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ images: { maxHistoricalImages: 2 } }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getMaxHistoricalImages()).toBe(2);
 		});
 
 		it("should ignore invalid historical image limits", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ images: { maxHistoricalImages: -1 } }));
-			const negative = SettingsManager.create(projectDir, agentDir);
+			const negative = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(negative.getMaxHistoricalImages()).toBeUndefined();
 
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ images: { maxHistoricalImages: 1.5 } }));
-			const fractional = SettingsManager.create(projectDir, agentDir);
+			const fractional = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(fractional.getMaxHistoricalImages()).toBeUndefined();
 		});
 	});
@@ -665,7 +694,7 @@ describe("SettingsManager", () => {
 			rmSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
 
 			// Create SettingsManager (reads both global and project settings)
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			// Project config folder should NOT have been created just from reading
 			expect(existsSync(join(projectDir, CONFIG_DIR_NAME))).toBe(false);
@@ -682,7 +711,7 @@ describe("SettingsManager", () => {
 			// Delete the project config folder that beforeEach created
 			rmSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			// Project config folder should NOT exist yet
 			expect(existsSync(join(projectDir, CONFIG_DIR_NAME))).toBe(false);
@@ -701,7 +730,7 @@ describe("SettingsManager", () => {
 
 	describe("retry settings", () => {
 		it("defaults and overrides agent retry delay cap", () => {
-			expect(SettingsManager.inMemory().getRetrySettings()).toEqual({
+			expect(SettingsManager.inMemory({}, { projectTrusted: true }).getRetrySettings()).toEqual({
 				enabled: true,
 				// Derived from the shipped senpi-default retry profile's turn budget, not a
 				// second hard-coded default: the one `retry.maxRetries` key must mean the same
@@ -711,16 +740,19 @@ describe("SettingsManager", () => {
 				maxAgentDelayMs: 60000,
 			});
 			expect(
-				SettingsManager.inMemory({
-					retry: { enabled: true, maxRetries: 10, baseDelayMs: 500, maxAgentDelayMs: 5000 },
-				}).getRetrySettings(),
+				SettingsManager.inMemory(
+					{
+						retry: { enabled: true, maxRetries: 10, baseDelayMs: 500, maxAgentDelayMs: 5000 },
+					},
+					{ projectTrusted: true },
+				).getRetrySettings(),
 			).toEqual({ enabled: true, maxRetries: 10, baseDelayMs: 500, maxAgentDelayMs: 5000 });
 		});
 	});
 
 	describe("httpIdleTimeoutMs", () => {
 		it("should default to 5 minutes", () => {
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(manager.getHttpIdleTimeoutMs()).toBe(DEFAULT_HTTP_IDLE_TIMEOUT_MS);
 		});
 
@@ -728,14 +760,14 @@ describe("SettingsManager", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ httpIdleTimeoutMs: 300000 }));
 			writeFileSync(join(projectDir, CONFIG_DIR_NAME, "settings.json"), JSON.stringify({ httpIdleTimeoutMs: 0 }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getHttpIdleTimeoutMs()).toBe(0);
 		});
 
 		it("should reject invalid timeout values", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ httpIdleTimeoutMs: -1 }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(() => manager.getHttpIdleTimeoutMs()).toThrow("Invalid httpIdleTimeoutMs setting");
 		});
@@ -743,7 +775,7 @@ describe("SettingsManager", () => {
 
 	describe("session_shutdown handler budget", () => {
 		it("defaults to a 2s warning and a 10s hard cap", () => {
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getSessionShutdownHandlerWarnMs()).toBe(DEFAULT_SESSION_SHUTDOWN_HANDLER_WARN_MS);
 			expect(manager.getSessionShutdownHandlerTimeoutMs()).toBe(DEFAULT_SESSION_SHUTDOWN_HANDLER_TIMEOUT_MS);
@@ -761,14 +793,14 @@ describe("SettingsManager", () => {
 				JSON.stringify({ sessionShutdownHandlerTimeoutMs: 0 }),
 			);
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getSessionShutdownHandlerWarnMs()).toBe(500);
 			expect(manager.getSessionShutdownHandlerTimeoutMs()).toBe(0);
 		});
 
 		it("persists both thresholds through their setters", async () => {
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			manager.setSessionShutdownHandlerWarnMs(750);
 			manager.setSessionShutdownHandlerTimeoutMs(4500);
@@ -789,7 +821,7 @@ describe("SettingsManager", () => {
 					sessionShutdownHandlerTimeoutMs: invalidValue,
 				}),
 			);
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(() => manager.getSessionShutdownHandlerWarnMs()).toThrow(
 				"Invalid sessionShutdownHandlerWarnMs setting",
@@ -800,7 +832,7 @@ describe("SettingsManager", () => {
 		});
 
 		it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])("rejects %s from the setters", (invalidValue) => {
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(() => manager.setSessionShutdownHandlerWarnMs(invalidValue)).toThrow(
 				"Invalid sessionShutdownHandlerWarnMs setting",
@@ -832,31 +864,34 @@ describe("SettingsManager", () => {
 
 		it("should resolve editor commands by precedence", () => {
 			setEditorEnv("vim", "nano");
-			expect(SettingsManager.inMemory({ externalEditor: "code --wait" }).getExternalEditorCommand()).toBe(
-				"code --wait",
-			);
-			expect(SettingsManager.inMemory().getExternalEditorCommand()).toBe("vim");
+			expect(
+				SettingsManager.inMemory(
+					{ externalEditor: "code --wait" },
+					{ projectTrusted: true },
+				).getExternalEditorCommand(),
+			).toBe("code --wait");
+			expect(SettingsManager.inMemory({}, { projectTrusted: true }).getExternalEditorCommand()).toBe("vim");
 
 			setEditorEnv(undefined, "emacs");
-			expect(SettingsManager.inMemory().getExternalEditorCommand()).toBe("emacs");
+			expect(SettingsManager.inMemory({}, { projectTrusted: true }).getExternalEditorCommand()).toBe("emacs");
 		});
 
 		it("should fall back to platform defaults", () => {
 			setEditorEnv();
 			Object.defineProperty(process, "platform", { value: "win32" });
-			expect(SettingsManager.inMemory().getExternalEditorCommand()).toBe("notepad");
+			expect(SettingsManager.inMemory({}, { projectTrusted: true }).getExternalEditorCommand()).toBe("notepad");
 
 			Object.defineProperty(process, "platform", { value: "darwin" });
-			expect(SettingsManager.inMemory().getExternalEditorCommand()).toBe("nano");
+			expect(SettingsManager.inMemory({}, { projectTrusted: true }).getExternalEditorCommand()).toBe("nano");
 
 			Object.defineProperty(process, "platform", { value: "linux" });
-			expect(SettingsManager.inMemory().getExternalEditorCommand()).toBe("nano");
+			expect(SettingsManager.inMemory({}, { projectTrusted: true }).getExternalEditorCommand()).toBe("nano");
 		});
 	});
 
 	describe("TUI mode", () => {
 		it("defaults to regular and persists fullscreen mode", async () => {
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getTuiMode()).toBe("regular");
 
@@ -871,7 +906,7 @@ describe("SettingsManager", () => {
 		it("falls back to regular for unsupported values", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ tuiMode: "other" }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getTuiMode()).toBe("regular");
 		});
@@ -879,14 +914,14 @@ describe("SettingsManager", () => {
 		it("does not recognize the old uiMode setting", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ uiMode: "fullscreen" }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getTuiMode()).toBe("regular");
 		});
 	});
 
 	it("validates and persists fullscreen settings", async () => {
-		const manager = SettingsManager.create(projectDir, agentDir);
+		const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 		expect(manager.getFullscreenExitOutput()).toBe("transcript");
 		expect(manager.getFullscreenScrollbar()).toBe("auto");
 		expect(manager.getFullscreenCopyOnSelect()).toBe(true);
@@ -904,7 +939,7 @@ describe("SettingsManager", () => {
 			join(agentDir, "settings.json"),
 			JSON.stringify({ fullscreenExitOutput: "nothing", fullscreenScrollbar: "sometimes" }),
 		);
-		const reloadedManager = SettingsManager.create(projectDir, agentDir);
+		const reloadedManager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 		expect(reloadedManager.getFullscreenExitOutput()).toBe("transcript");
 		expect(reloadedManager.getFullscreenScrollbar()).toBe("auto");
 		expect(reloadedManager.getFullscreenCopyOnSelect()).toBe(true);
@@ -912,7 +947,7 @@ describe("SettingsManager", () => {
 
 	// #9758: wheel scrolling defaults to auto, persists line counts, and ignores invalid values.
 	it("persists fullscreen wheel scroll lines", async () => {
-		const manager = SettingsManager.create(projectDir, agentDir);
+		const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 		expect(manager.getFullscreenWheelScrollLines()).toBe("auto");
 
 		manager.setFullscreenWheelScrollLines(3);
@@ -927,13 +962,15 @@ describe("SettingsManager", () => {
 			[null, "auto"],
 		] as const) {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ fullscreenWheelScrollLines: value }));
-			expect(SettingsManager.create(projectDir, agentDir).getFullscreenWheelScrollLines()).toBe(expected);
+			expect(
+				SettingsManager.create(projectDir, agentDir, { projectTrusted: true }).getFullscreenWheelScrollLines(),
+			).toBe(expected);
 		}
 	});
 
 	describe("outputPad", () => {
 		it("should default to 1 and persist binary values", async () => {
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getOutputPad()).toBe(1);
 
@@ -948,7 +985,7 @@ describe("SettingsManager", () => {
 		it("should treat unsupported outputPad values as default padding", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ outputPad: 2 }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getOutputPad()).toBe(1);
 		});
@@ -957,7 +994,7 @@ describe("SettingsManager", () => {
 	describe("smooth streaming", () => {
 		it("defaults smooth streaming on at 60 fps", () => {
 			// Given
-			const manager = SettingsManager.inMemory();
+			const manager = SettingsManager.inMemory({}, { projectTrusted: true });
 
 			// When / Then
 			expect(manager.getSmoothStreaming()).toBe(true);
@@ -972,7 +1009,7 @@ describe("SettingsManager", () => {
 			[121, 120],
 		] as const)("clamps configured streaming fps %s to %s", (configuredFps, expectedFps) => {
 			// Given
-			const manager = SettingsManager.inMemory({ smoothStreamingFps: configuredFps });
+			const manager = SettingsManager.inMemory({ smoothStreamingFps: configuredFps }, { projectTrusted: true });
 
 			// When
 			const fps = manager.getSmoothStreamingFps();
@@ -983,7 +1020,7 @@ describe("SettingsManager", () => {
 
 		it("persists smooth streaming settings", async () => {
 			// Given
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			// When
 			manager.setSmoothStreaming(false);
@@ -1000,7 +1037,7 @@ describe("SettingsManager", () => {
 	});
 	describe("markdown.mermaid", () => {
 		it("defaults to streaming and persists rendering modes", async () => {
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getMermaidRenderingMode()).toBe("streaming");
 
@@ -1015,7 +1052,9 @@ describe("SettingsManager", () => {
 		it("falls back to streaming for unsupported values", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ markdown: { mermaid: "sometimes" } }));
 
-			expect(SettingsManager.create(projectDir, agentDir).getMermaidRenderingMode()).toBe("streaming");
+			expect(SettingsManager.create(projectDir, agentDir, { projectTrusted: true }).getMermaidRenderingMode()).toBe(
+				"streaming",
+			);
 		});
 	});
 	describe("shellCommandPrefix", () => {
@@ -1023,7 +1062,7 @@ describe("SettingsManager", () => {
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ shellCommandPrefix: "shopt -s expand_aliases" }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getShellCommandPrefix()).toBe("shopt -s expand_aliases");
 		});
@@ -1032,7 +1071,7 @@ describe("SettingsManager", () => {
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ theme: "dark" }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getShellCommandPrefix()).toBeUndefined();
 		});
@@ -1041,7 +1080,7 @@ describe("SettingsManager", () => {
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ shellCommandPrefix: "shopt -s expand_aliases" }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			manager.setTheme("light");
 			await manager.flush();
 
@@ -1055,30 +1094,36 @@ describe("SettingsManager", () => {
 		it("loads global defaults and lets project settings replace them", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultTools: ["read", "bash"] }));
 
-			expect(SettingsManager.create(projectDir, agentDir).getDefaultTools()).toEqual(["read", "bash"]);
+			expect(SettingsManager.create(projectDir, agentDir, { projectTrusted: true }).getDefaultTools()).toEqual([
+				"read",
+				"bash",
+			]);
 
 			writeFileSync(join(projectDir, CONFIG_DIR_NAME, "settings.json"), JSON.stringify({ defaultTools: ["grep"] }));
 
-			expect(SettingsManager.create(projectDir, agentDir).getDefaultTools()).toEqual(["grep"]);
+			expect(SettingsManager.create(projectDir, agentDir, { projectTrusted: true }).getDefaultTools()).toEqual([
+				"grep",
+			]);
 		});
 
 		it("preserves an empty tool list", () => {
-			expect(SettingsManager.inMemory({ defaultTools: [] }).getDefaultTools()).toEqual([]);
-			expect(SettingsManager.inMemory().getDefaultTools()).toBeUndefined();
+			expect(SettingsManager.inMemory({ defaultTools: [] }, { projectTrusted: true }).getDefaultTools()).toEqual([]);
+			expect(SettingsManager.inMemory({}, { projectTrusted: true }).getDefaultTools()).toBeUndefined();
 		});
 
 		it("applies +name and -name to the default selection", () => {
-			expect(SettingsManager.inMemory({ defaultTools: ["+codemode", "-write"] }).getDefaultTools()).toEqual([
-				"read",
-				"bash",
-				"edit",
-				"grep",
-				"codemode",
-			]);
-			expect(SettingsManager.inMemory({ defaultTools: ["read", "+grep", "+read"] }).getDefaultTools()).toEqual([
-				"read",
-				"grep",
-			]);
+			expect(
+				SettingsManager.inMemory(
+					{ defaultTools: ["+codemode", "-write"] },
+					{ projectTrusted: true },
+				).getDefaultTools(),
+			).toEqual(["read", "bash", "edit", "grep", "codemode"]);
+			expect(
+				SettingsManager.inMemory(
+					{ defaultTools: ["read", "+grep", "+read"] },
+					{ projectTrusted: true },
+				).getDefaultTools(),
+			).toEqual(["read", "grep"]);
 		});
 
 		it("layers project modifiers on top of the global selection", () => {
@@ -1091,7 +1136,7 @@ describe("SettingsManager", () => {
 				JSON.stringify({ defaultTools: ["-codemode", "+tool_search"] }),
 			);
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(manager.getDefaultTools()).toEqual(["read", "bash", "tool_search"]);
 
 			manager.applyOverrides({ defaultTools: ["+codemode"] });
@@ -1104,7 +1149,7 @@ describe("SettingsManager", () => {
 				JSON.stringify({ defaultTools: ["+codemode"] }),
 			);
 
-			expect(SettingsManager.create(projectDir, agentDir).getDefaultTools()).toEqual([
+			expect(SettingsManager.create(projectDir, agentDir, { projectTrusted: true }).getDefaultTools()).toEqual([
 				"read",
 				"bash",
 				"edit",
@@ -1118,13 +1163,13 @@ describe("SettingsManager", () => {
 	describe("getSessionDir", () => {
 		it("should return undefined when not set", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "dark" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(manager.getSessionDir()).toBeUndefined();
 		});
 
 		it("should return global sessionDir", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ sessionDir: "/tmp/sessions" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(manager.getSessionDir()).toBe("/tmp/sessions");
 		});
 
@@ -1134,13 +1179,13 @@ describe("SettingsManager", () => {
 				join(projectDir, CONFIG_DIR_NAME, "settings.json"),
 				JSON.stringify({ sessionDir: "./sessions" }),
 			);
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(manager.getSessionDir()).toBe("./sessions");
 		});
 
 		it("should expand ~ in sessionDir", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ sessionDir: "~/sessions" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(manager.getSessionDir()).toBe(join(homedir(), "sessions"));
 		});
 	});
@@ -1148,13 +1193,13 @@ describe("SettingsManager", () => {
 	describe("getShellPath", () => {
 		it("should return undefined when not set", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "dark" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(manager.getShellPath()).toBeUndefined();
 		});
 
 		it("should return an absolute shellPath unchanged", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ shellPath: "/bin/zsh" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(manager.getShellPath()).toBe("/bin/zsh");
 		});
 
@@ -1163,13 +1208,13 @@ describe("SettingsManager", () => {
 				join(agentDir, "settings.json"),
 				JSON.stringify({ shellPath: "~/.local/bin/agent-shell-sandbox" }),
 			);
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(manager.getShellPath()).toBe(join(homedir(), ".local/bin/agent-shell-sandbox"));
 		});
 
 		it("should expand a bare ~ in shellPath", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ shellPath: "~" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(manager.getShellPath()).toBe(homedir());
 		});
 	});
@@ -1179,7 +1224,7 @@ describe("SettingsManager", () => {
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ defaultThinkingLevel: "low", favoriteModels: ["a:high"] }));
 
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(manager.getDefaultThinkingLevel()).toBe("low");
 			expect(manager.getFavoriteModels()).toEqual(["a:high"]);
 
@@ -1199,7 +1244,7 @@ describe("SettingsManager", () => {
 		it("round-trips a level under an opaque provider/id key", async () => {
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ theme: "dark" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getModelThinkingLevel("openai", "gpt-5.5")).toBeUndefined();
 			manager.setModelThinkingLevel("openai", "gpt-5.5", "xhigh");
@@ -1213,13 +1258,13 @@ describe("SettingsManager", () => {
 
 		it("preserves the last non-off level when the effective level becomes off", async () => {
 			const settingsPath = join(agentDir, "state.json");
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			manager.setModelThinkingLevel("openai", "gpt-5.5", "high");
 			manager.setModelThinkingLevel("openai", "gpt-5.5", "off");
 			await manager.flush();
 
-			const restarted = SettingsManager.create(projectDir, agentDir);
+			const restarted = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(restarted.getModelThinkingLevel("openai", "gpt-5.5")).toBe("off");
 			expect(restarted.getModelLastOnThinkingLevel("openai", "gpt-5.5")).toBe("high");
 			expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toMatchObject({
@@ -1230,7 +1275,7 @@ describe("SettingsManager", () => {
 
 		it("keeps ids containing slashes and colons opaque", async () => {
 			const settingsPath = join(agentDir, "state.json");
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			manager.setModelThinkingLevel("openrouter", "z-ai/glm-5.2:exacto", "high");
 			await manager.flush();
@@ -1246,7 +1291,7 @@ describe("SettingsManager", () => {
 				settingsPath,
 				JSON.stringify({ modelThinkingLevels: { "openai/gpt-5.5": "xhigh", "anthropic/opus": "medium" } }),
 			);
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			manager.setModelThinkingLevel("openai", "gpt-5.5", undefined);
 			await manager.flush();
@@ -1270,7 +1315,7 @@ describe("SettingsManager", () => {
 					},
 				}),
 			);
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getModelThinkingLevel("openai", "number")).toBeUndefined();
 			expect(manager.getModelThinkingLevel("openai", "null")).toBeUndefined();
@@ -1281,7 +1326,7 @@ describe("SettingsManager", () => {
 
 		it("tolerates a non-object modelThinkingLevels value", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ modelThinkingLevels: "nope" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			expect(manager.getModelThinkingLevel("openai", "gpt-5.5")).toBeUndefined();
 		});
 
@@ -1297,7 +1342,7 @@ describe("SettingsManager", () => {
 					},
 				}),
 			);
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getModelLastOnThinkingLevel("openai", "number")).toBeUndefined();
 			expect(manager.getModelLastOnThinkingLevel("openai", "off")).toBeUndefined();
@@ -1308,7 +1353,7 @@ describe("SettingsManager", () => {
 		it("preserves a concurrently written model key (nested merge)", async () => {
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ theme: "dark" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			// Another session writes a DIFFERENT model key between our load and our save.
 			writeFileSync(
@@ -1326,7 +1371,7 @@ describe("SettingsManager", () => {
 		it("preserves a concurrently written last-on key (nested merge)", async () => {
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ theme: "dark" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			writeFileSync(
 				join(agentDir, "state.json"),
@@ -1345,7 +1390,7 @@ describe("SettingsManager", () => {
 		it("does not migrate defaultThinkingLevel into the map", async () => {
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ defaultThinkingLevel: "low" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getModelThinkingLevel("openai", "gpt-5.5")).toBeUndefined();
 			manager.setDefaultThinkingLevel("high");
@@ -1359,7 +1404,7 @@ describe("SettingsManager", () => {
 			const globalPath = join(agentDir, "state.json");
 			const projectPath = join(projectDir, CONFIG_DIR_NAME, "settings.json");
 			writeFileSync(projectPath, JSON.stringify({ theme: "project" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			manager.setModelThinkingLevel("openai", "gpt-5.5", "medium");
 			await manager.flush();
@@ -1374,7 +1419,7 @@ describe("SettingsManager", () => {
 	describe("per-model service tier memory", () => {
 		it("round-trips and deletes tiers per model key", async () => {
 			const settingsPath = join(agentDir, "state.json");
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getModelServiceTier("openai", "gpt-5.5")).toBeUndefined();
 			manager.setModelServiceTier("openai", "gpt-5.5", "priority");
@@ -1404,7 +1449,7 @@ describe("SettingsManager", () => {
 					modelServiceTiers: { "openai/a": 1, "openai/b": null, "openai/c": "turbo", "openai/d": "flex" },
 				}),
 			);
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			expect(manager.getModelServiceTier("openai", "a")).toBeUndefined();
 			expect(manager.getModelServiceTier("openai", "b")).toBeUndefined();
@@ -1415,7 +1460,7 @@ describe("SettingsManager", () => {
 		it("preserves a concurrently written tier key (nested merge)", async () => {
 			const settingsPath = join(agentDir, "settings.json");
 			writeFileSync(settingsPath, JSON.stringify({ theme: "dark" }));
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 
 			writeFileSync(
 				join(agentDir, "state.json"),
@@ -1434,16 +1479,19 @@ describe("SettingsManager", () => {
 });
 
 describe("routine settings keys", () => {
-	const testDir = join(tmpdir(), `senpi-routine-settings-${process.pid}`);
-	const agentDir = join(testDir, "agent");
-	const projectDir = join(testDir, "project");
-	const settingsPath = join(agentDir, "settings.json");
+	let testDir = "";
+	let agentDir = "";
+	let projectDir = "";
+	let settingsPath = "";
 	const logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} } as unknown as Parameters<
 		typeof excludeRoutineOnlySettingsChanges
 	>[4];
 
 	beforeEach(() => {
-		if (existsSync(testDir)) rmSync(testDir, { recursive: true });
+		testDir = mkdtempSync(join(tmpdir(), "senpi-routine-settings-"));
+		agentDir = join(testDir, "agent");
+		projectDir = join(testDir, "project");
+		settingsPath = join(agentDir, "settings.json");
 		mkdirSync(agentDir, { recursive: true });
 		mkdirSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
 	});
@@ -1485,13 +1533,13 @@ describe("SettingsManager self-write tracking", () => {
 	});
 
 	it("records file-backed writes process-wide by their resolved settings path", async () => {
-		const testDir = join(process.cwd(), "test-settings-self-write-tmp");
+		const testDir = mkdtempSync(join(tmpdir(), "senpi-settings-self-write-"));
 		const agentDir = join(testDir, "agent");
 		const projectDir = join(testDir, "project");
 		mkdirSync(agentDir, { recursive: true });
 
 		try {
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			manager.setTheme("dark");
 			manager.setDefaultModel("test-model");
 			await manager.flush();
@@ -1505,7 +1553,7 @@ describe("SettingsManager self-write tracking", () => {
 	});
 
 	it("does not identify externally written content as a self-write", () => {
-		const testDir = join(process.cwd(), "test-settings-self-write-external-tmp");
+		const testDir = mkdtempSync(join(tmpdir(), "senpi-settings-self-write-external-"));
 		const agentDir = join(testDir, "agent");
 		const projectDir = join(testDir, "project");
 		const settingsPath = getSettingsPath(projectDir, agentDir, "global");
@@ -1530,13 +1578,13 @@ describe("SettingsManager self-write tracking", () => {
 	});
 
 	it("retains hashes for rapid consecutive writes", async () => {
-		const testDir = join(process.cwd(), "test-settings-self-write-rapid-tmp");
+		const testDir = mkdtempSync(join(tmpdir(), "senpi-settings-self-write-rapid-"));
 		const agentDir = join(testDir, "agent");
 		const projectDir = join(testDir, "project");
 		mkdirSync(agentDir, { recursive: true });
 
 		try {
-			const manager = SettingsManager.create(projectDir, agentDir);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
 			manager.setTheme("first");
 			manager.setTheme("second");
 			await manager.flush();

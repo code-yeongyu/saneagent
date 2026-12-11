@@ -11,7 +11,7 @@ type BudgetResult = BudgetRule & {
 };
 
 function truncationNotice(relativePath: string): string {
-	return TRUNCATION_NOTICE.replace("{path}", relativePath);
+	return TRUNCATION_NOTICE.replace("{path}", () => relativePath);
 }
 
 function safeSliceEnd(body: string, end: number): number {

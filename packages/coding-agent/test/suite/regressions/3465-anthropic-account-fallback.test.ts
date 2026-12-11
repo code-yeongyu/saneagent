@@ -1,6 +1,6 @@
 // Issue #3465: disabling model fallback must not be the only way to control account spending.
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
 	type AccountSlot,
 	emptyCredential,
@@ -33,7 +33,10 @@ function settings(
 		JSON.stringify({ anthropicSubscriptionProvider: { tokenInjection: "oauth-slots", ...global } }),
 	);
 	storage.withLock("project", () => JSON.stringify({ anthropicSubscriptionProvider: project }));
-	return loadAnthropicSubscriptionProviderSettings(SettingsManager.fromStorage(storage), environment);
+	return loadAnthropicSubscriptionProviderSettings(
+		SettingsManager.fromStorage(storage, { projectTrusted: true }),
+		environment,
+	);
 }
 
 async function configure(accounts: AccountSlot[] = [primary, secondary]) {
@@ -104,7 +107,6 @@ afterEach(() => {
 	// A plain rate limit is held per session in process memory (senpi#3466); every case reuses one session.
 	for (const name of ["primary", "secondary", "alpha", "bravo"]) forgetSessionBlocksFor(name);
 	resetAuthLaneBoundary();
-	vi.useRealTimers();
 });
 
 describe("Anthropic account fallback opt-out", () => {
@@ -268,14 +270,19 @@ describe("Anthropic account fallback opt-out", () => {
 	});
 
 	it("still retries a transient failure on the same account", async () => {
-		vi.useFakeTimers();
 		await configure();
+		// The backoff is the lane's injected wait, answered at once: no timer races the lane's real store reads (senpi#3465).
+		const waits: number[] = [];
+		overrideAuthLaneBoundary({
+			sleep: async (ms) => {
+				waits.push(ms);
+			},
+		});
 		let failures = 0;
 		const run = request(settings({ accountFallback: false }), () => (failures++ === 0 ? "overloaded" : undefined));
-		const completed = expect(run.completion).resolves.toHaveLength(1);
-		await vi.runAllTimersAsync();
-		await completed;
+		await expect(run.completion).resolves.toHaveLength(1);
 		expect(run.attempts).toEqual(["primary", "primary"]);
+		expect(waits).toEqual([1_000]);
 	});
 
 	it.each([

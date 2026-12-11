@@ -16,6 +16,7 @@ import { ModelRuntime } from "../../src/core/model-runtime.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import type { ExtensionFactory } from "../../src/index.ts";
 import { createTestUiContext } from "../suite/harness.ts";
+import { SettingsManager } from "../../src/core/settings-manager.ts";
 
 export const ASK_TIMEOUT_MS = 5_000;
 
@@ -83,6 +84,8 @@ export interface LivePermissionHost {
 export interface LiveHostOptions {
 	readonly preset: string;
 	readonly projectSettings?: Record<string, unknown>;
+	/** Whether the session trusts its project folder. Default: true when project settings are given. */
+	readonly projectTrusted?: boolean;
 	readonly globalSettings?: Record<string, unknown>;
 	readonly persist?: boolean;
 	readonly shareHostWith?: LivePermissionHost;
@@ -171,6 +174,9 @@ export async function createLiveHost(options: LiveHostOptions): Promise<LivePerm
 		const services = await createAgentSessionServices({
 			agentDir,
 			modelRuntime,
+			settingsManager: SettingsManager.create(cwd, agentDir, {
+				projectTrusted: options.projectTrusted ?? options.projectSettings !== undefined,
+			}),
 			resourceLoaderOptions: {
 				extensionFactories: [toolExtension],
 				noSkills: true,
@@ -258,7 +264,7 @@ export async function createLiveHost(options: LiveHostOptions): Promise<LivePerm
 				.join("\n"),
 		toolResultIsError: (toolName) => lastToolResult(runtimeHost, toolName).isError,
 		forkLastUserMessage: async () => {
-			const candidates = runtimeHost.session.getUserMessagesForForking();
+			const candidates = await runtimeHost.session.getUserMessagesForForking();
 			const last = candidates.at(-1);
 			if (!last) throw new Error("no user message to fork");
 			await runtimeHost.fork(last.entryId);

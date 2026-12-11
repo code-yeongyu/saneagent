@@ -17,6 +17,7 @@ import {
 } from "./server-search.ts";
 
 import { loadWebsearchConfig } from "./websearch/config.ts";
+import { searchableConfig } from "./websearch/project-config-trust.ts";
 import { attemptRouteLabel } from "./websearch/route-attempts.ts";
 import { providerEntryLabel } from "./websearch/search.ts";
 import { resolveNativeSearchModel } from "./websearch/search-model.ts";
@@ -61,6 +62,8 @@ export default function (pi: ExtensionAPI): void {
 	}
 
 	let lastServedBy: string | undefined;
+	/** The folder `state` was loaded for. */
+	let stateCwd = process.cwd();
 	let nativeFailed = false;
 	let fallbackPending = false;
 	let fallbackSent = false;
@@ -88,7 +91,7 @@ export default function (pi: ExtensionAPI): void {
 		return { text };
 	}
 
-	const searchTool = createWebSearchTool(() => state, {
+	const searchTool = createWebSearchTool(async (ctx) => (state = await searchableConfig(state, stateCwd, ctx)), {
 		onSearchComplete: (details) => {
 			if (!details.error) lastServedBy = attemptRouteLabel(details);
 		},
@@ -111,10 +114,14 @@ export default function (pi: ExtensionAPI): void {
 	);
 
 	async function refreshState(model: NativeCapableModel, ctx: ExtensionContext): Promise<void> {
+		stateCwd = ctx.cwd;
 		state =
 			!nativeFailed && hasServerSearch(model)
 				? { ok: false, reason: "provider_native_bypass", message: NATIVE_BYPASS_MESSAGE }
-				: await loadWebsearchConfig({ cwd: ctx.cwd });
+				: await loadWebsearchConfig({
+						cwd: ctx.cwd,
+						projectTrusted: (await ctx.refreshProjectTrust?.()) ?? ctx.isProjectTrusted(),
+					});
 		const active = pi.getActiveTools();
 		const withoutMoonshot = active.filter((name) => name !== "$web_search");
 		const moonshotEnabled = !nativeFailed && additionalServerSearch(model) === "moonshot";
@@ -161,18 +168,21 @@ export default function (pi: ExtensionAPI): void {
 			const systemPrompt =
 				failed || full
 				? withoutSections
-				: withoutSections.replace(`- ${WEB_SEARCH_CITE_GUIDELINE}\n`, "");
+				: withoutSections
+						.split("\n")
+						.filter((line) => line.trim().replace(/^[-*+]\s+/, "") !== WEB_SEARCH_CITE_GUIDELINE)
+						.join("\n");
 			return {
 				systemPrompt: `${systemPrompt}\n## Web Search\n${
 					failed
 						? "Use the standalone web_search tool when current information is needed. Native search failed for this session model."
 						: full
-							? "Use the provider's in-turn server web search when current information is needed."
-							: "web_search = provider server-side search. Use when current info needed; cite returned URLs in final answer."
+							? "Use the provider's in-turn server web search for current information. allowed_domains and blocked_domains are standalone web_search arguments, not native call arguments."
+							: "web_search = provider server-side search. Use for current info; cite returned URLs. Only standalone search accepts allowed_domains or blocked_domains as call arguments."
 				}`,
 			};
 		},
-		{ previewSafe: true },
+		{ previewSafe: true, policySafe: true },
 	);
 
 	pi.on("before_provider_request", (event, ctx) => {

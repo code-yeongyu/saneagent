@@ -9,7 +9,7 @@ import { isRefId } from "./protocol-guard.ts";
  */
 const GENERATION_DIR = /^gen-(\d+)$/;
 
-export function refGenerationDir(root: string, generation: number): string {
+function refGenerationDir(root: string, generation: number): string {
 	return join(root, `gen-${generation}`);
 }
 

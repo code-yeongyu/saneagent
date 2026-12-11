@@ -18,12 +18,13 @@ const SUBCOMMANDS = [
 	"logs",
 	"reconnect",
 	"auth",
+	"login",
 	"auth-start",
 	"auth-complete",
 	"logout",
 ] as const;
 
-const AUTH_SUBCOMMANDS = new Set(["auth", "auth-start", "auth-complete", "logout"]);
+const AUTH_SUBCOMMANDS = new Set(["auth", "login", "auth-start", "auth-complete", "logout"]);
 type Notify = ExtensionCommandContext["ui"]["notify"];
 
 export function registerMcpCommands(
@@ -152,6 +153,11 @@ async function setServerEnabled(
 	enabled: boolean,
 ): Promise<void> {
 	if (!ensureKnown(name, ctx, service)) return;
+	const problem = service.getServerSnapshots().find((server) => server.name === name)?.problem;
+	if (enabled && problem) {
+		ctx.ui.notify(`MCP server ${name} is invalid: ${problem}`, "error");
+		return;
+	}
 	if (!setGlobalMcpServerEnabled(name, enabled)) {
 		ctx.ui.notify(`MCP server ${name} is not in the global config file`, "error");
 		return;

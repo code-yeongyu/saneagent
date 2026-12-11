@@ -12,7 +12,16 @@ export function enums(property: Property): Array<{ value: string; label: string 
 		property.enum.length > 0 &&
 		property.enum.every((entry) => typeof entry === "string")
 	) {
-		return property.enum.map((value) => ({ value, label: value }));
+		// LegacyTitledEnumSchema (2026-07-28): optional enumNames label each enum value by position.
+		const names = property.enumNames;
+		if (names === undefined) return property.enum.map((value) => ({ value, label: value }));
+		if (
+			!Array.isArray(names) ||
+			names.length !== property.enum.length ||
+			!names.every((name) => typeof name === "string")
+		)
+			return undefined;
+		return property.enum.map((value, index) => ({ value, label: names[index] as string }));
 	}
 	const choices = property.oneOf ?? property.anyOf;
 	if (
@@ -88,6 +97,32 @@ export function validValue(property: Property, value: unknown): value is Value {
 	}
 }
 
+export const MCP_FORM_CONTENT_MAX_BYTES = 1024 * 1024;
+export const MCP_FORM_CONTENT_MAX_DEPTH = 8;
+
+/**
+ * senpi#8337: whether a submitted answer stays within the depth and size caps, checked before any schema walk, clone
+ * or serialization. The walk is iterative, so a deeply nested answer cannot overflow the stack.
+ */
+export function mcpFormContentWithinLimits(content: unknown): boolean {
+	// Every child is at least one character of JSON, so more children than the byte cap is refused before any is read.
+	let children = MCP_FORM_CONTENT_MAX_BYTES;
+	const pending: Array<[object, number]> = typeof content === "object" && content !== null ? [[content, 1]] : [];
+	for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+		const [value, depth] = next;
+		if (depth > MCP_FORM_CONTENT_MAX_DEPTH) return false;
+		const entries: readonly unknown[] = Array.isArray(value) ? value : Object.values(value);
+		children -= entries.length;
+		if (children < 0) return false;
+		for (let index = 0; index < entries.length; index++) {
+			const child = entries[index];
+			if (typeof child === "object" && child !== null) pending.push([child, depth + 1]);
+		}
+	}
+	const json = JSON.stringify(content);
+	return json === undefined || Buffer.byteLength(json) <= MCP_FORM_CONTENT_MAX_BYTES;
+}
+
 /** Validate a complete submitted form, including unknown keys and omitted required fields. */
 export function validMcpFormContent(schema: Form, content: unknown): content is Record<string, Value> {
 	return (
@@ -120,7 +155,7 @@ export function validateMrtrForm(schema: unknown): schema is Form {
 		const allowed = ["type", "title", "description", "default"];
 		switch (property.type) {
 			case "string":
-				allowed.push("minLength", "maxLength", "format", "enum", "oneOf");
+				allowed.push("minLength", "maxLength", "format", "enum", "oneOf", "enumNames");
 				if (
 					property.format !== undefined &&
 					!["email", "uri", "date", "date-time"].includes(String(property.format))
@@ -128,6 +163,7 @@ export function validateMrtrForm(schema: unknown): schema is Form {
 					return false;
 				if ((own(property, "enum") || own(property, "oneOf")) && !enums(property)) return false;
 				if (own(property, "enum") && own(property, "oneOf")) return false;
+				if (own(property, "enumNames") && !own(property, "enum")) return false;
 				break;
 			case "number":
 			case "integer":

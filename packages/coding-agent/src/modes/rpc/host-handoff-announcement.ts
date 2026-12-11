@@ -1,8 +1,9 @@
 /**
  * The handoff announcement of one host generation (senpi#2285, senpi#3816 review). The sealed internal hop
  * authenticates before the host can register a connection, so a connection that reached the listener before the drain
- * began can finish authenticating after the announcement was broadcast. It still gets that one record, then a clean
- * close; a connection that arrives after the drain began is refused as before.
+ * began can finish authenticating after the announcement was broadcast, and a hop whose public client connected to
+ * the supervisor before the drain can reach the listener after it (senpi#5188). Each still gets that one record, then a
+ * clean close; a connection whose client arrived after the drain began is refused as before.
  */
 import type { Duplex } from "node:stream";
 import type { RpcHostSupersededEvent } from "./rpc-host-lifecycle-types.ts";
@@ -35,9 +36,15 @@ export class HandoffAnnouncement {
 	deliverLate(stream: Duplex, arrivedBeforeDrain: boolean): boolean {
 		const record = this.record;
 		if (!arrivedBeforeDrain || record === undefined) return false;
-		void record.then((announced) =>
-			announced === undefined ? stream.destroy() : stream.end(`${JSON.stringify(announced)}\n`),
-		);
+		void record.then((announced) => {
+			if (announced === undefined) {
+				stream.destroy();
+				return;
+			}
+			stream.end(`${JSON.stringify(announced)}\n`);
+			// Read to the peer's FIN, or the stream never learns the peer left and holds its socket (omo#14725).
+			stream.resume();
+		});
 		return true;
 	}
 }

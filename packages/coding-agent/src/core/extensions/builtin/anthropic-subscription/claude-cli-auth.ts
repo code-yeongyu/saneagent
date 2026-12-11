@@ -9,6 +9,7 @@ export type ClaudeCliLoginMethod = "browser" | "copy-code";
 export type ClaudeCliLoginFailure =
 	| "org_not_allowed"
 	| "provider_not_allowed"
+	| "no_authorization_code"
 	| "oauth_failed"
 	| "unexpected_exit"
 	| "spawn_failed";
@@ -39,7 +40,8 @@ export type ClaudeCliLogin = {
 
 const LOGIN_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 const KILL_GRACE_MS = 5_000;
-const MANUAL_URL_LINE = /If the browser didn't open, visit: (https:\/\/\S+)\r?\n/;
+// Claude Code 2.1.306 prints the copy-code URL after "visit: "; 2.1.337 (SDK 0.3.337) prints it on the next line.
+const MANUAL_URL_LINE = /If the browser didn't open, visit:\s*(https:\/\/\S+)\r?\n/;
 const SUCCESS_LINE = /^(?:Paste code here if prompted > )?Login successful\.\r?$/m;
 // OSC sequences (an OSC 8 hyperlink is ESC]8;;<uri>ST<text>ESC]8;;ST, ST being BEL or ESC\) and CSI sequences (colors),
 // removed explicitly so the visible text is left. node:util's stripVTControlCharacters is not used: under Bun 1.4.4 it
@@ -92,6 +94,9 @@ export function normalizePastedCode(input: string): string | undefined {
 function failureReason(stderr: string): ClaudeCliLoginFailure {
 	if (stderr.includes("cli_auth_login_org_not_allowed")) return "org_not_allowed";
 	if (stderr.includes("cli_auth_login_provider_not_allowed")) return "provider_not_allowed";
+	// Claude Code 2.1.336: a browser redirect that carries `error` (for example `account_on_hold`) instead of a code
+	// ends the CLI with this line unless its own error page is enabled; the provider's error never reaches senpi.
+	if (stderr.includes("No authorization code received")) return "no_authorization_code";
 	if (stderr.includes("OAuth login failed")) return "oauth_failed";
 	return "unexpected_exit";
 }

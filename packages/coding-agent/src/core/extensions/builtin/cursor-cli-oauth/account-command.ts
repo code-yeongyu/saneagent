@@ -37,7 +37,7 @@ import {
 
 /** Injectable seams; every default resolves real on-disk state at invocation time. */
 export type CursorCliAccountCommandDeps = {
-	readonly loadSettings?: (cwd: string) => CursorCliOauthProviderSettings;
+	readonly loadSettings?: (cwd: string, projectTrusted: boolean) => CursorCliOauthProviderSettings;
 	readonly router?: CursorCliSessionRouter;
 	readonly resolveExecutable?: (settings: CursorCliOauthProviderSettings) => string;
 	readonly probeVersion?: (executable: string) => Promise<string>;
@@ -91,7 +91,7 @@ function authEventMessage(event: unknown): string {
  * fenced so a retired generation is never touched after a reload.
  */
 export function registerCursorCliAccountCommand(pi: ExtensionAPI, deps: CursorCliAccountCommandDeps = {}): void {
-	const loadSettings = deps.loadSettings ?? ((cwd: string) => loadCursorCliOauthProviderSettingsFromDisk(cwd));
+	const loadSettings = deps.loadSettings ?? loadCursorCliOauthProviderSettingsFromDisk;
 	const now = deps.now ?? Date.now;
 	// One guard per registration: a reload rebuilds the extension and gets a
 	// fresh fence, while the child registry stays process-wide.
@@ -106,7 +106,7 @@ export function registerCursorCliAccountCommand(pi: ExtensionAPI, deps: CursorCl
 				const args = parseArgs(rawArgs);
 				const action = args[0] ?? "list";
 				if (action === "list") {
-					showAccounts(ctx, loadSettings(ctx.cwd), generation, now);
+					showAccounts(ctx, loadSettings(ctx.cwd, ctx.isProjectTrusted()), generation, now);
 					return;
 				}
 				if (action === "add") {
@@ -371,7 +371,7 @@ async function showStatus(
 	ctx: ExtensionCommandContext,
 	deps: CursorCliAccountCommandDeps,
 	bound: {
-		loadSettings: (cwd: string) => CursorCliOauthProviderSettings;
+		loadSettings: (cwd: string, projectTrusted: boolean) => CursorCliOauthProviderSettings;
 		generation: CursorCliGenerationGuard;
 		now: () => number;
 	},
@@ -381,7 +381,7 @@ async function showStatus(
 	const sessionId = ctx.sessionManager.getSessionId();
 	const report = await collectCursorCliStatus({
 		sessionId,
-		settings: bound.loadSettings(ctx.cwd),
+		settings: bound.loadSettings(ctx.cwd, ctx.isProjectTrusted()),
 		readCredential: () => ctx.modelRegistry.authStorage.get(CURSOR_CLI_OAUTH_PROVIDER_ID),
 		readNativeCredential:
 			deps.readNativeCredential ?? (() => ctx.modelRegistry.authStorage.get(NATIVE_CURSOR_PROVIDER_ID)),

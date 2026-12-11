@@ -264,6 +264,7 @@ describe("terminal extension footer status wiring", () => {
 			hasUI: true,
 			mode: "tui",
 			ui: { setStatus, notify: () => {}, theme },
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 		for (const handler of handlers.get("session_start") ?? []) await handler({}, ctx);
 

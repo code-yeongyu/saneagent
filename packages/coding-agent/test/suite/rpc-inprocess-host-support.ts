@@ -6,6 +6,7 @@ import { isSessionBusySnapshot } from "../../src/core/session-activity.ts";
 import { holdSessionFile } from "../../src/core/session-holders.ts";
 import { ProjectTrustStore } from "../../src/core/trust-manager.ts";
 import type { SessionPathReservations } from "../../src/modes/rpc/host-reservations.ts";
+import type { PromptPreflight } from "../../src/modes/rpc/prompt-preflights.ts";
 import type { RpcCommand } from "../../src/modes/rpc/rpc-types.ts";
 import { type RpcSessionIdlePolicy, SessionCommandRouter } from "../../src/modes/rpc/session-command-router.ts";
 import { SessionEventWriter } from "../../src/modes/rpc/session-event-writer.ts";
@@ -56,11 +57,14 @@ export interface FakeTurn {
 	readonly pendingDeliveries: string[];
 	/** How many times the host held this session's automatic turns (`holdAutomaticTurns`). */
 	readonly automaticTurnHolds: number;
+	/** A wake source (background terminal job, monitor, detached cell) reports `count` live items; 0 ends it. */
+	setWakeSource(source: string, count: number): void;
 }
 
 /** What the rig's binding reports beyond command handling. */
 export interface FakeBindingExtras {
 	readonly pendingPrompts?: () => readonly Promise<unknown>[];
+	readonly openPreflights?: () => readonly PromptPreflight[];
 	readonly onRecord?: (record: WireRecord) => void;
 }
 
@@ -107,6 +111,7 @@ export function inProcessRuntimeFactory(): {
 		const state = { isStreaming: false, aborted: false, automaticTurnHolds: 0 };
 		let bash: { end: (cancelled: boolean) => void } | undefined;
 		const pendingDeliveries: string[] = [];
+		const wakeSources = new Map<string, number>();
 		const bashMessage = (cancelled: boolean) => ({
 			role: "bashExecution" as const,
 			command: "sleep",
@@ -141,6 +146,10 @@ export function inProcessRuntimeFactory(): {
 			pendingDeliveries,
 			get automaticTurnHolds() {
 				return state.automaticTurnHolds;
+			},
+			setWakeSource: (source, count) => {
+				if (count > 0) wakeSources.set(source, count);
+				else wakeSources.delete(source);
 			},
 		});
 		return {
@@ -184,8 +193,11 @@ export function inProcessRuntimeFactory(): {
 						isBashRunning: bash !== undefined,
 						isCompacting: false,
 						hasSessionWork: false,
-						hasActiveWakeSource: false,
+						hasActiveWakeSource: wakeSources.size > 0,
 					};
+				},
+				get activeWakeSources(): readonly string[] {
+					return [...wakeSources.keys()];
 				},
 				get isSessionBusy(): boolean {
 					return isSessionBusySnapshot(this.activitySnapshot);
@@ -198,6 +210,12 @@ export function inProcessRuntimeFactory(): {
 				},
 				subscribe: () => () => {},
 				abort: async () => {
+					state.aborted = true;
+					state.isStreaming = false;
+				},
+				// A host stop ends a running turn like the real `abortForHostShutdown`; an idle session is left alone.
+				abortForHostShutdown: async () => {
+					if (!state.isStreaming) return;
 					state.aborted = true;
 					state.isStreaming = false;
 				},
@@ -266,6 +284,7 @@ export function createInProcessRig(
 			dispose: async () => {},
 			cancelPendingExtensionUiRequests: () => {},
 			...(extras.pendingPrompts ? { pendingPrompts: extras.pendingPrompts } : {}),
+			...(extras.openPreflights ? { openPreflights: extras.openPreflights } : {}),
 		}),
 		{},
 		idle,
@@ -284,6 +303,8 @@ export function createInProcessRig(
 	return {
 		registry,
 		router,
+		/** The host's event writer: a fake binding answers a request after its handler returned through it. */
+		writer,
 		turns,
 		teardown,
 		settle,

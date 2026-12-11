@@ -1,6 +1,8 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const renameFault = vi.hoisted(() => ({
@@ -197,23 +199,33 @@ describe("sidecar store fail-closed parsing", () => {
 	});
 });
 
-describe("sidecar store snapshot cache", () => {
-	it("returns the last written state from snapshot and drops it on clear", async () => {
-		// Given
-		const store = await tempStore("session-snapshot");
-		expect(store.snapshot()).toBeUndefined();
-		const state = stateFor("session-snapshot", 5);
+function collectGarbage(): void {
+	const bun = Reflect.get(globalThis, "Bun");
+	if (typeof bun === "object" && bun !== null) {
+		Reflect.get(bun, "gc").call(bun, true);
+		return;
+	}
+	setFlagsFromString("--expose-gc");
+	runInNewContext("gc")();
+}
 
-		// When
-		await store.write(state);
-
-		// Then
-		expect(store.snapshot()).toEqual(state);
-
-		// When
-		store.clear();
-
-		// Then
-		expect(store.snapshot()).toBeUndefined();
+// senpi#8522: a host keeps one process for many sessions, so nothing may hold a session's sidecar state
+// once the store that read or wrote it is gone.
+describe("sidecar store retention (senpi#8522)", () => {
+	it("keeps no session's state after its store is unreachable", async () => {
+		const states: WeakRef<TestState>[] = [];
+		for (let session = 0; session < 20; session++) {
+			const store = await tempStore(`session-retained-${session}`);
+			await store.write(stateFor(`session-retained-${session}`, session));
+			const read = await store.read();
+			if (read === null) throw new Error("the written state did not read back");
+			states.push(new WeakRef(read));
+		}
+		// A WeakRef keeps its target alive until the job that created it ends.
+		await new Promise((resolve) => setImmediate(resolve));
+		collectGarbage();
+		collectGarbage();
+		// The last read can still sit in this frame's registers; every earlier session's state must be gone.
+		expect(states.slice(0, -1).filter((state) => state.deref() !== undefined)).toHaveLength(0);
 	});
 });

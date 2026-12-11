@@ -78,7 +78,9 @@ export function createCacheKeepAliveExtension(
 		let attempts = 0;
 		let cumulativeEstimatedUsd = 0;
 		let lastCompletedAtMs: number | undefined;
-		let lastMessages: AgentMessage[] = [];
+		// The last turn's messages (the agent's own array, shared). Undefined after a session start: the ping builds the
+		// context when it fires, so an idle reopened session keeps no copy of its transcript here (senpi#8525).
+		let lastMessages: AgentMessage[] | undefined;
 		let lastUsage: { input: number; cacheRead: number; cacheWrite: number } | undefined;
 
 		pi.registerEntryRenderer(CACHE_KEEPALIVE_ENTRY_TYPE, renderCacheKeepAliveEntry);
@@ -170,13 +172,14 @@ export function createCacheKeepAliveExtension(
 			const iteration = attempts;
 			const pingGeneration = generation;
 			try {
-				const preparation = await current.prepareProviderRequest?.(lastMessages, { allowServerSearch: true });
+				const messages = lastMessages ?? (await current.sessionManager.buildSessionContext()).messages;
+				const preparation = await current.prepareProviderRequest?.(messages, { allowServerSearch: true });
 				if (pingGeneration !== generation) {
 					inFlight = false;
 					arm();
 					return;
 				}
-				const preparedMessages = preparation?.messages ?? lastMessages;
+				const preparedMessages = preparation?.messages ?? messages;
 				const prefix = await current.getPromptCachePrefixRequest?.();
 				const activeToolNames = new Set(pi.getActiveTools());
 				const tools: Tool[] =
@@ -251,17 +254,17 @@ export function createCacheKeepAliveExtension(
 			}
 		}
 
-		pi.on("session_start", (event, nextCtx) => {
+		pi.on("session_start", async (event, nextCtx) => {
 			if (event.sizesOnly) return;
 			prewarm.start(nextCtx);
 			stop("session-restart");
 			ctx = nextCtx;
 			attempts = 0;
 			cumulativeEstimatedUsd = 0;
-			lastMessages = nextCtx.sessionManager.buildSessionContext().messages;
-			const usage = lastAssistantUsage(lastMessages);
-			lastUsage = usage;
-			lastCompletedAtMs = lastAssistantTimestamp(lastMessages);
+			lastMessages = undefined;
+			const restored = (await nextCtx.sessionManager.buildSessionContext()).messages;
+			lastUsage = lastAssistantUsage(restored);
+			lastCompletedAtMs = lastAssistantTimestamp(restored);
 			startupActivity.start(nextCtx, arm);
 		});
 

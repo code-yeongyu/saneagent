@@ -26,25 +26,19 @@ export interface WaitConditionSource {
 	until(waitFor: readonly WaitCondition[], signal: AbortSignal): Promise<void>;
 }
 
-/** A promise that rejects with the abort reason as soon as `signal` aborts; it never resolves. */
-export type Abortion = (signal: AbortSignal) => Promise<never>;
-
 /**
- * One promise (and one listener) per signal, however many waits race it: an indefinite key backoff must not pile up
- * abort listeners. The registry belongs to its owner (one egress, one board), never to the module.
+ * Settles with `work`, or rejects with the abort reason once `signal` aborts. Its abort listener lives only as long
+ * as this wait, so an indefinite backoff or a frame loop may wait once per iteration without piling up listeners or
+ * results: racing a promise that outlives the iteration keeps every value the race resolved with (senpi#8522).
  */
-export function createAbortion(): Abortion {
-	const abortions = new WeakMap<AbortSignal, Promise<never>>();
-	return (signal) => {
-		const known = abortions.get(signal);
-		if (known) return known;
-		const { promise, reject } = Promise.withResolvers<never>();
-		if (signal.aborted) reject(signal.reason);
-		else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-		promise.catch(() => {});
-		abortions.set(signal, promise);
-		return promise;
-	};
+export function untilAborted<V>(work: PromiseLike<V>, signal: AbortSignal): Promise<V> {
+	const { promise, resolve, reject } = Promise.withResolvers<V>();
+	const onAbort = () => reject(signal.reason);
+	Promise.resolve(work).then(resolve, reject);
+	// Work that already settled wins over an abort that already happened, as in a race.
+	if (signal.aborted) void Promise.resolve().then(onAbort);
+	else signal.addEventListener("abort", onAbort, { once: true });
+	return promise.finally(() => signal.removeEventListener("abort", onAbort));
 }
 
 export interface StepWaits {
@@ -57,13 +51,12 @@ export function stepWaits(
 	host: EgressHostHooks,
 	step: StepRef,
 	signal: AbortSignal,
-	abortion: Abortion,
 ): StepWaits {
 	return {
 		async hold(wait, work) {
 			await host.onWait({ ...wait, call: step });
 			try {
-				return await stream.trackLocalWork(Promise.race([work, abortion(signal)]));
+				return await stream.trackLocalWork(untilAborted(work, signal));
 			} finally {
 				await host.onWaitEnd(step.stepId);
 			}
@@ -83,7 +76,6 @@ export interface LiveDigestBoard {
 }
 
 export function createLiveDigestBoard(): LiveDigestBoard {
-	const abortion = createAbortion();
 	const digests = new Map<string, string>();
 	const waiters = new Map<string, Set<(digest: string) => void>>();
 	const keyOf = (deviceId: DeviceId, providerId: ProviderId): string => JSON.stringify([deviceId, providerId]);
@@ -106,8 +98,7 @@ export function createLiveDigestBoard(): LiveDigestBoard {
 			const set = waiters.get(key) ?? new Set();
 			set.add(resolve);
 			waiters.set(key, set);
-			signal.addEventListener("abort", () => set.delete(resolve), { once: true });
-			return Promise.race([promise, abortion(signal)]);
+			return untilAborted(promise, signal).finally(() => set.delete(resolve));
 		},
 	};
 }

@@ -1,3 +1,1042 @@
+## 2026-12-11 - The test-run config-dir guard folds case in every guarded process (senpi#8526)
+
+### What changed
+
+- `packages/coding-agent/src/config.ts`: `guardPathForms` uses the forms of the test preload's hook when it answers any; otherwise (no hook, as in every process a test spawns, or an empty answer) the absolute path as written, case-folded on win32 and darwin through `foldAgentDirGuardCase`.
+
+### Why
+
+- Without the hook the guard compared paths as written, so on Windows and macOS a case variant of the real config directory (`~/.SENPI/agent`) was not refused in a spawned CLI, host or kernel, or in another package's tests. A hook that answered an empty list switched the guard off for that path.
+
+### Why an extension could not handle it
+
+- The guard runs inside `getAgentDir()` and the settings writer, before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the test-run guard block of `config.ts` is fork-only.
+
+## 2026-12-08 - `--hand` caps the transports it parks for returning devices (senpi#8353)
+
+### What changed
+
+- `packages/coding-agent/src/modes/hand/hand-device-links.ts`: at most `MAX_PARKED_HAND_DEVICES` (8) parked transports, least recently served evicted first; the device served now is never counted or evicted. An evicted transport is closed and its link remembered (at most 256), so that device returning on the same brain transport is refused before any packet is read; a new link of that device is served as before.
+- `packages/coding-agent/src/modes/hand/socket-carrier.ts`: a `CarrierBinding` may return no side, which refuses and closes the connection without reading a line of it as a packet.
+
+### Why
+
+- An owner-local process that mints device keys could grow the hand's parked transports without bound, and an evicted device returning on its original transport would hang on sequence state the hand no longer holds.
+
+### Why an extension could not handle it
+
+- The `--hand` entry and its carrier are the engine's own transport endpoint.
+
+### Expected merge conflict zones
+
+- LOW: `createHandDeviceLinks` in `hand-device-links.ts`; the bind step of `serveSocketCarrier` in `socket-carrier.ts`.
+
+## 2026-12-08 - Project trust covers what a project actually loads
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: the runtime factory passes `agentDir` to the project trust check and to `resolveProjectTrusted`. When the project counts as trusted only because nothing in it asked for a decision (no flag, no saved or cached decision, no Full access), it sets `trustLapsesWithProjectResources` and passes `resolveLapsedProjectTrust`, which asks through the opener's trust UI and otherwise stays untrusted. The implicit trust save after a reload (`autoTrustOnReloadCwd`) is removed. The saved decision the factory read is passed as `projectTrustBasis`, so a "Do not trust" saved between that read and the settings manager's creation withdraws the trust.
+
+### Why
+
+- The trust check reads the same MCP settings the session's MCP loader reads, and content added to an undecided folder during the session waits for a real decision instead of being trusted silently.
+
+### Why an extension could not handle it
+
+- The runtime factory builds the settings manager and resource loader before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the `SettingsManager.create` call, `resourceLoaderReloadOptions` and the `hasTrustRequiringProjectResources` calls in `createCliRuntimeFactory`, and the interactive-mode options in `main.ts`.
+
+## 2026-12-09 - The agent dir is created 0700 whatever the umask, without the Windows hang (senpi#6560)
+
+### What changed
+
+- `packages/coding-agent/src/utils/ensure-agent-dir.ts` (new): `ensureAgentDir` lists the agent dir's missing ancestors with an `lstat` walk that stops at the filesystem root, creates each one top-down with a non-recursive `mkdirSync(dir, { mode: 0o700 })` and `chmod`s it to 0700. A directory another process created first (`EEXIST`) and an existing directory keep their mode.
+- `packages/coding-agent/src/cli.ts`: the launcher calls `ensureAgentDir(getAgentDir())` right after the `--version` answer, before the help fast path and the runtime snapshot, both of which run before `main()` and can be the first to write under the agent dir. `packages/coding-agent/dist/cli.js` is rebuilt with it.
+- `packages/coding-agent/src/main.ts`: `main()` calls `ensureAgentDir(getAgentDir())` once, before the auth, models-discover, package, config, host and schedule commands and before migrations. The internal supervisor route moved ahead of it (and of the auth and models-discover dispatch): it fires only on its private flag and takes its agent dir from its own arguments, so it must not create the default one. `answerHelp` calls `ensureAgentDir(agentDir)` first: a first-token `--help` is answered before that guard, and the compiled binary's entry (`src/bun/cli.ts` -> `cli-main.ts`) reaches it without the launcher's, while its resource loading writes `cache/` and `extensions/` under the agent dir.
+- `packages/coding-agent/src/migrations-state.ts` (`writeState`), `packages/coding-agent/src/beta/omo-local-update.ts` (`writeStamp`, `acquireOmoLocalLock`), `packages/coding-agent/src/modes/interactive/runtime-notice-presenter.ts` (`recordShownVersion`) and `packages/coding-agent/src/legacy-pi-edits.ts` (`importOne`) use the helper instead of a plain recursive `mkdirSync`.
+
+### Why
+
+- The RPC host refuses a key root that group or others can write (`modes/rpc/rpc-public-key.ts`, #3795). Under umask 0002 the first `senpi` command left the agent dir 0775, and every later host failed with `unsafe_key_record ... writable by group or others`.
+- #7160 made the same change and was reverted by #7787: its helper walked up from the agent dir until a path equalled the one `mkdirSync({ recursive: true })` reported. On Windows that report need not spell the path the way `resolve` does, so the walk reached the drive root and never ended, hanging the compiled `pi.exe` RPC smoke (`ETIMEDOUT`). The `lstat` walk ends at the root by construction. The revert also followed a red Static checks job, because `dist/cli.js` had not been rebuilt.
+- An existing directory is never re-moded, so a loose agent dir senpi did not create is still refused with its `chmod go-w` hint.
+- Review of #8456: under umask 0002 a fresh agent dir's first command `senpi --help` from the compiled binary left it 0775 through help's resource loading, and the next `host ensure` failed with `unsafe_key_record`.
+
+### Why an extension could not handle it
+
+- Extensions load after the agent dir has already been created by startup, migrations and settings.
+
+### Expected merge conflict zones
+
+- LOW: the lines between the `--version` answer and the help fast path in `cli.ts`.
+- LOW: the first dispatches in `main()` (internal supervisor, auth, models discover) and the `getAgentDir()` line that follows them.
+- LOW: the first line of `answerHelp` in `main.ts`.
+
+## 2026-12-05 - A returned hand is linked again at the next batch; hands are refused with the worker runtime (#8165)
+
+### What changed
+- `packages/coding-agent/src/modes/headless/hand-selection.ts`: a recorded hand that was unreachable when its session reopened is installed behind `relinkOnReturn`, which links it at the first tool batch after the directory lists it reachable again and runs that batch there; until then each batch ends as "The hand is unreachable". The hand hosts are typed with `deviceFiles` required, so file operations never fall back to this machine.
+- `packages/coding-agent/src/modes/headless/headless-host.ts`: `headlessHostOptions` throws when `hands` is set together with `workerConfiguration`.
+
+### Why
+- senpi#6026: a session whose hand came back kept failing its batches until the user chose the hand again; and on a worker-runtime host `list_hands`/`select_hand` answered `unknown_session` for every open session, because worker entries carry no runtime session.
+
+### Why an extension could not handle it
+- Hand selection and the headless engine's options are engine wiring that installs each session's ToolHost; no extension sees or replaces them.
+
+### Expected merge conflict zones
+- LOW: `packages/coding-agent/src/modes/headless/hand-selection.ts` (`restore`), `packages/coding-agent/src/modes/headless/headless-host.ts` (top of `headlessHostOptions`).
+
+## 2026-12-05 - Managed-install cleanup on a refreshed, owner-checked lock (senpi#6431)
+
+### What changed
+- `packages/coding-agent/src/package-manager-cli.ts`: `cleanupManagedInstall` is async and takes the update lock through `lockWithLossHandling` instead of `lockfile.lockSync`; `cleanupManagedStaging` deletes with async `readdir`/`rm` and asserts the lock before each delete, in the cleanup and in `runManagedSelfUpdate`. The file no longer references proper-lockfile.
+
+### Why
+- The `lockSync` lock had a 10 s stale bound and no refresh around a recursive delete, and a synchronous delete also blocked the update lock's refresh timer, so a slow delete could let another updater take the lock over and the plain release then removed that updater's lock.
+
+### Why an extension could not handle it
+- The managed-install update lock is engine-owned.
+
+### Expected merge conflict zones
+- `cleanupManagedStaging` and `cleanupManagedInstall`, the `cleanupManagedStaging` call in `runManagedSelfUpdate`, and the `node:fs` / `node:fs/promises` / `file-lock.ts` imports at the top of `packages/coding-agent/src/package-manager-cli.ts`.
+
+## 2026-12-05 - The handoff block is a structured part of the reply (senpi#4077)
+
+### What changed
+
+- `packages/coding-agent/src/modes/json-event.ts`: `withHandoffs()` adds `handoffs` to an assistant `message_end` whose reply holds a handoff block, and `toJsonEvent` applies it to `message_end`; `JsonMessageEndEvent` types the record. A `message_end` with no block is returned as the same object; the copy with `handoffs` keeps the original's recovery carrier (`carryRecovery`), which the host acceptance lane settles the message by.
+- `packages/coding-agent/src/modes/rpc/session-record-stream.ts`: `message_end` records go through `withHandoffs()`, so host connections, terminal control endpoints and the structured lane all carry `handoffs`.
+- `packages/coding-agent/src/core/handoff-block.ts` (moved from `src/modes/interactive/components/handoff-fold.ts`): the TUI fold's parser, now in core with typed slots (`shape`, `block`, `ask`, `wanted`, `forYou`, `outcome`, `youNeed`, `answer`, `now`, `next`; empty slots absent) and `findHandoffBlocks(message)`. `assistant-render-descriptors.ts` imports it from there; rendering is unchanged.
+- `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: export `findHandoffBlocks`, `HandoffBlock`, `HandoffShape`, `MessageHandoffBlock` and `JsonMessageEndEvent`.
+
+### Why
+
+- senpi#4077: the terminal and app prompt surfaces ask for the handoff block, so clients other than the TUI showed it as reply text. The decision there is a structured handoff reply part, collapsed by default in the TUI and the desktop client and never shown in chat. Deriving it from the text keeps transcripts and older sessions unchanged.
+
+### Why an extension could not handle it
+
+- Extensions cannot change the JSON and RPC record projections; `toJsonEvent` and `subscribeSessionRecords` serialize every session event after extensions run.
+
+### Expected merge conflict zones
+
+- LOW: the `JsonAgentSessionEvent` union and the `message_end` branch at the top of `toJsonEvent` in `packages/coding-agent/src/modes/json-event.ts`; the export lists in `packages/coding-agent/src/index.ts` and `packages/coding-agent/src/modes/index.ts`.
+
+## 2026-11-03 - Export the session_compact_requested types (senpi#3354)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: export `SessionCompactRequestedEvent` and `SessionCompactRequestedResult` from the package root.
+
+### Why
+
+- `packages/coding-agent/src/index.ts`: extension authors type their handlers from the package root.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/index.ts`: the package root export list is not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/index.ts` next to the `SessionCompactEvent` export.
+
+## 2026-11-13 - Project trust covers every settings file the engine loads
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: the runtime decides project trust from a saved decision, a launch flag or Full access only, passes the trust basis to the settings manager, and no longer saves trust implicitly on reload.
+- `packages/coding-agent/src/index.ts`: exports the shared definition of trust-gated project content (`listTrustGatedProjectContent`, `isTrustGatedPath`, `classifyProjectPath`, `TRUST_GATED_PROJECT_CONTENT`).
+
+### Why
+
+- Project trust now covers every settings file the engine loads; project content is read after a trust decision.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/main.ts` resolves trust before extensions load, and `packages/coding-agent/src/index.ts` is the package's public export list.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/main.ts`: the project-trust block of `createCliRuntimeFactory` and the interactive-mode options.
+- `packages/coding-agent/src/index.ts`: the trust exports.
+
+## 2026-12-08 - Print, json and RPC runs report held-back project skills (senpi#8422)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: non-interactive runs print `skill-untrusted` warnings on stderr, beside the size-limit warnings.
+
+### Why
+
+- Outside the TUI, a skill held back by trust would otherwise be silent.
+
+### Why an extension could not handle it
+
+- Startup diagnostics are reported by `main.ts`.
+
+### Expected merge conflict zones
+
+- LOW: the non-interactive diagnostic filter in `main.ts`.
+
+## 2026-12-08 - Credential notices are taken before auth errors are drained (senpi#3499)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: `collectAuthDiagnostics` takes the notices before draining auth errors, so a failed seen-record write reaches model listing and print mode; `interactiveAuthNotices` prunes stale seen ids at once when there is no notice to paint.
+
+### Why
+
+- Model listing drained auth errors before recording the notices as seen, so a failed write was dropped.
+
+### Why an extension could not handle it
+
+- Startup auth wiring in `main.ts` runs before any extension.
+
+### Expected merge conflict zones
+
+- LOW: `collectAuthDiagnostics` and `interactiveAuthNotices` in `main.ts`.
+
+## 2026-12-08 - interactiveAuthNotices returns record failures (senpi#3499)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: `interactiveAuthNotices().markSeen` records the notices and returns the auth errors drained after the write.
+
+### Why
+
+- The TUI drained auth errors before `markSeen` ran, so a failed seen-file write was never shown.
+
+### Why an extension could not handle it
+
+- Startup auth wiring in `main.ts` runs before any extension.
+
+### Expected merge conflict zones
+
+- LOW: `interactiveAuthNotices` in `main.ts`.
+
+## 2026-12-08 - Export the RPC lifecycle wire types (senpi#4286)
+
+### What changed
+
+- `packages/coding-agent/src/modes/index.ts` and `packages/coding-agent/src/index.ts`: export `RpcSessionLifecycle` and `RpcSessionLifecycleEvent` (from `modes/rpc/lifecycle-delivery.ts`) next to `RpcClientEvent`.
+
+### Why
+
+- `RpcClientEvent` now types the `session_lifecycle` push with the wire lifecycle that carries `observedAt`; a typed client needs the named types to annotate its handlers.
+
+### Why an extension could not handle it
+
+- Package exports are the public type surface; an extension cannot add them.
+
+### Expected merge conflict zones
+
+- LOW: the RPC type export lists in `src/modes/index.ts` and `src/index.ts`.
+
+## 2026-12-08 - `--hand` fences every frame by the device its carrier authenticated (senpi#5924)
+
+### What changed
+
+- `packages/coding-agent/src/modes/hand/hand-device-auth.ts` (new): the hand's device challenge (32 random bytes per connection) and the strict Ed25519 check of a carrier's `device_proof`, signed over the tag, that connection's nonce and the link id of the brain transport it carries; the sender is `dk-` + the key's RFC 7638 thumbprint, and a proof with any other field is refused.
+- `packages/coding-agent/src/modes/hand/socket-carrier.ts`: `serveSocketCarrier` challenges every connection (after the Windows pipe secret) and carries only one that proved a device, on the side `bind({ device, link })` returns; `attachSocketCarrier` takes the client's device key, answers the challenge with one link id per brain transport object, and reports a connection that fails before the challenge instead of leaving the socket error unhandled.
+- `packages/coding-agent/src/modes/hand/hand-device-links.ts` (new): one served link (executor, loop hooks, wake link) at a time over each authenticated device's reliable transport; a move drops the old device's connection and aborts its calls but keeps its transport, so the device returning on the same brain transport is served on it again (and refused by the new owner's floor at once), while a new link id gets a fresh transport.
+- `packages/coding-agent/src/modes/hand/hand-entry.ts`: one durable epoch fence per hand (`<agentDir>/rpc/hand-epochs.json`), owned by the device the hand serves now through `createHandDeviceLinks`.
+
+### Why
+
+- S35's floors never applied on a real hand: `--hand` built its executors with no fence and had no authenticated sender (senpi#5924).
+
+### Why an extension could not handle it
+
+- The `--hand` entry and its carrier are the engine's own transport endpoint.
+
+### Expected merge conflict zones
+
+- MEDIUM: `runHand` in `hand-entry.ts` (its link construction moved into `hand-device-links.ts`); `serveSocketCarrier`/`attachSocketCarrier` in `socket-carrier.ts`.
+
+## 2026-12-08 - Bun entry runs the cwd guard before its internal bootstrap (senpi#4170)
+
+### What changed
+
+- `packages/coding-agent/src/bun/cli.ts`: imports `../valid-cwd.ts` first, ahead of `program-resume-startup.ts`, the sandbox environment restore and the internal bootstrap, the same order `src/cli.ts` uses.
+
+### Why
+
+- A shell whose working directory was deleted still starts the Bun binary; the internal bootstrap evaluates modules that read `process.cwd()`, so the recovery must run before any of them.
+
+### Why an extension could not handle it
+
+- Entry-point import order runs before any extension is loaded.
+
+### Expected merge conflict zones
+
+- LOW: the leading import block of `src/bun/cli.ts`.
+
+## 2026-10-30 - Print mode and package commands keep stacks off the terminal (senpi#4990)
+
+### What changed
+
+- `packages/coding-agent/src/modes/print-mode.ts`: the runner `onError` writes the notice lines to stderr instead of `Extension error (<path>): <message>`.
+- `packages/coding-agent/src/package-manager-cli.ts`: a settings error's stack goes to the debug log and the terminal shows `Details: <debug log>`.
+- `packages/coding-agent/src/index.ts`: exports `UserFacingError`, `userFacingErrorOf` and `UserFacingErrorInfo`.
+
+### Why
+
+- `packages/coding-agent/src/modes/print-mode.ts`: same calm notice on every surface.
+- `packages/coding-agent/src/package-manager-cli.ts`: a stack on the terminal is not something the user can act on.
+- `packages/coding-agent/src/index.ts`: extensions need the contract from the package root.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/modes/print-mode.ts`: print mode owns the runner's error listener.
+- `packages/coding-agent/src/package-manager-cli.ts`: package commands run before any extension loads.
+- `packages/coding-agent/src/index.ts`: the package export surface is core.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/modes/print-mode.ts`: the `onError` option of `bindExtensions` and the import block.
+- `packages/coding-agent/src/package-manager-cli.ts`: `reportSettingsErrors` and the import block.
+- `packages/coding-agent/src/index.ts`: the `./core/extensions/index.ts` export list.
+
+## 2026-12-08 - The experimental server refuses a socket path past the Unix limit (senpi#6522)
+
+### What changed
+
+- `packages/coding-agent/src/experimental/server.ts`: new `assertServerSocketPathsFit`, run by `activateServer` before it spawns and by `startServer` right after it acquires its profile. A server directory whose longest socket (`server-<id>-<nonce>.sock`) exceeds `sun_path` (107 bytes on Linux, 103 on macOS and the BSDs) is refused with `code: "server_socket_path_too_long"`.
+
+### Why
+
+- Past that limit the server's socket cannot be dialed, so an auto-activated server exited 0 before listening and the client heard only "exited during startup".
+
+### Why an extension could not handle it
+
+- Server activation and startup are core experimental-server code.
+
+### Expected merge conflict zones
+
+- LOW: the profile acquisition at the top of `activateServer` and `startServer`; the `serverNonce` line.
+
+## 2026-12-05 - A test run refuses settings writes into the real config dir (#8139)
+
+### What changed
+- `packages/coding-agent/src/config.ts`: the account-home check behind `assertAgentDirAllowedInTests` is shared with the new `assertSettingsWriteAllowedInTests(path)`. In a guarded senpi test run (`SENPI_TEST_AGENT_DIR_GUARD=1`), a settings write inside the real account home's `.senpi`, `.omo`, `.pi` or active-brand config dir throws `RealAgentDirInTestError`, whose message now names what it refused (agent directory or settings file).
+- `packages/coding-agent/src/config.ts` (security review): the account-home lookup runs only inside a guarded run, once per process, and falls back to `$HOME` when the account database cannot answer; a refusal also writes one stderr line naming the path. Paths are compared through the forms a hook under `AGENT_DIR_GUARD_PATH_FORMS_KEY` (in the existing `src/utils/paths.ts` dependency) returns; senpi's test preload installs the canonicalization there (links, Windows short names, case folding), so its synchronous file system calls never sit on the session path. Without the hook the guard compares absolute paths as written.
+
+### Why
+- A settings-manager fixture wrote `npm:test-pkg` into a real `~/.senpi/settings.json`, the project settings file of a project rooted at the home directory, and every later session opened in that home failed its package install (senpi#6246). The #3867 guard covered only `getAgentDir()`, not settings paths built from an explicit cwd and agent dir.
+
+### Why an extension could not handle it
+- The guard sits in the settings storage write path and the config module that already owns the test-run agent-dir guard; extensions never see those writes.
+
+### Expected merge conflict zones
+- LOW: `RealAgentDirInTestError` constructor and the body of `assertAgentDirAllowedInTests`, plus one new exported function next to it.
+
+## 2026-12-05 - --continue opens the session it admitted (#8151)
+
+### What changed
+- `packages/coding-agent/src/main.ts`: the `--continue` branch of `createSessionManager` opens the recent session file it admitted with `SessionManager.open(recentPath, sessionDir, cwd)` instead of calling `SessionManager.continueRecent`, which looked the most recent file up a second time. With no recent file it starts `SessionManager.create(cwd, sessionDir)`, as `continueRecent` did.
+
+### Why
+- senpi#6183 (review of #5970): a session another live process wrote between the admission lookup and `continueRecent`'s own lookup was opened without admission, and its torn tail could be truncated. Same check-then-act class as #5988.
+
+### Why an extension could not handle it
+- Startup session selection runs in `main.ts` before any extension loads.
+
+### Expected merge conflict zones
+- LOW: the `parsed.continue` block of `createSessionManager`, a few lines.
+
+## 2026-12-05 - Export the permission prompt request type (#8149)
+
+### What changed
+- `packages/coding-agent/src/index.ts`: re-exports `PermissionPromptRequest`.
+
+### Why
+- SDK clients that read `extension_ui_request.permissionRequest` can name its type (senpi#2710).
+
+### Why an extension could not handle it
+- Package exports live only in the package index.
+
+### Expected merge conflict zones
+- LOW: one line in the extension type export list.
+
+## 2026-11-22 - show_html_page reports an inline display from the client's inline_html capability (senpi#6346)
+
+### What changed
+
+- `packages/coding-agent/src/extensions/html-render/tool.ts`
+- `packages/coding-agent/src/extensions/html-render/hand-page-budget.ts`
+- `packages/coding-agent/src/modes/headless/hand-selection.ts`: the standalone tool and the brain's hand page budget decide "shown inline" from `ctx.inlineHtml` / `session.rendersHtmlInline` instead of the `app` prompt surface or `SENPI_PROMPT_SURFACE`; the hand selection sends the session's value with each call.
+
+### Why
+
+- show_html_page read the `app` prompt surface as "this host renders the page inline", but the prompt surface only says how replies are formatted, so a client that opens with `app` and renders no pages got a result claiming the reader saw the page (senpi#6346).
+
+### Why an extension could not handle it
+
+- The tool's result depends on what the connected RPC client declared in the handshake, and only the RPC connection handler, the extension runner's tool context and the brain/hand call wire carry that to the tool.
+
+### Expected merge conflict zones
+
+- LOW: the touched spots are fork-only additions next to the senpi#6921 `promptSurface` plumbing.
+
+## 2026-10-17 - Print mode with an empty prompt exits non-zero (senpi#3521)
+
+### What changed
+
+- `main.ts`: print and JSON non-interactive modes check for an empty prompt (`!initialMessage && parsed.messages.length === 0`) and exit 1 with a usage message instead of completing an empty run.
+
+### Why
+
+A print-mode run with no prompt should fail with a clear usage error, not exit 0 silently (#3521).
+
+### Why an extension could not handle it
+
+CLI startup mode routing and usage exit handling are core responsibilities.
+
+### Expected merge conflict zones
+
+- `main.ts`: non-interactive startup validation before creating agent sessions.
+
+## 2026-10-11 - An early-exit branch of `main()` returns after its exit (senpi#2955)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: the host, schedule, `--version`, `--export`, both `--help`, `--list-tips` and `--list-models` branches of `main()` return right after their awaited `exitAfterOutput` / `printThenExit` call, and the `--export` failure path returns its `process.exit(1)`. The package-command branch already did (senpi#2939).
+- `packages/coding-agent/src/main.ts`: `--list-tips`, `--list-models` and the `--help` that runs after the agent runtime is created hand stdout back before they return, as a full print run does after `runPrintMode`: they end the stdout takeover and, in json mode, the `console.log` redirect, which now keeps the original `console.log` instead of a bound copy. That `--help` first disposes its agent runtime, which emits `session_shutdown` and releases the session hold.
+
+### Why
+
+- When `process.exit` returns instead of ending the process (an in-process test that stubs it, or an embedder that overrides it), each of these branches fell through into the next dispatch and into normal startup: argument parsing, migrations, the session manager and the agent runtime. A failed `--export` also went on to print `Exported to: undefined` and exit a second time.
+- In print, json and rpc mode these commands run after `main()` has taken stdout over. Returning early skipped the hand-back a full print run does, so after `main()` returned an embedder's own stdout writes and `console.log` still went to stderr, and the late `--help` left its agent runtime undisposed. A bound copy of `console.log` would also make `captureStdout` treat a later run's output as already redirected.
+
+### Why an extension could not handle it
+
+- `main()` dispatches these commands before any extension loads.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/main.ts`: the host and schedule dispatch, the `--version` and `--export` branches, the json-mode `console.log` redirect, the plain `--help`, `--list-tips` and `--list-models` branches, and the `--help` branch that runs after the agent runtime is created.
+
+## 2026-12-05 - The in-process host runtime refreshes model catalogs in the background (senpi#8096)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: the shared host model runtime calls `startBackgroundCatalogRefresh()` after creation.
+
+### Why
+
+- Sessions sharing the host runtime never fetched the remote catalog, so new ids were missing until /login or /model.
+
+### Why an extension could not handle it
+
+- Built-in model runtime and session-service construction run before any extension loads, and the remote catalog overlay wraps built-in providers inside the runtime.
+
+### Expected merge conflict zones
+
+- LOW: one line after the `hostModelRuntime` creation in `main.ts`.
+
+## 2026-12-05 - Export `resolveToCwd` for shared write/edit path resolution (senpi#8078)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: re-export `resolveToCwd` from `./core/tools/path-utils.ts` alongside the core tool exports.
+
+### Why
+
+- senpi#7334 item 3 / senpi#8072 S3: `senpi-codemode`'s written-files tracker must resolve `write`/`edit` paths with the exact same resolver the file tools use (including `file://` URLs and Unicode-space normalization) so a file written via `file://` is never hooked twice.
+
+### Why an extension could not handle it
+
+- `resolveToCwd` lives inside `packages/coding-agent/src/core/tools/path-utils.ts`; exporting it from `@code-yeongyu/senpi` keeps one authoritative resolver without duplicating normalization rules in the extension.
+
+### Expected merge conflict zones
+
+- LOW: one export line under the `// Tools` block in `packages/coding-agent/src/index.ts`.
+
+## 2026-11-22 - Logout reaches every provider-id spelling and retires signed-out slot health (senpi#6644)
+
+### What changed
+
+- `packages/coding-agent/src/core/model-runtime.ts`: `logoutProvider` normalizes the provider id first, so a legacy id gets the full sign-out (OAuth revoke and Claude CLI sign-out). It reads the stored credential from the backing store, so a runtime `--api-key` override cannot hide pooled slots. Once the sign-out is committed it retires the pool health of the accounts it ended (as `login()` does, #5043), clears the active-account pins and emits `accounts_changed`, all before state synchronization, so a failed synchronization cannot leave them behind. The signed-out registration itself stays stored and reads as unconfigured (senpi#6884).
+- `packages/coding-agent/src/core/credential-pool/login-health.ts`: `retireSignedOutSlotHealth` retires a slot only when the sign-out ended it (the slot is gone, signed out, or has no access, refresh or key), so a sibling whose token refreshed during the sign-out keeps its health.
+- `packages/coding-agent/src/modes/rpc/connection-handler.ts`: RPC `logout` no longer emits a second `accounts_changed`; `logoutProvider` emits it.
+
+### Why
+
+- A legacy-keyed credential was readable yet not fully removable or revocable, and slot health outlived the sign-in it judged (senpi#6644 review).
+
+### Why an extension could not handle it
+
+- Credential lifecycle (logout, removal, pool health retirement) lives in `ModelRuntime` and `AuthStorage`; extensions can only reach it through the same public runtime the fix changes.
+
+### Expected merge conflict zones
+
+- LOW: `model-runtime.ts` `logoutProvider` region; `login-health.ts` helpers; the RPC `logout` case in `connection-handler.ts`.
+
+## 2026-11-22 - The SDK exports isEmptyOutputPlaceholder (senpi#7209)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `isEmptyOutputPlaceholder` from `core/tools/model-only-text.ts`.
+
+### Why
+
+- `packages/coding-agent/src/index.ts` is the SDK surface the eval extension imports from; its marshal drops only that placeholder from a nested tool's `.text`.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/index.ts` is the only public entry an extension package can import the predicate from.
+
+### Expected merge conflict zones
+
+- LOW: one export line beside the tool-machine exports in `packages/coding-agent/src/index.ts`.
+
+## Shipped-asset table gains the imagegen skill directory (2026-11-22)
+
+### What changed
+
+- `packages/coding-agent/src/config.ts`: new `IMAGEGEN_SKILL_ASSET` row in the `ShippedAsset` table (binary dir `skill/`, source segments `core/extensions/builtin/imagegen/skill`, probe `SKILL.md`), new `getImagegenSkillDir()` getter beside the theme and asset getters, and new `isBunVirtualPath()` predicate beside `isBunBinary`; `scripts/realm-census.json` classifies the new constant.
+
+### Why
+
+- The imagegen builtin needs the same executable-relative shipped-asset resolution themes, interactive assets and export templates already use, so a compiled binary can resolve the bundled skill as a real file beside the executable instead of a Bun locator (senpi#3799).
+
+### Why an extension could not handle it
+
+- The `ShippedAsset` table and its getters live in the package's layout module; extensions have no access to add package-level asset rows or export new path predicates from it.
+
+### Expected merge conflict zones
+
+- LOW: one table row, one getter, one predicate in `config.ts`; one classification entry in `scripts/realm-census.json`.
+
+## 2026-11-19 - The html-render chain's review findings (senpi#7060, senpi#7070, senpi#6984, senpi#7009)
+
+### What changed
+
+- `packages/coding-agent/src/extensions/html-render/hand-page-budget.ts`: for a hand that sends no `details.resultText`, the page's own text is the part that names the saved path AND ends with `IMAGES_INLINED` (how the tool writes it), so a hand-side note quoting the saved path is no longer replaced in its place (senpi#7060 L1); the first part naming the path and then the first text part stay as the fallbacks. The no-text-part rule's comment names both senpi#6932 and the senpi#6939 regression test (senpi#7070 L1).
+- `packages/coding-agent/test/headless/hand-page-budget.test.ts`: a new case with a hand note that quotes the saved path in front of an older hand's page text.
+- This fragment targets `packages/coding-agent/src/changes.md`, the nearest tracker of `src/extensions/html-render/` (senpi#7060 L2; earlier fragments in the chain used `src/core/extensions/builtin/changes.md`).
+- Already fixed on main, no change here: senpi#6984 L1 (Cursor exec-frame ids are released on every end by `settleToolCall` in `cursor-exec-bridge.ts`, 88f5e54d10) and senpi#7009 L1 (the hand wrapper empties its ledger on `agent_end`, senpi#6933).
+- Accepted as designed, no change: senpi#7009 L2 (a session with a hand selected has two pending ledgers, the hand wrapper's and the extension's; concurrent pages in one run can exceed the session budget by at most the in-flight pages, each capped by `MAX_HANDED_PAGE_CHARACTERS`, far below the RPC line limit).
+
+### Why
+
+- Review LOWs on senpi#6917, #6925, #6938 and #7062: every finding gets fixed or answered.
+
+### Why an extension could not handle it
+
+- The code is the html-render extension itself (fork-only); this is a fix inside it.
+
+### Expected merge conflict zones
+
+- None upstream: `src/extensions/html-render/` is fork-only.
+
+## 2026-12-01 - Print-mode fallback line names a turn-scoped fallback (senpi#7989)
+
+### What changed
+
+- `packages/coding-agent/src/modes/print-mode.ts`: the `Model fallback:` stderr line appends `this turn only` when `retry_fallback_applied.scope` is `"turn"`.
+
+### Why
+
+- Every fallback ends with its turn by default (senpi#7989); the one-shot output should not imply the session stays on the fallback model.
+
+### Why an extension could not handle it
+
+- Print mode's own event rendering.
+
+### Expected merge conflict zones
+
+- LOW: `print-mode.ts` `retry_fallback_applied` branch.
+
+## 2026-12-01 - The CLI runtime factory restores a session's recorded persona (senpi#7979)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: `createRuntime` takes the session's persona from `durableSessionPersona` (the file's record, else the opener's, recorded now) before it builds services, so `--session`, a switch and every host open build the runtime under it, and returns it as the result's `persona`.
+
+### Why
+
+- Every runtime is built here; a persona applied only from the opener's launch profile was lost by an open that named none (senpi#7979).
+
+### Why an extension could not handle it
+
+- The runtime's tool flags are fixed here before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the parameter list and first lines of `createRuntime`, and its return object.
+
+## 2026-12-01 - A session's grants narrow its own runtime (senpi#7944)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: the CLI runtime factory applies `launchProfile.persona.grants` last in the per-session resource-loader overlay (`grantedResourceLoaderOptions`, `core/session-grants.ts`) and passes the grants to `createAgentSessionFromServices`, so a policy-governed session reads no context file and lists no skill or prompt template its grants omit, whatever the host's own flags say.
+
+### Why
+
+- An embedding app opens untrusted-sender sessions on a shared host; their context must be decided per session by the opener's policy, not by the host process.
+
+### Why an extension could not handle it
+
+- Context files, skills and prompt templates are loaded by the resource loader before any extension of the session runs.
+
+### Expected merge conflict zones
+
+- LOW: the end of `resourceLoaderOptions` in `createServices` and the `createAgentSessionFromServices` call in the runtime factory.
+
+## 2026-12-01 - Fill a browser field by secret reference; scrub the resolved value (senpi#7950)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `SECRET_RESOLVER_CODES`, `SecretResolverConflictError` and the secret-fill types.
+
+### Why
+
+- A local Dori must fill a sign-in form with a mailed one-time code or a vault item without the value entering the model's context (senpi#7945). The model drives the browser from code and could read the field back, so the guarantee needs the session to scrub the value from everything it records.
+
+### Why an extension could not handle it
+
+- Extensions and the codemode package import these types from the public entry.
+
+### Expected merge conflict zones
+
+- LOW: the export block after `withCredentialProxy`.
+
+## 2026-12-01 - Export `SessionReadNotAwaitedError` (senpi#7942)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `SessionReadNotAwaitedError` beside `SessionDisposedError` and `SessionTranscriptUnreadableError`.
+
+### Why
+
+- Extensions and hosts can recognise the named failure of a read used without `await` (senpi#7941).
+
+### Why an extension could not handle it
+
+- The error class is part of the package's public API.
+
+### Expected merge conflict zones
+
+- LOW: the `session-manager.ts` export list in `index.ts`.
+
+## 2026-12-01 - Export `HostChildRow` (senpi#7925)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: export the `HostChildRow` type beside `HostGenerationRow`.
+
+### Why
+
+- `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: `host status` generation rows carry the new `host` field; embedders type it from the package.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: package type exports are not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: the `HostGenerationRow` export lists.
+
+## 2026-11-25 - Launch checks, launch key and model listing shared with the engine functions (senpi#7451)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: the four checks run after argument parsing (rpc with `@file`, the `--fork`, `--rebind` and `--session-id` conflicts, the session id format) come from `src/cli/session-flag-refusal.ts` and print the same `Error:` line with exit 1. `--list-models` builds its services through `src/cli/model-listing.ts`. `auth check` runs `runAuthCheck` from `src/cli/auth-check.ts` and prints the same output with the same exit codes. A launch key delivered on the private descriptor `api-key` is read once at startup (`src/cli/launch-key.ts`) into the place `--api-key` lands; with no such descriptor nothing changes. `--help` or `--version` as the first token (the classifier's own predicate, `firstTokenMetaRequest`) is answered at the top of `main()`, before the auth commands and every action branch, so no later option can start or run anything first. `MainOptions.beforeActions` is called once main() is past those answers and about to reach its action branches; the binary passes nothing, and a caller that drives `main()` in process observes that point there.
+
+### Why
+
+- The omo SDK needs an importable launch and the gated inputs of the engine functions (oh-my-openagent#14943, slice E1a-s). The exported functions and the CLI must share one core per operation, and the security design (oh-my-openagent#14946) fixes a launch key's carrier as a readable handle on a private descriptor, never argv or environment.
+
+### Why an extension could not handle it
+
+- These are the CLI's own startup checks and built-in root commands, run before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the removed `validateForkFlags`, `validateRebindFlags` and `validateSessionIdFlags` and their call site; the `--list-models` block; the `auth check` branch of `runAuthCommand`; one block after argument diagnostics; imports.
+
+## 2026-11-25 - The entry refuses an unusable launch key before any hop (senpi#7451)
+
+### What changed
+
+- `packages/coding-agent/src/cli.ts`: calls `refuseUnusableLaunchKey()` (`src/cli/launch-key.ts`) once, for an invocation `classifyInvocation()` (`src/cli/invocation-class.ts`) says reads the table, after the kill-guard judge and before the re-exec under Bun and the isolated child. `src/cli-main.ts` makes the same call before any dispatch. When the private table offered the `api-key` channel a descriptor this process cannot adopt, it prints `Error: launch_key_unreadable: ...` and exits 78. Otherwise it does nothing, so every other start is unchanged.
+
+### Why
+
+- A hop forwards a refused descriptor as `null`, which the next process reads as "taken upstream, no key here", and that engine would start on another credential in silence. Only the process that refused the descriptor knows it was refused, so the refusal must happen there (review of senpi#7463, M1).
+
+### Why an extension could not handle it
+
+- It runs in the entry before any extension, runtime selection or engine import.
+
+### Expected merge conflict zones
+
+- LOW: one import and one call next to `dispatchKillGuardCommand`.
+
+## 2026-11-19 - Root exports for session_stop (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `SessionStopEvent`, `SessionStopItem`, `SessionStopFailedItem`, `SessionStopResult`, `SessionStopOwnerReport` and `SessionStopReport` from the package root.
+
+### Why
+
+An extension package outside this repository answers `session_stop` with these shapes (the task engine cancels its children there).
+
+### Why an extension could not handle it
+
+The package root's export list is the public contract; an extension cannot add exports to it.
+
+### Expected merge conflict zones
+
+- LOW: the extension type export list in `index.ts`.
+
+## 2026-11-30 - Export `agentChildEnvironmentOf` (senpi#7901)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `agentChildEnvironmentOf` and `engineOnlyEnvActive` (from `core/engine-only-env.ts`) so `senpi-codemode` builds its kernel environments with the same filter, and forces process isolation while a list is set, through the public package API. `childEnvironmentOf` stays exported.
+
+### Why
+
+- One helper owns which names an agent-reachable child may inherit; the eval extension must not copy it.
+
+### Why an extension could not handle it
+
+- The public package API is the only way the eval extension reaches the helper.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/index.ts` (one export line beside `childEnvironmentOf`).
+
+## 2026-11-30 - `senpi mcp` shell subcommand (senpi#7858)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: `senpi mcp ...` is routed to the MCP builtin's `runMcpCliProcess` after the schedule dispatch and exits with its code; the module is imported on demand.
+
+### Why
+
+- pi documents `pi mcp add|remove|list|login|logout`; agents and scripts need to add, check and sign in to servers without an interactive session.
+
+### Why an extension could not handle it
+
+- Extensions register flags and slash commands, not top-level CLI subcommands that run before argument parsing.
+
+### Expected merge conflict zones
+
+- LOW: the subcommand dispatch block in `main()` next to `dispatchScheduleCommand`.
+
+## 2026-11-30 - engine.models.list says which models a session can switch to (senpi#7891)
+
+### What changed
+
+- `packages/coding-agent/src/engine/models.ts`: `listModelsOf` takes the model registry (`modelRuntime` plus `getAvailable`) instead of the runtime alone; every `ListedModel` carries `available: boolean` (its provider has configured auth, the `ModelRegistry.getAvailable()` set), and `ModelsListInput.available: true` lists only those models. The `available` count of the listing is unchanged.
+- `packages/coding-agent/src/engine/exported-packages.ts`: `models.list` reads an optional boolean `available` and refuses any other type as `invalid_input`.
+- `packages/coding-agent/src/engine/default-runtime.ts`: the default listing passes the session services' model registry.
+- `packages/coding-agent/src/main.ts`: `--list-models` passes the services' model registry to the CLI renderer; its output is unchanged.
+
+### Why
+
+- omo's FAP `models` op lists the models a host can run through `engine.models.list`; a listing without availability named models `set_model` refuses, because `set_model` accepts only the registry's available set.
+
+### Why an extension could not handle it
+
+- The listing is the engine's exported function; an extension has no export to change, and availability is the registry's rule, which the listing must use rather than copy.
+
+### Expected merge conflict zones
+
+- LOW: `ModelsListInput`, `ListedModel` and `listModelsOf` in `engine/models.ts`; the `models.list` member in `engine/exported-packages.ts`; the `--list-models` branch in `main.ts`.
+
+## 2026-11-30 - the Bun launcher repair points at the installed package bin (senpi#7874)
+
+### What changed
+
+- `packages/coding-agent/src/bun-global-launcher.ts`: the post-install repair reads `bin[executable]` from the installed package and refuses a missing entrypoint.
+
+### Why
+
+- It hardcoded `dist/cli.js`, which the package does not ship, so a Bun global self-update left `senpi` unable to start.
+
+### Why an extension could not handle it
+
+- Self-update is the CLI's own install path.
+
+### Expected merge conflict zones
+
+- LOW: `createBunLauncherRepairCommand`.
+
+## 2026-11-22 - show_html_page reads images bounded and writes pages exclusively (senpi#7242)
+
+### What changed
+
+- `packages/coding-agent/src/extensions/html-render/images.ts`: every local image is read from its own file descriptor in bounded chunks, at most `MAX_IMAGE_BYTES + 1` bytes total, and refused as soon as the cap is exceeded; the stat-based pre-check and the unbounded whole-file read are gone. An unreadable path still lands in `missing`.
+- `packages/coding-agent/src/extensions/html-render/tool.ts`: the page file is written as `<safeTitle>-<Date.now base36>-<random hex>.html` with flag `wx`, retrying on `EEXIST`, so two same-title pages written in the same millisecond no longer overwrite each other.
+
+### Why
+
+- The size check and the read were separate steps, so an image that grew after its stat was read whole into memory before the cap refused it (senpi#2840); and the millisecond-resolution filename with a default overwrite flag let concurrent same-title calls replace each other's files.
+
+### Why an extension could not handle it
+
+- The image inlining and the page file write are this extension's own implementation; the fd-bounded read and the exclusive write are its internal file handling.
+
+### Expected merge conflict zones
+
+- LOW: `readImageWithinLimit` and the read loop in `images.ts`; `writePageExclusively` and the filename construction in `tool.ts`.
+
+## 2026-11-29 - Revert: the agent dir is created with the umask's mode again (reverts senpi#7160, senpi#6560 reopens)
+
+### What changed
+
+- `packages/coding-agent/src/cli.ts`, `packages/coding-agent/src/main.ts`: the `ensureAgentDir(getAgentDir())` calls added by #7160 are removed again, with `src/utils/ensure-agent-dir.ts`; `migrations-state.ts` and `modes/interactive/runtime-notice-presenter.ts` create their directories as before.
+
+### Why
+
+- From #7160's merge on, main's Windows build job fails its compiled `pi.exe` codemode RPC smoke after relocation (`spawnSync ... ETIMEDOUT`), and the release preflight refuses a cut while a Windows job is red on main. The cause is not diagnosed yet, so the change is reverted; it re-lands with its Windows leg green.
+
+### Why an extension could not handle it
+
+- This reverts startup code that runs before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the same lines #7160 touched in `cli.ts` and `main()`.
+
+## 2026-11-21 - The agent dir is created 0700 whatever the umask (senpi#6560)
+
+### What changed
+
+- `packages/coding-agent/src/cli.ts`: the launcher calls `ensureAgentDir(getAgentDir())` right after the `--version` answer, before the help fast path (whose trust lookup takes the trust-store lock inside the agent dir) and the runtime snapshot, both of which ran before `main()` and could be the first to create the agent dir.
+- `packages/coding-agent/src/main.ts`: `main()` also calls `ensureAgentDir(getAgentDir())` (`src/utils/ensure-agent-dir.ts`) once, before the auth, models-discover, package, config, host and schedule commands and before migrations, so no later recursive `mkdir` under the agent dir creates it with the umask's mode. The internal supervisor route moved ahead of the auth and models-discover dispatch so that it still runs before the default agent dir is touched; it fires only on its private flag.
+- The fork-only creation sites `migrations-state.ts`, `beta/omo-local-update.ts`, `modes/interactive/runtime-notice-presenter.ts` and `legacy-pi-edits.ts` use the same helper.
+
+### Why
+
+- The RPC host refuses a key root that group or others can write (`modes/rpc/rpc-public-key.ts`, #3795). Under umask 0002 the first `senpi` command left the agent dir 0775, and every later host failed with `unsafe_key_record ... writable by group or others`.
+- An existing directory is never re-moded, so a loose agent dir senpi did not create is still refused with its `chmod go-w` hint.
+
+### Why an extension could not handle it
+
+- Extensions load after the agent dir has already been created by startup, migrations and settings.
+
+### Expected merge conflict zones
+
+- LOW: the lines between the `--version` answer and the help fast path in `cli.ts`.
+- LOW: the first dispatches in `main()` (internal supervisor, auth, models discover) and the `getAgentDir()` line that follows them.
+
+## 2026-11-29 - Embedders read the engine's retirement marker (senpi#7702)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts` exports `readSessionRetirement`.
+
+### Why
+
+- A controller that keeps its own record of retired threads must also honour a retirement the engine recorded for another device's request, without re-parsing the store's file format.
+
+### Why an extension could not handle it
+
+- The holder's delivery checks run where no session of that thread is loaded, so no extension of it exists.
+
+### Expected merge conflict zones
+
+- LOW: the named exports in `packages/coding-agent/src/index.ts`.
+
+## 2026-11-28 - The runtime snapshot copies a file two overlapping files entries select once (senpi#7659)
+
+### What changed
+
+- `packages/coding-agent/src/runtime-snapshot/package-files.ts`: `planPackageRoot()` plans each destination file once. `dist/bundle` and `dist/**/*.d.ts` (which plans its parent `dist`) used to plan every bundle file twice; the copy failed with `EEXIST`, `prepareRuntimeSnapshot` fell back to running in place, and launches lost their upgrade-safe snapshot (#2358).
+- `packages/coding-agent/test/runtime-snapshot/shipped-files.test.ts`: overlapping entries still produce a snapshot that holds the bundle.
+
+### Why
+
+- npm accepts overlapping `files` entries, and the published layout of senpi#7659 uses them.
+
+### Why an extension could not handle it
+
+- The snapshot runs before any extension loads.
+
+### Expected merge conflict zones
+
+- None upstream: `runtime-snapshot/` is fork-only.
+
+## 2026-11-28 - The project-config walk stops at contextFiles.stopAt (#7664, #7666)
+
+### What changed
+
+- `packages/coding-agent/src/nearest-parent-config.ts`: `findNearestParentConfigDir` takes an optional canonical `stopAt`; the boundary directory is the last one read.
+
+### Why
+
+- One boundary for every upward walk (omo#15455): project settings, prompts, hooks, extensions and MCP config all hang off the directory this walk finds.
+
+### Why an extension could not handle it
+
+- The walk runs while settings are being located, before extensions exist.
+
+### Expected merge conflict zones
+
+- LOW: the loop exit in `findNearestParentConfigDir`.
+
+## 2026-11-27 - Embedders can retire a closed session without opening it (senpi#7577)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts` exports `retireSession` and `SessionRetirement`.
+
+### Why
+
+- A controller can close a session after its last host has exited.
+
+### Why an extension could not handle it
+
+- No extension is running when a session exists only on disk.
+
+### Expected merge conflict zones
+
+- LOW: the named exports in `packages/coding-agent/src/index.ts`.
+
+## 2026-11-27 - The CLI runtime factory applies a session's persona (senpi#7570, oh-my-openagent#13057)
+
+### What changed
+
+- `packages/coding-agent/src/modes/headless/hand-selection.ts` and `headless-host.ts`: a persona session never runs on a hand. `select` to a device is refused with `persona_not_supported_on_hand`, and `restore` of a hand the file recorded installs the unreachable placeholder, because a hand builds its runtime from the scope root alone and its nested calls would run excluded tools.
+- `packages/coding-agent/src/main.ts`: refuses `persona.tools` on a host that restricts its built-in tools by default without `--tools` (`persona_tools_unsupported`); the per-session `runtimeParsed` overlay narrows the host's tool flags with the launch profile's persona (`withSessionPersona`: allowlist intersection, denylist union, an empty allowlist means no tools), and the services get the persona's prompt as `appendSystemPromptText`.
+
+### Why
+
+- A multi-session host builds every session from its own argv; a session's persona is the only per-session tool policy, and it may only narrow what the host allows.
+
+### Why an extension could not handle it
+
+- The tool selection and the appended prompt are resolved in the runtime factory, before the session's extensions exist.
+
+### Expected merge conflict zones
+
+- LOW: the `runtimeParsed` spread and the `resourceLoaderOptions` block in `createCliRuntimeFactory`.
+
+## 2026-11-27 - A stdio RPC engine silent during startup names its last phase (senpi#7556)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: a single-session stdio RPC launch (`--mode rpc` without `--multi-session`) arms `armStartupStallNotice()` as the first step after the pre-main timing is recorded, and disarms it right before `runRpcMode()`. While startup is unfinished, it writes one stderr line every 10 s (`<app> rpc: startup has not finished after Ns; last completed phase: <phase> (Ms ago)`).
+- `packages/coding-agent/src/core/startup-stall-notice.ts` (new, fork-only): `armStartupStallNotice()` with an injectable clock (production: `performance.now()` and an unref'd `setTimeout`, so it never keeps a process alive), `isStdioRpcLaunch()`, and `RPC_STARTUP_STALL_DEADLINE_MS` (10 s, below the 15 s an editor's status probe waits).
+
+### Why
+
+- An editor that started `--mode rpc` from a launchd service saw 0 bytes on stdout and stderr until its 15 s `get_state` deadline. The process was never sampled while silent, so the step it waited on could not be named, and the same launch answers in 2-3 s on the current build. A silent startup now names the phase it last finished, so the next occurrence points at its cause instead of a guess.
+
+### Why an extension could not handle it
+
+- Extensions load in the middle of startup, after the phases this has to cover (argument parsing, migrations, session lookup), so only `main()` can arm the notice before those phases and disarm it once RPC mode takes over.
+
+### Expected merge conflict zones
+
+- LOW: the `main()` prologue right after `recordTiming("processStart->main", ...)` and the `appMode === "rpc"` dispatch right before `runRpcMode()`; the import block next to `./core/timings.ts`.
+
+## 2026-11-27 - The CLI relaunch keeps the rpc host supervisor's lifetime slot (senpi#7525)
+
+### What changed
+
+- `packages/coding-agent/src/cli.ts`: `reexecStdio()` carries the rpc host supervisor's lifetime slot (fd 3, declared by `SENPI_RPC_HOST_WATCH_FD=3` or `--owner-fd 3`) through every CLI relaunch, beside the presenter channel and the startup pipe, so the host that ends up serving holds the slot itself instead of leaving it with the launcher that waits on it.
+
+### Why
+
+- The supervisor's liveness watch (`packages/coding-agent/src/modes/rpc/changes.md`, same PR) reads that slot; before this, only a launch with a presenter channel kept fd 3, and a relaunched host lost it.
+
+### Why an extension could not handle it
+
+- The CLI relaunch runs before any extension loads.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/cli.ts` `reexecStdio()`: upstream changes to the relaunch's inherited stdio list.
+
+## 2026-11-26 - Take the OSC 7577 token at startup (senpi#7493)
+
+### What changed
+
+- `packages/coding-agent/src/cli.ts` and the compiled entry `packages/coding-agent/src/bun/cli.ts`: the first import of each is the new fork-only `program-resume-startup.ts`, which calls `handOffProgramResumeToken()` in the new tier-1 private-fd contract file `private-fd-token-handoff.ts`. Under Bun on darwin/linux, when `OSC7577_TOKEN` is set and no launcher handed the process a descriptor (no private-fd table, host startup pipe, host watch binding, `--owner-fd` or `--mcp-presenter-fd`), the process re-executes itself in place through libc `execve` (same pid, same argv minus an already-applied `--cwd`; a compiled binary drops its embedded `/$bunfs/` entry) with the token removed from its environment and written to a pipe. The new image learns the pipe from one argv element, `--senpi-osc7577-token-fd=<fd>`, right after the entry, removes it from `process.argv`, reads it only if it is a pipe, and puts the token back into `process.env` alone. It runs at most once per process; an embedding entry that runs code before loading the CLI calls `handOffProgramResumeToken()` as its own first statement.
+- `packages/coding-agent/src/main.ts`: right after the presenter-authority slot, `main()` awaits `takeProgramResumeToken()`, which removes `OSC7577_TOKEN` from `process.env` and, under Bun on darwin/linux, from the libc environment through `bun:ffi` `unsetenv`, and passes the token to `InteractiveMode` as `programResumeToken`.
+
+### Why
+
+- The protocol says a reporting program removes the token from every program it starts. Under Bun, neither `delete process.env.X` nor `unsetenv` reaches the startup environment Bun keeps: `Bun.spawn`/`spawnSync` without an `env` and every Worker's `process.env` copy from it, so an eval cell's `Bun.spawn` child received the token (review finding on #7494, reproduced). Only a process image whose startup environment never held the token is clean. The pipe is named in argv, not the environment, because the environment of the new image is again Bun's startup environment and every child would inherit the name. libc `execve` is used because Bun's `process.execve` closes every descriptor above 2, and launches that were handed descriptors are left alone because Bun marks inherited descriptors close-on-exec at startup, so the exec would drop them. The unsetenv stays for those launches, Windows and a failed exec.
+
+### Why an extension could not handle it
+
+- The exec has to happen before any other module of the process runs, and the token has to reach `InteractiveMode` construction; extensions load long after both.
+
+### Expected merge conflict zones
+
+- LOW: one import line at the top of `cli.ts` and of `bun/cli.ts`, one statement at the top of `main()` and one `InteractiveMode` option.
+
+## 2026-11-25 - Package, config and export commands render engine functions (senpi#7450)
+
+### What changed
+
+- `packages/coding-agent/src/package-manager-cli.ts`: `install`, `remove`, `list`, `update` of installed packages, `update --models` and `config` keep their argv parsing and printing but call the exported engine functions (`src/engine/packages.ts`, `models.ts`, `config.ts`) and render the answer. The settings setup moved to `src/engine/command-settings.ts`; the project-trust prompt and extensions stay with the CLI in `src/cli/command-trust.ts`, which passes the decision in. `update --all` updates the packages through the same core as `update --extensions`. The self-update path is unchanged.
+- `packages/coding-agent/src/main.ts`: `--export` calls `exportSessionHtml` from `src/engine/queries.ts` and prints the same lines.
+
+### Why
+
+- Each engine command the omo launcher forwards needs an exported, typed function that answers data or a typed refusal without printing or exiting, and the CLI must be a renderer over that same function (senpi#7450). Output and exit codes are pinned by goldens recorded before the change.
+
+### Why an extension could not handle it
+
+- These are the CLI's own built-in commands, dispatched before any extension loads.
+
+### Expected merge conflict zones
+
+- MEDIUM: `handlePackageCommand` and `handleConfigCommand` bodies in `package-manager-cli.ts`.
+- LOW: the `--export` block and one import in `main.ts`.
+
+## 2026-11-22 - Root exports for a reported tool result (senpi#7232)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports the types `ReportedToolResult`, `ReportedToolResultFailure` and `ReportedToolResultOutcome` from the package root, and `ToolCallReadyEvent` beside `ToolCallEvent`.
+
+### Why
+
+- They are the argument and the result of `ExtensionToolContext.reportToolResult()`, which extensions import from the package root like the rest of the tool-context API.
+
+### Why an extension could not handle it
+
+- The package root is the public import surface; an extension cannot add an export to it.
+
+### Expected merge conflict zones
+
+- LOW: one `export type { ... }` block next to the `lifecycle-api.ts` export.
+
+## 2026-11-03 - Startup credential notices wait for the async load (senpi#5594)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: `collectAuthDiagnostics` and `interactiveAuthNotices` are async and await `authStorage.settleLoad()` before taking notices; every call site (model listing, runtime creation, interactive start, print mode) awaits them.
+
+### Why
+
+- The first auth.json load is synchronous and cannot re-link Claude CLI account dirs after a stale pre-#4436 write; without the settle, a fresh start told the user to sign in again for accounts its own async load re-linked a moment later (senpi#5594).
+
+### Why an extension could not handle it
+
+- The startup notices are collected by the CLI entry point before any extension runs.
+
+### Expected merge conflict zones
+
+- LOW: the `collectAuthDiagnostics` / `interactiveAuthNotices` signatures and their four call sites in `main()`.
+
 ## 2026-11-23 - A labelled open records its approvals refusal durably before the session exists (senpi#7270)
 
 ### What changed

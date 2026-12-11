@@ -4,6 +4,7 @@ import type { Goal } from "./extensions/builtin/goal/types.ts";
 import { LifecycleChildren } from "./lifecycle-children.ts";
 import { LifecycleLedger, type LifecyclePersistence } from "./lifecycle-ledger.ts";
 import { projectWaitItems } from "./lifecycle-wait-items.ts";
+import type { PendingHumanInput } from "./pending-human-input.ts";
 import { type DeadlineStopCapture, type RunStopFacts, sameStop, stopDetail } from "./lifecycle-stop.ts";
 import type { SessionActivitySnapshot } from "./session-activity.ts";
 import { lifecycleState, lifecycleTerminal } from "./session-lifecycle-reducer.ts";
@@ -14,6 +15,8 @@ import type {
 	LifecycleWaits,
 	SessionLifecycle,
 } from "./session-lifecycle-types.ts";
+import type { EntryIdSet } from "./session-entry-id-set.ts";
+import type { SessionEntry } from "./session-manager.ts";
 import type { TurnDeadlineKind } from "./turn-deadline.ts";
 import type { WorkCustodyRecord } from "./work-custody-record.ts";
 import { SessionWorkObligations } from "./work-obligations.ts";
@@ -27,6 +30,10 @@ export interface LifecycleRuntimeFacts {
 }
 
 export interface SessionLifecycleOptions extends LifecyclePersistence {
+	/** The restoration history; read by the constructor only, never kept (senpi#7603). */
+	readonly entries: readonly SessionEntry[];
+	/** The tickets whose custody the restoration history closed (senpi#7784); the registry keeps adding to them. */
+	readonly closedTickets?: EntryIdSet;
 	readRuntime(): LifecycleRuntimeFacts;
 	appendChild(report: ChildLifecycleReport): void;
 	appendCustody(record: WorkCustodyRecord): void;
@@ -37,7 +44,7 @@ export class SessionLifecycleController {
 	readonly ledger: LifecycleLedger;
 	readonly obligations: SessionWorkObligations;
 	readonly children: LifecycleChildren;
-	private readonly options: SessionLifecycleOptions;
+	private readonly options: Omit<SessionLifecycleOptions, "entries" | "closedTickets">;
 	private idleBoundaryPassed = false;
 	private pendingHuman = false;
 	/** A host restart continues the engine-started run it cut short (senpi#7020); cleared when that run starts. */
@@ -56,15 +63,19 @@ export class SessionLifecycleController {
 	/** A run that ended before this process keeps exactly the stop its record carries; none is derived for it. */
 	private readonly restoredRunId: string | undefined;
 
-	constructor(options: SessionLifecycleOptions) {
+	// `entries` is destructured away so no closure below keeps the restoration history alive.
+	constructor({ entries, closedTickets, ...options }: SessionLifecycleOptions) {
 		this.options = options;
-		this.ledger = new LifecycleLedger({
-			...options,
-			append: (record) => {
-				this.obligations.flush();
-				options.append(record);
+		this.ledger = new LifecycleLedger(
+			{
+				...options,
+				append: (record) => {
+					this.obligations.flush();
+					options.append(record);
+				},
 			},
-		});
+			entries,
+		);
 		this.restoredRunId = this.ledger.runId;
 		if (this.ledger.lastTurnEnd)
 			this.liveness = {
@@ -78,21 +89,27 @@ export class SessionLifecycleController {
 				openWork: { kind: "none" },
 				expectations: [],
 			};
-		this.obligations = new SessionWorkObligations({
-			entries: options.entries,
-			append: (record) => options.appendCustody(record),
-			changed: () => this.recompute(),
-		});
-		this.children = new LifecycleChildren({
-			entries: options.entries,
-			append: (report) => options.appendChild(report),
-			changed: () => {
-				this.ownTask = this.children.reports.find(
-					(report) => report.childSessionId === options.sessionId && report.taskId === options.spawnedBy?.taskId,
-				);
-				this.recompute();
+		this.obligations = new SessionWorkObligations(
+			{
+				append: (record) => options.appendCustody(record),
+				changed: () => this.recompute(),
 			},
-		});
+			entries,
+			closedTickets,
+		);
+		this.children = new LifecycleChildren(
+			{
+				append: (report) => options.appendChild(report),
+				changed: () => {
+					this.ownTask = this.children.reports.find(
+						(report) =>
+							report.childSessionId === options.sessionId && report.taskId === options.spawnedBy?.taskId,
+					);
+					this.recompute();
+				},
+			},
+			entries,
+		);
 		for (const report of this.children.reports) {
 			if (report.childSessionId === options.sessionId && report.taskId === options.spawnedBy?.taskId)
 				this.ownTask = report;
@@ -148,10 +165,14 @@ export class SessionLifecycleController {
 		if (this.ledger.snapshot.seq > 0) this.ledger.checkpoint();
 	}
 
-	humanInput(at: string): void {
+	humanInput(at: string, pending?: PendingHumanInput): void {
 		this.admittingHuman = true;
+		// Prepares the next run's origin at once; `admissionSettled` clears it again when no run follows.
 		this.pendingHuman ||= !this.ledger.runActive;
-		this.ledger.humanInput(at);
+		// Input into an open epoch is written at once, to supersede a standing settle request durably (senpi#3980). Input
+		// that opens a new epoch is counted only once kept: one cancelled before acceptance leaves no record (senpi#8514).
+		if (pending === undefined || this.ledger.writesHumanInputAtOnce) this.ledger.humanInput(at);
+		else pending.onSettled((kept) => kept && this.ledger.humanInput(at));
 	}
 
 	/** A turn was admitted and its run is about to start. */
@@ -462,7 +483,10 @@ export class SessionLifecycleController {
 					: undefined;
 		const waits: LifecycleWaits = {
 			children,
-			background,
+			// Named like childReports: a record re-serializes this list, so an unbounded one grew each record with
+			// the run's queued deliveries and the transcript with their square (senpi#5612).
+			background: background.slice(0, 32),
+			...(background.length > 32 ? { backgroundOmitted: background.length - 32 } : {}),
 			human,
 			...(childSources.length ? { childSources } : {}),
 			...(childReports.length ? { childReports } : {}),

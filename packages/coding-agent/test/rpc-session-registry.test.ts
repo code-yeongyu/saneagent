@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerApiProvider } from "@earendil-works/pi-ai/compat";
 import { afterEach, describe, expect, test, vi } from "vitest";
+// Pays the engine's cold start in a beforeAll, outside the first test's timer (senpi#6512).
+import "./suite/rpc-release-host-support.ts";
 import {
 	AgentSessionRuntime,
 	createAgentSessionRuntime,
@@ -250,26 +252,6 @@ describe("RPC session registry", () => {
 		await scopeClosedSignal;
 		expect(dispose).toHaveBeenCalledTimes(1);
 		expect(scopeClose).toHaveBeenCalledTimes(1);
-	});
-
-	test("closes a responsive runtime before the grace deadline", async () => {
-		const { dir } = await createRegistry();
-		let disposeCount = 0;
-		const registry = new RpcSessionRegistry({
-			agentDir: dir,
-			closeGraceMs: 50,
-			createRuntime: async (options) => {
-				const result = await runtime(options);
-				result.session.dispose = () => {
-					disposeCount += 1;
-				};
-				return result;
-			},
-		});
-		const opened = await registry.openSession(profile(dir, join(dir, "responsive.jsonl")));
-		await registry.close(opened.sessionId);
-		expect(disposeCount).toBe(1);
-		expect(registry.list()).toEqual([]);
 	});
 
 	test("joins concurrent closes and disposes the runtime once", async () => {

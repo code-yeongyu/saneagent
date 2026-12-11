@@ -1,9 +1,12 @@
+import { existsSync } from "node:fs";
+import { access } from "node:fs/promises";
+import { join } from "node:path";
 import {
 	activeKillGuardEnvironment,
-	childEnvironmentOf,
+	agentChildEnvironmentOf,
 	type ExtensionContext,
+	type ExtensionToolContext,
 	readKillGuardSetting,
-	withBundledBunCommands,
 	withCredentialProxy,
 } from "@code-yeongyu/senpi";
 import type { AgentExecuteTool } from "../bridges/agent-bridge.ts";
@@ -18,19 +21,25 @@ import {
 	resolveEnabledLanguages,
 } from "../config/settings.ts";
 import { JsEnvironments } from "../environments/js-environments.ts";
+import { EnvironmentError } from "../environments/py-installer.ts";
 import { PythonEnvironments } from "../environments/python-environments.ts";
 import type { HandleRegistry } from "../handles/handle-registry.ts";
 import {
 	createInterpreterDetector,
-	getInterpreterAvailability,
 	type InterpreterAvailability,
+	type InterpreterDetector,
+	peekInterpreterAvailability,
 } from "../interpreters/detect.ts";
 import { processRuntimeInfo } from "../kernels/js/process-worker.ts";
 import { sessionEnvironmentFrom } from "../kernels/session-env.ts";
 import { resolveSessionArtifactsDir } from "../output/streaming-output.ts";
-import type { EnabledEvalLanguages, EvalLanguage, EvalRuntimes } from "../tool/types.ts";
+import { toolResultIsError } from "../tool/tool-result-marshal.ts";
+import type { EnabledEvalLanguages, EvalLanguage, EvalRuntimeInfo, EvalRuntimes } from "../tool/types.ts";
+import { createGitRunner, createNodeFsAccess } from "../written-files/scan-boundaries.ts";
+import { WrittenFiles } from "../written-files/written-files.ts";
+import { kernelShellEnv, sessionShellPath } from "./kernel-path-env.ts";
 import { reachableToolNames } from "./reachable-tools.ts";
-import { jsRuntimeInfo, runtimesFromAvailability } from "./runtime-info.ts";
+import { jsRuntimeInfo, runtimeInfoFromDetected, runtimesFromAvailability } from "./runtime-info.ts";
 import {
 	type CodemodeSessionManager,
 	type CreateCodemodeSessionManagerOptions,
@@ -41,9 +50,12 @@ export interface CodemodeRuntimeAPI {
 	readonly executeTool: AgentExecuteTool;
 	getActiveTools(): string[];
 	getAllTools(): readonly EvalSchemaToolInfo[];
+	/** True on a hand whose loop runs elsewhere; a host without it is never one. */
+	isLoopRemote?(): boolean;
 }
 
 export interface RuntimeFactoryOptions {
+	readonly detector?: InterpreterDetector;
 	readonly createSessionManager?: (
 		options: CreateCodemodeSessionManagerOptions,
 	) => CodemodeSessionManager | Promise<CodemodeSessionManager>;
@@ -58,10 +70,11 @@ export type SessionRuntime = {
 	readonly runtimes: EvalRuntimes;
 	readonly settings: ResolvedCodemodeSettings;
 	readonly artifactsDir: string;
-	readonly executeTool: AgentExecuteTool;
+	readonly executeTool: ReturnType<typeof createExecuteTool>;
 	readonly spawns: boolean;
 	readonly pythonEnvironments?: PythonEnvironments;
 	readonly jsEnvironments: JsEnvironments;
+	readonly writtenFiles: WrittenFiles;
 };
 
 export async function createRuntime(
@@ -72,7 +85,8 @@ export async function createRuntime(
 	options: RuntimeFactoryOptions,
 	handles?: HandleRegistry,
 ): Promise<SessionRuntime> {
-	const loaded = await loadCodemodeSettings({ cwd: ctx.cwd });
+	const projectTrusted = typeof ctx.isProjectTrusted === "function" ? ctx.isProjectTrusted() : false;
+	const loaded = await loadCodemodeSettings({ cwd: ctx.cwd, projectTrusted });
 	const trusted = withoutUntrustedInterpreter(
 		loaded.settings,
 		loaded.source,
@@ -83,28 +97,63 @@ export async function createRuntime(
 		...trusted.settings,
 		languages: resolveEnabledLanguages(trusted.settings),
 	};
-	const availability = await getInterpreterAvailability(settings, createInterpreterDetector());
+	const detector = options.detector ?? createInterpreterDetector();
+	const peeked = peekInterpreterAvailability(settings, detector);
+	// Explicit languages.pyInterpreter is validated at session_start (and cached positively by path+mtime)
+	// so trusted/broken explicit interpreters surface their notice immediately; default PATH discovery stays lazy.
+	const availability: InterpreterAvailability =
+		settings.languages.py && settings.languages.pyInterpreter !== undefined
+			? {
+					...peeked,
+					py: { enabled: true, detected: await detector.detectExplicit(settings.languages.pyInterpreter) },
+				}
+			: peeked;
 	const pyReason = availability.py.detected.ok ? undefined : availability.py.detected.reason;
+	// An untrusted project's codemode file is never read; when one exists the user is told it was ignored.
+	const ignoredProjectFile = projectTrusted ? undefined : await untrustedProjectCodemodeFile(ctx.cwd);
 	reportSettingsProblems(ctx, [
 		...loaded.warnings,
 		...(trusted.warning === undefined ? [] : [trusted.warning]),
+		...(ignoredProjectFile === undefined
+			? []
+			: [`${ignoredProjectFile} is ignored because this project is not trusted; it was not run`]),
 		...(pyReason === undefined ? [] : [pyReason]),
 	]);
 	const enabledLanguages = enabledLanguagesFrom(settings, availability);
 	const jsProcessIsolation = resolveJsIsolation(settings) === "process";
+	const runtimes: Partial<Record<EvalLanguage, EvalRuntimeInfo>> = {
+		...runtimesFromAvailability(
+			availability,
+			(jsProcessIsolation ? processRuntimeInfo(undefined) : undefined) ??
+				jsRuntimeInfo(process.versions, process.execPath, jsProcessIsolation),
+		),
+	};
 	const artifacts = resolveSessionArtifactsDir(ctx.sessionManager.getSessionFile());
 	const activeTools = reachableToolNames(pi);
-	const executeTool = createExecuteTool(pi, activeTools);
+	// Kernels and their children never see the RPC host's supervisor hand-off (senpi#5635) or an engine-only name.
+	const inheritedEnv = () => agentChildEnvironmentOf(process.env);
+	const writtenFiles = new WrittenFiles({
+		cwd: ctx.cwd,
+		artifactsDir: artifacts.dir,
+		git: createGitRunner(inheritedEnv),
+		fs: createNodeFsAccess(),
+		...(typeof ctx.agentDir === "string" && ctx.agentDir !== "" && existsSync(ctx.agentDir)
+			? { cwdCachePath: join(ctx.agentDir, "cache", "codemode-written-files-cwd.json") }
+			: {}),
+		hooksRunHere: () => pi.isLoopRemote?.() !== true,
+	});
+	const executeTool = createExecuteTool(pi, activeTools, (toolName, params) =>
+		writtenFiles.noteToolCall(toolName, params),
+	);
 	const create = options.createSessionManager ?? createCodemodeSessionManager;
 	const sessionId = sessionIdFrom(event);
 	const killGuard = readKillGuardSetting(ctx.cwd, ctx.agentDir) === "on";
-	const pathEntry = bundledBunPathEntry();
+	// The bundled bun directory, and on win32 the bash tool's Git Bash ahead of System32's WSL launcher (omo#10894).
+	const shellEnv = kernelShellEnv({ readShellPath: () => sessionShellPath(ctx) });
 	// The kill guard's runtime layer (senpi#5349): kernels and their children get the shims first on PATH and
 	// bash's BASH_ENV wrapper, as the bash tool does.
-	const killGuardEnv = killGuard ? activeKillGuardEnvironment({ ...process.env, ...pathEntry }) : {};
-	const sessionEnv = { ...sessionEnvironmentFrom(ctx), ...pathEntry, ...killGuardEnv, ...withheldCredentialEntries() };
-	// Kernels and their children never see the RPC host's supervisor hand-off (senpi#5635).
-	const inheritedEnv = () => childEnvironmentOf(process.env);
+	const killGuardEnv = killGuard ? activeKillGuardEnvironment({ ...process.env, ...shellEnv }, ctx.agentDir) : {};
+	const sessionEnv = { ...sessionEnvironmentFrom(ctx), ...shellEnv, ...killGuardEnv, ...withheldCredentialEntries() };
 	const configuredPoolWidth = settings.parallelPoolWidth;
 	const parallelPoolWidth = Number.isFinite(configuredPoolWidth) ? Math.max(1, Math.trunc(configuredPoolWidth)) : 1;
 	const pythonEnvironments =
@@ -112,7 +161,20 @@ export async function createRuntime(
 			? new PythonEnvironments({
 					artifactsDir: artifacts.dir,
 					cwd: ctx.cwd,
-					interpreter: availability.py.detected.path,
+					interpreter:
+						availability.py.detected.version !== ""
+							? availability.py.detected.path
+							: async () => {
+									const resolved = await detector.detect("py");
+									if (!resolved.ok) {
+										throw new EnvironmentError(
+											"environment_installer_unavailable",
+											resolved.reason ?? "No py interpreter is available",
+										);
+									}
+									runtimes.py = runtimeInfoFromDetected("py", resolved);
+									return resolved.path;
+								},
 					settings,
 					inheritedEnv,
 				})
@@ -126,6 +188,10 @@ export async function createRuntime(
 		killGuard,
 		settings,
 		availability,
+		detector,
+		onInterpreterResolved: (language, detected) => {
+			runtimes[language] = runtimeInfoFromDetected(language, detected);
+		},
 		artifactsDir: artifacts.dir,
 		executeTool,
 		listTools: () => pi.getAllTools(),
@@ -139,11 +205,7 @@ export async function createRuntime(
 		parallelPoolWidth,
 		manager,
 		enabledLanguages,
-		runtimes: runtimesFromAvailability(
-			availability,
-			(jsProcessIsolation ? processRuntimeInfo(undefined) : undefined) ??
-				jsRuntimeInfo(process.versions, process.execPath, jsProcessIsolation),
-		),
+		runtimes,
 		settings,
 		artifactsDir: artifacts.dir,
 		executeTool,
@@ -155,8 +217,17 @@ export async function createRuntime(
 			env: { ...inheritedEnv(), ...sessionEnv },
 			settings,
 		}),
+		writtenFiles,
 		...(pythonEnvironments === undefined ? {} : { pythonEnvironments }),
 	};
+}
+
+async function untrustedProjectCodemodeFile(cwd: string): Promise<string | undefined> {
+	const projectFile = join(cwd, ".senpi", "codemode.json");
+	return access(projectFile).then(
+		() => projectFile,
+		() => undefined,
+	);
 }
 
 /** Settings problems reach the user: a notice with a UI, otherwise stderr (print and RPC runs). */
@@ -176,28 +247,36 @@ const TOP_LEVEL_ONLY_TOOL_REFUSALS: ReadonlyMap<string, string> = new Map([
 	],
 ]);
 
-export function createExecuteTool(pi: CodemodeRuntimeAPI, activeTools?: ReadonlySet<string>): AgentExecuteTool {
+export function createExecuteTool(
+	pi: CodemodeRuntimeAPI,
+	activeTools?: ReadonlySet<string>,
+	/** Told of each call that completed through the session's hooks without an error. */
+	onCompleted?: (toolName: string, params: unknown) => Promise<void>,
+) {
 	// A cell names tools directly and cannot run tool_search first, so eval opts in to
 	// lazy activation. Eligibility still belongs to the extension that registered the tool.
-	const executeTool: AgentExecuteTool = (toolName, params, executeOptions) => {
-		const refusal = TOP_LEVEL_ONLY_TOOL_REFUSALS.get(toolName);
-		if (refusal !== undefined) return Promise.reject(new Error(refusal));
-		return pi.executeTool(toolName, params, { ...executeOptions, activateInactiveTool: true });
-	};
+	const wrap = (invoke: AgentExecuteTool): AgentExecuteTool =>
+		Object.assign(
+			(...args: Parameters<AgentExecuteTool>) => {
+				const [toolName, params, executeOptions] = args;
+				const refusal = TOP_LEVEL_ONLY_TOOL_REFUSALS.get(toolName);
+				if (refusal !== undefined) return Promise.reject(new Error(refusal));
+				const call = invoke(toolName, params, { ...executeOptions, activateInactiveTool: true });
+				if (onCompleted === undefined) return call;
+				return call.then(async (result) => {
+					if (!toolResultIsError(result)) await onCompleted(toolName, params);
+					return result;
+				});
+			},
+			{
+				isToolAvailable: (name: string): boolean => (activeTools ?? reachableToolNames(pi)).has(name),
+			},
+		);
+	const executeTool = wrap((...args) => pi.executeTool(...args));
 	return Object.assign(executeTool, {
-		isToolAvailable: (name: string): boolean => (activeTools ?? reachableToolNames(pi)).has(name),
+		forInvocation: (ctx: ExtensionToolContext) =>
+			ctx.executeSessionTool ? wrap(ctx.executeSessionTool) : executeTool,
 	});
-}
-
-// In a compiled executable, Bun Shell runs `bun` as this executable unless PATH has one, which booted
-// a second agent from `bun test` in a cell (omo#9362). Kernel children get the same bundled `bun`
-// directory the bash tool's PATH carries.
-function bundledBunPathEntry(): Record<string, string> {
-	const env = withBundledBunCommands(process.env);
-	if (env === process.env) return {};
-	const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
-	const value = env[pathKey];
-	return value === undefined ? {} : { [pathKey]: value };
 }
 
 // senpi#6820: kernels and their children get the bash tool's view of declared credentials (a placeholder plus the

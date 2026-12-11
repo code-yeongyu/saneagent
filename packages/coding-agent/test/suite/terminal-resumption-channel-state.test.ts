@@ -137,6 +137,7 @@ function makeContext(cwd: string, sessionId: string): ExtensionContext {
 		model: { id: "test-model", api: "openai-completions" },
 		ui: { setStatus: () => {}, notify: () => {}, theme },
 		sessionManager: { getSessionId: () => sessionId, getSessionFile: () => undefined },
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 
@@ -200,6 +201,7 @@ describe("terminal wake source state", () => {
 		expect(channel).toEqual({
 			source: "terminal-monitors",
 			activeCount: legacy?.activeCount,
+			restorableCount: 0,
 			monitors: [{ id: monitorId, description: "dual emit monitor", startedAtMs: expect.any(Number) }],
 		});
 	});

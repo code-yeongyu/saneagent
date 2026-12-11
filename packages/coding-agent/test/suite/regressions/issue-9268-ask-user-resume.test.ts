@@ -90,9 +90,9 @@ function install(sessionManager: SessionManager) {
 	return { handlers, userMessages };
 }
 
-function settlementStatuses(sessionManager: SessionManager): unknown[] {
+async function settlementStatuses(sessionManager: SessionManager): Promise<unknown[]> {
 	const statuses: unknown[] = [];
-	for (const entry of sessionManager.getBranch()) {
+	for (const entry of await sessionManager.getBranch()) {
 		if (entry.type !== "custom" || entry.customType !== ASK_USER_SETTLEMENT_ENTRY) continue;
 		const data = entry.data;
 		statuses.push(typeof data === "object" && data !== null && "status" in data ? data.status : undefined);
@@ -115,6 +115,7 @@ describe("omo #9268 malformed ask-user resume", () => {
 			getAskUserSettings: () => ({ enabled: true, timeoutMinutes: 30 }),
 			mode: "tui",
 			hasUI: true,
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 
 		for (const handler of handlers) await handler({ type: "session_start", reason: "resume" }, context);
@@ -122,7 +123,7 @@ describe("omo #9268 malformed ask-user resume", () => {
 		expect(() => fake.pressEditorKey(ALT_A)).not.toThrow();
 		expect(fake.widgetText(ASK_USER_WIDGET_KEY)).toBeUndefined();
 		expect(getPendingQuestions(sessionManager.getSessionId())).toEqual([]);
-		expect(settlementStatuses(sessionManager)).toEqual(["orphaned-after-restart"]);
+		expect(await settlementStatuses(sessionManager)).toEqual(["orphaned-after-restart"]);
 		expect(userMessages).toEqual([
 			`[Answer to question ${CALL_ID}]\nThe pending question could not be resumed after a restart; continue on best judgment.`,
 		]);

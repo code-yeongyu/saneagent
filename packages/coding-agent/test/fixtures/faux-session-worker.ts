@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { createStaticFacetLoader, defineFacet } from "@earendil-works/chord";
 import { AgentHarness, BACKGROUND_CONTEXT } from "@earendil-works/pi-agent-core";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import { catalogModel } from "../../../ai/test/catalog-model.ts";
 import { consumeInternalProcessRole } from "../../src/experimental/process.ts";
 import { runSessionWorkerWithHarness, WorkerLifecycle } from "../../src/experimental/session-worker.ts";
 import { KeyedProbe } from "./keyed-service.ts";
@@ -13,13 +14,20 @@ import { KeyedProbe } from "./keyed-service.ts";
  * would otherwise start before the replacement has discovered the worker.
  */
 export const HOLD_SERVER_DISCONNECT_ENV = "__PI_TEST_HOLD_SERVER_DISCONNECT_UNTIL_SIGUSR2";
+export const FAUX_SESSION_WORKER_MODEL = {
+	provider: "anthropic",
+	model: catalogModel("anthropic", "anthropic-messages", (candidate) => candidate.reasoning, "reasoning").id,
+} as const;
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	const role = consumeInternalProcessRole();
 	if (role !== "session-worker") throw new Error("Faux Session worker requires a session-worker invocation");
 	if (process.env[HOLD_SERVER_DISCONNECT_ENV] === "1") holdServerDisconnectsUntilSignal();
 	void runSessionWorkerWithHarness(process.argv.slice(2), async (session, options) => {
-		if (options.provider !== "anthropic" || options.model !== "claude-sonnet-4-5") {
+		if (
+			options.provider !== FAUX_SESSION_WORKER_MODEL.provider ||
+			options.model !== FAUX_SESSION_WORKER_MODEL.model
+		) {
 			throw new Error(`Unexpected faux worker model: ${options.provider}/${options.model}`);
 		}
 		const faux = fauxProvider();

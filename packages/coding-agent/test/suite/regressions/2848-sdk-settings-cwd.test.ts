@@ -96,7 +96,9 @@ describe("senpi#2848 lane settings cwd", () => {
 		try {
 			vi.stubEnv("SENPI_CODING_AGENT_DIR", root);
 
-			expect(() => loadAnthropicSubscriptionProviderSettingsFromDisk("relative-project")).toThrow(/session cwd/);
+			expect(() => loadAnthropicSubscriptionProviderSettingsFromDisk("relative-project", false)).toThrow(
+				/session cwd/,
+			);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

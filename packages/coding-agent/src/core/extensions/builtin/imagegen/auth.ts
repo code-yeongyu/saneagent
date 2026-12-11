@@ -27,6 +27,8 @@ export type ImageGenAuthRegistry<TModel extends ImageGenAuthModel = ImageGenAuth
 export interface ResolveImageGenAuthDeps<TModel extends ImageGenAuthModel = ImageGenAuthModel> {
 	modelRegistry: ImageGenAuthRegistry<TModel>;
 	env?: Readonly<Record<string, string | undefined>>;
+	/** The calling session, so a gateway's key belongs to the account that session uses. */
+	sessionId?: string;
 }
 
 export interface ImageGenResolvedAuth {
@@ -100,12 +102,16 @@ async function resolveGateway<TModel extends ImageGenAuthModel>(
 	providerId: string,
 	model: TModel,
 	registry: ImageGenAuthRegistry<TModel>,
+	sessionId: string | undefined,
 ): Promise<ImageGenResolvedAuth | undefined> {
 	const baseUrl = nonEmpty(model.baseUrl);
 	if (!baseUrl) return undefined;
 	let resolved: ImageGenRegistryAuthResult;
 	try {
-		resolved = await registry.getApiKeyAndHeaders(model);
+		resolved =
+			sessionId === undefined
+				? await registry.getApiKeyAndHeaders(model)
+				: await registry.getApiKeyAndHeaders(model, { sessionId });
 	} catch {
 		return undefined;
 	}
@@ -131,7 +137,7 @@ export async function* imageGenCandidates<TModel extends ImageGenAuthModel>(
 ): AsyncGenerator<ImageGenCandidate> {
 	const registry = deps.modelRegistry;
 	const env = deps.env ?? process.env;
-	const openai = await resolveConfiguredOpenAi(registry);
+	const openai = await resolveConfiguredOpenAi(registry, deps.sessionId);
 	if (openai?.tier === "store") {
 		yield { ...openai.resolution, fallthrough: false };
 		return;
@@ -141,7 +147,7 @@ export async function* imageGenCandidates<TModel extends ImageGenAuthModel>(
 	const pinnedProvider = nonEmpty(env.PI_IMAGE_GEN_PROVIDER);
 	const pinnedModel = pinnedProvider === undefined ? undefined : groups.get(pinnedProvider);
 	if (pinnedProvider !== undefined && pinnedModel !== undefined) {
-		const pinned = await resolveGateway(pinnedProvider, pinnedModel, registry);
+		const pinned = await resolveGateway(pinnedProvider, pinnedModel, registry, deps.sessionId);
 		if (pinned) {
 			yield { ...pinned, fallthrough: false };
 			return;
@@ -159,7 +165,7 @@ export async function* imageGenCandidates<TModel extends ImageGenAuthModel>(
 	for (const providerId of providerIds) {
 		const model = groups.get(providerId);
 		if (!model) continue;
-		const gateway = await resolveGateway(providerId, model, registry);
+		const gateway = await resolveGateway(providerId, model, registry, deps.sessionId);
 		if (gateway) yield { ...gateway, fallthrough: true };
 	}
 
@@ -254,7 +260,7 @@ export async function unsupportedImageGateways<TModel extends ImageGenAuthModel>
 	const unsupported: string[] = [];
 	for (const [providerId, model] of groupGatewayModels(deps.modelRegistry.getAll())) {
 		if (servesOpenAiImages(providerId)) continue;
-		if (await resolveGateway(providerId, model, deps.modelRegistry)) unsupported.push(providerId);
+		if (await resolveGateway(providerId, model, deps.modelRegistry, deps.sessionId)) unsupported.push(providerId);
 	}
 	return unsupported;
 }

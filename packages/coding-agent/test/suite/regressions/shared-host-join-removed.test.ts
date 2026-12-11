@@ -135,7 +135,7 @@ describe("retired experimental.sharedHost settings key", () => {
 		const globalPath = join(agentDir, "settings.json");
 		writeFileSync(globalPath, JSON.stringify({ experimental: { sharedHost: true, other: 1 }, ...legacy }, null, 2));
 
-		const manager = SettingsManager.create(cwd, agentDir);
+		const manager = SettingsManager.create(cwd, agentDir, { projectTrusted: true });
 
 		expect(readJson(globalPath)).toEqual({ experimental: { other: 1 }, ...legacy });
 		expect(manager.getSteeringMode()).toBe("all");
@@ -146,7 +146,7 @@ describe("retired experimental.sharedHost settings key", () => {
 		const globalPath = join(agentDir, "settings.json");
 		writeFileSync(globalPath, JSON.stringify({ experimental: { sharedHost: true }, theme: "dark" }));
 
-		const manager = SettingsManager.create(cwd, agentDir);
+		const manager = SettingsManager.create(cwd, agentDir, { projectTrusted: true });
 
 		expect(readJson(globalPath)).toEqual({ theme: "dark" });
 		expect(manager.getGlobalSettings()).not.toHaveProperty("experimental");
@@ -158,7 +158,7 @@ describe("retired experimental.sharedHost settings key", () => {
 		writeFileSync(projectPath, JSON.stringify({ experimental: { sharedHost: true }, theme: "light" }));
 		const before = sha256(projectPath);
 
-		const manager = SettingsManager.create(cwd, agentDir);
+		const manager = SettingsManager.create(cwd, agentDir, { projectTrusted: true });
 
 		expect(sha256(projectPath)).toBe(before);
 		expect(manager.getProjectSettings()).toEqual({ theme: "light" });
@@ -169,7 +169,7 @@ describe("retired experimental.sharedHost settings key", () => {
 		writeFileSync(globalPath, `{"queueMode":"all",   "theme":"dark"}\n`);
 		const before = sha256(globalPath);
 
-		SettingsManager.create(cwd, agentDir);
+		SettingsManager.create(cwd, agentDir, { projectTrusted: true });
 
 		expect(sha256(globalPath)).toBe(before);
 	});
@@ -178,7 +178,7 @@ describe("retired experimental.sharedHost settings key", () => {
 		const jsoncPath = join(agentDir, "settings.jsonc");
 		writeFileSync(jsoncPath, `{\n  // my theme\n  "theme": "dark",\n  "experimental": { "sharedHost": true }\n}\n`);
 
-		SettingsManager.create(cwd, agentDir);
+		SettingsManager.create(cwd, agentDir, { projectTrusted: true });
 
 		const content = readFileSync(jsoncPath, "utf8");
 		expect(content).not.toContain("// my theme");
@@ -199,8 +199,8 @@ describe("retired experimental.sharedHost settings key", () => {
 			},
 		});
 
-		const first = SettingsManager.fromStorage(readOnlyStorage());
-		const second = SettingsManager.fromStorage(readOnlyStorage());
+		const first = SettingsManager.fromStorage(readOnlyStorage(), { projectTrusted: true });
+		const second = SettingsManager.fromStorage(readOnlyStorage(), { projectTrusted: true });
 		await first.reload();
 
 		expect(first.getGlobalSettings()).toEqual({ theme: "dark" });

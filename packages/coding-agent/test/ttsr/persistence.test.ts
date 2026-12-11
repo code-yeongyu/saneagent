@@ -133,11 +133,11 @@ describe("ttsr persistence", () => {
 		expect(persistedRecords.length).toBeGreaterThan(0);
 
 		const reopened = SessionManager.open(file);
-		const reopenedRecords = reopened
-			.getEntries()
-			.filter((entry) => entry.type === "custom" && entry.customType === RULE_ACTIVATION_ENTRY_TYPE);
+		const reopenedRecords = (await reopened.getEntries()).filter(
+			(entry) => entry.type === "custom" && entry.customType === RULE_ACTIVATION_ENTRY_TYPE,
+		);
 		expect(reopenedRecords.length).toBe(persistedRecords.length);
-		const names = injectedNamesFrom(reopened.getEntries());
+		const names = injectedNamesFrom(await reopened.getEntries());
 		expect(names).toContain(COLLAPSE_RULE_NAME);
 
 		const restored = makeManager();
@@ -159,9 +159,9 @@ describe("ttsr persistence", () => {
 
 		expect(nudgeTexts(harness).some((text) => text.includes(COLLAPSE_RULE_NAME))).toBe(true);
 
-		const firstAssistantEntry = harness.sessionManager
-			.getEntries()
-			.find((entry) => entry.type === "message" && entry.message.role === "assistant");
+		const firstAssistantEntry = (await harness.sessionManager.getEntries()).find(
+			(entry) => entry.type === "message" && entry.message.role === "assistant",
+		);
 		if (firstAssistantEntry === undefined) throw new Error("expected an assistant entry");
 
 		const result = await harness.session.applyCompaction(
@@ -169,7 +169,12 @@ describe("ttsr persistence", () => {
 			{ reason: "extension", expectedRevision: harness.session.getMessageRevision() },
 		);
 		expect(result).toEqual({ applied: true, reason: "ok" });
-		expect(harness.session.messages[0]?.role).toBe("compactionSummary");
+		// The compaction pins the session's first user message verbatim ahead of its summary (oh-my-openagent#9570).
+		expect(harness.session.messages.slice(0, 2).map((message) => message.role)).toEqual([
+			"user",
+			"compactionSummary",
+		]);
+		expect(getMessageText(harness.session.messages[0])).toBe("do work");
 
 		const survivingNudges = nudgeTexts(harness);
 		expect(survivingNudges.some((text) => text.includes(COLLAPSE_RULE_NAME))).toBe(true);
@@ -206,7 +211,7 @@ describe("ttsr persistence", () => {
 		expect(assistantEntries.map((entry) => getMessageText(entry.message)).join("\n")).toContain("recovered answer");
 
 		const reopened = SessionManager.open(sessionFileOf(harness));
-		const names = injectedNamesFrom(reopened.getEntries());
+		const names = injectedNamesFrom(await reopened.getEntries());
 		expect(names).toHaveLength(2);
 		expect(names).toContain("ghost-rule");
 		expect(names).toContain(COLLAPSE_RULE_NAME);

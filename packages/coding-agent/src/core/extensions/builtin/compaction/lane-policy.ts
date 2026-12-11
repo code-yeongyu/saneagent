@@ -29,6 +29,7 @@ import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "../anthropic-subscription/ac
 import { isColdSeedOverflowMessage } from "../anthropic-subscription/cold-seed-budget.ts";
 import { requireAnthropicSubscriptionCwd } from "../anthropic-subscription/session-cwd.ts";
 import type { AnthropicSubscriptionProviderSettings } from "../anthropic-subscription/settings.ts";
+import { projectTrustFor } from "../../../session-project-trust.ts";
 import {
 	loadAnthropicSubscriptionProviderSettingsFromDisk,
 	resolveCompactionOwner,
@@ -68,15 +69,17 @@ export interface LaneContext {
 	 * stand-down no longer applies even with a resident SDK session.
 	 */
 	getCompactionSettings?: () => { model?: string };
+	/** The session's decided project trust (present on the real ExtensionContext). */
+	isProjectTrusted?: () => boolean;
 	/** Branch reader (present on the real ExtensionContext) used to find a failed cold-seed turn. */
-	sessionManager?: { getBranch(): readonly SessionEntry[] };
+	sessionManager?: { getBranch(): Promise<readonly SessionEntry[]> };
 }
 
 export interface CompactionLanePolicy {
 	/** True when the SDK owns this lane's context and senpi compaction must stand down. */
 	disablesSenpiCompaction(context: LaneContext): boolean;
 	/** Manual requests are explicitly owned by senpi for recovery, even on SDK lanes. */
-	ownsCompaction(context: LaneContext, reason: CompactionReason): boolean;
+	ownsCompaction(context: LaneContext, reason: CompactionReason): Promise<boolean>;
 	/**
 	 * True when the active lane replays its transcript into a resident SDK session that
 	 * only accepts appended messages. Per-turn history rewrites (no-LLM context reduction)
@@ -98,8 +101,8 @@ export interface CompactBoundaryEntry {
  * so an overflow of that request is senpi's to recover. Only the newest assistant
  * since the latest compaction counts: an already-compacted failure is settled.
  */
-function lastTurnIsColdSeedOverflow(context: LaneContext): boolean {
-	const branch = context.sessionManager?.getBranch() ?? [];
+async function lastTurnIsColdSeedOverflow(context: LaneContext): Promise<boolean> {
+	const branch = (await context.sessionManager?.getBranch()) ?? [];
 	for (let index = branch.length - 1; index >= 0; index -= 1) {
 		const entry = branch[index];
 		if (entry?.type === "compaction") return false;
@@ -129,7 +132,9 @@ export function isSdkNativeCompactionLane(input: SdkNativeLaneInput): boolean {
  * lookup; the loader itself is cached by settings-file revision.
  */
 export function createCompactionLanePolicy(
-	options: { loadProviderSettings?: (cwd: string) => AnthropicSubscriptionProviderSettings } = {},
+	options: {
+		loadProviderSettings?: (cwd: string, projectTrusted: boolean) => AnthropicSubscriptionProviderSettings;
+	} = {},
 ): CompactionLanePolicy {
 	const load = options.loadProviderSettings ?? loadAnthropicSubscriptionProviderSettingsFromDisk;
 	// Read on every call, never memoized here: the query options re-read the same
@@ -137,10 +142,10 @@ export function createCompactionLanePolicy(
 	// leave senpi and the resident process disagreeing about who compacts. Returns
 	// undefined when the settings cannot be read, so callers fail closed to
 	// senpi's full behavior.
-	const readProviderSettings = (cwd: string): AnthropicSubscriptionProviderSettings | undefined => {
-		const sessionCwd = requireAnthropicSubscriptionCwd(cwd);
+	const readProviderSettings = (context: LaneContext): AnthropicSubscriptionProviderSettings | undefined => {
+		const sessionCwd = requireAnthropicSubscriptionCwd(context.cwd);
 		try {
-			return load(sessionCwd);
+			return load(sessionCwd, context.isProjectTrusted?.() ?? projectTrustFor({ cwd: sessionCwd }));
 		} catch {
 			return undefined;
 		}
@@ -154,7 +159,7 @@ export function createCompactionLanePolicy(
 		// the escape hatch for lanes whose SDK never fires native compaction.
 		if (context.getCompactionSettings?.().model) return false;
 		// A settings read failure must never silently disable senpi compaction.
-		const providerSettings = readProviderSettings(context.cwd);
+		const providerSettings = readProviderSettings(context);
 		if (!providerSettings) return false;
 		return isSdkNativeCompactionLane({
 			model: context.model,
@@ -166,11 +171,11 @@ export function createCompactionLanePolicy(
 		disablesSenpiCompaction,
 		hasAppendOnlyTranscript(context: LaneContext): boolean {
 			if (context.model?.provider !== ANTHROPIC_SUBSCRIPTION_PROVIDER_ID) return false;
-			const providerSettings = readProviderSettings(context.cwd);
+			const providerSettings = readProviderSettings(context);
 			if (!providerSettings) return false;
 			return providerSettings.resumeMode !== "off";
 		},
-		ownsCompaction(context: LaneContext, reason: CompactionReason): boolean {
+		async ownsCompaction(context: LaneContext, reason: CompactionReason): Promise<boolean> {
 			// Manual is senpi-owned everywhere: it is the user's explicit recovery path,
 			// including on an SDK-native lane whose automatic routes stay SDK-owned.
 			if (reason === "manual" || !disablesSenpiCompaction(context)) return true;

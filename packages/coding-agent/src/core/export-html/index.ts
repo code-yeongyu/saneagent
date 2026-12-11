@@ -131,7 +131,7 @@ function generateThemeVars(themeName?: string): string {
 
 interface SessionData {
 	header: ReturnType<SessionManager["getHeader"]>;
-	entries: ReturnType<SessionManager["getEntries"]>;
+	entries: SessionEntry[];
 	leafId: string | null;
 	systemPrompt?: string;
 	tools?: Array<Pick<ToolDefinition, "name" | "description" | "parameters">>;
@@ -162,18 +162,35 @@ function generateHtml(sessionData: SessionData, themeName?: string): string {
 	const sessionDataBase64 = Buffer.from(JSON.stringify(sessionData)).toString("base64");
 
 	// Build the CSS with theme variables injected
-	const css = templateCss
-		.replace("{{THEME_VARS}}", themeVars)
-		.replace("{{BODY_BG}}", bodyBg)
-		.replace("{{CONTAINER_BG}}", containerBg)
-		.replace("{{INFO_BG}}", infoBg);
+	const css = fillTemplate(templateCss, {
+		THEME_VARS: themeVars,
+		BODY_BG: bodyBg,
+		CONTAINER_BG: containerBg,
+		INFO_BG: infoBg,
+	});
 
-	return template
-		.replace("{{CSS}}", css)
-		.replace("{{JS}}", templateJs)
-		.replace("{{SESSION_DATA}}", sessionDataBase64)
-		.replace("{{MARKED_JS}}", markedJs)
-		.replace("{{HIGHLIGHT_JS}}", hljsJs);
+	return fillTemplate(template, {
+		CSS: css,
+		JS: templateJs,
+		SESSION_DATA: sessionDataBase64,
+		MARKED_JS: markedJs,
+		HIGHLIGHT_JS: hljsJs,
+	});
+}
+
+/**
+ * Fill each `{{NAME}}` once, in one pass, with the value inserted verbatim. The vendored bundles contain `$$` and
+ * `$&`, which a string replacement value expands, and an inserted bundle must never be rescanned for placeholders
+ * (senpi#8542).
+ */
+function fillTemplate(template: string, values: Readonly<Record<string, string>>): string {
+	const filled = new Set<string>();
+	return template.replace(/\{\{([A-Z_]+)\}\}/g, (placeholder, name: string) => {
+		const value = values[name];
+		if (value === undefined || filled.has(name)) return placeholder;
+		filled.add(name);
+		return value;
+	});
 }
 
 /** Tools rendered directly by the HTML template (not pre-rendered via TUI→ANSI→HTML pipeline) */
@@ -241,7 +258,7 @@ export async function exportSessionToHtml(
 	options?: ExportOptions | string,
 ): Promise<string> {
 	const opts: ExportOptions = typeof options === "string" ? { outputPath: options } : options || {};
-	const html = renderSessionToHtml(sm, state, opts);
+	const html = await renderSessionToHtml(sm, state, opts);
 	const sessionFile = sm.getSessionFile() ?? "session";
 
 	let outputPath = opts.outputPath ? normalizePath(opts.outputPath) : undefined;
@@ -260,7 +277,11 @@ export async function exportSessionToHtml(
  * Render a live session to one self-contained HTML document in memory.
  * `/share` uses this directly so the uploaded bytes never touch disk.
  */
-export function renderSessionToHtml(sm: SessionManager, state?: AgentState, opts: ExportOptions = {}): string {
+export async function renderSessionToHtml(
+	sm: SessionManager,
+	state?: AgentState,
+	opts: ExportOptions = {},
+): Promise<string> {
 	const sessionFile = sm.getSessionFile();
 	if (!sessionFile) {
 		throw new Error("Cannot export in-memory session to HTML");
@@ -270,7 +291,7 @@ export function renderSessionToHtml(sm: SessionManager, state?: AgentState, opts
 	}
 
 	const sanitize = opts.sanitize ?? (<T>(value: T): T => value);
-	const entries = sanitize(sm.getEntries());
+	const entries = sanitize(await sm.getEntries());
 
 	// Pre-render custom tools if a tool renderer is provided
 	let renderedTools: Record<string, RenderedToolHtml> | undefined;
@@ -310,7 +331,7 @@ export async function exportFromFile(inputPath: string, options?: ExportOptions 
 
 	const sessionData: SessionData = {
 		header: sm.getHeader(),
-		entries: sm.getEntries(),
+		entries: await sm.getEntries(),
 		leafId: sm.getLeafId(),
 		systemPrompt: undefined,
 		tools: undefined,

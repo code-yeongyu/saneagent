@@ -37,11 +37,7 @@ export type {
 } from "./terminal-manifest-model.ts";
 // The data model is re-exported so every importer keeps this module as the manifest's single
 // entry point; nothing outside had to learn the model module's path.
-export {
-	DURABLE_MONITOR_EXPIRY_MS,
-	TERMINAL_MANIFEST_CHECKPOINT_DEBOUNCE_MS,
-	TERMINAL_MANIFEST_VERSION,
-} from "./terminal-manifest-model.ts";
+export { DURABLE_MONITOR_EXPIRY_MS } from "./terminal-manifest-model.ts";
 
 export function createTerminalManifestStore(session: TerminalManifestSession): SidecarStore<TerminalManifest> {
 	return createSidecarStore({
@@ -66,12 +62,20 @@ export class TerminalManifestWriter {
 	#tail: Promise<void> = Promise.resolve();
 	/** Last persist failure: transitions never reject, so a durability write can never fail a live tool call. */
 	persistFailure: unknown;
+	readonly #onPersistFailure: (() => void) | undefined;
 
-	constructor(options: { session: TerminalManifestSession; debounceMs?: number; now?: () => number }) {
+	constructor(options: {
+		session: TerminalManifestSession;
+		debounceMs?: number;
+		now?: () => number;
+		/** Told after `persistFailure` is set, so durability already reported to the host can be withdrawn. */
+		onPersistFailure?: () => void;
+	}) {
 		this.store = createTerminalManifestStore(options.session);
 		this.#sessionId = options.session.getSessionId();
 		this.#debounceMs = options.debounceMs ?? TERMINAL_MANIFEST_CHECKPOINT_DEBOUNCE_MS;
 		this.#now = options.now ?? Date.now;
+		this.#onPersistFailure = options.onPersistFailure;
 	}
 
 	recordRegister(registration: MonitorRegistration): Promise<void> {
@@ -318,7 +322,6 @@ export class TerminalManifestWriter {
 		} catch (error) {
 			if (!(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")) throw error;
 		}
-		this.store.clear();
 	}
 
 	#persist(): Promise<void> {
@@ -337,6 +340,7 @@ export class TerminalManifestWriter {
 			() => undefined,
 			(error) => {
 				this.persistFailure = error;
+				this.#onPersistFailure?.();
 			},
 		);
 		return this.#tail;

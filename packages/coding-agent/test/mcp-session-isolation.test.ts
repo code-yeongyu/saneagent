@@ -88,6 +88,7 @@ describe("MCP session isolation", () => {
 
 		const sharedPromptServer = {
 			connection: {
+				admitRequest: async () => {},
 				client: {
 					getPrompt: async ({ arguments: args }: { arguments?: Record<string, string> }) => ({
 						messages: [{ content: { text: `Hello ${args?.name ?? ""}`, type: "text" }, role: "user" }],
@@ -98,13 +99,20 @@ describe("MCP session isolation", () => {
 			server: "shared",
 		};
 		const alphaRecorder = commandRecorder();
-		registerMcpPromptCommands(alpha, alphaRecorder as never, [sharedPromptServer] as never);
+		registerMcpPromptCommands(alphaRecorder as never, [sharedPromptServer] as never);
 		const recorder = commandRecorder();
-		registerMcpPromptCommands(bravo, recorder as never, [sharedPromptServer] as never);
+		registerMcpPromptCommands(recorder as never, [sharedPromptServer] as never);
 		const prompt = recorder.commands.get("mcp:shared:fixture_prompt");
 		expect(prompt).toBeDefined();
 
-		bravo.setMcpElicitationUiProvider(() => ({ input: async () => "from-b" }) as never);
+		bravo.setMcpElicitationUiProvider(
+			() =>
+				({
+					input: async () => "from-b",
+					select: async (_title: string, choices: string[]) =>
+						["Continue", "Enter value", "Submit"].find((choice) => choices.includes(choice)),
+				}) as never,
+		);
 		let elicitationHandler:
 			| ((request: { params: Record<string, unknown> }) => Promise<{ action: string }>)
 			| undefined;
@@ -112,8 +120,9 @@ describe("MCP session isolation", () => {
 			setRequestHandler: (_schema: unknown, handler: typeof elicitationHandler) => {
 				elicitationHandler = handler;
 			},
+			setNotificationHandler: () => {},
 		} as unknown as Client;
-		configureMcpElicitation(client, bravo);
+		await configureMcpElicitation(client, bravo, undefined, undefined, "shared");
 
 		await alpha.dispose("quit");
 		expect(bravo.getConnection("shared")?.state).toBe("connected");
@@ -129,7 +138,7 @@ describe("MCP session isolation", () => {
 		} as never);
 		expect(editorText).toBe("Hello B");
 		const elicitation = await elicitationHandler?.({
-			params: { message: "B asks", requestedSchema: { properties: { value: { type: "string" } } } },
+			params: { message: "B asks", requestedSchema: { type: "object", properties: { value: { type: "string" } } } },
 		});
 		expect(elicitation).toMatchObject({ action: "accept", content: { value: "from-b" } });
 	});

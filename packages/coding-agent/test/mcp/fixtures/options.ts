@@ -1,3 +1,5 @@
+import { appendFileSync } from "node:fs";
+
 export interface FixtureOptions {
 	toolCount: number;
 	slowStartMs: number;
@@ -25,12 +27,61 @@ export interface FixtureOptions {
 	alwaysExpireToolCalls: boolean;
 	bearerToken: string | undefined;
 	spawnGrandchild: boolean;
+	/** stdio only: hold the server's start (so its initialize reply) until this file exists; logged to `<path>.requests`. */
+	startGate: string | undefined;
 	/** Hold every tools/list reply until this file exists; each request is logged to `<path>.requests`. */
 	listToolsGate: string | undefined;
 	/** Append each request's Authorization header (`-` when absent) to this file, one line per request. */
 	authLog: string | undefined;
 	/** End tools/list with `nextCursor: null`, as some servers do instead of omitting it. */
 	nullNextCursor: boolean;
+	/** Serve this one URI template from resources/templates/list. */
+	resourceTemplate: string | undefined;
+	/** stdio only: write this file when stdin ends. */
+	eofMarker: string | undefined;
+	/** stdio only: after stdin ends, exit 0 only once this file exists (writing `--done-marker` first). */
+	exitGate: string | undefined;
+	doneMarker: string | undefined;
+	/** stdio only: write this file when SIGTERM arrives, then exit 143 unless `--ignore-sigterm`. */
+	sigtermMarker: string | undefined;
+	ignoreSigterm: boolean;
+	/** HTTP only: `<method>:<status>` answers the first POST of that method with the status (`Retry-After: 0`). */
+	failOnce: { method: string; status: number } | undefined;
+	/** Hold every tools/call reply until this file exists; each request is logged to `<path>.requests`. */
+	toolCallGate: string | undefined;
+	/** stdio only: handle one request at a time, as a single-threaded server does. */
+	serial: boolean;
+	/** Never answer ping (a server that is alive but ignores the probe). */
+	dropPing: boolean;
+	/** HTTP only: serve GET streams; drop the first one, then answer this many GETs with 503 before serving again. */
+	getStreamFailures: number | null;
+	/** HTTP only: append `open` or `fail` per GET stream request. */
+	getLog: string | undefined;
+	/** Append each request as one JSON line `{ method, params, clientInfo }` (clientInfo from initialize or modern `_meta`). */
+	requestLog: string | undefined;
+	/** A first request other than initialize silences the process for good (still logged), like Python mcp < 1.9.4. */
+	muteAfterUnknownRequest: boolean;
+	/** Number of resources resources/list returns (default 1). */
+	resourceCount: number;
+	/** Declare `completions` and answer completion/complete from `COMPLETION_TABLE` in sdk-server.ts. */
+	completions: boolean;
+	/** Declare `completions` but never answer completion/complete. */
+	completionsNeverAnswer: boolean;
+	/** Also list prompt `code_review(language, framework)`. */
+	codeReviewPrompt: boolean;
+	/** prompts/get returns text, embedded text resource, resource link and image messages. */
+	richPromptContent: boolean;
+	/** Add legacy tools whose input schemas use a recursive local, an external and a dangling $ref. */
+	refTools: boolean;
+	/** Leave the `logging` capability out of initialize. */
+	noLogging: boolean;
+	/** Before answering tools/call, send notifications/resources/updated for every subscribed URI. */
+	emitResourceUpdated: boolean;
+	/**
+	 * stdio only: on a client notification `notifications/fixture/ask_client` with `{ requests: [{ method, params }] }`,
+	 * send each request to the client, then report every answer in one `notifications/fixture/client_answers`.
+	 */
+	askClient: boolean;
 }
 
 export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
@@ -61,12 +112,47 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 		alwaysExpireToolCalls: argv.includes("--always-expire-tool-calls"),
 		bearerToken: readStringFlag(argv, "--bearer"),
 		spawnGrandchild: argv.includes("--spawn-grandchild"),
+		startGate: readStringFlag(argv, "--start-gate"),
 		listToolsGate: readStringFlag(argv, "--list-tools-gate"),
 		authLog: readStringFlag(argv, "--auth-log"),
 		nullNextCursor: argv.includes("--null-next-cursor"),
+		resourceTemplate: readStringFlag(argv, "--resource-template"),
+		eofMarker: readStringFlag(argv, "--eof-marker"),
+		exitGate: readStringFlag(argv, "--exit-gate"),
+		doneMarker: readStringFlag(argv, "--done-marker"),
+		sigtermMarker: readStringFlag(argv, "--sigterm-marker"),
+		ignoreSigterm: argv.includes("--ignore-sigterm"),
+		failOnce: readFailOnce(argv),
+		toolCallGate: readStringFlag(argv, "--tool-call-gate"),
+		serial: argv.includes("--serial"),
+		dropPing: argv.includes("--drop-ping"),
+		getStreamFailures: readOptionalIntegerFlag(argv, "--get-stream-failures"),
+		getLog: readStringFlag(argv, "--get-log"),
+		requestLog: readStringFlag(argv, "--request-log"),
+		muteAfterUnknownRequest: argv.includes("--mute-after-unknown-request"),
+		resourceCount: readIntegerFlag(argv, "--resources", 1),
+		completions: argv.includes("--completions"),
+		completionsNeverAnswer: argv.includes("--completions-never-answer"),
+		codeReviewPrompt: argv.includes("--code-review-prompt"),
+		richPromptContent: argv.includes("--rich-prompt-content"),
+		refTools: argv.includes("--ref-tools"),
+		noLogging: argv.includes("--no-logging"),
+		emitResourceUpdated: argv.includes("--emit-resource-updated"),
+		askClient: argv.includes("--ask-client"),
 	};
 	validateArgs(argv, options);
 	return options;
+}
+
+/** Appends one `{ method, clientInfo }` JSON line for a request (clientInfo from initialize or modern `_meta`). */
+export function logFixtureRequest(file: string | undefined, message: unknown): void {
+	if (file === undefined || typeof message !== "object" || message === null) return;
+	const request = message as { method?: unknown; id?: unknown; params?: Record<string, unknown> };
+	if (typeof request.method !== "string" || request.id === undefined) return;
+	const meta = request.params?._meta as Record<string, unknown> | undefined;
+	const clientInfo =
+		request.method === "initialize" ? request.params?.clientInfo : meta?.["io.modelcontextprotocol/clientInfo"];
+	appendFileSync(file, `${JSON.stringify({ method: request.method, params: request.params, clientInfo })}\n`);
 }
 
 export function maybeWedge(options: FixtureOptions): boolean {
@@ -110,6 +196,16 @@ function readStringFlag(argv: readonly string[], name: string): string | undefin
 	return value;
 }
 
+function readFailOnce(argv: readonly string[]): FixtureOptions["failOnce"] {
+	const value = readStringFlag(argv, "--fail-once");
+	if (value === undefined) return undefined;
+	const separator = value.lastIndexOf(":");
+	return {
+		method: value.slice(0, separator),
+		status: parseNonNegativeInteger("--fail-once status", value.slice(separator + 1)),
+	};
+}
+
 function readHugeOutput(argv: readonly string[]): FixtureOptions["hugeOutput"] {
 	const value = readStringFlag(argv, "--huge-output-tool");
 	if (value === undefined) return null;
@@ -136,8 +232,20 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--instructions",
 		"--port",
 		"--bearer",
+		"--start-gate",
 		"--list-tools-gate",
 		"--auth-log",
+		"--resource-template",
+		"--eof-marker",
+		"--exit-gate",
+		"--done-marker",
+		"--sigterm-marker",
+		"--fail-once",
+		"--tool-call-gate",
+		"--get-stream-failures",
+		"--get-log",
+		"--request-log",
+		"--resources",
 	]);
 	const bare = new Set([
 		"--wedge",
@@ -153,6 +261,18 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--always-expire-tool-calls",
 		"--spawn-grandchild",
 		"--null-next-cursor",
+		"--serial",
+		"--ignore-sigterm",
+		"--drop-ping",
+		"--mute-after-unknown-request",
+		"--completions",
+		"--completions-never-answer",
+		"--code-review-prompt",
+		"--rich-prompt-content",
+		"--ref-tools",
+		"--no-logging",
+		"--emit-resource-updated",
+		"--ask-client",
 	]);
 	for (let index = 0; index < argv.length; index++) {
 		const arg = argv[index];

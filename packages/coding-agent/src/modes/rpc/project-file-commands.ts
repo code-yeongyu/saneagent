@@ -18,7 +18,7 @@ import {
 	resolveProjectFile,
 } from "./project-file-path.ts";
 import { etagOf, readStored, type Stored, serializeWrite } from "./project-file-store.ts";
-import { commitGuardedWrite, conflict, notTrusted } from "./project-write-gate.ts";
+import { commitGuardedWrite, conflict, notTrusted, writableWithoutDecision } from "./project-write-gate.ts";
 import {
 	RPC_ERROR_INVALID_ARGUMENT,
 	RPC_ERROR_PROJECT_FILE_NOT_ALLOWED,
@@ -143,7 +143,8 @@ export async function writeProjectFile(
 			errorCode: RPC_ERROR_INVALID_ARGUMENT,
 		};
 	}
-	if (!session.settingsManager.isProjectTrusted()) return notTrusted();
+	if (!(await session.settingsManager.refreshProjectTrust()) && !writableWithoutDecision(session, file.relative))
+		return notTrusted();
 	if (Buffer.byteLength(content, "utf8") > PROJECT_FILE_MAX_BYTES) return tooLarge(file.relative);
 	const key = join(session.sessionManager.getCwd(), file.relative);
 	return serializeWrite(key, () => writeChecked(session, file, content, ifEtag));

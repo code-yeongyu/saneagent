@@ -2,7 +2,6 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent } from "@earendil-works/pi-agent-core";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.ts";
 import { AgentSession } from "../src/core/agent-session.ts";
@@ -20,6 +19,7 @@ import type { Skill } from "../src/core/skills.ts";
 import { createRpcConnectionHandler, type RpcConnectionSink } from "../src/modes/rpc/connection-handler.ts";
 import type { RpcSkillInvocationEvent } from "../src/modes/rpc/rpc-types.ts";
 import { createTestExtensionsResult } from "./utilities.ts";
+import { catalogModel } from "../../ai/test/catalog-model.ts";
 
 const MCP_INVENTORY_REQUEST_EVENT = "senpi.rpc.mcp_inventory.request";
 const MCP_INVENTORY_CHANGED_EVENT = "senpi.rpc.mcp_inventory.changed";
@@ -208,7 +208,7 @@ async function makeHarness(tempDir: string): Promise<Harness> {
 		request.respond(Promise.resolve(resourceLoader.mcpSnapshot));
 	});
 
-	const model = getModel("anthropic", "claude-sonnet-4-5");
+	const model = catalogModel("anthropic", "anthropic-messages");
 	if (!model) throw new Error("model not found");
 	const agent = new Agent({
 		getApiKey: () => "test-key",
@@ -327,7 +327,7 @@ describe("RPC loaded surfaces", () => {
 			extensionFactories: [{ name: "mcp-control-test", factory: createMcpExtension(service) }],
 		});
 		await resourceLoader.reload();
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 		if (!model) throw new Error("model not found");
 		const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
 		authStorage.setRuntimeApiKey("anthropic", "test-key");

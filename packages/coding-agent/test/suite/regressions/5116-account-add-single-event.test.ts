@@ -55,6 +55,7 @@ describe("senpi#5116: /claude-account add emits accounts_changed exactly once", 
 				ui: {
 					notify: (message: string) => notices.push(message),
 				},
+				isProjectTrusted: () => true,
 			} as unknown as ExtensionCommandContext;
 
 			await registered.handler("add", ctx);

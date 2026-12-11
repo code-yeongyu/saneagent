@@ -1,9 +1,20 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statfsSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { attributesReflectWrites } from "../../src/core/extensions/extension-source-identity.ts";
+import { pinMtime, untilFilesystemClockPasses } from "./source-clock.ts";
 
 const importerPath = fileURLToPath(new URL("../../src/core/extensions/bun-extension-importer.ts", import.meta.url));
 const roots: string[] = [];
@@ -153,6 +164,56 @@ const importer = await createBunExtensionImporter({}, {}, { preparedCache: { dir
 assert.deepEqual((await importer.import(entry, { default: true }))(), ["helper", "second"]);
 `),
 		);
+	});
+
+	// senpi#3726: a warm host start re-hashed every extension source to find its prepared entry. A source whose stat
+	// identity is the one the entry recorded is served without hashing it; any edit still misses. The fast path holds
+	// only where stat attributes reflect every write (senpi#6261); elsewhere (Windows, macOS, network mounts) the
+	// warm start re-hashes, so the entry whose digest no longer matches is prepared again.
+	it("recognises an unchanged source by its stat identity on a warm start where stat is trusted, and re-hashes it elsewhere", () => {
+		// Given: an extension whose cache entry was written a minute after its last edit (past the racy window).
+		const root = fixture('export default () => "first";');
+		const entry = join(root, "extension.ts");
+		// A whole-second mtime, so restoring it after the edit below leaves `mtimeNs` byte-identical.
+		pinMtime(entry);
+		const cacheDir = join(root, "prepared-cache");
+		const later = `const realNow = Date.now;
+Date.now = () => realNow() + 60_000;
+const importer = await createBunExtensionImporter({}, {}, { preparedCache: { dir: ${JSON.stringify(cacheDir)}, release: "test" } });`;
+		run(root, `${later}\nassert.equal((await importer.import(entry, { default: true }))(), "first");`);
+		// No content digest matches the entries now, so only the stat identity can say the source is unchanged.
+		for (const name of readdirSync(cacheDir)) {
+			const path = join(cacheDir, name);
+			writeFileSync(
+				path,
+				JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), fingerprint: "0".repeat(64) }),
+			);
+		}
+
+		// When / Then: a warm start serves the entry without preparing the source again on a trusted filesystem, and
+		// hashes (so misses the zeroed digest and prepares again) on any other.
+		const statTrusted = attributesReflectWrites(process.platform, statfsSync(root).type);
+		run(
+			root,
+			`let prepared = 0;
+const RealTranspiler = Bun.Transpiler;
+Bun.Transpiler = new Proxy(RealTranspiler, { construct(target, args) { prepared++; return Reflect.construct(target, args); } });
+${later}
+assert.equal((await importer.import(entry, { default: true }))(), "first");
+assert.equal(prepared > 0, ${!statTrusted}, ${JSON.stringify(statTrusted ? "re-prepared an unchanged source" : "served a mismatched entry without hashing the source")});`,
+		);
+
+		// When: a same-size edit restores the old mtime, once the filesystem clock has passed the recorded ctime.
+		const before = statSync(entry, { bigint: true });
+		untilFilesystemClockPasses(root, before.ctimeNs);
+		writeFileSync(entry, 'export default () => "other";');
+		pinMtime(entry);
+		const after = statSync(entry, { bigint: true });
+		expect([after.size, after.ino, after.mtimeNs]).toEqual([before.size, before.ino, before.mtimeNs]);
+		expect(after.ctimeNs).not.toBe(before.ctimeNs);
+
+		// Then: only the moved ctime tells the edit apart; it misses the fast path and the new source loads.
+		run(root, `${later}\nassert.equal((await importer.import(entry, { default: true }))(), "other");`);
 	});
 
 	it("shares static and computed dynamic relative imports within a generation", () => {

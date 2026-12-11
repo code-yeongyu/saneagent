@@ -6,7 +6,7 @@
 const RUNTIMES = new Set(["in-process", "child"]);
 const INJECT_PREFIX = "SENPI_TOOL_CHILD_TEST_";
 
-export function parseInject(spec) {
+function parseInject(spec) {
 	return spec
 		.split(",")
 		.filter(Boolean)

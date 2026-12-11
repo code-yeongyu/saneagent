@@ -41,13 +41,13 @@ function fixture() {
 				getSessionDir: () => "/unused-terminal-test-dir",
 			});
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 	const sendMessage = vi.fn();
 	const deps = { getContext: () => ctx, getMode: () => "wake" as const, sendMessage };
 	const monitor = new MonitorNotifier({
 		...deps,
 		getSettings: () => TERMINAL_SETTINGS_DEFAULTS.monitor,
-		pauseMonitors: () => [],
 	});
 	const completion = new TerminalNotifier(deps);
 	const state = {

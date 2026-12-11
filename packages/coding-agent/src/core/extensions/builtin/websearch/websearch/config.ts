@@ -90,6 +90,8 @@ const DEFAULT_FREE_CONFIG: WebsearchConfig = {
 export interface ConfigLoadOptions {
 	cwd: string;
 	homeDir?: string;
+	/** False skips the project's websearch files: they are read only once the project is trusted. */
+	projectTrusted: boolean;
 }
 
 function isJsonObject(value: unknown): value is JsonObject {
@@ -303,7 +305,7 @@ export function validateProviderConfig(config: SearchProviderEntry): ProviderVal
 	return { ok: true, config };
 }
 
-export function validateWebsearchConfig(
+function validateWebsearchConfig(
 	config: WebsearchConfig,
 ): ProviderValidationResult | { ok: true; config: WebsearchConfig } {
 	if (!STRATEGIES.includes(config.strategy)) {
@@ -333,15 +335,27 @@ async function fileExists(path: string): Promise<boolean> {
 	}
 }
 
-export async function loadWebsearchConfig(options: ConfigLoadOptions): Promise<ConfigLoadResult> {
-	const home = options.homeDir ?? homedir();
-	const paths = [
-		join(options.cwd, CONFIG_DIR_NAME, "websearch.json"),
-		join(options.cwd, ".pi", "websearch.json"),
+/**
+ * Every location the loader reads, in order (senpi#4178: the exhaustion guidance names exactly these). The project's
+ * files are read only once the project is trusted.
+ */
+export function websearchConfigPaths(cwd: string, home: string, projectTrusted: boolean): string[] {
+	return [
+		...(projectTrusted ? projectWebsearchConfigPaths(cwd) : []),
 		join(home, "websearch.json"),
 		join(home, CONFIG_DIR_NAME, "websearch.json"),
 		join(home, ".pi", "websearch.json"),
 	].filter((path, index, all) => all.indexOf(path) === index);
+}
+
+/** The project's own websearch files: a config loaded from one of them holds only while the project is trusted. */
+export function projectWebsearchConfigPaths(cwd: string): string[] {
+	return [join(cwd, CONFIG_DIR_NAME, "websearch.json"), join(cwd, ".pi", "websearch.json")];
+}
+
+export async function loadWebsearchConfig(options: ConfigLoadOptions): Promise<ConfigLoadResult> {
+	const home = options.homeDir ?? homedir();
+	const paths = websearchConfigPaths(options.cwd, home, options.projectTrusted);
 
 	for (const path of paths) {
 		if (!(await fileExists(path))) continue;

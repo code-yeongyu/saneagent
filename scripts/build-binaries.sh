@@ -4,7 +4,7 @@
 # Mirrors .github/workflows/build-binaries.yml
 #
 # Usage:
-#   ./scripts/build-binaries.sh [--skip-install] [--skip-build] [--offline-model-data] [--platform <platform>] [--out <dir>]
+#   ./scripts/build-binaries.sh [--skip-install] [--skip-build] [--offline-model-data] [--platform <platform>] [--out <dir>] [--native-prebuilds <dir>]
 #
 # Options:
 #   --skip-install       Skip npm ci
@@ -12,6 +12,11 @@
 #   --offline-model-data Build with bundled model data instead of refreshing it
 #   --platform <name>    Build only for specified platform (darwin-arm64, darwin-x64, linux-x64, linux-arm64, windows-x64, windows-arm64)
 #   --out <dir>          Output directory (default: packages/coding-agent/binaries)
+#   --native-prebuilds <dir>
+#                        Merged native-prebuild-* artifact download of this commit (build-binaries.yml passes it).
+#                        Each archive ships its PTY addon from there and the build fails when a required one is
+#                        missing. Without it the archives ship no PTY addon (pipe fallback); the checked-in
+#                        packages/pty prebuild is never shipped (senpi#7902).
 #
 # Output:
 #   packages/coding-agent/binaries/
@@ -32,6 +37,7 @@ SKIP_BUILD=false
 OFFLINE_MODEL_DATA=false
 PLATFORM=""
 OUTPUT_DIR=""
+NATIVE_PREBUILDS=""
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -53,6 +59,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --out)
             OUTPUT_DIR="$2"
+            shift 2
+            ;;
+        --native-prebuilds)
+            NATIVE_PREBUILDS="$2"
             shift 2
             ;;
         *)
@@ -80,6 +90,9 @@ if [[ -z "$OUTPUT_DIR" ]]; then
 fi
 if [[ "$OUTPUT_DIR" != /* ]]; then
     OUTPUT_DIR="$(pwd)/$OUTPUT_DIR"
+fi
+if [[ -n "$NATIVE_PREBUILDS" && "$NATIVE_PREBUILDS" != /* ]]; then
+    NATIVE_PREBUILDS="$(pwd)/$NATIVE_PREBUILDS"
 fi
 
 if [[ "$SKIP_INSTALL" == "false" ]]; then
@@ -169,27 +182,29 @@ for platform in "${PLATFORMS[@]}"; do
     cp dist/modes/interactive/theme/*.json "$OUTPUT_DIR/$platform/theme/"
     mkdir -p "$OUTPUT_DIR/$platform/assets"
     cp dist/modes/interactive/assets/* "$OUTPUT_DIR/$platform/assets/"
+    # The imagegen skill must be a real file beside the binary: a compiled binary's embedded
+    # `type: "file"` import resolves to a Bun locator no other process can open (senpi#3799).
+    mkdir -p "$OUTPUT_DIR/$platform/skill"
+    cp dist/core/extensions/builtin/imagegen/skill/* "$OUTPUT_DIR/$platform/skill/"
     cp -r dist/core/export-html "$OUTPUT_DIR/$platform/"
     cp -r docs "$OUTPUT_DIR/$platform/"
     cp -r examples "$OUTPUT_DIR/$platform/"
     node "../../scripts/copy-codemode-sidecar.mjs" "$OUTPUT_DIR/$platform"
     cp package.json "$OUTPUT_DIR/$platform/"
 
-    # Copy the persistent-terminal PTY native prebuild next to the compiled binary at the
-    # sidecar path its loader probes: native/prebuilds/<platform>-<arch>/senpi_pty.<host>.node.
-    # (bun --compile does not embed .node files.) When the prebuild is absent the runtime
-    # uses the child_process pipe fallback, so a missing prebuild must not fail the build.
-    case "$platform" in
-        windows-x64) pty_host="win32-x64" ;;
-        windows-arm64) pty_host="win32-arm64" ;;
-        *) pty_host="$platform" ;;
-    esac
-    pty_native_src="../pty/native/prebuilds/$pty_host/senpi_pty.$pty_host.node"
-    if [[ -f "$pty_native_src" ]]; then
-        mkdir -p "$OUTPUT_DIR/$platform/native/prebuilds/$pty_host"
-        cp "$pty_native_src" "$OUTPUT_DIR/$platform/native/prebuilds/$pty_host/"
+    # Stage the persistent-terminal PTY addon next to the compiled binary at the sidecar path its
+    # loader probes: native/prebuilds/<host>/senpi_pty.<host>.node (bun --compile does not embed
+    # .node files). It comes from the CI-built native-prebuild artifact of this commit, the bytes
+    # npm publishes, never from the checked-in packages/pty prebuild (senpi#7902). The native grep engine
+    # lands beside it, at the native/prebuilds/<host>/senpi_grep.<host>.node its loader probes next to the
+    # executable; a required target without it fails the build (senpi#3527).
+    pty_host="${platform/windows-/win32-}"
+    if [[ -n "$NATIVE_PREBUILDS" ]]; then
+        for addon in pty grep; do
+            node "../../scripts/copy-native-pty-prebuilds.mjs" --addon "$addon" --artifacts "$NATIVE_PREBUILDS" --dest "$OUTPUT_DIR/$platform" --targets "$pty_host"
+        done
     else
-        echo "  (no pi-pty prebuild for $pty_host — archive uses pipe fallback)"
+        echo "  (no --native-prebuilds: pi-$platform ships no PTY or grep addon and uses the pipe and rg fallbacks)"
     fi
 
     # Copy the selected architecture's native platform helpers next to the executable.
@@ -199,6 +214,45 @@ for platform in "${PLATFORMS[@]}"; do
     cp -R "../tui/$native_path/$native_platform" "$OUTPUT_DIR/$platform/$native_path/"
 done
 
+# Zip the current directory's contents into $1 (call it in a subshell). Info-ZIP zip where installed (the release runners);
+# otherwise the bsdtar every Windows ships as System32\tar.exe, which writes the same entries, so a
+# Windows runner needs no package feed (senpi#7473).
+zip_current_dir() {
+    if command -v zip >/dev/null 2>&1; then
+        zip -r "$1" .
+        return
+    fi
+    local bsdtar="${SYSTEMROOT:-}/System32/tar.exe"
+    if [[ -z "${SYSTEMROOT:-}" || ! -x "$bsdtar" ]]; then
+        echo "Error: neither zip nor the Windows bsdtar (System32/tar.exe) is available to create $1" >&2
+        exit 1
+    fi
+    # Name the entries instead of "." so they carry no "./" prefix, as Info-ZIP's do.
+    shopt -s dotglob nullglob
+    local -a entries=(*)
+    if [[ ${#entries[@]} -eq 0 ]]; then
+        echo "Error: nothing to archive in $PWD for $1" >&2
+        exit 1
+    fi
+    "$bsdtar" -a -c -f "$1" "${entries[@]}"
+}
+
+# Extract zip archive $1 into the current directory (call it in a subshell). Info-ZIP unzip where installed;
+# otherwise the Windows bsdtar, since Git for Windows 2.56.1.windows.2 stopped shipping unzip and Git Bash's
+# GNU tar cannot read zip (senpi#8474).
+unzip_into_current_dir() {
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$1"
+        return
+    fi
+    local bsdtar="${SYSTEMROOT:-}/System32/tar.exe"
+    if [[ -z "${SYSTEMROOT:-}" || ! -x "$bsdtar" ]]; then
+        echo "Error: neither unzip nor the Windows bsdtar (System32/tar.exe) is available to extract $1" >&2
+        exit 1
+    fi
+    "$bsdtar" -x -f "$1"
+}
+
 # Create archives
 cd "$OUTPUT_DIR"
 
@@ -206,7 +260,7 @@ for platform in "${PLATFORMS[@]}"; do
     if [[ "$platform" == windows-* ]]; then
         # Windows (zip)
         echo "Creating pi-$platform.zip..."
-        (cd "$platform" && zip -r ../pi-$platform.zip .)
+        (cd "$platform" && zip_current_dir ../pi-$platform.zip)
     else
         # Unix platforms (tar.gz) - use wrapper directory for mise compatibility
         echo "Creating pi-$platform.tar.gz..."
@@ -219,9 +273,15 @@ echo "==> Extracting archives for testing..."
 for platform in "${PLATFORMS[@]}"; do
     rm -rf "$platform"
     if [[ "$platform" == windows-* ]]; then
-        mkdir -p "$platform" && (cd "$platform" && unzip -q ../pi-$platform.zip)
+        mkdir -p "$platform" && (cd "$platform" && unzip_into_current_dir ../pi-$platform.zip)
     else
         tar -xzf pi-$platform.tar.gz && mv pi "$platform"
+    fi
+    # The archive must carry the artifact's exact PTY and grep bytes (senpi#7902, senpi#3527).
+    if [[ -n "$NATIVE_PREBUILDS" ]]; then
+        for addon in pty grep; do
+            node "$REPO_ROOT/scripts/copy-native-pty-prebuilds.mjs" --verify --addon "$addon" --artifacts "$NATIVE_PREBUILDS" --dest "$OUTPUT_DIR/$platform" --targets "${platform/windows-/win32-}"
+        done
     fi
 done
 

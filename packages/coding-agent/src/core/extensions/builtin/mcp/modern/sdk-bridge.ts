@@ -17,7 +17,8 @@ export function modernInitializeResult(discovery: DiscoveryResult, wireVersion: 
 	return InitializeResultSchema.parse({
 		protocolVersion: LATEST_PROTOCOL_VERSION,
 		capabilities: discovery.capabilities,
-		serverInfo: discovery._meta["io.modelcontextprotocol/serverInfo"],
+		// A server that reports no identity keeps none: the configured name is never shown as its self-reported name.
+		serverInfo: discovery._meta?.["io.modelcontextprotocol/serverInfo"] ?? { name: "", version: "" },
 		...(discovery.instructions === undefined ? {} : { instructions: discovery.instructions }),
 	});
 }
@@ -41,7 +42,13 @@ export class ModernSdkBridge implements Transport {
 	constructor(transport: Transport, discovery: DiscoveryResult, wireVersion: string) {
 		this.#initializeResult = modernInitializeResult(discovery, wireVersion);
 		this.#transport = transport;
-		this.#subscriptions = new ModernSubscriptions(transport.send.bind(transport), discovery.capabilities, true);
+		// Connection-owned streams leave through this bridge's own `send`, read at each call: whatever wraps it on the
+		// connection (the project trust's request admission, resource interest) sees `subscriptions/listen` too.
+		this.#subscriptions = new ModernSubscriptions(
+			(message, options) => this.send(message, options),
+			discovery.capabilities,
+			true,
+		);
 	}
 
 	async start(): Promise<void> {

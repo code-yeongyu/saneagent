@@ -95,9 +95,9 @@ async function danglingSession(waitForAnswer = true): Promise<SessionManager> {
 	return SessionManager.open(file);
 }
 
-function resumedIds(sessionManager: SessionManager): string[] {
+async function resumedIds(sessionManager: SessionManager): Promise<string[]> {
 	const ids: string[] = [];
-	for (const entry of sessionManager.getBranch()) {
+	for (const entry of await sessionManager.getBranch()) {
 		if (entry.type !== "custom" || entry.customType !== "ask-user:resumed") continue;
 		const data = entry.data;
 		if (typeof data === "object" && data !== null && "toolCallId" in data && typeof data.toolCallId === "string") {
@@ -155,6 +155,7 @@ function ctx(sessionManager: SessionManager, question?: ExtensionContext["ui"]["
 		getAskUserSettings: () => ({ enabled: true, timeoutMinutes: 30 }),
 		mode: "tui",
 		hasUI: question !== undefined,
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 
@@ -260,9 +261,9 @@ describe("ask-user resume", () => {
 			});
 			await pending.completion;
 			expect(
-				manager
-					.getBranch()
-					.filter((entry) => entry.type === "custom" && entry.customType === "ask-user:settlement"),
+				(await manager.getBranch()).filter(
+					(entry) => entry.type === "custom" && entry.customType === "ask-user:settlement",
+				),
 			).toHaveLength(1);
 			const file = manager.getSessionFile();
 			if (!file) throw new Error("missing session file");
@@ -304,7 +305,7 @@ describe("ask-user resume", () => {
 			expect.objectContaining({ requestId: CALL_ID, timeoutMs: TIMEOUT_MS }),
 			expect.objectContaining({ timeout: TIMEOUT_MS }),
 		);
-		expect(resumedIds(sessionManager)).toEqual([CALL_ID]);
+		expect(await resumedIds(sessionManager)).toEqual([CALL_ID]);
 		expect(await received.promise).toBe(formatUserMessage(ANSWER, CALL_ID, CANONICAL_QUESTIONS));
 		await emitStart(handlers, "resume", ctx(sessionManager, question));
 		expect(question).toHaveBeenCalledOnce();
@@ -325,7 +326,7 @@ describe("ask-user resume", () => {
 		});
 		await emitStart(handlers, "startup", ctx(sessionManager, question));
 		expect(question).toHaveBeenCalledOnce();
-		expect(resumedIds(sessionManager)).toEqual([CALL_ID]);
+		expect(await resumedIds(sessionManager)).toEqual([CALL_ID]);
 		expect(await received.promise).toBe(formatUserMessage(ANSWER, CALL_ID, CANONICAL_QUESTIONS));
 		await emitStart(handlers, "startup", ctx(sessionManager, question));
 		expect(question).toHaveBeenCalledOnce();
@@ -339,7 +340,7 @@ describe("ask-user resume", () => {
 		const question = vi.fn(async () => ANSWER);
 		await emitStart(handlers, "startup", ctx(sessionManager, question), true);
 		expect(question).not.toHaveBeenCalled();
-		expect(resumedIds(sessionManager)).toEqual([]);
+		expect(await resumedIds(sessionManager)).toEqual([]);
 		expect(userMessages).toEqual([]);
 	});
 
@@ -351,7 +352,7 @@ describe("ask-user resume", () => {
 		const question = vi.fn(async () => ANSWER);
 		await emitStart(handlers, "resume", ctx(sessionManager, question), true);
 		expect(question).not.toHaveBeenCalled();
-		expect(resumedIds(sessionManager)).toEqual([]);
+		expect(await resumedIds(sessionManager)).toEqual([]);
 		expect(userMessages).toEqual([]);
 	});
 
@@ -363,7 +364,7 @@ describe("ask-user resume", () => {
 		const sessionManager = await danglingSession();
 		const { userMessages, handlers } = install(sessionManager);
 		await emitStart(handlers, "startup", ctx(sessionManager));
-		expect(resumedIds(sessionManager)).toEqual([]);
+		expect(await resumedIds(sessionManager)).toEqual([]);
 		expect(userMessages).toEqual([]);
 	});
 
@@ -372,7 +373,7 @@ describe("ask-user resume", () => {
 		const { userMessages, handlers } = install(sessionManager);
 		await emitStart(handlers, "resume", ctx(sessionManager));
 		expect(userMessages).toEqual([formatUserMessage(ORPHANED, CALL_ID, CANONICAL_QUESTIONS)]);
-		expect(resumedIds(sessionManager)).toEqual([CALL_ID]);
+		expect(await resumedIds(sessionManager)).toEqual([CALL_ID]);
 		await emitStart(handlers, "resume", ctx(sessionManager));
 		expect(userMessages).toHaveLength(1);
 	});

@@ -70,6 +70,7 @@ export * from "./auth/headers.ts";
 export * from "./auth/helpers.ts";
 export { type OAuthRefreshRequest, refreshOAuthCredential } from "./auth/oauth-refresh.ts";
 export * from "./auth/types.ts";
+export type { SecretStore } from "./auth/secret-store.ts";
 export type {
 	OAuthAuthInfo,
 	OAuthDeviceCodeInfo,
@@ -120,6 +121,7 @@ export {
 	getProtocol,
 	getToolCallFormat,
 	hasKimiTextToolCallRecovery,
+	isToolCallRecoveryStreamFailure,
 	shouldRecoverTextToolCalls,
 	transformContext,
 	wrapStreamWithModelRecovery,
@@ -161,6 +163,7 @@ export * from "./utils/server-fallback-receipt.ts";
 export * from "./utils/stop-details.ts";
 export { contentText, getSystemMessageText, renderSystemMessageUpdate } from "./utils/text.ts";
 export * from "./utils/tool-pair-repair.ts";
+export { sendsTransportKeepAlives } from "./utils/transport-keep-alive-routes.ts";
 export * from "./utils/transcript.ts";
 export * from "./utils/typebox-helpers.ts";
 export { uuidv7 } from "./utils/uuid.ts";

@@ -43,6 +43,7 @@ import { bedrockConverseStreamApi } from "./api/bedrock-converse-stream.lazy.ts"
 import { cursorAgentApi } from "./api/cursor-agent.lazy.ts";
 import { devinAgentApi } from "./api/devin-agent.lazy.ts";
 import { googleGenerativeAIApi } from "./api/google-generative-ai.lazy.ts";
+import { googleInteractionsApi } from "./api/google-interactions.lazy.ts";
 import { googleVertexApi } from "./api/google-vertex.lazy.ts";
 import { mistralConversationsApi } from "./api/mistral-conversations.lazy.ts";
 import { openAICodexResponsesApi } from "./api/openai-codex-responses.lazy.ts";
@@ -137,6 +138,7 @@ const BUILTIN_APIS: [Api, ProviderStreams][] = [
 	["azure-openai-responses", azureOpenAIResponsesApi()],
 	["google-generative-ai", googleGenerativeAIApi()],
 	["google-vertex", googleVertexApi()],
+	["google-interactions", googleInteractionsApi()],
 	["mistral-conversations", mistralConversationsApi()],
 	["bedrock-converse-stream", bedrockConverseStreamApi()],
 	["pi-messages", piMessagesApi()],

@@ -234,6 +234,7 @@ describe("cursor CLI shutdown safety", () => {
 			isIdle: () => {
 				throw new Error("stale extension generation after reload");
 			},
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 		const work = vi.fn(async () => "never");
 

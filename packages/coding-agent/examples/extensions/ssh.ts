@@ -45,7 +45,7 @@ function sshExec(remote: string, command: string): Promise<Buffer> {
 }
 
 function createRemoteReadOps(remote: string, remoteCwd: string, localCwd: string): ReadOperations {
-	const toRemote = (p: string) => p.replace(localCwd, remoteCwd);
+	const toRemote = (p: string) => p.replace(localCwd, () => remoteCwd);
 	return {
 		readFile: (p) => sshExec(remote, `cat ${JSON.stringify(toRemote(p))}`),
 		access: (p) => sshExec(remote, `test -r ${JSON.stringify(toRemote(p))}`).then(() => {}),
@@ -62,7 +62,7 @@ function createRemoteReadOps(remote: string, remoteCwd: string, localCwd: string
 }
 
 function createRemoteWriteOps(remote: string, remoteCwd: string, localCwd: string): WriteOperations {
-	const toRemote = (p: string) => p.replace(localCwd, remoteCwd);
+	const toRemote = (p: string) => p.replace(localCwd, () => remoteCwd);
 	return {
 		writeFile: async (p, content) => {
 			const b64 = Buffer.from(content).toString("base64");
@@ -79,7 +79,7 @@ function createRemoteEditOps(remote: string, remoteCwd: string, localCwd: string
 }
 
 function createRemoteBashOps(remote: string, remoteCwd: string, localCwd: string): BashOperations {
-	const toRemote = (p: string) => p.replace(localCwd, remoteCwd);
+	const toRemote = (p: string) => p.replace(localCwd, () => remoteCwd);
 	return {
 		exec: (command, cwd, { onData, signal, timeout }) =>
 			new Promise((resolve, reject) => {
@@ -212,7 +212,7 @@ export default function (pi: ExtensionAPI) {
 		if (ssh) {
 			const modified = event.systemPrompt.replace(
 				`Current working directory: ${localCwd}`,
-				`Current working directory: ${ssh.remoteCwd} (via SSH: ${ssh.remote})`,
+				() => `Current working directory: ${ssh.remoteCwd} (via SSH: ${ssh.remote})`,
 			);
 			return { systemPrompt: modified };
 		}

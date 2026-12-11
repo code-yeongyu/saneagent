@@ -352,13 +352,60 @@ describe("resolver worker that cannot start (fail safe, fail loud)", () => {
 				identity: await plain,
 			}).action,
 		).toBe("allow");
+		// A path the kernel could not resolve is refused while a deny of its class exists, as with a live worker.
 		const unresolved = s.prepareIdentity("read", [`${root}/link/notes.txt`], root, { unresolvable: "EACCES" });
 		expect(
 			s.dispatchDecision("read", `${root}/link/notes.txt`, {
 				ruleAliases: [`${root}/link/notes.txt`],
 				identity: await unresolved,
 			}).action,
-		).toBe("allow");
+		).toBe("deny");
+		await resolver.close();
+	});
+
+	it("with the worker unavailable, a link into a denied directory is denied in both spellings, and a plain read stays allowed", async () => {
+		// The compiled omo shipped without the worker: path rules must fail closed, not match by spelling only.
+		const resolver = createPathIdentityResolver({
+			spawn: () => fixtureTransport({ startupError: "ERR_MODULE_NOT_FOUND" }),
+			log: () => {},
+			fatal: () => {},
+		});
+		const unavailable = new Promise<void>((resolve) =>
+			resolver.onState((event) => event.state === "unavailable" && resolve()),
+		);
+		resolver.start();
+		await unavailable;
+		const real = realpathSync.native(root);
+		mkdirSync(join(root, "vault"));
+		writeFileSync(join(root, "vault", "token"), "T");
+		symlinkSync(join(root, "vault"), join(root, "real", "handle"));
+		symlinkSync(join(root, "real"), join(root, "view"));
+		const askFor = (service: PermissionService, written: string) =>
+			settled(
+				service.ask(
+					{ sessionID: "s", permission: "read", patterns: [written], always: [written], metadata: {} },
+					{ autoApproveAsk: true, executed: [written] },
+				),
+			);
+		const service = (pattern: string) =>
+			new PermissionService(
+				[allow("*"), deny(pattern)],
+				[],
+				createLocalEventEmitter(),
+				undefined,
+				root,
+				undefined,
+				resolver,
+			);
+		// A link the agent made, pointing into the denied directory.
+		const byRealRule = service(`${real}/vault/**`);
+		expect((await askFor(byRealRule, `${real}/real/handle/token`)).ok).toBe(false);
+		expect((await askFor(byRealRule, `${real}/vault/token`)).ok).toBe(false);
+		expect(await askFor(byRealRule, `${real}/real/notes.txt`)).toEqual({ ok: true, value: undefined });
+		// A rule written through a link meets the real path too.
+		const byLinkRule = service(`${real}/view/handle/**`);
+		expect((await askFor(byLinkRule, `${real}/vault/token`)).ok).toBe(false);
+		expect(await askFor(byLinkRule, `${real}/real/notes.txt`)).toEqual({ ok: true, value: undefined });
 		await resolver.close();
 	});
 
@@ -403,16 +450,12 @@ describe("resolver worker that cannot start (fail safe, fail loud)", () => {
 			undefined,
 			resolver,
 		);
-		expect(plainDeny.identityWanted("read")).toBe(false);
 		expect(await askFor(plainDeny, "read", "notes.txt", `${root}/real/notes.txt`)).toEqual({
 			ok: true,
 			value: undefined,
 		});
 		const denied = await askFor(plainDeny, "read", "app.env", `${root}/real/app.env`);
 		expect(denied.ok).toBe(false);
-		const spy = vi.spyOn(plainDeny, "dispatchDecision");
-		await askFor(plainDeny, "read", "notes.txt", `${root}/real/notes.txt`);
-		expect(spy.mock.calls.every(([, , options]) => options?.identity === undefined)).toBe(true);
 		await resolver.close();
 	});
 });

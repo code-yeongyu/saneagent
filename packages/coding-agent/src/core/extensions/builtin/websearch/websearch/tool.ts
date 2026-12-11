@@ -1,6 +1,10 @@
+import { homedir } from "node:os";
 import { Type } from "typebox";
 import { defineTool, type ExtensionContext } from "../../../types.ts";
 
+import { websearchConfigPaths } from "./config.ts";
+import { sharedKeylessAdmission } from "./keyless-admission.ts";
+import { attemptRouteLabel } from "./route-attempts.ts";
 import { buildNativeEntries, type NativeModelInfo, type NativeModelRegistry } from "./native.ts";
 import { renderSearchCall, renderSearchResult } from "./renderers.ts";
 import {
@@ -55,12 +59,19 @@ function perCallMaxResults(value: number): number {
 	return Math.min(MAX_MAX_RESULTS, Math.max(MIN_MAX_RESULTS, Math.trunc(value)));
 }
 
-export type ConfigProvider = () => ConfigLoadResult;
+/** The config a search runs on, asked at each search so the provider can gate it on the context's fresh trust. */
+export type ConfigProvider = (ctx: ExtensionContext | undefined) => ConfigLoadResult | Promise<ConfigLoadResult>;
 type WebSearchTool = ReturnType<typeof defineTool<typeof Params, SearchRenderDetails>>;
 
 async function configWithNativeRoute(
 	config: WebsearchConfig,
-	ctx: { model: NativeModelInfo | undefined; modelRegistry: NativeModelRegistry } | undefined,
+	ctx:
+		| {
+				model: NativeModelInfo | undefined;
+				modelRegistry: NativeModelRegistry;
+				sessionManager?: { getSessionId(): string };
+		  }
+		| undefined,
 	signal: AbortSignal | undefined,
 ): Promise<WebsearchConfig> {
 	if (!config.auto) return config;
@@ -68,7 +79,13 @@ async function configWithNativeRoute(
 	const searchModel = choice?.fallbackModel
 		? { model: choice.model, fallbackModel: choice.fallbackModel }
 		: choice && { model: choice.model };
-	const nativeEntries = await buildNativeEntries(ctx?.model, ctx?.modelRegistry, signal, searchModel);
+	const nativeEntries = await buildNativeEntries(
+		ctx?.model,
+		ctx?.modelRegistry,
+		signal,
+		searchModel,
+		ctx?.sessionManager?.getSessionId(),
+	);
 	return nativeEntries.length > 0 ? { ...config, providers: [...nativeEntries, ...config.providers] } : config;
 }
 
@@ -92,6 +109,7 @@ export interface WebSearchToolOptions {
 export const WEB_SEARCH_CITE_GUIDELINE = "web_search used -> cite returned URLs in final answer.";
 
 export function createWebSearchTool(getConfig: ConfigProvider, options: WebSearchToolOptions = {}): WebSearchTool {
+	const admission = sharedKeylessAdmission();
 	let routingState: SearchRoutingState | undefined;
 	let routingKey = "";
 
@@ -112,7 +130,7 @@ export function createWebSearchTool(getConfig: ConfigProvider, options: WebSearc
 				return { content: [{ type: "text", text: message }], details };
 			}
 
-			const loaded = getConfig();
+			const loaded = await getConfig(ctx);
 			if (!loaded.ok) {
 				const details = searchErrorDetails(params.query, loaded.message, loaded.reason);
 				return { content: [{ type: "text", text: loaded.message }], details };
@@ -148,7 +166,7 @@ export function createWebSearchTool(getConfig: ConfigProvider, options: WebSearc
 				routingKey !== nextRoutingKey ||
 				routingState.successCounts.length !== config.providers.length
 			) {
-				routingState = createSearchRoutingState(config.providers.length, routingState?.cooldowns);
+				routingState = createSearchRoutingState(config.providers.length, admission);
 				routingKey = nextRoutingKey;
 			}
 			const request = {
@@ -177,15 +195,29 @@ export function createWebSearchTool(getConfig: ConfigProvider, options: WebSearc
 				},
 			);
 			options.onSearchComplete?.(details);
-			return { content: [{ type: "text", text: formatSearchText(details) }], details };
+			const text = details.error
+				? withFreeChainGuidance(formatSearchText(details), details, ctx)
+				: formatSearchText(details);
+			return { content: [{ type: "text", text }], details };
 		},
 		renderCall: (args, theme) => renderSearchCall(args, theme),
 		renderResult: (result, options, theme) => renderSearchResult(result, options, theme),
 	});
 }
 
-export const web_search = createWebSearchTool(() => ({
-	ok: false,
-	reason: "missing_config",
-	message: "Missing websearch config. Create .pi/websearch.json or ~/.pi/websearch.json before starting pi.",
-}));
+function withFreeChainGuidance(text: string, details: SearchDetails, ctx: ExtensionContext): string {
+	const blocked = (details.attempts ?? []).filter((attempt) => attempt.blocked || attempt.skipped);
+	if (blocked.length === 0 || !details.error) return text;
+	const paths = websearchConfigPaths(ctx.cwd ?? process.cwd(), homedir(), ctx.isProjectTrusted());
+	return [
+		text,
+		"",
+		`Free search routes are blocked or rate-limited right now (${blocked
+			.map((attempt) => attemptRouteLabel(attempt))
+			.join(
+				", ",
+			)}). Configure a keyed provider (exa, brave, kagi, ...) or a self-hosted SearXNG in websearch.json: ${paths.join(
+			", ",
+		)}.`,
+	].join("\n");
+}

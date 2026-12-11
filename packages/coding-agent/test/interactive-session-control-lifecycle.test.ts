@@ -180,7 +180,8 @@ describe("control endpoint lifecycle", () => {
 		cleanups.push(() => rmSync(root, { recursive: true, force: true }));
 		const deep = join(root, "a".repeat(60), "b".repeat(60));
 		const socket = await resolveTuiSocket(deep, "instance-1");
-		cleanups.push(() => rmSync(join(socket, "..", ".."), { recursive: true, force: true }));
+		// The fallback socket sits directly in its senpi-rpc-<8hex> directory (senpi#3758): remove that directory only.
+		cleanups.push(() => rmSync(join(socket, ".."), { recursive: true, force: true }));
 		expect(socket.startsWith(join(tmpdir(), "senpi-rpc-"))).toBe(true);
 		expect(socket.endsWith(tuiSocketName("instance-1"))).toBe(true);
 		expect(Buffer.byteLength(socket)).toBeLessThanOrEqual(MAX_SOCKET_PATH_BYTES);

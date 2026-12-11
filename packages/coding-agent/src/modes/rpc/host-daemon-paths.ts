@@ -9,6 +9,9 @@
  *       <sha256(canonical socket)[:16]>/          0700, one per endpoint
  *         endpoint.json                           { layout, registry_version, endpoint_kind, socket, created_at }
  *                                                 - WHICH socket this is, and what serves it
+ *         tui-session.json                        { id, path, name, cwd, pid, processStartTime } - the
+ *                                                 session a `tui` endpoint holds, for readers after
+ *                                                 an unclean terminal exit (senpi#2680)
  *         host.pid                                POINTER: { layout, instance_id, generation_dir, writer }
  *         settings.json                           what the supervisor reads at boot
  *         daemon.lock  stderr.log
@@ -63,8 +66,7 @@ export {
 /** The layout this build writes. A directory without the marker predates it and is never touched. */
 export const HOST_DAEMON_LAYOUT = 2;
 
-/** Absolute daemon directory handed to a spawned host, which binds a private socket of its own. */
-export const HOST_DAEMON_DIR_ENV = "SENPI_RPC_HOST_DAEMON_DIR";
+export { HOST_DAEMON_DIR_ENV } from "./host-identity-env.ts";
 
 /** The `endpoint.json` schema this build writes; readers accept any record that names its socket. */
 export const ENDPOINT_REGISTRY_VERSION = 1;
@@ -88,12 +90,16 @@ export interface HostDaemonPaths {
 	readonly dir: string;
 	/** Durable identity `{ layout, registry_version, endpoint_kind, socket, created_at }`: survives every generation's release. */
 	readonly endpointFile: string;
+	/** The session a `tui` endpoint holds, recorded at registration (senpi#2680). */
+	readonly tuiSessionFile: string;
 	/** The pointer at the current generation. Deliberately unparseable as a legacy pidfile. */
 	readonly pointerFile: string;
 	/** Cross-version ensure lock for this endpoint (the endpoint lock itself lives in the temp dir). */
 	readonly lockFile: string;
 	readonly settingsFile: string;
 	readonly stderrLog: string;
+	/** The log a fresh start moved aside: the replaced generation's last words (senpi#4769). */
+	readonly previousStderrLog: string;
 	readonly generationsDir: string;
 	readonly reservationsDir: string;
 }
@@ -130,10 +136,12 @@ export function hostDaemonDirectoryPaths(dir: string): HostDaemonDirectory {
 	return {
 		dir,
 		endpointFile: join(dir, "endpoint.json"),
+		tuiSessionFile: join(dir, "tui-session.json"),
 		pointerFile: join(dir, "host.pid"),
 		lockFile: join(dir, "daemon.lock"),
 		settingsFile: join(dir, "settings.json"),
 		stderrLog: join(dir, "stderr.log"),
+		previousStderrLog: join(dir, "stderr.prev.log"),
 		generationsDir: join(dir, "generations"),
 		reservationsDir: join(dir, "reservations"),
 	};

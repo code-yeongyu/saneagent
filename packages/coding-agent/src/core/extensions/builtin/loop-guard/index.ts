@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "../../types.ts";
 import { CONTINUATION_HOLD_STATE_EVENT, WAKE_SOURCE_STATE_EVENT } from "../monitor-state-event.ts";
 import { detectLoop, NoticeGate } from "./detectors.ts";
-import { IdenticalLoopEscalation } from "./escalation.ts";
+import { LoopEscalation } from "./escalation.ts";
 import {
 	buildLoopGuardBlockReason,
 	buildLoopGuardHardStopSteer,
@@ -19,7 +19,7 @@ const LOOP_GUARD_HARD_STOP_WAKE_SOURCE = "loop-guard-hard-stop";
 export default function loopGuardExtension(pi: ExtensionAPI): void {
 	const tracker = new ToolCallTracker();
 	const gate = new NoticeGate();
-	const escalation = new IdenticalLoopEscalation();
+	const escalation = new LoopEscalation();
 	let pendingRecoveryToolName: string | undefined;
 	let recoveryWakeSourceActive = false;
 	let continuationHoldActive = false;
@@ -58,7 +58,7 @@ export default function loopGuardExtension(pi: ExtensionAPI): void {
 	pi.on("session_shutdown", () => reset());
 
 	pi.on("input", (event) => {
-		if (event.source !== "extension") reset();
+		if (event.source !== "extension" && event.source !== "session_control") reset();
 	});
 
 	pi.on("tool_execution_start", (event) => {
@@ -101,7 +101,7 @@ export default function loopGuardExtension(pi: ExtensionAPI): void {
 			case "hardStop": {
 				const warning = buildLoopGuardHardStopWarning(decision.toolName, decision.blockedCallCount);
 				setRecoveryWakeSourceActive(true);
-				if (!decision.announce) setContinuationHoldActive(true);
+				if (!decision.announce && pendingRecoveryToolName === undefined) setContinuationHoldActive(true);
 				if (decision.announce) {
 					pi.sendMessage(
 						{

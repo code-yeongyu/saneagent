@@ -39,6 +39,7 @@ const steerOrFollowUp = <const T extends "steer" | "follow_up">(type: T) =>
 		clientTurnId: OptId,
 		expectedTurnId: OptId,
 		chainCount: Opt(ChainCount),
+		origin: Opt(literals("person")),
 	});
 
 const editMessage = <const T extends "edit_assistant_message" | "edit_user_message">(type: T) =>
@@ -68,6 +69,7 @@ const PROMPTING_SCHEMAS = {
 		expectedLeafId: OptId,
 		toolBarrier: Opt(Type.Object({ id: Id, deadlineMs: Num })),
 		chainCount: Opt(ChainCount),
+		origin: Opt(literals("person")),
 	}),
 	release_tool_barrier: session("release_tool_barrier", { barrierId: Id }),
 	send_custom_message: session("send_custom_message", {
@@ -81,7 +83,7 @@ const PROMPTING_SCHEMAS = {
 	continue_from_leaf: session("continue_from_leaf", {}),
 	resume_session: session("resume_session", {
 		expectedSeq: OptNum,
-		mode: Opt(literals("continue", "release")),
+		mode: Opt(literals("continue", "release", "interrupted")),
 		message: OptStr,
 		effectId: OptId,
 		unlessStopped: OptBool,
@@ -96,11 +98,13 @@ const PROMPTING_SCHEMAS = {
 		clearQueue: OptBool,
 		graceMs: OptNum,
 		intent: Opt(literals("stop", "abort")),
+		keepQueued: OptBool,
 	}),
 	interrupt: session("interrupt", {
 		turnId: OptId,
 		intent: Opt(literals("stop", "abort")),
 		background: Opt(literals("stop")),
+		keepQueued: OptBool,
 	}),
 	hold_input: session("hold_input", {
 		inputId: Id,
@@ -268,15 +272,17 @@ const SURFACE_AND_ACCOUNT_SCHEMAS = {
 		ifEtag: Type.Union([Id, Type.Null()]),
 	}),
 	extension_request: session("extension_request", { name: Id, data: Opt(Type.Unknown()) }),
+	read_extension_state: session("read_extension_state", { name: Id, data: Opt(Type.Unknown()), observe: OptBool }),
 	"eval_cells.list": session("eval_cells.list", {}),
 	"eval_cells.peek": session("eval_cells.peek", { cellId: Id, tailBytes: OptNum }),
 	"eval_cells.stop": session("eval_cells.stop", { cellId: Id }),
+	list_background: session("list_background", {}),
 	get_auth_providers: session("get_auth_providers", {}),
 	login_start: session("login_start", { provider: Id, slotId: OptId }),
 	login_cancel: session("login_cancel", { provider: Id }),
 	login_api_key: session("login_api_key", { provider: Id, key: Secret, region: OptId }),
 	logout: session("logout", { provider: Id, slotId: OptId, expectedLoginId: OptId }),
-	verify_api_key: session("verify_api_key", { provider: Id, key: Secret }),
+	verify_api_key: session("verify_api_key", { provider: Id, key: Secret, region: OptId }),
 	get_provider_accounts: session("get_provider_accounts", { provider: Id }),
 	account_pin: session("account_pin", { provider: Id, name: Type.Union([Id, Type.Null()]) }),
 	account_remove: session("account_remove", { provider: Id, name: Id }),
@@ -286,6 +292,7 @@ const SURFACE_AND_ACCOUNT_SCHEMAS = {
 	set_client_info: session("set_client_info", {
 		width: Type.Integer({ minimum: 1, maximum: 100_000 }),
 		capabilities: Opt(Strings),
+		client_id: Opt(Type.String({ minLength: 1, maxLength: 256 })),
 		remoteOrigin: Opt(Type.Object({ deviceId: Id, deviceName: OptId }, { additionalProperties: false })),
 	}),
 };

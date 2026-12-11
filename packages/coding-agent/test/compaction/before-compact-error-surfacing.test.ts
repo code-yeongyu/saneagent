@@ -96,6 +96,7 @@ function createHarness(options?: { withAuth?: boolean }): Harness {
 			getEntries: () => [],
 			getBranch: () => [],
 			reduceHistory: (reducer: HistoryReducer<unknown>) => reduceEntries([], reducer),
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext["sessionManager"],
 		modelRegistry,
 		model,

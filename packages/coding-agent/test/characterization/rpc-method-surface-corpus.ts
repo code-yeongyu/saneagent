@@ -12,7 +12,7 @@ export type Opened = { sessionId: string; state: { sessionFile: string } };
 export const NO_ID = "00000000-0000-7000-8000-000000000000";
 /** Host commands carry no `sessionId` routing envelope; every other method is routed to the fresh session. */
 const HOST_METHODS = new Set(
-	"get_protocol_info open_session park_session claim_session close_session release_session unload_session detach_connection get_subscription_limits list_sessions find_session subscribe_sessions unsubscribe_sessions set_session_context warm attach_session release_attachment reclaim_session move_session list_hands select_hand".split(
+	"get_protocol_info open_session park_session claim_session close_session release_session unload_session detach_connection get_subscription_limits list_sessions find_session retire_session subscribe_sessions unsubscribe_sessions set_session_context set_telemetry_consent warm attach_session release_attachment reclaim_session move_session list_hands select_hand".split(
 		" ",
 	),
 );
@@ -28,18 +28,20 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	cancel_attempt: "no:feature_disabled:feature_disabled",
 	reset_stream: "no:feature_disabled:feature_disabled",
 	get_protocol_info:
-		"ok{agentDir,capabilities,engineOrdinal,engineVersion,generation,instanceId,launch_profile,memory_pressure,method_classes,mode,path_identity_resolver,protocolVersion,serverVersion}",
-	open_session: "ok{permissionPreset,permissionPresetSource,permissionPresetStatus,sessionId,state}",
+		"ok{agentDir,capabilities,connectionId,engineOrdinal,engineVersion,generation,instanceId,launch_profile,memory_pressure,method_classes,mode,path_identity_resolver,protocolVersion,serverVersion}",
+	open_session: "ok{durableSessionId,permissionPreset,permissionPresetSource,permissionPresetStatus,sessionId,state}",
 	close_session: '{"sessionId":"$SID"} => ok{}',
-	release_session: '{"sessionId":"$SID","reason":"takeover"} => ok{attachments,dropped,released,session_path}',
+	release_session:
+		'{"sessionId":"$SID","reason":"takeover"} => ok{attachments,dropped,released,session_id,session_path}',
 	unload_session: '{"sessionId":"$SID"} => ok{outcome,sessionPath}',
-	detach_connection: "ok{deferred}",
+	detach_connection: "ok{deferred,deferredReasons}",
 	get_subscription_limits: "ok{accounts}",
 	list_sessions: "ok{sessions}",
 	subscribe_sessions: "ok{hostGeneration,hostInstanceId,seq,snapshot,subscriptionId}",
 	unsubscribe_sessions:
 		'{"subscriptionId":"$NO"} => no:unknown_subscription:unknown_subscription: this connection holds no subscription with that id',
 	set_session_context: '{"sessionId":"$SID","patch":{"lane":"x14"}} => ok{context}',
+	set_telemetry_consent: '{"sessionId":"$SID","consent":"declined"} => ok',
 	warm: "ok{state}",
 	park_session: '{"cwd":"$TMP","context":{"role":"speculative"}} => ok{state}',
 	claim_session: '{"cwd":"$TMP","context":{"role":"missing"}} => ok{claimed}',
@@ -52,6 +54,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 		'{"sessionPath":"$PATH","durableSessionId":"$NO","expectedHostInstance":"$NO"} => no:session_identity_mismatch:session_identity_mismatch',
 	move_session: '{"op":"status","moveId":"$NO"} => ok{reason,state}',
 	find_session: '{"durableSessionId":"$NO"} => ok{unknown}',
+	retire_session: '{"durableSessionId":"$NO"} => no:session_not_found:session_not_found',
 	prompt: '{"message":"Hello."} => ok{disposition,turnId}',
 	release_tool_barrier: '{"barrierId":"$NO"} => ok{released}',
 	send_custom_message: '{"customType":"x14","content":"note","display":false} => ok',
@@ -81,9 +84,9 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	new_session: "ok{cancelled}",
 	wake: "ok{admitted}",
 	admit_external_message:
-		'{"deliveryId":"$NO","text":"X14 delivery.","deliverAs":"followUp","whenIdle":"queue"} => ok{kind,turnId}',
+		'{"deliveryId":"$NO","text":"X14 delivery.","deliverAs":"followUp","whenIdle":"queue"} => ok{kind,queuePosition,turnId}',
 	get_state:
-		"ok{answeredUiRequests,autoCompactionEnabled,contextUsage,cwd,effectivePermissionPreset,entries,fastMode,favoriteModels,followUp,followUpMode,holds,isBashRunning,isCompacting,isStreaming,lifecycle,messageCount,model,ordered,pause,paused,pausedHeldInputCount,pausedNoticeCount,pendingDialogs,pendingMessageCount,pendingModelSwitch,pendingQuestions,permissionPreset,permissionPresetSource,permissionPresetStatus,projectTrusted,retryAttempt,runPaused,scopedModels,sessionFile,sessionId,sessionModelThinkingLevels,steering,steeringMode,thinkingLevel,thinkingLevelSource,usageTotals}",
+		"ok{activity,answeredUiRequests,autoCompactionEnabled,contextUsage,cwd,effectivePermissionPreset,effectiveProjectTrust,entries,fastMode,favoriteModels,followUp,followUpMode,holds,isBashRunning,isCompacting,isStreaming,lifecycle,messageCount,model,ordered,pause,paused,pausedHeldInputCount,pausedNoticeCount,pendingDialogs,pendingMessageCount,pendingModelSwitch,pendingQuestions,permissionPreset,permissionPresetSource,permissionPresetStatus,projectTrusted,retryAttempt,runPaused,scopedModels,sessionFile,sessionId,sessionModelThinkingLevels,steering,steeringMode,streamStartTimeoutMs,thinkingLevel,thinkingLevelSource,usageTotals}",
 	get_snapshot: '{"tail":0} => ok{entries,history_truncated,markerId,next_before,state}',
 	request_self_settle: "ok{epoch,humanInputRevision,reason,recorded}",
 	get_effect_status: '{"effectId":"$NO"} => ok{found,searched}',
@@ -141,8 +144,9 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	get_media: '{"toolCallId":"$NO","contentIndex":0} => no:media_not_found:media_not_found',
 	get_commands: "ok{commands}",
 	get_loaded_surfaces: "ok{extensions,mcpServers}",
-	get_project_trust: "ok{choices,cwd,locked,projectTrusted,requiresTrust,saved}",
-	set_project_trust: '{"choice":"trust"} => ok{choices,cwd,locked,projectTrusted,requiresTrust,saved}',
+	get_project_trust: "ok{basis,choices,cwd,locked,projectTrusted,requiresTrust,saved,trustGatedPaths}",
+	set_project_trust:
+		'{"choice":"trust"} => ok{basis,choices,cwd,locked,projectTrusted,requiresTrust,saved,trustGatedPaths}',
 	get_project_settings: "ok{cwd,error,exists,path,projectTrusted,settings}",
 	set_project_setting:
 		'{"key":"1x14","value":true} => no:invalid_argument:set_project_setting requires an identifier \'key\' and a JSON \'value\' (null removes the key).',
@@ -161,7 +165,10 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	write_user_skill_file:
 		'{"skill":"x14-none","content":"x","ifEtag":null} => no:user_skill_not_listed:No user skill named "x14-none" is listed for this session.',
 	extension_request: '{"name":"x14-none"} => no::Unknown extension RPC request: x14-none',
+	read_extension_state:
+		'{"name":"x14-none"} => no:unknown_observable_request:No extension answers x14-none as an observable read',
 	"eval_cells.list": "ok:object",
+	list_background: "ok{items}",
 	"eval_cells.peek": '{"cellId":"$NO"} => no:eval_cell_not_found:Unknown detached eval cell "<uuid>"',
 	"eval_cells.stop": '{"cellId":"$NO"} => no:eval_cell_not_found:Unknown detached eval cell "<uuid>"',
 	get_auth_providers: "ok{providers}",
@@ -172,7 +179,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	verify_api_key: '{"provider":"x14-none","key":"x14-not-a-key"} => ok{ok,reason}',
 	get_provider_accounts: '{"provider":"x14-none"} => ok{accounts,ordered}',
 	account_pin: '{"provider":"x14-none","name":null} => no::No stored credential for provider: x14-none',
-	account_remove: '{"provider":"x14-none","name":"x14"} => no::Provider account not found: x14',
+	account_remove: '{"provider":"x14-none","name":"x14"} => no:account_not_found:Provider account not found: x14',
 	account_reset:
 		'{"provider":"x14-none","name":"x14"} => no:account_not_found:Provider account not found. Refresh the account list.',
 	account_order: '{"provider":"x14-none","names":null} => no::No stored credential for provider: x14-none',

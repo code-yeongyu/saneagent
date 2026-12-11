@@ -104,6 +104,10 @@ const QUOTA_EXHAUSTION_PATTERNS = [
 
 	// Anthropic billing a subscription token as a third-party app (senpi#3259).
 	escapeRegExp(ANTHROPIC_THIRD_PARTY_BILLING_MARKER),
+
+	// Google per-user quota route (senpi#8485): the monthly allowance all plan models share is used up
+	// until it resets, so neither a retry nor another plan model can serve the request.
+	"Monthly Google AI Ultra plan allowance reached",
 ] as const;
 
 const QUOTA_EXHAUSTION_PATTERN = buildProviderErrorPattern(QUOTA_EXHAUSTION_PATTERNS);
@@ -129,9 +133,17 @@ const STRONG_QUOTA_EXHAUSTION_PATTERN = buildProviderErrorPattern(
 const TRANSIENT_SERVER_SIGNAL_PATTERN =
 	/(?:^|[^0-9])(?:500|502|503|504|520|522|524)(?:[^0-9]|$)|"type"\s*:\s*"server_error"/i;
 
+/**
+ * Google per-user quota route (senpi#8485): Google answers a per-minute burst limit with "Quota exceeded for quota
+ * metric ...PerMinute", which would read as a spent account. The route's classifier appends this marker to such a
+ * 429, and it outranks every quota and terminal pattern: the request is retryable and the account is not exhausted.
+ */
+export const GOOGLE_PLAN_RATE_LIMIT_MARKER = "Per-minute limit on the Google AI Ultra plan";
+
 export function isQuotaExhaustionMessage(errorMessage: string | undefined): boolean {
 	if (errorMessage === undefined) return false;
 	const text = stripProviderRequestIds(errorMessage);
+	if (text.includes(GOOGLE_PLAN_RATE_LIMIT_MARKER)) return false;
 	if (!QUOTA_EXHAUSTION_PATTERN.test(text)) return false;
 	// senpi#4632: bare "billing" prose on a transient 5xx is not a quota
 	// exhaustion unless a stronger quota marker is also present.
@@ -155,6 +167,15 @@ const NON_QUOTA_NON_RETRYABLE_PATTERNS = [
 	"tools\\.[^ ]*function\\.parameters",
 	"tools\\.\\d+\\.function\\.parameters",
 	"invalid tool schema",
+	// A thinking mode the model does not offer (omo#12316: Kimi K3.1 Pro answers `K3.1 Pro does not support
+	// disabled thinking mode`; Anthropic answers `"thinking.type.disabled" is not supported for this model`).
+	// The same payload fails every time, whatever status a gateway wraps it in.
+	"does not support disabled thinking",
+	"thinking\\.type\\.disabled\\W{0,3}is not supported",
+
+	// Google per-user quota route (senpi#8485): a model or feature the plan does not include is refused
+	// the same way on every attempt.
+	"(?:is not|are not) (?:supported|available) on the Google AI Ultra plan",
 
 	// Legacy text-only SIWC failures. Structured diagnostics take precedence below;
 	// this code alone proves no reset time.
@@ -167,6 +188,11 @@ const NON_RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
 	...QUOTA_EXHAUSTION_PATTERNS,
 	...NON_QUOTA_NON_RETRYABLE_PATTERNS,
 ]);
+
+// Legacy status text includes SDK status prefixes and the empty-body gateway's "returned 408".
+const MISTRAL_HTTP_STATUS_PREFIX = /^(?:Error:\s*)?Mistral API error \(([45]\d{2})\):/i;
+const HTTP_STATUS_IN_MESSAGE = /(?:^(?:Error:\s*)?|\b(?:HTTP|status|returned)\s+)([45]\d{2})(?=\s|[),:]|$)/i;
+const HTTP_408_REASON_PHRASE = /\b408\s+Request\s+Timeout\b/gi;
 
 const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
 	// Local credential/auth sidecar lock exhaustion is infrastructure contention,
@@ -216,6 +242,7 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
 	"timed? out",
 	"timeout",
 	"terminated",
+	"ECONNRESET",
 
 	// WebSocket transports can report close/error text instead of HTTP/fetch text.
 	"websocket.?closed",
@@ -550,7 +577,7 @@ export function isRetryableAssistantError(message: AssistantMessage): boolean {
 	) {
 		return false;
 	}
-	return isRetryableErrorMessage(message.errorMessage);
+	return classifyErrorMessage(message.errorMessage, message.providerDiagnostic?.httpStatus) === "retryable";
 }
 
 /**
@@ -564,7 +591,7 @@ export function isRetryableAssistantError(message: AssistantMessage): boolean {
  * timeout diagnostics.
  */
 const PROVIDER_STREAM_STALL_ERROR_PATTERN =
-	/^(?:Idle timeout waiting for provider stream after \d+ms|Provider stream start timed out after \d+ms(?: \([^)]*\))?|Provider stream sent only keep-alives and timed out after \d+ms(?: \([^)]*\))?|WebSocket liveness timeout after \d+ms \(\d+ pings unanswered\)|Provider stream stalled after the last output item: response\.completed timed out after \d+ms)$/i;
+	/^(?:Idle timeout waiting for provider stream after \d+ms|Provider stream start timed out after \d+ms(?: \([^)]*\))?|Provider stream sent only keep-alives and timed out after \d+ms(?: \([^)]*\))?|Provider transport went silent and timed out after \d+ms(?: \([^)]*\))?|WebSocket liveness timeout after \d+ms \(\d+ pings unanswered\)|Provider stream stalled after the last output item: response\.completed timed out after \d+ms)$/i;
 const PROVIDER_TRANSPORT_TIMEOUT_ERROR_PATTERN = /^Request timed out\.?$/i;
 
 export function isProviderStreamStallError(message: AssistantMessage): boolean {
@@ -588,6 +615,11 @@ const PROVIDER_STALL_PHASES: ReadonlyArray<{
 		pattern: /^Provider stream sent only keep-alives and timed out after (\d+)ms/i,
 		symptom: "kept the connection alive but sent no response",
 		setting: "retry.provider.keepAliveTimeoutMs",
+	},
+	{
+		pattern: /^Provider transport went silent and timed out after (\d+)ms/i,
+		symptom: "sent no bytes at all (not even keep-alives)",
+		setting: "retry.provider.transportSilenceTimeoutMs",
 	},
 	{
 		pattern: /^Idle timeout waiting for provider stream after (\d+)ms/i,
@@ -686,28 +718,36 @@ export function isRetryableErrorMessage(errorMessage: string): boolean {
 /**
  * Tri-state form of {@link isRetryableErrorMessage}. The regexes only carry
  * three outcomes — a non-retryable match, a retryable match, or no match at
- * all — and callers that hold structured failure facts (status codes, provider
- * error codes) need to distinguish "the regexes say terminal" from "the
- * regexes say nothing" so they can consult the structured facts only in the
- * latter case. Non-retryable still outranks retryable, exactly as before.
+ * all. Non-retryable still outranks retryable. When supplied, the structured
+ * HTTP status takes precedence over legacy text for the 408 signal.
  */
-export function classifyErrorMessage(errorMessage: string): "non-retryable" | "retryable" | "unknown" {
-	if (!errorMessage) return "unknown";
+export function classifyErrorMessage(
+	errorMessage: string,
+	httpStatus?: number,
+): "non-retryable" | "retryable" | "unknown" {
 	const text = stripProviderRequestIds(errorMessage);
+	if (text.includes(GOOGLE_PLAN_RATE_LIMIT_MARKER)) return "retryable";
 	if (NON_RETRYABLE_PROVIDER_ERROR_PATTERN.test(text)) {
 		// senpi#4632: when the only non-retryable signal is bare "billing" prose
 		// on a transient 5xx, the failure is a server-side transient, not a
 		// spent account — let the retryable patterns (503, timeout, ...) decide.
 		// A stronger quota marker or a request-shape/subscription marker keeps
 		// the terminal verdict, whatever status wraps it.
-		if (isQuotaExhaustionMessage(text) || NON_QUOTA_NON_RETRYABLE_PATTERN.test(text)) {
+		if (
+			isQuotaExhaustionMessage(text) ||
+			NON_QUOTA_NON_RETRYABLE_PATTERN.test(text) ||
+			!TRANSIENT_SERVER_SIGNAL_PATTERN.test(text)
+		) {
 			return "non-retryable";
 		}
-		if (TRANSIENT_SERVER_SIGNAL_PATTERN.test(text)) {
-			return RETRYABLE_PROVIDER_ERROR_PATTERN.test(text) ? "retryable" : "unknown";
-		}
-		return "non-retryable";
 	}
-	if (RETRYABLE_PROVIDER_ERROR_PATTERN.test(text)) return "retryable";
+	// The Mistral prefix is the HTTP status; anything after it is free-form response text.
+	const status = httpStatus ?? MISTRAL_HTTP_STATUS_PREFIX.exec(text)?.[1] ?? HTTP_STATUS_IN_MESSAGE.exec(text)?.[1];
+	// A reason phrase quoted in a non-408 body must not re-enter via the generic "timeout" pattern.
+	const without408Reason = text.replace(HTTP_408_REASON_PHRASE, "");
+	if (status === 408 || status === "408" || (status === undefined && without408Reason !== text)) {
+		return "retryable";
+	}
+	if (RETRYABLE_PROVIDER_ERROR_PATTERN.test(without408Reason)) return "retryable";
 	return "unknown";
 }

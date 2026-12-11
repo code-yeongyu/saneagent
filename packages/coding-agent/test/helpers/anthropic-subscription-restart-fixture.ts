@@ -105,27 +105,31 @@ export function fakeExtension(branch: BranchEntry[]) {
  * computes from the same branch. Entries are chained through `parentId` in
  * array order when a test did not set one explicitly.
  */
+function contextEntries(branch: BranchEntry[]): SessionEntry[] {
+	return branch.map((entry, index) => ({
+		timestamp: new Date(entry.timestamp ?? index + 1).toISOString(),
+		parentId: index === 0 ? null : (branch[index - 1]?.id ?? null),
+		...entry,
+	})) as unknown as SessionEntry[];
+}
+
 export function context(sessionFile: string, branch: BranchEntry[]): ExtensionContext {
-	const entries = (): SessionEntry[] =>
-		branch.map((entry, index) => ({
-			timestamp: new Date(entry.timestamp ?? index + 1).toISOString(),
-			parentId: index === 0 ? null : (branch[index - 1]?.id ?? null),
-			...entry,
-		})) as unknown as SessionEntry[];
+	const entries = (): SessionEntry[] => contextEntries(branch);
 	return {
 		sessionManager: {
 			getSessionId: () => SESSION_ID,
 			getSessionFile: () => sessionFile,
-			getBranch: () => branch,
+			getBranch: async () => branch,
 			getLeafId: () => branch[branch.length - 1]?.id ?? null,
-			buildSessionContext: () => buildSessionContext(entries(), branch[branch.length - 1]?.id ?? null),
+			buildSessionContext: async () => buildSessionContext(entries(), branch[branch.length - 1]?.id ?? null),
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 
 /** The admission-side projection of a branch: the same hashes `message_end` persists. */
 export function projectedHashes(branch: BranchEntry[]): string[] {
-	const ctx = context("", branch).sessionManager.buildSessionContext();
+	const ctx = buildSessionContext(contextEntries(branch), branch[branch.length - 1]?.id ?? null);
 	return sentMessageHashes(sentMessages({ ...ctx, messages: convertToLlm(ctx.messages) }));
 }
 

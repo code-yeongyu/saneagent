@@ -217,6 +217,7 @@ describe("rules extension", () => {
 		const ctx = {
 			cwd: root,
 			ui: { notify: (message: string, severity?: string) => notices.push({ message, severity }) },
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionCommandContext;
 
 		await host.commands.get("rules")?.handler("show", ctx);

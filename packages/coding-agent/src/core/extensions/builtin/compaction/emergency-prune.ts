@@ -1,6 +1,10 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { inheritSessionContextEntryId } from "../../../session-manager.ts";
-import { estimateTotalTokens, pruneOldMessagesToBudget, SUMMARIZATION_INPUT_BUDGET_RATIO } from "./overflow-retry.ts";
+import {
+	estimateTotalTokens,
+	pruneOldMessagesToBudget,
+	SUMMARIZATION_INPUT_BUDGET_RATIO,
+} from "../../../compaction/overflow-retry.ts";
 import * as truncation from "./tool-truncation.ts";
 
 const EMERGENCY_CONTEXT_TARGET_RATIO = 0.95;
@@ -21,7 +25,7 @@ export function pruneToolResults(messages: AgentMessage[], contextWindow: number
 	});
 }
 
-export function truncateContextMessages(messages: AgentMessage[]): AgentMessage[] {
+function truncateContextMessages(messages: AgentMessage[]): AgentMessage[] {
 	const toolResults = messages
 		.filter((message) => message.role === "toolResult")
 		.map((message) => ({ content: message.content, details: undefined }));

@@ -47,7 +47,7 @@ describe("Cursor CLI OAuth provider settings cache", () => {
 
 	it("#given an unchanged settings file #when the loader is called repeatedly #then SettingsManager.create runs once, not per call", () => {
 		const N = 5;
-		for (let i = 0; i < N; i++) loadCursorCliOauthProviderSettingsFromDisk(cwd);
+		for (let i = 0; i < N; i++) loadCursorCliOauthProviderSettingsFromDisk(cwd, true);
 
 		expect(createSpy.mock.calls.length).toBeGreaterThanOrEqual(1);
 		// The loader caches by (cwd, file content revision); unchanged files must not create
@@ -57,14 +57,14 @@ describe("Cursor CLI OAuth provider settings cache", () => {
 	});
 
 	it("#given a rewritten settings file #when the loader runs again #then the cache invalidates and create runs", () => {
-		loadCursorCliOauthProviderSettingsFromDisk(cwd);
+		loadCursorCliOauthProviderSettingsFromDisk(cwd, true);
 		const before = createSpy.mock.calls.length;
 
 		writeFileSync(
 			settingsPath,
 			JSON.stringify({ cursorCliOauthProvider: { enabled: false, pinnedAccount: "second" } }),
 		);
-		const result = loadCursorCliOauthProviderSettingsFromDisk(cwd);
+		const result = loadCursorCliOauthProviderSettingsFromDisk(cwd, true);
 
 		expect(createSpy.mock.calls.length).toBeGreaterThan(before);
 		expect(result.pinnedAccount).toBe("second");

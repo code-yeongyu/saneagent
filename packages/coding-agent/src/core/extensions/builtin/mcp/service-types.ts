@@ -78,18 +78,18 @@ export type McpWireStatusSnapshot = {
 	readonly servers: readonly McpWireStatusServer[];
 };
 
-export type McpSessionContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted"> & {
+export type McpSessionContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted" | "refreshProjectTrust"> & {
 	ui?: ExtensionUIContext;
 	/** False on a context whose host offers no UI: its `ui` never collects a form (print mode, headless hosts). */
 	hasUI?: boolean;
 	mode?: ExtensionContext["mode"];
 	/**
 	 * Session history access, present on the real ExtensionContext. Only
-	 * getEntries is needed (attach-time promotion rehydration); keeping the
-	 * requirement narrow lets tests pass a two-line fake.
+	 * getEntries is required; the real session's reduceHistory lets promotion replay reuse its marker index instead
+	 * of rereading the history. Keeping the requirement narrow lets tests pass a two-line fake.
 	 */
 	sessionManager?: Pick<ExtensionContext["sessionManager"], "getEntries"> &
-		Partial<Pick<ExtensionContext["sessionManager"], "getSessionId">>;
+		Partial<Pick<ExtensionContext["sessionManager"], "getSessionId" | "reduceHistory">>;
 	/**
 	 * Extension-declared MCP servers. Read on every attach so reattach/reload
 	 * paths pick up the current declarations without caching them in the MCP
@@ -133,6 +133,10 @@ export interface McpServerSnapshot {
 	generation: number | null;
 	pid: number | null;
 	lastError: string | null;
+	/** Why an `invalid` entry never connects (X-7); null otherwise. */
+	problem: string | null;
+	/** Tools the server lists that the latest catalog leaves out because their schema cannot be offered. */
+	skippedTools: string[];
 	uptimeMs: number | null;
 	counters: McpServerCounters;
 }

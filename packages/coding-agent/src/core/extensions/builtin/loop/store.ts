@@ -14,7 +14,6 @@
 
 import {
 	createSidecarStore,
-	encodedSessionId as encodeSidecarSessionId,
 	InvalidSidecarStoreError,
 	type SidecarStore,
 	type SidecarStoreRef,
@@ -70,33 +69,23 @@ export class UnsupportedLoopStoreVersionError extends UnsupportedSidecarStoreVer
 /** Mutation callback. May be async; its result becomes the next persisted state. */
 export type LoopStateMutation = (current: LoopState) => LoopState | Promise<LoopState>;
 
-const stores = new Map<string, SidecarStore<LoopState>>();
-
-export function encodedSessionId(ref: LoopStoreRef): string {
-	return encodeSidecarSessionId(ref.sessionId);
-}
-
 export function loopStateFilePath(ref: LoopStoreRef): string {
 	return sidecarFilePath(ref);
 }
 
-export function emptyLoopState(sessionId: string): LoopState {
+function emptyLoopState(sessionId: string): LoopState {
 	return { version: LOOP_STATE_VERSION, sessionId, entries: {}, activeDynamicId: null, updatedAt: 0 };
 }
 
+/** A store keeps no state, so none is cached: a host holds nothing per session it once served (senpi#8522). */
 function storeFor(ref: LoopStoreRef): SidecarStore<LoopState> {
-	const filePath = loopStateFilePath(ref);
-	const existing = stores.get(filePath);
-	if (existing !== undefined) return existing;
-	const store = createSidecarStore<LoopState>({
+	return createSidecarStore<LoopState>({
 		baseDir: ref.baseDir,
 		sessionId: ref.sessionId,
 		version: LOOP_STATE_VERSION,
 		tempPrefix: "loop",
 		parse: parseLoopPayload,
 	});
-	stores.set(filePath, store);
-	return store;
 }
 
 function remapLoopStoreError(error: unknown): never {
@@ -131,14 +120,6 @@ export async function loadLoopState(ref: LoopStoreRef): Promise<LoopState> {
 }
 
 /**
- * Last successfully loaded or written state for this ref, for synchronous consumers
- * (status line, tick attribution). Undefined until the store has been touched.
- */
-export function snapshotLoopState(ref: LoopStoreRef): LoopState | undefined {
-	return storeFor(ref).snapshot();
-}
-
-/**
  * Serializes read-modify-write cycles through a per-file promise tail so command,
  * timer, tool, and lifecycle writes cannot interleave and lose an update.
  */
@@ -151,11 +132,6 @@ export function mutateLoopState(ref: LoopStoreRef, mutation: LoopStateMutation):
 /** Persists a complete state atomically. Prefer {@link mutateLoopState} for updates. */
 export async function writeLoopState(ref: LoopStoreRef, state: LoopState): Promise<void> {
 	await storeFor(ref).write(state);
-}
-
-/** Drops cached snapshots; used when a session ends or tests reset global state. */
-export function clearLoopStateSnapshot(ref: LoopStoreRef): void {
-	storeFor(ref).clear();
 }
 
 function parseLoopPayload(raw: unknown, ref: SidecarStoreRef): LoopState {
