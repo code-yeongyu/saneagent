@@ -78,8 +78,8 @@
       "packages/ai/src/api/cursor-agent.ts": ["CURSOR_API_URL", "CURSOR_CLIENT_VERSION", "CURSOR_STREAM_HEALTH_FAIL_THRESHOLD_MS", "CURSOR_STREAM_HEALTH_HEARTBEAT_ONLY_THRESHOLD_MS", "CURSOR_TURN_END_DRAIN_TIMEOUT_MS", "buildCursorHistoryWireBytesForTest", "flushOpenToolCalls", "handleServerMessage", "mapH2TransportError", "measureCursorHistorySerializedBytes", "measureCursorModelInputSerializedBytes", "processInteractionUpdate", "sanitizeCursorToolSchema", "synthesizeCursorExecToolCall"],
       // pre-existing at origin main aceb1cc1d9: unused exports piOutputText, piTruncation
       "packages/ai/src/api/cursor-agent/exec-modern.ts": ["piOutputText", "piTruncation"],
-      // pre-existing at origin main aceb1cc1d9: unused exports buildCursorSystemPromptJsons, buildCursorHistoryForTest, buildCursorHistoryWireBytesForTest
-      "packages/ai/src/api/cursor-agent/measure.ts": ["buildCursorHistoryForTest", "buildCursorHistoryWireBytesForTest", "buildCursorSystemPromptJsons"],
+      // pre-existing at origin main aceb1cc1d9: unused exports buildCursorHistoryForTest, buildCursorHistoryWireBytesForTest
+      "packages/ai/src/api/cursor-agent/measure.ts": ["buildCursorHistoryForTest", "buildCursorHistoryWireBytesForTest"],
       // pre-existing at origin main aceb1cc1d9: unused exports buildRequestedModelFields
       "packages/ai/src/api/cursor-agent/reasoning-params.ts": ["buildRequestedModelFields"],
       // pre-existing at origin main aceb1cc1d9: unused exports MAX_CURSOR_CONVERSATION_ROTATION_RECORDS

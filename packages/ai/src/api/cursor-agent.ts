@@ -20,7 +20,11 @@ import { createHash, randomUUID } from "node:crypto";
 import * as http2 from "node:http2";
 import { create, fromBinary, fromJson, type JsonValue as PbJsonValue, toBinary, toJson } from "@bufbuild/protobuf";
 import { ValueSchema } from "@bufbuild/protobuf/wkt";
-import { CURSOR_COMPOSER_PROMPT, isCursorComposerModel } from "../cursor/composer-prompt.ts";
+import {
+	buildCursorOperatingPrefix,
+	CURSOR_MCP_PROVIDER_IDENTIFIER,
+	CURSOR_NATIVE_TOOL_NAMES,
+} from "../cursor/composer-prompt.ts";
 import { cursorDiscoveredInput } from "../cursor/model-input.ts";
 import { calculateCost } from "../models.ts";
 import { registerSessionResourceCleanup } from "../session-resources.ts";
@@ -4054,13 +4058,6 @@ function readCursorBlob(blobStore: Map<string, Uint8Array>, blobId: Uint8Array):
 	return data;
 }
 
-/**
- * Local tools Cursor already drives natively over the exec channel, so
- * advertising them again as MCP tools would give the model two ways to call
- * the same thing.
- */
-const CURSOR_NATIVE_TOOL_NAMES = new Set(["bash", "read", "write", "delete", "ls", "grep", "todo"]);
-
 /** Strip TypeBox symbol metadata down to a plain JSON Schema document. */
 function toolParametersToJsonSchema(tool: Tool): unknown {
 	try {
@@ -4112,7 +4109,7 @@ export function buildMcpToolDefinitions(tools: Tool[] | undefined): McpToolDefin
 		return create(McpToolDefinitionSchema, {
 			name: tool.name,
 			description: tool.description || "",
-			providerIdentifier: "pi-agent",
+			providerIdentifier: CURSOR_MCP_PROVIDER_IDENTIFIER,
 			toolName: tool.name,
 			inputSchema,
 		});
@@ -4215,19 +4212,25 @@ function findLastUserMessageIndex(messages: Message[]): number {
  * prompt is provided, returns a single default greeting so we never emit an
  * empty `rootPromptMessagesJson` head.
  *
- * Composer models get their operating prefix as its own leading blob rather
- * than concatenated into the host prompt, so Cursor's per-blob prompt cache
- * keeps the prefix stable while the host prompt changes underneath it.
+ * The operating prefix (the tool map built from `tools`, plus Composer's
+ * operating rules) goes in its own leading blob rather than concatenated into
+ * the host prompt, so Cursor's per-blob prompt cache keeps the prefix stable
+ * while the host prompt changes underneath it.
  */
-export function buildCursorSystemPromptJsons(systemPrompt: string | undefined, modelId?: string): string[] {
+export function buildCursorSystemPromptJsons(
+	systemPrompt: string | undefined,
+	modelId?: string,
+	tools: readonly Tool[] = [],
+): string[] {
 	const trimmed = systemPrompt?.trim();
 	const host = trimmed
 		? [JSON.stringify({ role: "system", content: trimmed })]
 		: [JSON.stringify({ role: "system", content: "You are a helpful assistant." })];
-	if (modelId !== undefined && isCursorComposerModel(modelId)) {
-		return [JSON.stringify({ role: "system", content: CURSOR_COMPOSER_PROMPT }), ...host];
-	}
-	return host;
+	const prefix = buildCursorOperatingPrefix(
+		modelId,
+		tools.map((tool) => tool.name),
+	);
+	return prefix === undefined ? host : [JSON.stringify({ role: "system", content: prefix }), ...host];
 }
 
 /**
@@ -4354,7 +4357,7 @@ function createCursorToolCallStep(toolCall: ToolCall, result: ToolResultMessage 
 			name: toolCall.name,
 			args: encodeCursorMcpArguments(toolCall),
 			toolCallId: toolCall.id,
-			providerIdentifier: "pi-agent",
+			providerIdentifier: CURSOR_MCP_PROVIDER_IDENTIFIER,
 			toolName: toolCall.name,
 		}),
 		...(result ? { result: createCursorMcpResult(result) } : {}),
@@ -4585,7 +4588,7 @@ async function buildGrpcRequest(
 }> {
 	const blobStore = state.blobStore;
 
-	const systemPromptIds = buildCursorSystemPromptJsons(request.systemPrompt, model.id).map((json) =>
+	const systemPromptIds = buildCursorSystemPromptJsons(request.systemPrompt, model.id, request.tools).map((json) =>
 		storeCursorBlob(blobStore, new TextEncoder().encode(json)),
 	);
 
