@@ -94,4 +94,15 @@ describe("formatPromptTemplateInvocation", () => {
 			"hello world test hello world test",
 		);
 	});
+
+	// senpi#8542: arguments are user text; `$`-sequences and placeholder names in them are inserted literally.
+	it.each(["$&", "$'", "$`", "$$", "$1", "$@", "$ARGUMENTS", "$" + "{@:1}"])(
+		"inserts an argument containing %s literally in every placeholder",
+		(arg) => {
+			const content = "[$1] [$" + "{@:1}] [$@] [$ARGUMENTS]";
+			expect(formatPromptTemplateInvocation({ name: "one", content }, [arg])).toBe(
+				`[${arg}] [${arg}] [${arg}] [${arg}]`,
+			);
+		},
+	);
 });

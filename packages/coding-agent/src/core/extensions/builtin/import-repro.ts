@@ -222,7 +222,7 @@ function rewriteSessionCwd(raw: string, sourceCwd: string, targetCwd: string): s
 			new RegExp(`/[A-Za-z]/(?:[^"\\r\\n])*?${escapedName}`, "g"),
 		];
 		for (const pattern of windowsPathPatterns) {
-			rewritten = rewritten.replace(pattern, target);
+			rewritten = rewritten.replace(pattern, () => target);
 		}
 	}
 
