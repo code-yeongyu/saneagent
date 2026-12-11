@@ -6818,6 +6818,10 @@
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
 		},
+		"packages/coding-agent/src/core/mcp-mrtr-presentations.ts#presentationChanges": {
+			"class": "per-copy-safe",
+			"reason": "listener or subscriber set; subscribers register with the copy whose module emits"
+		},
 		"packages/coding-agent/src/core/mcp-mrtr-presentations.ts#presentations": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
