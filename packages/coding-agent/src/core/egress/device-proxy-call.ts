@@ -14,7 +14,7 @@ import type { Api, AssistantMessageEvent, AssistantMessageEventStream, Model } f
 import type { EgressLedger } from "./ledger.ts";
 import type { EgressCallRow } from "./ledger-schema.ts";
 import { failureMessage, idleTimeoutText, storedRequestJson } from "./device-proxy-request.ts";
-import type { Abortion, EgressClock, StepWaits, WaitConditionSource } from "./device-proxy-waits.ts";
+import { type EgressClock, type StepWaits, untilAborted, type WaitConditionSource } from "./device-proxy-waits.ts";
 import type { SignedPlacementClaim } from "./placement-claim.ts";
 import type {
 	ProviderCallChannel,
@@ -50,8 +50,6 @@ export interface CallContext {
 	readonly clock: EgressClock;
 	readonly bounds: DeviceRouteBounds;
 	readonly signal: AbortSignal;
-	/** The egress's own abort registry (one listener per signal). */
-	readonly abortion: Abortion;
 	readonly claim: () => Promise<SignedPlacementClaim>;
 	/** The row a user abort must cancel; kept current as `hooked` and `ended` replace it. */
 	readonly live: { row: EgressCallRow | undefined };
@@ -68,7 +66,6 @@ export async function followCall(
 	const { channel, ledger, out, signal } = ctx;
 	const deviceId = initial.deviceId;
 	if (deviceId === undefined) throw new Error(`egress_call ${initial.callId} has no device`);
-	const aborted = ctx.abortion(signal);
 	let row = initial;
 	ctx.live.row = row;
 	let lastSeq = 0;
@@ -78,7 +75,6 @@ export async function followCall(
 	let pending: Promise<IteratorResult<Frame>> | undefined;
 	/** The events stream ended before the terminal frame: only the timed probe can move the call on until it re-attaches. */
 	let streamEnded = false;
-	const parked = new Promise<never>(() => {});
 	const close = (stream: AsyncIterator<Frame>): void => {
 		stream.return?.().catch(() => {});
 	};
@@ -143,10 +139,10 @@ export async function followCall(
 	};
 	const query = async (): Promise<CallOutcome | undefined> =>
 		onReply(
-			await Promise.race([
+			await untilAborted(
 				channel.result({ t: "provider.call.result", callId: row.callId, claim: await ctx.claim() }),
-				aborted,
-			]),
+				signal,
+			),
 		);
 	const probe = async (): Promise<CallOutcome | undefined> => {
 		if (ctx.offlineFor(deviceId) >= ctx.bounds.resumeWindowMs) {
@@ -162,19 +158,20 @@ export async function followCall(
 	};
 
 	const follow = async (): Promise<CallOutcome> => {
-		if ("start" in begin) await Promise.race([channel.start(begin.start), aborted]);
+		if ("start" in begin) await untilAborted(channel.start(begin.start), signal);
 		else {
 			const resumed = await query();
 			if (resumed) return resumed;
 		}
 		for (;;) {
-			const reading = streamEnded ? parked : (pending ??= frames.next());
 			const sleeper = new AbortController();
-			const tick = ctx.clock.sleep(ctx.bounds.idleMs / 2, sleeper.signal).then(
-				() => "probe" as const,
-				() => parked,
+			const tick = ctx.clock.sleep(ctx.bounds.idleMs / 2, sleeper.signal).then(() => "probe" as const);
+			// Every contender lives only as long as this iteration; the call's abort is waited per iteration
+			// (senpi#8522). An ended events stream leaves only the probe to wait for.
+			const next = await untilAborted(
+				streamEnded ? tick : Promise.race([(pending ??= frames.next()), tick]),
+				signal,
 			);
-			const next = await Promise.race([reading, tick, aborted]);
 			sleeper.abort();
 			if (next === "probe") {
 				const outcome = await probe();
