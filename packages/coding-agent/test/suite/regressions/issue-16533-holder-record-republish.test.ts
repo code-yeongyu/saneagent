@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync, unlinkSync, watch } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { republishLostHolderRecords } from "../../../src/core/session-holder-republish.ts";
@@ -75,6 +75,24 @@ describe("issue 16533: a live holder re-publishes a record another process remov
 		expect(await republishLostHolderRecords()).toBe(0);
 		expect(existsSync(dirname(sessionFile))).toBe(false);
 		hold.release();
+	});
+
+	it("keeps a write failure for one record inside the repair and still restores the others", async () => {
+		const first = heldSession();
+		const second = heldSession();
+		const blocked = await holdSessionFile(first.sessionFile, SESSION_ID, { cwd: first.cwd, expectExisting: true });
+		const healthy = await holdSessionFile(second.sessionFile, SESSION_ID, { cwd: second.cwd, expectExisting: true });
+		const blockedRoot = join(dirname(first.sessionFile), "session-holders");
+		rmSync(blockedRoot, { recursive: true, force: true });
+		writeFileSync(blockedRoot, "not a directory");
+		rmSync(join(dirname(second.sessionFile), "session-holders"), { recursive: true, force: true });
+
+		await expect(republishLostHolderRecords()).resolves.toBe(1);
+
+		expect((await liveSessionHolders(second.sessionFile, SESSION_ID)).map(({ pid }) => pid)).toEqual([process.pid]);
+		rmSync(blockedRoot, { force: true });
+		blocked.release();
+		healthy.release();
 	});
 
 	it("never re-publishes a record after its hold is released", async () => {

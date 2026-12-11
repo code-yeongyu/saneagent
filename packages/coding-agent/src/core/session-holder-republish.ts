@@ -67,16 +67,27 @@ async function putBack(record: string, { holderDir, identity }: HeldRecord): Pro
 export async function republishLostHolderRecords(): Promise<number> {
 	let restored = 0;
 	for (const [record, held] of [...heldRecords]) {
-		const content = await readIfPresent(record);
-		if (content !== undefined) {
-			if (content !== held.identity) stopKeepingHolderRecord(record);
-			continue;
-		}
-		if (!heldRecords.has(record) || !(await putBack(record, held))) continue;
-		restored += 1;
-		watchPath(held.holderDir, record);
+		// One record that cannot be read or written back (a full disk, a file where its directory was) must neither stop
+		// the others from being restored nor escape into the holding process.
+		const outcome = await repairOne(record, held).catch((cause: unknown) => {
+			process.stderr.write(`senpi session holder record ${record} could not be put back: ${String(cause)}\n`);
+			return false;
+		});
+		if (outcome) restored += 1;
 	}
 	return restored;
+}
+
+/** Puts `record` back when it is missing; true when it was restored. */
+async function repairOne(record: string, held: HeldRecord): Promise<boolean> {
+	const content = await readIfPresent(record);
+	if (content !== undefined) {
+		if (content !== held.identity) stopKeepingHolderRecord(record);
+		return false;
+	}
+	if (!heldRecords.has(record) || !(await putBack(record, held))) return false;
+	watchPath(held.holderDir, record);
+	return true;
 }
 
 function schedulePutBack(): void {
