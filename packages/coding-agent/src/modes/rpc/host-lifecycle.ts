@@ -55,7 +55,7 @@ import {
 	supervisorSender,
 } from "./host-lifecycle-shutdown.ts";
 import { startSupervisorTicker } from "./host-lifecycle-ticker.ts";
-import { errorMessage, writeHostReady, writeStderrLine } from "./host-supervisor-log.ts";
+import { errorMessage, installHostLogPrefix, writeHostReady, writeStderrLine } from "./host-supervisor-log.ts";
 import { RpcPublicEndpoint } from "./rpc-public-key.ts";
 import { PUBLIC_SOCKET_IDENTITY_FILE, statSocketIdentity, writeSocketIdentityFile } from "./socket-ownership.ts";
 
@@ -95,6 +95,7 @@ export async function runHostSupervisor(launch: SupervisorLaunch): Promise<void>
 	// (the hidden supervisor route, with no ensure behind it) names itself so its child agrees.
 	const told = process.env[HOST_INSTANCE_ID_ENV];
 	const instanceId = told !== undefined && told.trim() !== "" ? told : randomUUID();
+	installHostLogPrefix(instanceId);
 	const generation = generationPaths(paths, instanceId);
 	// A direct launch registers its own endpoint; an ensured one finds it registered. Neither recreates a collected
 	// endpoint directory (senpi#7564): a generation that cannot be made inside a registered endpoint fails startup.
