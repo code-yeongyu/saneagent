@@ -1003,18 +1003,23 @@ export class AuthStorage implements CredentialStore {
 	 * `takeReplacement`, so no credential disappears without the user being told where it went.
 	 */
 	set(provider: string, credential: Credential): CredentialReplacement | undefined {
-		return this.writeLocked((content) => {
+		let nextData: AuthStorageData | undefined;
+		const replacement = this.writeLocked((content) => {
 			const currentData = this.parseStorageData(content);
-			const replacement = this.noteReplacement(provider, currentData[provider], credential, content);
+			const noted = this.noteReplacement(provider, currentData[provider], credential, content);
 			const next = stampLogin(
 				appendLoginSlot(currentData[provider], credential, undefined, {
 					accountIdentity: this.oauthAuth(provider)?.accountIdentity,
 				}),
 			);
-			const nextData = { ...currentData, [provider]: next };
-			this.data = nextData;
-			return { result: replacement, next: JSON.stringify(nextData, null, 2) };
+			nextData = { ...currentData, [provider]: next };
+			return { result: noted, next: JSON.stringify(nextData, null, 2) };
 		});
+		// Adopt in memory only after the write lands (senpi#8172): a failed
+		// write must leave memory matching disk.
+		if (nextData !== undefined) this.data = nextData;
+		if (replacement !== undefined) this.replacements.set(provider, replacement);
+		return replacement;
 	}
 
 	/** The last replacement a login made for this provider, once; the caller shows it to the user. */
@@ -1072,17 +1077,18 @@ export class AuthStorage implements CredentialStore {
 		const replacement: CredentialReplacement = backupPath
 			? { replaced: previous.type, backupPath }
 			: { replaced: previous.type };
-		this.replacements.set(provider, replacement);
+		// Registration is the caller's, after its write lands (senpi#8172).
 		return replacement;
 	}
 
 	remove(provider: string): void {
+		let nextData: AuthStorageData | undefined;
 		this.writeLocked((content) => {
-			const nextData = { ...this.parseStorageData(content) };
+			nextData = { ...this.parseStorageData(content) };
 			for (const key of providerKeySpellings(provider)) delete nextData[key];
-			this.data = nextData;
 			return { result: undefined, next: JSON.stringify(nextData, null, 2) };
 		});
+		if (nextData !== undefined) this.data = nextData;
 	}
 
 	listSlots(provider: string): CredentialSlot[] {
@@ -1091,32 +1097,34 @@ export class AuthStorage implements CredentialStore {
 
 	/** Adding a new slot is a sign-in and stamps a fresh `loginId`; updating an existing slot keeps it (senpi#4099). */
 	setSlot(provider: string, slot: CredentialSlot): void {
+		let nextData: AuthStorageData | undefined;
 		this.writeLocked((content) => {
 			const currentData = this.parseStorageData(content);
 			const current = currentData[provider] as PooledCredential | undefined;
 			const upserted = upsertSlot(current, slot);
 			const adds = !listSlots(current).some((existing) => existing.name === slot.name);
 			const next = adds ? stampLogin(upserted) : upserted;
-			const nextData = { ...currentData, [provider]: next };
-			this.data = nextData;
+			nextData = { ...currentData, [provider]: next };
 			return { result: undefined, next: JSON.stringify(nextData, null, 2) };
 		});
+		if (nextData !== undefined) this.data = nextData;
 	}
 
 	removeSlot(provider: string, name: string): void {
+		let nextData: AuthStorageData | undefined;
 		this.writeLocked((content) => {
 			const currentData = this.parseStorageData(content);
 			const key = storedProviderKey(currentData, provider);
 			const next = key === undefined ? undefined : removeSlot(currentData[key], name);
-			const nextData = { ...currentData };
+			nextData = { ...currentData };
 			if (next === undefined) {
 				for (const spelling of providerKeySpellings(provider)) delete nextData[spelling];
 			} else if (key !== undefined) {
 				nextData[key] = next;
 			}
-			this.data = nextData;
 			return { result: undefined, next: JSON.stringify(nextData, null, 2) };
 		});
+		if (nextData !== undefined) this.data = nextData;
 	}
 
 	/** A signed-out registration stays stored for re-login but is not a credential the provider has (senpi#6884). */
@@ -1261,6 +1269,7 @@ export class AuthStorage implements CredentialStore {
 	): Promise<Credential | undefined> {
 		let latestData = this.readState.data;
 		let revision: string | undefined;
+		let replacement: CredentialReplacement | undefined;
 		const result = await this.storage.withLockAsync(async (content) => {
 			const currentData = this.parseStorageData(content);
 			// Read through the same spelling fallback as reads (senpi#6644): a credential an older build stored under a
@@ -1275,7 +1284,7 @@ export class AuthStorage implements CredentialStore {
 				return { result: current };
 			}
 
-			this.noteReplacement(provider, current, next, content);
+			replacement = this.noteReplacement(provider, current, next, content);
 			const merged: AuthStorageData = { ...currentData, [key]: next };
 			// A sign-out also signs out a shadowed duplicate under another spelling, so no live session token stays on
 			// disk behind it: all of it after a full sign-out, the same accounts after a one-account sign-out.
@@ -1293,6 +1302,7 @@ export class AuthStorage implements CredentialStore {
 			latestData = merged;
 			return { result: next, next: JSON.stringify(merged, null, 2) };
 		}, options);
+		if (replacement !== undefined) this.replacements.set(provider, replacement);
 		this.updateReadState(latestData, revision);
 		return result;
 	}
