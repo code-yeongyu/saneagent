@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { chmod, lstat, mkdir, open, opendir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
@@ -235,6 +235,12 @@ export function removeToolMedia(scope: ToolMediaScope): void {
 	const root = toolMediaRoot(scope);
 	makeTreeWritable(root);
 	rmSync(root, { recursive: true, force: true });
+}
+
+/** Moves the session's media directory out of the store (the session budget is measured on disk). A refused move leaves it intact. */
+export function trashToolMedia(scope: ToolMediaScope, moveToTrash: (root: string) => void): void {
+	const root = toolMediaRoot(scope);
+	if (existsSync(root)) moveToTrash(root);
 }
 
 function makeTreeWritable(path: string): void {

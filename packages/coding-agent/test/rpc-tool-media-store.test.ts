@@ -6,6 +6,7 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	statSync,
 	symlinkSync,
@@ -24,6 +25,7 @@ import {
 	type ToolMediaScope,
 	toolMediaPersister,
 	toolMediaScopeOfSessionFile,
+	trashToolMedia,
 } from "../src/modes/rpc/tool-media-store.ts";
 
 const SESSION_ID = "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001";
@@ -61,6 +63,21 @@ async function omitInlineMedia(record: object, persist: AsyncMediaPersister): Pr
 }
 
 describe("tool image persistence", () => {
+	it("frees the session budget only when the media directory leaves the store", async () => {
+		const limits = { perImage: 64, perSession: 64 };
+		const put = (seed: number) =>
+			persistToolImage(scope, { toolCallId: `call_${seed}`, contentIndex: 0 }, png(seed).block, limits);
+		expect(await put(1)).toHaveProperty("path");
+		expect(() =>
+			trashToolMedia(scope, () => {
+				throw new Error("refused");
+			}),
+		).toThrow("refused");
+		expect(await put(2)).toEqual({ unavailableReason: "session_limit" });
+		trashToolMedia(scope, (root) => renameSync(root, join(sessionDir, "trashed-media")));
+		expect(await put(3)).toHaveProperty("path");
+	});
+
 	it("stores the original bytes before the placeholder naming them exists", async () => {
 		const { bytes, block } = png(7);
 		let existedWhenReported = false;
