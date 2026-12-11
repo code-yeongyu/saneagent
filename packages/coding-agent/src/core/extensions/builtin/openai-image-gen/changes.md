@@ -1,3 +1,39 @@
+## 2026-12-08 - OpenAI image-gen routing authenticates as the session's account (senpi#2210)
+
+### What changed
+
+- `index.ts` passes `sessionId: <this session>` to `getApiKeyAndHeaders`, so the key sent belongs to the account the session's own turns use instead of the flat credential.
+
+### Why
+
+- See "The credential-resolver port carries the session id" in `src/core/changes.md`.
+
+### Why an extension could not handle it
+
+- This is the builtin's own auth call.
+
+### Expected merge conflict zones
+
+- LOW: the single `getApiKeyAndHeaders` call.
+
+## 2026-12-05 - Arm the native bypass for the session that decided it (senpi#5674)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/openai-image-gen/index.ts`: `refresh` and `session_shutdown` set and clear the bypass for `ctx.sessionManager` instead of the whole process.
+
+### Why
+
+- senpi#5674: the arbitration `state` was already per session, but the bypass it published was process-global, so one session's model disabled `generate_image` for another.
+
+### Why an extension could not handle it
+
+- The arbitration and the bypass it publishes belong to this builtin.
+
+### Expected merge conflict zones
+
+- LOW: the two `setNativeBypass` calls.
+
 ## 2026-09-30 - Native images on ChatGPT subscriptions
 
 ### What changed

@@ -86,6 +86,7 @@ function createExtensionHarness() {
 				fg: (_color: string, text: string) => text,
 			},
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 	const api = {
 		registerCommand(name: string, definition: { handler: CommandHandler }) {

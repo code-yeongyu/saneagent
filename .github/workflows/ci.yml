@@ -303,6 +303,9 @@ jobs:
       # the PR head and its own commits, so fetch both at growing depths until their merge base is in the local graph. A
       # plain --depth, not --shallow-exclude: refetching a PR head that merged the base after a --shallow-exclude fetch dies
       # with "error in object: unshallow", and the server can refuse --shallow-exclude for a stacked PR (senpi#4714).
+      # Outside a pull request (a dispatch of a branch) the history is the checked-out commit itself: fetch it at each depth
+      # too, or only the base deepens and HEAD stays one grafted commit with no merge base at any depth. A fork older than
+      # the deepest step falls back to --unshallow (senpi#8505).
       - name: Knip export coverage
         env:
           BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
@@ -313,9 +316,15 @@ jobs:
           if [ -n "$PR_NUMBER" ]; then
             refs+=("+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head")
             history=origin/pr-head
+          else
+            refs+=("$(git rev-parse HEAD)")
           fi
-          for depth in 1 64 256 1024 4096; do
-            git fetch --no-tags --depth="$depth" origin "${refs[@]}"
+          for depth in 1 64 256 1024 4096 unshallow; do
+            if [ "$depth" = unshallow ]; then
+              git fetch --no-tags --unshallow origin "${refs[@]}"
+            else
+              git fetch --no-tags --depth="$depth" origin "${refs[@]}"
+            fi
             git merge-base "origin/${BASE_REF}" "$history" > /dev/null && break
             echo "knip-export-coverage: no merge base of origin/${BASE_REF} and ${history} at depth ${depth}; fetching deeper (senpi#8360)"
           done
@@ -527,6 +536,16 @@ jobs:
           retention-days: 7
           if-no-files-found: error
           overwrite: true
+
+      # Scratch dirs (host logs, session files) that failed tests kept as evidence (senpi#8453).
+      - name: Upload kept test scratch
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coding-agent-test-artifacts-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: packages/coding-agent/test-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Workflow summary
         if: always()

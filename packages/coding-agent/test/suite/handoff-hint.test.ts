@@ -163,6 +163,7 @@ function harness(
 			await opts.withSession?.({ sendMessage: async (message: unknown) => record.sent.push(message) });
 			return { cancelled: false };
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext & ExtensionCommandContext;
 	async function fire(event: string, data: any = { type: event }) {
 		for (const handler of handlers.get(event) ?? []) await handler(data, ctx);

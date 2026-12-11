@@ -75,6 +75,7 @@ async function makeCtx(threadId = "thread-test", branchEntries: SessionEntry[] =
 			getSessionId: () => threadId,
 			getBranch: () => branchEntries,
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 
@@ -115,6 +116,7 @@ async function makeUiCtx(
 		...base,
 		hasUI: true,
 		ui: { notify: () => {}, select: async () => undefined, setStatus: onStatus },
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 
@@ -128,6 +130,7 @@ async function makeNotifyingCtx(
 		...base,
 		hasUI: true,
 		ui: { notify: (message: string) => notices.push(message), select: async () => undefined, setStatus: () => {} },
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 
@@ -890,6 +893,7 @@ describe("goal extension resume-on-restart prompt (codex parity)", () => {
 				},
 				setStatus: () => {},
 			},
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 	}
 

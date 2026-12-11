@@ -62,7 +62,7 @@ describe("reference disclosure boundaries", () => {
 				return {};
 			},
 		};
-		const connection = { state: "connected", client };
+		const connection = { state: "connected", client, admitRequest: async () => {} };
 		Reflect.apply(trackMcpResourceInterest, undefined, [
 			connection,
 			client,

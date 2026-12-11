@@ -5155,6 +5155,7 @@
      "pausedHeldInputCount": 0,
      "runPaused": false,
      "pause": {
+      "guardedResumeAdmission": 1,
       "pauseSeq": 0,
       "records": []
      },
@@ -5168,6 +5169,10 @@
      "sessionId": "<uuid:1>",
      "cwd": "<sandbox>/work",
      "projectTrusted": false,
+     "effectiveProjectTrust": {
+       "trusted": true,
+       "basis": "decided"
+     },
      "steering": [],
      "followUp": [],
      "ordered": [],

@@ -20,6 +20,7 @@ import {
 	fallbackHookSources,
 	type HooksSyncFs,
 	mergeTrustStates,
+	withoutUntrustedProjectHandlers,
 } from "./hook-state-cache.ts";
 import {
 	buildNotificationHookInput,
@@ -55,6 +56,7 @@ import {
 } from "./tool-adapter.ts";
 import { emptyHookTrustState } from "./trust.ts";
 import { FileHookStateStorage } from "./trust-storage.ts";
+import { notifyUntrustedProjectHooks } from "./untrusted-project-notice.ts";
 
 export { parseHookConfig } from "./schema.ts";
 export type {
@@ -82,8 +84,16 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 	const pendingPreToolContexts = new Map<string, readonly string[]>();
 	const stateCache = createHookStateCache(options);
 
-	const refreshState = (ctx: ExtensionContext) => stateCache.refreshIfChanged(ctx);
-	const refreshStateUncached = (ctx: ExtensionContext) => {
+	// Every dispatch reads the trust decision fresh first, so a trust withdrawn mid-turn is refused at the next hook.
+	const refreshTrust = async (ctx: ExtensionContext): Promise<void> => {
+		await ctx.refreshProjectTrust?.();
+	};
+	const refreshState = async (ctx: ExtensionContext) => {
+		await refreshTrust(ctx);
+		return stateCache.refreshIfChanged(ctx);
+	};
+	const refreshStateUncached = async (ctx: ExtensionContext) => {
+		await refreshTrust(ctx);
 		stateCache.invalidate();
 		return stateCache.refreshIfChanged(ctx);
 	};
@@ -118,13 +128,14 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 				ctx,
 			);
 			const sources = ctx.getLoadedHookSources?.() ?? fallbackHookSources(ctx.cwd);
-			const parsed = await loadHookConfigSourcesAsync(sources);
+			const projectTrusted = (await ctx.refreshProjectTrust?.()) ?? ctx.isProjectTrusted();
+			const parsed = withoutUntrustedProjectHandlers(await loadHookConfigSourcesAsync(sources), projectTrusted);
 			const handlers = parsed.executableHandlers.filter((handler) => handler.event === "Notification");
 			if (handlers.length === 0) return;
 			const storage = new FileHookStateStorage({ agentDir: sources.agentDir, cwd: sources.cwd });
 			const [globalTrust, projectTrust] = await Promise.all([
 				storage.readAsync("global"),
-				ctx.isProjectTrusted() ? storage.readAsync("project") : emptyHookTrustState(),
+				projectTrusted ? storage.readAsync("project") : emptyHookTrustState(),
 			]);
 			const result = await dispatchNotificationHookEvent({
 				cwd: ctx.cwd,
@@ -142,7 +153,8 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 	}
 
 	pi.on("session_start", async (event, ctx) => {
-		const state = refreshStateUncached(ctx);
+		const state = await refreshStateUncached(ctx);
+		notifyUntrustedProjectHooks(state.heldBack, ctx);
 		const input = buildSessionStartHookInput(event, ctx);
 		const result = await dispatchLifecycleHookEvent({
 			cwd: ctx.cwd,
@@ -159,7 +171,7 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 		if (event.source === "extension" || event.source === "session_control") return undefined;
 		stopLifecycle.resetTurn();
 		pendingPromptContexts.splice(0);
-		const state = refreshState(ctx);
+		const state = await refreshState(ctx);
 		const input = buildUserPromptHookInput({
 			cwd: ctx.cwd,
 			permissionMode: "default",
@@ -247,6 +259,7 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 
 	pi.on("tool_call", async (event, ctx) => {
 		pendingPreToolContexts.delete(event.toolCallId);
+		await refreshTrust(ctx);
 		const state = stateCache.forToolEvent(ctx);
 		// A runtime without a session (a hand, S27a) cannot give tool hooks their session input; with any configured it
 		// refuses the call rather than run the tool past them (fail-closed). Forwarding them to the session is S29's.
@@ -286,6 +299,7 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 		const preToolContexts = pendingPreToolContexts.get(event.toolCallId) ?? [];
 		pendingPreToolContexts.delete(event.toolCallId);
 		if (ctx.sessionManager === undefined) return undefined;
+		await refreshTrust(ctx);
 		const state = stateCache.forToolEvent(ctx);
 		const result = await dispatchHookEvent({
 			cwd: ctx.cwd,
@@ -303,7 +317,7 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 	});
 
 	pi.on("session_before_compact", async (event, ctx) => {
-		const state = refreshState(ctx);
+		const state = await refreshState(ctx);
 		const result = await dispatchLifecycleHookEvent({
 			cwd: ctx.cwd,
 			handlers: state.parsed.executableHandlers,
@@ -319,7 +333,7 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 
 	pi.on("session_compact", async (event, ctx) => {
 		if (!event.accepted) return undefined;
-		const state = refreshState(ctx);
+		const state = await refreshState(ctx);
 		const result = await dispatchLifecycleHookEvent({
 			cwd: ctx.cwd,
 			handlers: state.parsed.executableHandlers,

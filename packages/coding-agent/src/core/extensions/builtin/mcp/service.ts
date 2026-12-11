@@ -57,7 +57,7 @@ import type {
 	McpWireStatusSnapshot,
 	McpWireTool,
 } from "./service-types.ts";
-import { referenceRefusal, resolveSkillMcpServer } from "./skill-server.ts";
+import { referenceRefusal, resolveSkillMcpServer, untrustedSkillServerRefusal } from "./skill-server.ts";
 import type { SkillServerRegistration } from "./skills.ts";
 import {
 	MCP_ATTACH_SETTLE_TIMEOUT_MS,
@@ -67,6 +67,7 @@ import {
 	shouldRaceMcpStartup,
 	waitForMcpStartupRace,
 } from "./startup-race.ts";
+import { admitProjectServer } from "./project-trust-admission.ts";
 import { McpStartupWindows, type StartupWindowRelease } from "./startup-window.ts";
 import { safeTimer } from "./wrap.ts";
 import type { McpListedTool as ListedTool } from "./tool-contracts.ts";
@@ -207,6 +208,7 @@ export class McpService {
 			const sessionOptions: McpSessionOptions = {
 				...options,
 				agentDir: options.agentDir ?? getAgentDir(),
+				// The cached decision: no project server starts from this config without its own fresh read (`admit`).
 				projectTrusted: options.projectTrusted ?? ctx.isProjectTrusted(),
 			};
 			const config = loadMcpConfig({
@@ -518,6 +520,16 @@ export class McpService {
 				continue;
 			}
 			const project = decl.provenance === undefined ? decl.scope === "project" : decl.provenance.kind !== "user";
+			// A project skill of a project the person has not trusted starts no server at all, whatever it declares and
+			// whenever it declared it (senpi#8433): refused here on every turn's re-read, before any resolve or spawn.
+			if (project && !projectTrusted) {
+				const refusal = untrustedSkillServerRefusal(decl.skillName, name);
+				if (!this.#skillServerWarnings.has(refusal)) {
+					this.#skillServerWarnings.add(refusal);
+					warnings.push(refusal);
+				}
+				continue;
+			}
 			// The project environment policy materializes plain strings only, so a project skill server that declares a
 			// reference object is refused before any I/O, like an untrusted or remote one (senpi#3858).
 			const refused = project
@@ -539,14 +551,10 @@ export class McpService {
 							options: binding.options,
 							ui: this.#elicitationProviderFor(binding),
 							notice: (identity, names) => {
-								// An untrusted project keeps the skill's references literal (senpi#2345); keep that fix in
-								// the one notice instead of a generic withheld line (senpi#3796).
 								const message =
 									names.length === 0
 										? ""
-										: projectTrusted
-											? `Project MCP server ${name} (skill ${decl.skillName}) withheld ${names.length} environment name(s): ${names.join(", ")}.`
-											: `Skill '${decl.skillName}' MCP server '${name}': ${names.map((variable) => `\${${variable}}`).join(", ")} stays literal because the skill comes from an untrusted project; trust the project or move the server into your own mcp.json to expand it.`;
+										: `Project MCP server ${name} (skill ${decl.skillName}) withheld ${names.length} environment name(s): ${names.join(", ")}.`;
 								binding.pi.events?.emit("security_notice", {
 									category: "mcp-env-withheld",
 									path: identity,
@@ -1016,6 +1024,10 @@ export class McpService {
 					await this.#resyncToLiveSessions(owner);
 				},
 				session: options,
+				admit:
+					server.source === "project" || server.source === "claude"
+						? () => admitProjectServer(name, declarer.context)
+						: undefined,
 				elicitationEnabled: declarer.context.mode !== "print" && declarer.context.mode !== "json",
 				cwd: declarer.context.cwd,
 				ui: this.#elicitationProviderFor(declarer),

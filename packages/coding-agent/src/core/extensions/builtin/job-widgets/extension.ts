@@ -58,7 +58,9 @@ export default function jobWidgetsExtension(pi: ExtensionAPI): void {
 		ctx = startCtx;
 		sessionId = startCtx.sessionManager?.getSessionId?.();
 		if (sessionId === undefined) return;
-		const settingsManager = SettingsManager.create(startCtx.cwd, startCtx.agentDir);
+		const settingsManager = SettingsManager.create(startCtx.cwd, startCtx.agentDir, {
+			projectTrusted: startCtx.isProjectTrusted(),
+		});
 		const settings = settingsManager.getJobWidgetsSettings();
 		if (!settings.enabled) {
 			closeJobWidgetSession(sessionId);

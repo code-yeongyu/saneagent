@@ -66,6 +66,7 @@ const livenessCtx = {
 	mode: "tui",
 	hasPendingMessages: () => false,
 	sessionManager: { getBranch: () => [], getHeader: () => undefined, getSessionId: () => "s" },
+	isProjectTrusted: () => true,
 } as unknown as ExtensionContext;
 const livenessState = {
 	goal: null,

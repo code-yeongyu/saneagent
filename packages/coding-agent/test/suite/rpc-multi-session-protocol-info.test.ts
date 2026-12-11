@@ -61,6 +61,7 @@ describe("multi-session RPC protocol info", () => {
 					"external_admission_position", // senpi#7590: an admission receipt names its own pending position.
 					"delivery_notice", // senpi#7964: admit_external_message takes deliverAs "notice".
 					"resume_session",
+					"resume_session_guarded_admission_v1",
 					"stream_start_timeout_state", // state carries the effective provider stream-start timeout.
 					"attended",
 					"person_inputs",
@@ -96,6 +97,8 @@ describe("multi-session RPC protocol info", () => {
 					"move_session_status_landed_path", // senpi#6436: where an accepted move landed.
 					"move_session_status_writable", // senpi#6473: whether the landed copy can still be written.
 					"move_session_status_landing",
+					"release_session_expect_id",
+					"move_session_ownership",
 					"session_relocation",
 					"session_context",
 					"session_kind",

@@ -27,7 +27,7 @@ async function fakeRun(label, turns, budget, modelOverrides = {}) {
 	try {
 		writeMockModelsJson(setup.box.agentDir, { origin: proxy.origin, url: `${proxy.origin}/v1` }, API, modelOverrides);
 		const preset = API_PRESETS[API];
-		const args = ["--provider", preset.provider, "--model", preset.modelId, "--no-skills"];
+		const args = ["--provider", preset.provider, "--model", preset.modelId, "--no-skills", "--approve"];
 		args.push(...setup.extensions.flatMap((path) => ["--extension", path]));
 		const session = await driveSession({
 			setup,

@@ -844,12 +844,6 @@
 		{
 			"file": "src/core/settings-manager.ts",
 			"callee": "existsSync",
-			"symbol": "resolveSettingsSource",
-			"count": 2
-		},
-		{
-			"file": "src/core/settings-manager.ts",
-			"callee": "existsSync",
 			"symbol": "withPathLock",
 			"count": 3
 		},
@@ -899,6 +893,18 @@
 			"file": "src/core/trust-manager.ts",
 			"callee": "mkdirSync",
 			"symbol": "writeTrustFile",
+			"count": 1
+		},
+		{
+			"file": "src/core/trust-walk.ts",
+			"callee": "existsSync",
+			"symbol": "answerSync",
+			"count": 1
+		},
+		{
+			"file": "src/core/trust-walk.ts",
+			"callee": "lstatSync",
+			"symbol": "answerSync",
 			"count": 1
 		},
 		{

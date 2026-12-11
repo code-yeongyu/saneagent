@@ -185,7 +185,12 @@ describe("a linked git worktree inherits its main checkout's project trust", () 
 
 			const spy = promptSpy();
 			await expect(
-				resolveProjectTrusted({ cwd: outside, trustStore: store, projectTrustContext: spy.context }),
+				resolveProjectTrusted({
+					cwd: outside,
+					agentDir: join(scratch, "agent"),
+					trustStore: store,
+					projectTrustContext: spy.context,
+				}),
 			).resolves.toBe(false);
 			expect(spy.prompts).toHaveLength(1);
 		},
@@ -217,14 +222,24 @@ describe("a linked git worktree inherits its main checkout's project trust", () 
 
 		const untrusted = promptSpy();
 		await expect(
-			resolveProjectTrusted({ cwd: worktree, trustStore: store, projectTrustContext: untrusted.context }),
+			resolveProjectTrusted({
+				cwd: worktree,
+				agentDir: join(scratch, "agent"),
+				trustStore: store,
+				projectTrustContext: untrusted.context,
+			}),
 		).resolves.toBe(false);
 		expect(untrusted.prompts).toHaveLength(1);
 
 		await store.set(main, true);
 		const trusted = promptSpy();
 		await expect(
-			resolveProjectTrusted({ cwd: worktree, trustStore: store, projectTrustContext: trusted.context }),
+			resolveProjectTrusted({
+				cwd: worktree,
+				agentDir: join(scratch, "agent"),
+				trustStore: store,
+				projectTrustContext: trusted.context,
+			}),
 		).resolves.toBe(true);
 		expect(trusted.prompts).toEqual([]);
 	});

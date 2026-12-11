@@ -6,7 +6,7 @@ import { loadHookConfigSources } from "./config-loader.ts";
 import { emptyHookTrustState } from "./trust.ts";
 import { readHookTrustStateJson } from "./trust-state-json.ts";
 import { FileHookStateStorage } from "./trust-storage.ts";
-import type { HookTrustEntry, HookTrustState, ParsedHookConfig } from "./types.ts";
+import type { ExecutableHookHandler, HookTrustEntry, HookTrustState, ParsedHookConfig } from "./types.ts";
 
 export interface HooksSyncFs {
 	readonly existsSync: (path: string) => boolean;
@@ -16,8 +16,12 @@ export interface HooksSyncFs {
 
 export interface HookRuntimeSnapshot {
 	readonly parsed: ParsedHookConfig;
+	/** The project's own handlers an untrusted folder held back from `parsed`: what the person is told did not run. */
+	readonly heldBack: readonly ExecutableHookHandler[];
 	readonly trust: HookTrustState;
 	readonly storage: FileHookStateStorage;
+	/** The trust decision the snapshot was built under. */
+	readonly projectTrusted: boolean;
 }
 
 export interface HookStateCache {
@@ -53,6 +57,18 @@ export function fallbackHookSources(cwd: string): LoadedHookSources {
 		projectHookSourcePaths: [],
 		projectHooksPath: join(cwd, CONFIG_DIR_NAME, "hooks.json"),
 		runtimeHookSourcePaths: [],
+	};
+}
+
+/**
+ * The handlers an untrusted folder may run: none of its own. Project-scope handlers are dropped (with their diagnostics
+ * kept), so no hook trust entry, global or project, can vouch for a hook the folder's trust decision has not allowed.
+ */
+export function withoutUntrustedProjectHandlers(parsed: ParsedHookConfig, projectTrusted: boolean): ParsedHookConfig {
+	if (projectTrusted) return parsed;
+	return {
+		...parsed,
+		executableHandlers: parsed.executableHandlers.filter((handler) => handler.source.scope !== "project"),
 	};
 }
 
@@ -98,7 +114,7 @@ export function createHookStateCache(options: { readonly fs?: HooksSyncFs } = {}
 		if (cachedSnapshot !== undefined && cachedKey === key) {
 			return cachedSnapshot;
 		}
-		const parsed = loadHookConfigSources({
+		const loaded = loadHookConfigSources({
 			agentDir: sources.agentDir,
 			cwd: sources.cwd,
 			fileSystem: {
@@ -108,13 +124,12 @@ export function createHookStateCache(options: { readonly fs?: HooksSyncFs } = {}
 			},
 			globalHookSourcePaths: sources.globalHookSourcePaths,
 			globalHooksPath: sources.globalHooksPath,
-			globalSettingsHooks: sources.globalSettingsHooks,
 			preSessionHookSourcePaths: sources.preSessionHookSourcePaths,
 			projectHookSourcePaths: sources.projectHookSourcePaths,
 			projectHooksPath: sources.projectHooksPath,
-			projectSettingsHooks: sources.projectSettingsHooks,
 			runtimeHookSourcePaths: sources.runtimeHookSourcePaths,
 		});
+		const parsed = withoutUntrustedProjectHandlers(loaded, projectTrusted);
 		const storage = new FileHookStateStorage({ agentDir: sources.agentDir, cwd: sources.cwd });
 		const globalTrust = customFs
 			? readHookTrustStateJson(fs.readFileSync(join(sources.agentDir, "hooks-state.json")))
@@ -126,7 +141,8 @@ export function createHookStateCache(options: { readonly fs?: HooksSyncFs } = {}
 				: storage.read("project");
 		const rawTrust = mergeTrustStates(globalTrust, projectTrust);
 		const trust = filterMissingTrustSources(rawTrust, ctx);
-		const snapshot: HookRuntimeSnapshot = { parsed, trust, storage };
+		const heldBack = loaded.executableHandlers.filter((handler) => !parsed.executableHandlers.includes(handler));
+		const snapshot: HookRuntimeSnapshot = { parsed, heldBack, trust, storage, projectTrusted };
 		cachedKey = key;
 		cachedSnapshot = snapshot;
 		return snapshot;
@@ -140,7 +156,10 @@ export function createHookStateCache(options: { readonly fs?: HooksSyncFs } = {}
 			return snapshot;
 		},
 		forToolEvent(ctx) {
-			return turnSnapshot ?? refreshIfChanged(ctx);
+			if (turnSnapshot === undefined) return refreshIfChanged(ctx);
+			// A turn keeps its snapshot, except that a trust withdrawn during it drops the project's handlers at once.
+			if (turnSnapshot.projectTrusted && !ctx.isProjectTrusted()) turnSnapshot = refreshIfChanged(ctx);
+			return turnSnapshot;
 		},
 		endTurn() {
 			turnSnapshot = undefined;
@@ -184,7 +203,5 @@ function buildFingerprint(sources: LoadedHookSources, projectTrusted: boolean, f
 			parts.push(stat === undefined ? `${path}:missing` : `${path}:${stat.mtimeMs}:${stat.size}`);
 		}
 	}
-	if (sources.globalSettingsHooks !== undefined) parts.push(`g:${JSON.stringify(sources.globalSettingsHooks)}`);
-	if (sources.projectSettingsHooks !== undefined) parts.push(`p:${JSON.stringify(sources.projectSettingsHooks)}`);
 	return parts.join("\0");
 }

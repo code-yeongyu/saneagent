@@ -155,7 +155,7 @@ describe("Given a settings file with a problem", () => {
 		expect(notices).toEqual([]);
 	});
 
-	it("When the host cannot tell whether the project is trusted, then the session still starts without a warning", async () => {
+	it("When the host cannot tell whether the project is trusted, then the session still starts and the project file is reported as ignored", async () => {
 		const notices: string[] = [];
 		const ctx = context(
 			await projectWithSettings(JSON.stringify({ languages: { js: true, py: false, rb: false, jl: false } })),
@@ -165,7 +165,9 @@ describe("Given a settings file with a problem", () => {
 
 		await startSession(ctx);
 
-		expect(notices).toEqual([]);
+		expect(notices).toEqual([
+			expect.stringContaining("is ignored because this project is not trusted; it was not run"),
+		]);
 	});
 });
 
@@ -194,6 +196,18 @@ describe.skipIf(process.platform === "win32")(
 			await startSession(context(project.cwd, { hasUI: true, notify: (message) => notices.push(message) }, false));
 
 			expect(existsSync(project.ran)).toBe(false);
+			expect(notices).toEqual([
+				expect.stringContaining("is ignored because this project is not trusted; it was not run"),
+			]);
+		});
+
+		it("When the project is not trusted, then its codemode file's content is never read: only the ignored notice, no parse warning", async () => {
+			const project = await projectNamingInterpreter();
+			await writeFile(join(project.cwd, ".senpi", "codemode.json"), "{ this is not json");
+			const notices: string[] = [];
+
+			await startSession(context(project.cwd, { hasUI: true, notify: (message) => notices.push(message) }, false));
+
 			expect(notices).toEqual([
 				expect.stringContaining("is ignored because this project is not trusted; it was not run"),
 			]);

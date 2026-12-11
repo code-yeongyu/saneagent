@@ -1,6 +1,6 @@
 import { getAgentDir } from "../config.ts";
 import type { ExtensionFlag } from "../core/extensions/types.ts";
-import { hasTrustRequiringProjectResources, ProjectTrustStore } from "../core/trust-manager.ts";
+import { ProjectTrustStore } from "../core/trust-manager.ts";
 import { type Args, parseArgs, printHelp } from "./args.ts";
 import { type HelpFlagsScope, readHelpFlagsCache } from "./help-flags-cache.ts";
 
@@ -15,7 +15,6 @@ export function isPlainHelpRequest(parsed: Args): boolean {
  */
 export function resolveHelpProjectTrust(parsed: Args, cwd: string, agentDir: string): boolean {
 	if (parsed.projectTrustOverride !== undefined) return parsed.projectTrustOverride;
-	if (!hasTrustRequiringProjectResources(cwd)) return true;
 	return new ProjectTrustStore(agentDir).get(cwd) === true;
 }
 

@@ -240,7 +240,7 @@ function structuralAnswers(branch: SessionEntry[]) {
 		selection: getBranchSelection(branch, () => undefined),
 		paused: enginePauseSinceLastTurn(branch),
 		repetitive: settledRepetitiveTurnPause(branch),
-		restart: [restartHoldData(true, () => branch), restartRelease(holds, () => branch)],
+		restart: [restartHoldData(true, () => branch, true), restartRelease(holds, () => branch)],
 		goalGuard: goalGuardAfter(branch, null),
 		compaction: getLatestCompactionEntry(branch)?.id,
 		ownership: sessionOwnership(branch),

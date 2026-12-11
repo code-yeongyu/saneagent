@@ -14,6 +14,7 @@ import {
 	authorizeToolDispatch,
 	hasDispatchAuthorizer,
 } from "../../core/extensions/builtin/permission-system/dispatch.ts";
+import { classifyProjectPath } from "../../core/trust-gated-content.ts";
 import { getSavedProjectTrust, ProjectTrustStore } from "../../core/trust-manager.ts";
 import { createMissingFolders, PROJECT_FILE_MAX_BYTES } from "./project-file-path.ts";
 import { etagOf, ParentMoved, readStored, replaceAtomically } from "./project-file-store.ts";
@@ -84,9 +85,17 @@ function permissionDenied(reason: string): ProjectWriteRefusal {
 	return { ok: false, message: reason, errorCode: RPC_ERROR_PROJECT_FILE_PERMISSION_DENIED };
 }
 
+/**
+ * A folder whose trust is "vacuous" (nothing gated, nothing asked) may still receive content that is not trust-gated:
+ * instruction and rule files (`classifyProjectPath`). Anything gated waits for a decision.
+ */
+export function writableWithoutDecision(session: AgentSession, relative: string): boolean {
+	return session.settingsManager.getProjectTrustBasis() === "vacuous" && classifyProjectPath(relative) !== "gated";
+}
+
 export async function projectTrustedForWrite(session: AgentSession): Promise<boolean> {
 	const settings = session.settingsManager;
-	if (!settings.isProjectTrusted()) return false;
+	if (!(await settings.refreshProjectTrust())) return false;
 	if (settings.isProjectTrustLocked() || settings.isTrustFromFullAccess()) return true;
 	const store = new ProjectTrustStore(session.agentDir);
 	return (await getSavedProjectTrust(store, session.sessionManager.getCwd())) !== false;
@@ -132,7 +141,8 @@ export async function commitGuardedWrite(
 ): Promise<ProjectWriteRefusal | undefined> {
 	const fence = await authorizeWrite(session, write.absolute, write.content);
 	if (typeof fence !== "function") return fence;
-	if (!(await projectTrustedForWrite(session))) return notTrusted();
+	if (!(await projectTrustedForWrite(session)) && !writableWithoutDecision(session, write.relative))
+		return notTrusted();
 	const stored = write.missingFolders.length > 0 ? { kind: "missing" as const } : await readStored(write.absolute);
 	if (stored.kind === "refused") return notAllowed(write.relative);
 	if (stored.kind === "too_large") return tooLarge();

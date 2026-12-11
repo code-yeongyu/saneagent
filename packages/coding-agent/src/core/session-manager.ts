@@ -15,6 +15,7 @@ import { randomBytes, randomUUID } from "crypto";
 import {
 	appendFileSync,
 	closeSync,
+	constants,
 	existsSync,
 	mkdirSync,
 	openSync,
@@ -62,6 +63,7 @@ import {
 	terminateFinalSessionLine,
 } from "./session-entry-file.ts";
 import { SessionBodyReader } from "./session-body-reader.ts";
+import { findSessionBrief, type SessionBrief } from "./session-brief.ts";
 import { EntryIdSet } from "./session-entry-id-set.ts";
 import { isSkeleton, overlaySkeleton, skeletonLine } from "./session-entry-skeleton.ts";
 import { SessionFilePages } from "./session-file-pages.ts";
@@ -95,6 +97,7 @@ import { TranscriptFile } from "./session-transcript-file.ts";
 import type { SessionOwnership } from "./session-move/ownership.ts";
 import { SessionWriteGuard } from "./session-move/write-guard.ts";
 import { type ResidentStoreStats, ResidentStringStore } from "./session-resident-store.ts";
+import { OwnedAppend } from "./session-owned-append.ts";
 import { SessionWriteFence } from "./session-write-fence.ts";
 import {
 	DurableSessionBinding,
@@ -157,6 +160,7 @@ import {
 	createCompactionSummaryMessage,
 	createCustomMessage,
 } from "./messages.ts";
+import { annotateCompactionUserLanguage, type CompactionReplyLanguageFields } from "./compaction-reply-language.ts";
 
 /**
  * Whether `value` is plain JSON: null, booleans, finite numbers, strings, arrays of those, and objects
@@ -363,6 +367,12 @@ export interface CompactionEntry<T = unknown> extends SessionEntryBase {
 	fromHook?: boolean;
 	/** Complete prompt and tool state at this compaction boundary. */
 	systemMessage?: SystemMessage;
+	/** The reply language of the context this compaction replaced (omo#11527, omo#12625). */
+	userLanguage?: string;
+	/** Whether the user explicitly asked for userLanguage, rather than writing in it. */
+	userLanguageRequested?: boolean;
+	/** The session's first user message, when it lies before the kept window (oh-my-openagent#9570). */
+	firstUserMessage?: SessionBrief;
 }
 
 export interface BranchSummaryEntry<T = unknown> extends SessionEntryBase {
@@ -678,13 +688,8 @@ export function parseSessionEntries(content: string): FileEntry[] {
 	const lines = content.trim().split("\n");
 
 	for (const line of lines) {
-		if (!line.trim()) continue;
-		try {
-			const entry = JSON.parse(line) as FileEntry;
-			entries.push(entry);
-		} catch {
-			// Skip malformed lines
-		}
+		const entry = parseSessionEntryLine(line);
+		if (entry) entries.push(entry);
 	}
 
 	return entries;
@@ -867,7 +872,11 @@ export function sessionEntryToContextMessages(entry: SessionEntry): AgentMessage
 			entry.id,
 			createCompactionSummaryMessage(entry.summary, entry.tokensBefore, entry.timestamp, entry.details),
 		);
-		return entry.systemMessage ? [withContextEntryId(entry.id, entry.systemMessage), summary] : [summary];
+		return [
+			...(entry.systemMessage ? [withContextEntryId(entry.id, entry.systemMessage)] : []),
+			...(entry.firstUserMessage ? [withContextEntryId(entry.id, entry.firstUserMessage.message)] : []),
+			summary,
+		];
 	}
 	return [];
 }
@@ -975,6 +984,7 @@ function projectSession(
 					: projectContextEntry(sourceEntry, edits.get(sourceEntry.id)),
 		}),
 	);
+	annotateCompactionUserLanguage(projectedEntries[0], path);
 	const recoveryIndex = path.findLastIndex(
 		(entry) =>
 			entry.type === "compaction" &&
@@ -1284,6 +1294,8 @@ export class SessionManager {
 	private readonly pendingRecoveries: SessionRecovery[] = [];
 	private recoveryListener: ((recovery: SessionRecovery) => void) | undefined;
 	private fileEntries: FileEntry[] = [];
+	// Why the last first flush that adopted another manager's header did not land (senpi#3904).
+	private adoptionFailure: unknown;
 	// Runtime-only identity tracking lets AgentSession compare messages to a
 	// compaction boundary by append order rather than provider timestamps.
 	// Materialized persisted messages are bound as they are read; only pending
@@ -2021,7 +2033,11 @@ export class SessionManager {
 		if (!this.persist || !this.sessionFile) return;
 		// The header write appends everything buffered behind it before it counts as flushed; it rejects when it failed.
 		while (this.headerWrite !== undefined) await this.headerWrite;
-		if (!this.flushed) throw new Error("transcript_not_committed: the session file holds none of these entries yet");
+		if (!this.flushed) {
+			throw new Error("transcript_not_committed: the session file holds none of these entries yet", {
+				cause: this.adoptionFailure,
+			});
+		}
 	}
 
 	/**
@@ -2082,6 +2098,65 @@ export class SessionManager {
 		if (this.sessionFile === sessionFile && this.fileEntries === entries && written === entries.length) {
 			this.flushed = true;
 			this.ownedHeaderFile = sessionFile;
+			this.transcriptBytes = new WeakMap();
+			const persistence = this.transcriptJournal && this._transcriptPersistence();
+			if (persistence) this.transcriptJournal?.record({ kind: "persisted", persistence });
+		}
+	}
+
+	/**
+	 * The first flush found the minted file holding this session's header, written by a second manager that opened the
+	 * path first (senpi#3904). Appends every buffered entry after that header; a file holding anything beyond the one
+	 * header line is never touched. That manager may append at any time and no lock excludes it, so every append is a
+	 * compare-and-append (OwnedAppend) and nothing is ever cut: a failure before the first byte lets the next
+	 * conversation entry retry, a failure after it leaves the bytes in place and later adoptions refuse the file. Never
+	 * rejects: a failure stays readable through transcriptCommitted().
+	 */
+	private async _adoptHeaderAsync(sessionFile: string, adopted: SessionHeader, collision: unknown): Promise<void> {
+		this.writeFence.assertOwned(sessionFile);
+		const entries = this.fileEntries;
+		const serialize = (batch: readonly FileEntry[]): Buffer =>
+			Buffer.from(batch.map((e) => `${this._transcriptEntryBytes(e)}\n`).join(""));
+		let handle: FileHandle | undefined;
+		let failure: unknown;
+		try {
+			handle = await open(sessionFile, constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW);
+			const { size } = await handle.stat();
+			if (size === 0 || size > MAX_SESSION_HEADER_SCAN_BYTES) throw collision;
+			const bytes = Buffer.alloc(size);
+			const { bytesRead } = await handle.read(bytes, 0, size, 0);
+			if (bytesRead !== size || bytes.indexOf(10) !== size - 1) throw collision;
+			if (parseSessionHeaderCandidate(bytes.toString("utf8"))?.id !== adopted.id) throw collision;
+			if (this.capturesTranscriptBase && this.sessionFile === sessionFile && this.fileEntries === entries) {
+				this._captureTranscriptBase(captureFileIdentity(handle.fd, sessionFile));
+				await this.transcriptFile.ready;
+			}
+			const appended = new OwnedAppend(handle, sessionFile, size);
+			// entries[0] is this manager's own header; the file keeps the one it found. Entries persisted while an append
+			// runs are picked up by the next pass, until a pass finds nothing new.
+			let written = 1;
+			while (written < entries.length && this.sessionFile === sessionFile && this.fileEntries === entries) {
+				const batch = entries.slice(written);
+				written += batch.length;
+				await appended.append(serialize(batch));
+			}
+		} catch (error) {
+			failure = error;
+		}
+		try {
+			await handle?.close();
+		} catch (closing) {
+			failure ??= closing;
+		}
+		if (failure !== undefined) {
+			this.adoptionFailure = failure;
+			return;
+		}
+		// Synchronous with the last check above: no entry can land between it and the flag.
+		if (this.sessionFile === sessionFile && this.fileEntries === entries) {
+			entries[0] = adopted;
+			this.adoptionFailure = undefined;
+			this.flushed = true;
 			this.transcriptBytes = new WeakMap();
 			const persistence = this.transcriptJournal && this._transcriptPersistence();
 			if (persistence) this.transcriptJournal?.record({ kind: "persisted", persistence });
@@ -2194,10 +2269,22 @@ export class SessionManager {
 		try {
 			fd = openSync(this.sessionFile, "wx");
 		} catch (error) {
-			if (!durable) throw error;
-			this.flushed = true;
-			durable.projectionFailed(this.sessionFile, error);
-			return this._transcriptEntryBytes(entry);
+			if (durable) {
+				this.flushed = true;
+				durable.projectionFailed(this.sessionFile, error);
+				return this._transcriptEntryBytes(entry);
+			}
+			if (!(error instanceof Error) || !("code" in error) || error.code !== "EEXIST") throw error;
+			// A second manager that opened the minted path may have written just this session's header (senpi#3904).
+			// Another id refuses here, file untouched; the same id is adopted asynchronously, and the adoption appends
+			// this entry once the caller has buffered it.
+			const adopted = readSessionHeader(this.sessionFile);
+			if (adopted?.id !== this.sessionId) throw error;
+			const sessionFile = this.sessionFile;
+			this.headerWrite = this._adoptHeaderAsync(sessionFile, adopted, error).finally(() => {
+				this.headerWrite = undefined;
+			});
+			return;
 		}
 		let bytes: string | undefined;
 		try {
@@ -2590,7 +2677,11 @@ export class SessionManager {
 		return entry;
 	}
 
-	/** Append a compaction summary as child of current leaf, then advance leaf. Returns entry id. */
+	/**
+	 * Append a compaction summary as child of current leaf, then advance leaf. Returns entry id. `replyLanguage` is the
+	 * reply language the caller read from the context the compaction replaces (`compactionReplyLanguageFields` over an
+	 * awaited read, omo#11527); the append itself reads no history, so it does no file I/O on the caller's thread.
+	 */
 	appendCompaction<T = unknown>(
 		summary: string,
 		firstKeptEntryId: string | null,
@@ -2598,6 +2689,7 @@ export class SessionManager {
 		details?: T,
 		fromHook?: boolean,
 		usage?: Usage,
+		replyLanguage?: CompactionReplyLanguageFields,
 	): string {
 		const timestamp = new Date().toISOString();
 		const from = this._structuralProjection();
@@ -2605,6 +2697,7 @@ export class SessionManager {
 		const systemMessage = getCurrentSystemMessage(
 			from.messages.map((message) => (message.role === "system" ? this.residentStore.materialize(message) : message)),
 		);
+		const firstUserMessage = this._briefBeforeKeptWindow(firstKeptEntryId);
 		const id = generateId(this.idsInUse);
 		const entry: CompactionEntry<T> = {
 			type: "compaction",
@@ -2618,6 +2711,8 @@ export class SessionManager {
 			usage,
 			fromHook,
 			...(systemMessage ? { systemMessage: { ...systemMessage, timestamp: new Date(timestamp).getTime() } } : {}),
+			...replyLanguage,
+			...(firstUserMessage ? { firstUserMessage } : {}),
 		};
 		this._appendEntry(entry, undefined, undefined, () =>
 			compactionFlow(from.entries, this._structuralProjection().entries),
@@ -2659,6 +2754,29 @@ export class SessionManager {
 		try {
 			rmSync(dir, { force: true, recursive: true });
 		} catch {}
+	}
+
+	/**
+	 * The brief a compaction keeping `firstKeptEntryId` onward must pin (oh-my-openagent#9570): the one an earlier
+	 * compaction pinned, or the first user message when the new kept window starts after it. Resolved from the
+	 * entry's line, since a loaded entry is only a skeleton.
+	 */
+	private _briefBeforeKeptWindow(firstKeptEntryId: string | null): SessionBrief | undefined {
+		const path = this._structuralBranch();
+		const located = findSessionBrief(this._structuralProjection().entries);
+		if (!located) return undefined;
+		if (located.holder.type === "message" && firstKeptEntryId !== null) {
+			const keptIndex = path.findIndex((entry) => entry.id === firstKeptEntryId);
+			if (keptIndex >= 0 && path.findIndex((entry) => entry.id === located.holder.id) >= keptIndex) return undefined;
+		}
+		const [holder] = this._hydrate([located.holder]);
+		const brief =
+			holder.type === "compaction"
+				? holder.firstUserMessage
+				: holder.type === "message" && holder.message.role === "user"
+					? { entryId: holder.id, message: holder.message }
+					: undefined;
+		return brief && { entryId: brief.entryId, message: this.residentStore.materialize(brief.message) };
 	}
 
 	private _trimMirrorAfterCompaction(compaction: CompactionEntry): void {

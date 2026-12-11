@@ -28,12 +28,13 @@ import { ClientOccupancy } from "./host-client-occupancy.ts";
 import { HostCoreGate, type HostCoreHooks } from "./host-core-gate.ts";
 import { answerLine } from "./host-line-answer.ts";
 import { bindRegisteredEndpoint } from "./host-bare-endpoint-registration.ts";
-import { createHostDaemonPaths } from "./host-daemon-paths.ts";
+import { createHostDaemonPaths, HOST_DAEMON_DIR_ENV } from "./host-daemon-paths.ts";
 import { ENDPOINT_OWNER_FENCE_CAPABILITY, GENERATION_HANDOFF_CAPABILITY } from "./host-decision.ts";
 import { HandoffAnnouncement } from "./host-handoff-announcement.ts";
 import { reopenHandoverParkedSessions } from "./host-handover-reopen.ts";
 import { performIdleHandover } from "./host-handover-wire.ts";
-import { publishHostInstanceId } from "./host-identity-env.ts";
+import { HOST_INSTANCE_ID_ENV, presentInstanceId, publishHostInstanceId } from "./host-identity-env.ts";
+import { installHostLogPrefix } from "./host-supervisor-log.ts";
 import { listenForSuccessor } from "./predecessor-endpoint.ts";
 import { authRecord } from "./rpc-auth-proof.ts";
 import { EXPECTED_RUNTIME_BUILD_ID_ENV } from "./host-idle-handover.ts";
@@ -146,6 +147,9 @@ const WINDOWS_SHUTDOWN_DISPOSE_BOUND_MS = 10_000;
  */
 
 export async function runMultiSessionHost(options: MultiSessionHostOptions): Promise<never> {
+	// A supervised host child writes the endpoint's shared stderr.log; its supervisor named the generation (senpi#8515).
+	const supervisedAs = presentInstanceId(process.env[HOST_INSTANCE_ID_ENV]);
+	if (supervisedAs !== undefined && process.env[HOST_DAEMON_DIR_ENV] !== undefined) installHostLogPrefix(supervisedAs);
 	// Before any session exists, so every child the host ever starts inherits the system directories (senpi#8027).
 	await normalizeHostSystemPath();
 	return runAsHostGenerationProcess(() =>

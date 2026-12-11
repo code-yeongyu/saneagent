@@ -118,6 +118,7 @@ export function registerMcpPromptCommands(
 						}
 						const collected = await collectPromptArguments(liveDeclared, given, ctx);
 						if (collected === undefined) return;
+						await live.server.connection.admitRequest();
 						if (live.server.requestOrigin) {
 							await ensureMcpToolCallConnection(live.server.connection, live.server.ensureFresh);
 						}

@@ -12,26 +12,36 @@ import { getSessionClaudeAccountPin } from "./account-command.ts";
 import { accountLabel } from "./account-context.ts";
 import { queryWithAuthLane } from "./auth-lane.ts";
 import { coldSeedCalibration, fixedOverheadOverflow, markColdSeedOverflow } from "./cold-seed-budget.ts";
+import {
+	buildColdSeedFrames,
+	type ColdSeedFrames,
+	framesApply,
+	seedSessionStore,
+	withFlatFallbackOnce,
+} from "./cold-seed-frames.ts";
 import { CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW } from "./context-window.ts";
 import { buildCustomToolServers } from "./custom-tools.ts";
 import { resolveQuerySettingsEnv } from "./claude-settings-env.ts";
 import { sdkAssistantFailure, sdkResultFailure, sdkResultFailureUsage } from "./errors.ts";
 import { type ClaudeCodeRun, defaultExecutableDeps, resolveClaudeCodeRun } from "./executable.ts";
+import { loadHistoryTranscript } from "./history-transcript.lazy.ts";
 import { estimateLongContextFallbackTokens } from "./long-context-budget.ts";
 import { buildAnthropicSubscriptionQueryOptions } from "./options.ts";
 import { buildDeferredPromptStream, buildPromptBlocks } from "./prompt-bridge.ts";
 import { type PromptCacheTtl, pinOneShotPromptCacheTtl } from "./prompt-cache-ttl.ts";
 import { dedupeUltraworkBlocks } from "./prompt-directive-dedupe.ts";
 import { refusalError, sdkRefusalOf } from "./refusal.ts";
-import { getSdkBoundary, loadClaudeAgentSdk, type SdkQueryHandle } from "./sdk-boundary.ts";
+import { getSdkBoundary, loadClaudeAgentSdk, type SDKMessage, type SdkQueryHandle } from "./sdk-boundary.ts";
+import { createSessionUuid } from "./session-registry.ts";
 import { type ContinuityObservation, emitContinuityObservation } from "./session-observability.ts";
-import { forgetBinding } from "./session-reattach.ts";
-import { closeSession } from "./session-registry.ts";
+import { forgetBinding, getBinding } from "./session-reattach.ts";
+import { closeSession, getSession } from "./session-registry.ts";
 import { anthropicSubscriptionDiagnostic } from "./provider-diagnostic.ts";
 import { requireAnthropicSubscriptionCwd } from "./session-cwd.ts";
 import { residentSessionMessages } from "./session-stream.ts";
 import {
 	loadAnthropicSubscriptionProviderSettingsFromDisk,
+	resolveColdSeedReplay,
 	resolveCompactionOwner,
 	resumeModeSource,
 } from "./settings.ts";
@@ -41,6 +51,7 @@ import { withAuthGuidance } from "./stream-guidance.ts";
 import { emptyOutput, errorMessage, mapStopReason, type StreamBlock, updateUsage } from "./stream-protocol.ts";
 import { toolWatch } from "./tool-watch.ts";
 import { resolveSdkTools } from "./tools.ts";
+import { projectTrustFor } from "../../../session-project-trust.ts";
 
 export const NATIVE_COMPACTION_WHILE_SENPI_OWNS =
 	'Claude Code compacted this session natively although senpi owns compaction on this lane (compactionOwner: "senpi"); the turn was stopped so only one side compacts. Run /compact, or set anthropicSubscriptionProvider.compactionOwner to "sdk" to let Claude Code compact.';
@@ -99,17 +110,22 @@ export function streamAnthropicSubscription(
 			const sessionKey = options?.sessionId ? toolWatch.sessionKey(options.sessionId) : undefined;
 			if (sessionKey) toolWatch.reconcileWithContext(sessionKey, context);
 			const toolWatchNote = toolWatch.buildPromptNote(sessionKey, context, resolvedTools.customToolNameToSdk);
-			const providerSettings = loadAnthropicSubscriptionProviderSettingsFromDisk(cwd);
+			const projectTrusted = projectTrustFor({ sessionId: options?.sessionId, cwd });
+			const providerSettings = loadAnthropicSubscriptionProviderSettingsFromDisk(cwd, projectTrusted);
 			// The effective `env` block of the settings files this stream's queries load (senpi#2988 item 4): a
 			// lifetime set there is what Claude Code will actually use, so the pin must see it. Resolved once per
 			// stream; the pin only receives it for attempts whose settingSources are non-empty.
-			const settingsEnv = await resolveQuerySettingsEnv(cwd, providerSettings);
+			const settingsEnv = await resolveQuerySettingsEnv(cwd, providerSettings, projectTrusted);
 			const senpiOwnsCompaction = resolveCompactionOwner(providerSettings) === "senpi";
 			const toolLessRequest = options?.toolChoice === "none";
 			const mcpServers = toolLessRequest ? undefined : await buildCustomToolServers(resolvedTools.customTools);
 			claudeCodeRun = resolveClaudeCodeRun(defaultExecutableDeps());
 			const executable = claudeCodeRun.executable;
 			let oneShotCacheTtl: PromptCacheTtl | undefined;
+			const coldSeedReplay = resolveColdSeedReplay(providerSettings);
+			// One-shot native-frame seed (senpi#1977), rebuilt per attempt for the lane it resolved; cleared by the fallback.
+			let oneShotFrames: ColdSeedFrames | undefined;
+			let oneShotFramesEnabled = true;
 			const buildOptions = (authLane: Parameters<typeof buildAnthropicSubscriptionQueryOptions>[0]["authLane"]) => {
 				const queryOptions = buildAnthropicSubscriptionQueryOptions({
 					model,
@@ -129,9 +145,11 @@ export function streamAnthropicSubscription(
 					},
 				});
 				if (mcpServers) queryOptions.mcpServers = mcpServers;
-				// The one-shot prompt is built after this, for the lane this attempt resolved (senpi#2982).
-				if (!useResidentSession) {
-					oneShotCacheTtl = pinOneShotPromptCacheTtl(
+				// The one-shot prompt is built after this, for the lane this attempt resolved (senpi#2982). A resident
+				// lane that may seed native frames pins the same lifetime, so the seed's breakpoint matches every
+				// process that later resumes it.
+				if (!useResidentSession || coldSeedReplay === "frames") {
+					const ttl = pinOneShotPromptCacheTtl(
 						queryOptions,
 						authLane ?? providerSettings.tokenInjection ?? "ambient",
 						{ ...process.env, ...options?.env },
@@ -141,6 +159,22 @@ export function streamAnthropicSubscription(
 							? settingsEnv
 							: undefined,
 					);
+					if (!useResidentSession) oneShotCacheTtl = ttl;
+				}
+				oneShotFrames =
+					!useResidentSession && oneShotFramesEnabled && historyTranscript
+						? buildColdSeedFrames(historyTranscript, context, {
+								sdkSessionId: createSessionUuid(),
+								cwd,
+								model,
+								customToolNameToSdk: resolvedTools.customToolNameToSdk,
+								...(toolWatchNote === undefined ? {} : { toolWatchNote }),
+								...(oneShotCacheTtl === undefined ? {} : { cacheTtl: oneShotCacheTtl }),
+							})
+						: undefined;
+				if (oneShotFrames) {
+					queryOptions.resume = oneShotFrames.sdkSessionId;
+					queryOptions.sessionStore = seedSessionStore(oneShotFrames);
 				}
 				return queryOptions;
 			};
@@ -178,6 +212,57 @@ export function streamAnthropicSubscription(
 					options?.sessionId,
 				);
 			const outputReserveTokens = options?.maxTokens;
+			const historyTranscript =
+				!useResidentSession && coldSeedReplay === "frames" && framesApply(context)
+					? await loadHistoryTranscript()
+					: undefined;
+			const onFramesSeedRejected = (error: unknown): void => {
+				output.diagnostics = [
+					...(output.diagnostics ?? []),
+					createAssistantMessageDiagnostic("claude_sdk_oauth_frames_seed_rejected", error),
+				];
+			};
+			const oneShotMessages = (): AsyncIterable<SDKMessage> =>
+				queryWithAuthLane({
+					prompt: buildDeferredPromptStream(
+						() =>
+							oneShotFrames?.prompt ??
+							dedupeUltraworkBlocks(
+								buildPromptBlocks(
+									context,
+									resolvedTools.customToolNameToSdk,
+									toolWatchNote,
+									oneShotCacheTtl === undefined ? {} : { cacheBreakpoint: oneShotCacheTtl },
+								),
+							).blocks,
+					),
+					query: getSdkBoundary().query,
+					onAttemptStart,
+					providerSettings,
+					env: options?.env,
+					recheckedAccounts,
+					signal: options?.signal,
+					sessionId: affinityKey,
+					model: model.id,
+					pinnedAccount: getSessionClaudeAccountPin(options?.sessionId),
+					// This branch serves non-main requests (summary/compact and every other non-main request) as well as
+					// main turns with no resident session (resumeMode "off" or no session id): prefer the live session's
+					// account, or a restored binding's, exactly like the resident path does (senpi#2987).
+					...(options?.sessionId === undefined
+						? {}
+						: {
+								preferredAccount:
+									getSession(options.sessionId)?.accountName ?? getBinding(options.sessionId)?.accountName,
+							}),
+					onQuery: (query) => {
+						sdkQuery = query;
+						if (wasAborted) requestAbort();
+					},
+					buildOptions,
+					onLongContextFallback: recordLongContextFallback,
+					contextTokens,
+					outputReserveTokens,
+				});
 			if (options?.streamKind === "main" && !useResidentSession) {
 				// Settings are read per turn, so this is the first admission to see a reload or edit that turned
 				// the lane off: close the resident process it left now, not at the idle reaper (senpi#5580).
@@ -221,6 +306,7 @@ export function streamAnthropicSubscription(
 							coldSeedAttempt = coldSeed;
 							coldSeedEstimate = estimatedTokens;
 						},
+						onFramesSeedRejected,
 						onResumeFallback: (error) => {
 							output.diagnostics = [
 								...(output.diagnostics ?? []),
@@ -228,36 +314,15 @@ export function streamAnthropicSubscription(
 							];
 						},
 					})
-				: queryWithAuthLane({
-						prompt: buildDeferredPromptStream(
-							() =>
-								dedupeUltraworkBlocks(
-									buildPromptBlocks(
-										context,
-										resolvedTools.customToolNameToSdk,
-										toolWatchNote,
-										oneShotCacheTtl === undefined ? {} : { cacheBreakpoint: oneShotCacheTtl },
-									),
-								).blocks,
-						),
-						query: getSdkBoundary().query,
-						onAttemptStart,
-						providerSettings,
-						env: options?.env,
-						recheckedAccounts,
-						signal: options?.signal,
-						sessionId: affinityKey,
-						model: model.id,
-						pinnedAccount: getSessionClaudeAccountPin(options?.sessionId),
-						onQuery: (query) => {
-							sdkQuery = query;
-							if (wasAborted) requestAbort();
+				: withFlatFallbackOnce(
+						oneShotMessages(),
+						() => oneShotFrames !== undefined,
+						(rejection) => {
+							onFramesSeedRejected(rejection);
+							oneShotFramesEnabled = false;
+							return oneShotMessages();
 						},
-						buildOptions,
-						onLongContextFallback: recordLongContextFallback,
-						contextTokens,
-						outputReserveTokens,
-					});
+					);
 
 			for await (const message of messages) {
 				const refusal = refusalError(message);

@@ -42,6 +42,7 @@ import {
 	PROVIDER_ACCOUNT_TEST_CAPABILITY,
 	QUEUED_MESSAGE_REVISION_CAPABILITY,
 	RESUME_SESSION_CAPABILITY,
+	GUARDED_RESUME_CAPABILITY,
 	RETAIN_ON_DISCONNECT_CAPABILITY,
 	RETRY_FALLBACK_PROFILE_CAPABILITY,
 	SESSION_CONTEXT_CAPABILITY,
@@ -78,12 +79,14 @@ import {
 	MOVE_SESSION_IMPORT_OPEN_CAPABILITY,
 	MOVE_SESSION_IMPORT_SESSION_DIR_CAPABILITY,
 	MOVE_SESSION_INLINE_MAX_BYTES_CAPABILITY,
+	MOVE_SESSION_OWNERSHIP_CAPABILITY,
 	MOVE_SESSION_PREPARE_OCCUPIED_CAPABILITY,
 	MOVE_SESSION_PREPARE_REPOSITORY_CAPABILITY,
 	MOVE_SESSION_REVOKE_CAPABILITY,
 	MOVE_SESSION_STATUS_LANDED_PATH_CAPABILITY,
 	MOVE_SESSION_STATUS_LANDING_CAPABILITY,
 	MOVE_SESSION_STATUS_WRITABLE_CAPABILITY,
+	RELEASE_SESSION_EXPECT_ID_CAPABILITY,
 } from "./session-move-wire.ts";
 
 /** `unload_session` and `session_parked.reason` (senpi#3225). */
@@ -167,6 +170,7 @@ export function multiSessionHostCapabilities(options: {
 			// `admit_external_message { deliverAs: "notice" }`: a delivery that never starts or adds a turn (senpi#7964).
 			DELIVERY_NOTICE_CAPABILITY,
 			RESUME_SESSION_CAPABILITY,
+			GUARDED_RESUME_CAPABILITY,
 			STREAM_START_TIMEOUT_STATE_CAPABILITY,
 			ATTENDED_CAPABILITY,
 			// `origin: "person"` on input from a `person_inputs` connection; a host-mode delegation may grant that role too.
@@ -225,6 +229,9 @@ export function multiSessionHostCapabilities(options: {
 			MOVE_SESSION_STATUS_WRITABLE_CAPABILITY,
 			// ...and a `status` that names where the move would have landed is answered from the file there first.
 			MOVE_SESSION_STATUS_LANDING_CAPABILITY,
+			// ...and its release compares the session the caller expects (senpi#6484).
+			RELEASE_SESSION_EXPECT_ID_CAPABILITY,
+			MOVE_SESSION_OWNERSHIP_CAPABILITY,
 			// A host session asks the client that offers it to continue the session elsewhere (`host_request`).
 			SESSION_RELOCATION_CAPABILITY,
 			SESSION_CONTEXT_CAPABILITY,

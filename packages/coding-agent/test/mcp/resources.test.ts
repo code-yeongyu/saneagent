@@ -88,6 +88,7 @@ async function connectLegacy(slug: string, args: string[] = []) {
 function fakeBinaryServer(): McpResourceServer {
 	return {
 		connection: {
+			admitRequest: async () => {},
 			client: {
 				readResource: async () => ({
 					contents: [{ blob: "QUFBQQ==", mimeType: "image/png", uri: "fake://bin" }],

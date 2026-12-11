@@ -99,6 +99,7 @@ import {
 	resolveCompatibilityRequestConfig,
 	resolveCompatibilityRequestHeaders,
 	resolveConfiguredModelHeaders,
+	usesUnknownContextWindow,
 	validateExtensionProvider,
 } from "./provider-composer.ts";
 import { createProviderSemaphores } from "./provider-concurrency.ts";
@@ -121,6 +122,21 @@ import {
 
 /** Sessions whose active ChatGPT account is remembered; older entries are dropped first. */
 const MAX_ACTIVE_CREDENTIAL_SESSIONS = 256;
+
+let exactWindows: Map<string, number> | undefined;
+function exactCatalogWindow(id: string): number | undefined {
+	if (!exactWindows) {
+		exactWindows = new Map();
+		for (const provider of builtinProviderCatalog.getBuiltinProviders()) {
+			for (const model of builtinProviderCatalog.getBuiltinModels(provider)) {
+				// A proxy need not serve the largest variant of an ambiguous exact ID.
+				const previous = exactWindows.get(model.id);
+				exactWindows.set(model.id, Math.min(previous ?? model.contextWindow, model.contextWindow));
+			}
+		}
+	}
+	return exactWindows.get(id);
+}
 
 // The product's identity must ride outgoing requests. This lives here because the AI package
 // is already part of this module's graph; the CLI bootstrap deliberately does not import it.
@@ -505,7 +521,7 @@ export class ModelRuntime implements Models {
 				const credential = await this.credentials.read(sourceId);
 				return credential?.type === "api_key" && credential.env ? { ...credential.env } : undefined;
 			};
-			const provider = composeModelProvider(providerId, base, this.config, extension, { storedProviderEnv });
+			const provider = composeModelProvider(providerId, base, this.config, extension, { storedProviderEnv, exactCatalogWindow });
 			this.compositionErrors.delete(providerId);
 			return provider;
 		} catch (error) {
@@ -747,7 +763,12 @@ export class ModelRuntime implements Models {
 
 	/** Non-fatal models.json notices (e.g. renamed provider ids), rendered as warnings. */
 	getWarnings(): readonly string[] {
-		return this.config.getWarnings();
+		return [
+			...this.config.getWarnings(),
+			...this.snapshot.all.filter(usesUnknownContextWindow).map((model) =>
+				`Unknown context size for ${model.provider}/${model.id}; using 128000 tokens. Set contextWindow in models.json.`,
+			),
+		];
 	}
 
 	getError(): string | undefined {
@@ -884,10 +905,10 @@ export class ModelRuntime implements Models {
 	private async sessionSlotAuth(
 		model: Model<Api>,
 		sessionId: string,
-	): Promise<{ apiKey?: string; slotName?: string } | undefined> {
+	): Promise<{ apiKey?: string; slotName?: string; envSlotName?: string } | undefined> {
 		const slot = await this.sessionSlot(model, sessionId);
 		if (!slot) return undefined;
-		return slot.lane === "env" ? { apiKey: slot.envKey } : { slotName: slot.name };
+		return slot.lane === "env" ? { apiKey: slot.envKey, envSlotName: slot.name } : { slotName: slot.name };
 	}
 
 	private async sessionSlot(model: Model<Api>, sessionId: string) {
@@ -912,10 +933,16 @@ export class ModelRuntime implements Models {
 		// under round-robin holds this session's turn (omo#10146); reading the same limits, memory and turn
 		// keeps this the stream's own first pick.
 		const { roundRobinState } = await import("./credential-pool/round-robin-state.ts");
-		const roundRobin = strategy === "round-robin" ? roundRobinState.session(sources.providerId, sessionId) : undefined;
-		const remembered =
-			roundRobin?.account ??
-			(useAffinity ? rememberedHeadroomAccount(sources.repository, sources.providerId, sessionId) : undefined);
+		const roundRobin =
+			strategy !== "round-robin"
+				? undefined
+				: pooled?.pinned !== undefined
+					? roundRobinState.peek(sources.providerId, sessionId)
+					: roundRobinState.session(sources.providerId, sessionId);
+		const held = roundRobin?.account;
+		const remembered = useAffinity
+			? rememberedHeadroomAccount(sources.repository, sources.providerId, sessionId)
+			: undefined;
 		const slot = selectSessionSlot(
 			slots,
 			{
@@ -929,10 +956,12 @@ export class ModelRuntime implements Models {
 					providerId: sources.providerId,
 					limits: subscriptionLimits.snapshot(),
 					now,
+					...(held === undefined ? {} : { held }),
 					...(remembered === undefined ? {} : { remembered }),
 				},
 			},
 			now,
+			sources.providerId,
 		);
 		return slot;
 	}
@@ -1069,16 +1098,17 @@ export class ModelRuntime implements Models {
 		}
 		const provider = this.models.getProvider(model.provider);
 		if (!provider) throw new ModelsError("provider", `Unknown provider: ${model.provider}`);
+		const slotName = slotAuth?.slotName ?? options?.slotName;
 		const resolution = await this.getAuth(model, {
 			apiKey: slotAuth?.apiKey ?? options?.apiKey,
 			env: options?.env,
 			signal: options?.signal,
-			...(slotAuth?.slotName === undefined ? {} : { slotName: slotAuth.slotName }),
+			...(slotName === undefined ? {} : { slotName }),
 			...(slotAuth?.rejectedAccess === undefined ? {} : { rejectedAccess: slotAuth.rejectedAccess }),
 		});
 		if (!resolution) throw new ModelsError("auth", providerNotConfiguredMessage(model.provider));
 
-		const { transformHeaders, ...rawProviderOptions } = options ?? {};
+		const { transformHeaders, slotName: _slotName, ...rawProviderOptions } = options ?? {};
 		const providerOptions = rawProviderOptions as Omit<TOptions, "transformHeaders"> &
 			ProviderRequestOptions<TModel> & { extraBody?: Record<string, unknown> };
 		let headers = mergeHeaders(resolution.auth.headers, providerOptions.headers);
@@ -1243,6 +1273,7 @@ export class ModelRuntime implements Models {
 							slot.lane === "env"
 								? {
 										...(slot.envKey === undefined ? {} : { apiKey: slot.envKey }),
+										envSlotName: slot.name,
 									}
 								: { slotName: slot.name },
 							(prepared) =>
@@ -1277,7 +1308,7 @@ export class ModelRuntime implements Models {
 	private attemptWithTokenRecovery<TOptions extends StreamOptions & ModelsRequestTransforms & { affinityKey?: string }>(
 		model: Model<Api>,
 		options: TOptions | undefined,
-		slotAuth: { apiKey?: string; slotName?: string } | undefined,
+		slotAuth: { apiKey?: string; slotName?: string; envSlotName?: string } | undefined,
 		send: (prepared: PreparedRequest<Model<Api>, TOptions>) => AssistantMessageEventStream,
 		transcript: TranscriptContext,
 	): Promise<AsyncIterable<AssistantMessageEvent>> {
@@ -1367,7 +1398,7 @@ export class ModelRuntime implements Models {
 						this.attemptWithTokenRecovery(
 							model,
 							streamOptions,
-							slot.lane === "env" ? { apiKey: slot.envKey } : { slotName: slot.name },
+							slot.lane === "env" ? { apiKey: slot.envKey, envSlotName: slot.name } : { slotName: slot.name },
 							(prepared) =>
 								prepared.provider.streamSimple(
 									prepared.model,

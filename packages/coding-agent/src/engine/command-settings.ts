@@ -44,7 +44,7 @@ export async function openCommandSettings(
 		settingsManager.setProjectTrusted(decided.trusted);
 		return { settingsManager, trustDiagnostics: decided.diagnostics };
 	}
-	if (hasTrustRequiringProjectResources(scope.cwd)) {
+	if (hasTrustRequiringProjectResources(scope.cwd, scope.agentDir)) {
 		return engineError("trust_required", TRUST_REQUIRED_MESSAGE, { details: { input: "trust" } });
 	}
 	settingsManager.setProjectTrusted(true);

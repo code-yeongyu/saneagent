@@ -8,6 +8,7 @@ import { loadThemeFromPath, type Theme } from "../modes/interactive/theme/theme.
 import { resolveInstallPath } from "../runtime-snapshot/marker.ts";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
 import { GENERATED_SHIM_BANNER, generatedShimTarget } from "./generated-shim-banner.ts";
+import { listTrustGatedProjectContent } from "./trust-gated-content.ts";
 
 export type { ResourceCollision, ResourceDiagnostic } from "./diagnostics.ts";
 export { loadProjectContextFiles };
@@ -52,15 +53,22 @@ import type {
 } from "./extensions/types.ts";
 import { EMPTY_SESSION_CONTEXT } from "./extensions/types.ts";
 import { dedupePathsByPackageIdentity, findNearestPackageIdentity } from "./package-identity.ts";
-import { DefaultPackageManager, type PathMetadata, type ResolvedResource } from "./package-manager.ts";
+import {
+	DefaultPackageManager,
+	type PathMetadata,
+	type ResolvedPaths,
+	type ResolvedResource,
+} from "./package-manager.ts";
 import type { PromptTemplate } from "./prompt-templates.ts";
 import { loadPromptTemplates } from "./prompt-templates.ts";
 import { memoizeResolvedPaths, resolvedPathsMemoKey } from "./resolved-paths-memo.ts";
+import { unsupportedExtensionWarning } from "./extensions/extension-source.ts";
 import { SettingsManager } from "./settings-manager.ts";
 import type { SkillProvenance } from "./skill-access.ts";
 import { allowedSkills, narrowSkillAllowList } from "./skill-allow-list.ts";
 import type { Skill } from "./skills.ts";
 import { ignoredSkillDiagnostics, loadSkills } from "./skills.ts";
+import { untrustedProjectSkillDiagnostics } from "./untrusted-project-skills.ts";
 import { warnIfLargeSkillCatalog } from "./skills-prompt.ts";
 import {
 	BUILTIN_PATH_PREFIX,
@@ -82,6 +90,11 @@ export interface ResourceExtensionPaths {
 
 export interface ResourceLoaderReloadOptions {
 	resolveProjectTrust?: (input: { extensionsResult: LoadExtensionsResult }) => Promise<boolean>;
+	/**
+	 * Asks for the trust decision a session needs once its implicit trust lapses (`needsProjectTrustDecision`): kept by
+	 * the loader and run on every later load that finds the decision still needed, whoever starts that load.
+	 */
+	resolveLapsedProjectTrust?: (input: { extensionsResult: LoadExtensionsResult }) => Promise<boolean>;
 	/**
 	 * The SettingsManager the caller already reloaded immediately before this call.
 	 * The reload is skipped only when it is the very manager this loader owns, so a
@@ -408,6 +421,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 	private preSessionHookSourcePaths: string[];
 	private loadedHookSources: LoadedHookSources;
 	private loaded: boolean;
+	private resolveLapsedProjectTrust: ResourceLoaderReloadOptions["resolveLapsedProjectTrust"];
 	private deniedSeedWarnings: Array<{ path: string; warning: string }> = [];
 
 	constructor(options: DefaultResourceLoaderOptions) {
@@ -601,6 +615,14 @@ export class DefaultResourceLoader implements ResourceLoader {
 		return this.loadCurrentExtensionSet({ includeInlineFactories: true, ...options });
 	}
 
+	/** Set once any load under trust found gated project content; never cleared for the life of this loader. */
+	private projectContentLoaded = false;
+
+	/** Whether this loader ever loaded under trust while the folder had gated project content. */
+	hasLoadedProjectContent(): boolean {
+		return this.projectContentLoaded;
+	}
+
 	async reload(options?: ResourceLoaderReloadOptions): Promise<void> {
 		resetTimings("extensions");
 
@@ -611,24 +633,34 @@ export class DefaultResourceLoader implements ResourceLoader {
 		// clearing it here compiled an unevictable module graph on every reload.
 		const refresh = this.loaded;
 		this.ensureGlobalDefaultExtensions();
+		if (options?.resolveLapsedProjectTrust) this.resolveLapsedProjectTrust = options.resolveLapsedProjectTrust;
+		const resolveProjectTrust =
+			options?.resolveProjectTrust ??
+			((await this.settingsManager.needsProjectTrustDecision()) ? this.resolveLapsedProjectTrust : undefined);
 		let preTrustExtensions: LoadExtensionsResult | undefined;
-		if (options?.resolveProjectTrust) {
+		if (resolveProjectTrust) {
 			preTrustExtensions = await this.loadProjectTrustExtensions({ refresh });
-			const projectTrusted = await options.resolveProjectTrust({ extensionsResult: preTrustExtensions });
+			const projectTrusted = await resolveProjectTrust({ extensionsResult: preTrustExtensions });
 			this.settingsManager.setProjectTrusted(projectTrusted);
 		}
 
 		// reload() preserves SettingsManager.projectTrusted and reloads settings for that trust state.
 		const settingsAreFresh =
-			options?.settingsAlreadyReloadedFor === this.settingsManager && options?.resolveProjectTrust === undefined;
+			options?.settingsAlreadyReloadedFor === this.settingsManager && resolveProjectTrust === undefined;
 		if (!settingsAreFresh) {
 			await this.settingsManager.reload();
 		}
+		// Synchronous like the settings read above: an await here would let a session disposed mid-reload bail before
+		// its runner loads (#2852).
+		if (this.settingsManager.isProjectTrusted() && !this.projectContentLoaded)
+			this.projectContentLoaded = listTrustGatedProjectContent(this.cwd, this.agentDir).length > 0;
 		const { resolvedPaths, cliExtensionPaths } = await this.resolvePackagePaths({ refresh });
 		this.userSkillRoots = [...(resolvedPaths.skillRoots ?? []), ...(cliExtensionPaths.skillRoots ?? [])]
 			.filter((selection) => selection.kind === "user")
 			.map((selection) => selection.selectedRoot);
 		this.ignoredSkillFiles = this.noSkills ? [] : [...(resolvedPaths.ignoredSkills ?? [])];
+		this.ignoredSkillProvenance = resolvedPaths.ignoredSkillProvenance;
+		this.untrustedSkills = this.noSkills ? [] : (resolvedPaths.untrustedSkills ?? []);
 		time("packageResolve", "extensions");
 		// Keep package metadata available for later extendResources() passes.
 		this.resourceMetadataByPath = new Map();
@@ -723,6 +755,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 		);
 
 		const packageWarnings = collectExtensionPackageWarnings(dedupedExtensionPaths, metadataByPath);
+		if (!this.noExtensions)
+			packageWarnings.push(...(resolvedPaths.unsupportedExtensionFiles ?? []).map(unsupportedExtensionWarning));
 		const extensionsResult = await this.loadFinalExtensionSet(dedupedExtensionPaths, preTrustExtensions);
 		mergeExtensionWarnings(extensionsResult, packageWarnings);
 		mergeExtensionWarnings(extensionsResult, this.deniedSeedWarnings);
@@ -750,7 +784,12 @@ export class DefaultResourceLoader implements ResourceLoader {
 			if (isLocalPath(p)) {
 				const resolved = this.resolveResourcePath(p);
 				if (!existsSync(resolved) && !this.skillDiagnostics.some((d) => d.path === resolved)) {
-					this.skillDiagnostics.push({ type: "error", message: "Skill path does not exist", path: resolved });
+					this.skillDiagnostics.push({
+						type: "error",
+						kind: "read-error",
+						message: "Skill path does not exist",
+						path: resolved,
+					});
 				}
 			}
 		}
@@ -905,6 +944,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 			]),
 		);
 		const packageWarnings = collectExtensionPackageWarnings(extensionPaths, metadataByPath);
+		if (!this.noExtensions)
+			packageWarnings.push(...(resolvedPaths.unsupportedExtensionFiles ?? []).map(unsupportedExtensionWarning));
 		const extensionsResult = await loadExtensions(
 			extensionPaths,
 			this.cwd,
@@ -1165,6 +1206,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 	/** The extensions' skill allow-list for this load; undefined lists every skill. */
 	private skillAllowList: readonly string[] | undefined;
 	private ignoredSkillFiles: string[] = [];
+	private ignoredSkillProvenance?: ReadonlyMap<string, SkillProvenance>;
+	private untrustedSkills: NonNullable<ResolvedPaths["untrustedSkills"]> = [];
 	private updateSkillsFromPaths(skillPaths: string[], metadataByPath?: Map<string, PathMetadata>): void {
 		let skillsResult: { skills: Skill[]; diagnostics: ResourceDiagnostic[] };
 		if (this.noSkills && skillPaths.length === 0) {
@@ -1199,7 +1242,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 		}));
 		this.skillDiagnostics = [
 			...resolvedSkills.diagnostics,
-			...ignoredSkillDiagnostics(this.ignoredSkillFiles, this.skills),
+			...ignoredSkillDiagnostics(this.ignoredSkillFiles, this.skills, this.ignoredSkillProvenance),
+			...untrustedProjectSkillDiagnostics(this.untrustedSkills),
 			...warnIfLargeSkillCatalog(this.skills),
 		];
 	}

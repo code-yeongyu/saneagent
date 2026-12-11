@@ -234,6 +234,7 @@ describe("ToolSearchService", () => {
 		]);
 		const ctx = {
 			sessionManager: { getEntries: () => [{ content: marker }] },
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 
 		for (const handler of handlers.get("session_start") ?? []) {

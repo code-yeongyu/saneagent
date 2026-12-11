@@ -130,7 +130,7 @@
       },
       {
        "name": "todo",
-       "description": "**Tasks referenced by verbatim content string, NEVER an auto-generated ID: no \"task-1\"/\"task-N\" exists. Pass the content text in the task field.**\n\nOn each completion the earliest still-open task (in phase order) auto-promotes to in_progress.\nCompleting tasks out of phase order can move this pointer **back** to an earlier phase. This is expected; completed tasks are never reverted.\n\n## Operations\n\n| op | Required fields | Effect |\n|---|---|---|\n| init | list: [{phase, items: string[]}] | Initialize full list (replaces existing). Each list entry is exactly one phase; items holds only task strings |\n| init | items: string[] | Flattened single-phase init |\n| start | task | Mark in progress |\n| done | task or phase | Mark completed |\n| drop | task or phase | Mark abandoned |\n| rm | task or phase (optional) | Remove task or phase; omit both to clear |\n| append | phase?, items: string[] | Append tasks to phase; lazily creates phase |\n| view | - | Read-only: echo list |\n\nExample: {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"Survey code\",\"Write tests\"]}]}\n\n## Anatomy\n- **Task content**: 5–10 words; what, not how. Unique identifier.\n- **Phase name**: short noun phrase (e.g. Foundation, Auth, Verification). Unique identifier. NEVER prefix 1., A), Phase 1:.\n\n## Rules\n- Mark tasks done immediately after finishing, then re-check the list against the newest user message. Complete phases in order.\n- NEVER end a turn with a todo call as its only tool call - batch it with the real work: init with the first reads/edits, each done/start with the next action.\n- Blocked? append a task to the active phase, or drop.\n- Keep task/phase strings stable once introduced. done/start/drop take the task's EXACT text: copy it verbatim from the latest todo result; when it is lost, view echoes the list.\n\n## When to create a list\n- User explicitly requests one\n- User provides a set of tasks\n- New instructions arrive mid-task (reconcile before acting): keep what they don't conflict with, amend what they contradict, append what they add; replace only on explicit redirect\n\n<critical>\nUser hands you a multi-step plan (phased todo, numbered/bulleted checklist, or \"N bugs/items/tasks\"):\n- You MUST init the list with EVERY item as its own task before working.\n- Enumerate all; NEVER summarize into fewer tasks, sample \"the important ones\", drop items, or track the rest from memory.\n</critical>",
+       "description": "**Tasks referenced by verbatim content string, NEVER an auto-generated ID: no \"task-1\"/\"task-N\" exists. Pass the content text in the task field.**\n\nOn each completion the earliest still-open task (in phase order) auto-promotes to in_progress.\nCompleting tasks out of phase order can move this pointer **back** to an earlier phase. This is expected; completed tasks are never reverted.\n\n## Operations\n\n| op | Required fields | Effect |\n|---|---|---|\n| init | list: [{phase, items: string[]}] | Initialize full list (replaces existing). Each list entry is exactly one phase; items holds only task strings |\n| init | items: string[] | Flattened single-phase init |\n| start | task | Mark in progress |\n| done | task or phase | Mark completed |\n| drop | task or phase | Mark abandoned |\n| rm | task or phase (optional) | Remove task or phase; omit both to clear |\n| append | phase?, items: string[] | Append tasks to phase; lazily creates phase |\n| view | - | Read-only: echo list |\n\nExample: {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"Survey code\",\"Write tests\"]}]}\n\n## Anatomy\n- **Task content**: 5–10 words; what, not how, in the language the user writes in. Unique identifier.\n- **Phase name**: short noun phrase in the user's language (e.g. Foundation, Auth, Verification). Unique identifier. NEVER prefix 1., A), Phase 1:.\n\n## Rules\n- Mark tasks done immediately after finishing, then re-check the list against the newest user message. Complete phases in order.\n- NEVER end a turn with a todo call as its only tool call - batch it with the real work: init with the first reads/edits, each done/start with the next action.\n- Blocked? append a task to the active phase, or drop.\n- Keep task/phase strings stable once introduced. done/start/drop take the task's EXACT text: copy it verbatim from the latest todo result; when it is lost, view echoes the list.\n\n## When to create a list\n- User explicitly requests one\n- User provides a set of tasks\n- New instructions arrive mid-task (reconcile before acting): keep what they don't conflict with, amend what they contradict, append what they add; replace only on explicit redirect\n\n<critical>\nUser hands you a multi-step plan (phased todo, numbered/bulleted checklist, or \"N bugs/items/tasks\"):\n- You MUST init the list with EVERY item as its own task before working.\n- Enumerate all; NEVER summarize into fewer tasks, sample \"the important ones\", drop items, or track the rest from memory.\n</critical>",
        "eager_input_streaming": true,
        "input_schema": {
         "type": "object",
@@ -179,13 +179,13 @@
            "properties": {
             "phase": {
              "type": "string",
-             "description": "Phase name"
+             "description": "Phase name, in the language the user writes in"
             },
             "items": {
              "type": "array",
              "items": {
               "type": "string",
-              "description": "Task content"
+              "description": "Task content, in the language the user writes in"
              },
              "description": "Tasks for this phase",
              "minItems": 1
@@ -206,7 +206,7 @@
           "type": "array",
           "items": {
            "type": "string",
-           "description": "Task content"
+           "description": "Task content, in the language the user writes in"
           },
           "description": "Task texts to append"
          }
@@ -768,7 +768,7 @@
       },
       {
        "name": "todo",
-       "description": "**Tasks referenced by verbatim content string, NEVER an auto-generated ID: no \"task-1\"/\"task-N\" exists. Pass the content text in the task field.**\n\nOn each completion the earliest still-open task (in phase order) auto-promotes to in_progress.\nCompleting tasks out of phase order can move this pointer **back** to an earlier phase. This is expected; completed tasks are never reverted.\n\n## Operations\n\n| op | Required fields | Effect |\n|---|---|---|\n| init | list: [{phase, items: string[]}] | Initialize full list (replaces existing). Each list entry is exactly one phase; items holds only task strings |\n| init | items: string[] | Flattened single-phase init |\n| start | task | Mark in progress |\n| done | task or phase | Mark completed |\n| drop | task or phase | Mark abandoned |\n| rm | task or phase (optional) | Remove task or phase; omit both to clear |\n| append | phase?, items: string[] | Append tasks to phase; lazily creates phase |\n| view | - | Read-only: echo list |\n\nExample: {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"Survey code\",\"Write tests\"]}]}\n\n## Anatomy\n- **Task content**: 5–10 words; what, not how. Unique identifier.\n- **Phase name**: short noun phrase (e.g. Foundation, Auth, Verification). Unique identifier. NEVER prefix 1., A), Phase 1:.\n\n## Rules\n- Mark tasks done immediately after finishing, then re-check the list against the newest user message. Complete phases in order.\n- NEVER end a turn with a todo call as its only tool call - batch it with the real work: init with the first reads/edits, each done/start with the next action.\n- Blocked? append a task to the active phase, or drop.\n- Keep task/phase strings stable once introduced. done/start/drop take the task's EXACT text: copy it verbatim from the latest todo result; when it is lost, view echoes the list.\n\n## When to create a list\n- User explicitly requests one\n- User provides a set of tasks\n- New instructions arrive mid-task (reconcile before acting): keep what they don't conflict with, amend what they contradict, append what they add; replace only on explicit redirect\n\n<critical>\nUser hands you a multi-step plan (phased todo, numbered/bulleted checklist, or \"N bugs/items/tasks\"):\n- You MUST init the list with EVERY item as its own task before working.\n- Enumerate all; NEVER summarize into fewer tasks, sample \"the important ones\", drop items, or track the rest from memory.\n</critical>",
+       "description": "**Tasks referenced by verbatim content string, NEVER an auto-generated ID: no \"task-1\"/\"task-N\" exists. Pass the content text in the task field.**\n\nOn each completion the earliest still-open task (in phase order) auto-promotes to in_progress.\nCompleting tasks out of phase order can move this pointer **back** to an earlier phase. This is expected; completed tasks are never reverted.\n\n## Operations\n\n| op | Required fields | Effect |\n|---|---|---|\n| init | list: [{phase, items: string[]}] | Initialize full list (replaces existing). Each list entry is exactly one phase; items holds only task strings |\n| init | items: string[] | Flattened single-phase init |\n| start | task | Mark in progress |\n| done | task or phase | Mark completed |\n| drop | task or phase | Mark abandoned |\n| rm | task or phase (optional) | Remove task or phase; omit both to clear |\n| append | phase?, items: string[] | Append tasks to phase; lazily creates phase |\n| view | - | Read-only: echo list |\n\nExample: {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"Survey code\",\"Write tests\"]}]}\n\n## Anatomy\n- **Task content**: 5–10 words; what, not how, in the language the user writes in. Unique identifier.\n- **Phase name**: short noun phrase in the user's language (e.g. Foundation, Auth, Verification). Unique identifier. NEVER prefix 1., A), Phase 1:.\n\n## Rules\n- Mark tasks done immediately after finishing, then re-check the list against the newest user message. Complete phases in order.\n- NEVER end a turn with a todo call as its only tool call - batch it with the real work: init with the first reads/edits, each done/start with the next action.\n- Blocked? append a task to the active phase, or drop.\n- Keep task/phase strings stable once introduced. done/start/drop take the task's EXACT text: copy it verbatim from the latest todo result; when it is lost, view echoes the list.\n\n## When to create a list\n- User explicitly requests one\n- User provides a set of tasks\n- New instructions arrive mid-task (reconcile before acting): keep what they don't conflict with, amend what they contradict, append what they add; replace only on explicit redirect\n\n<critical>\nUser hands you a multi-step plan (phased todo, numbered/bulleted checklist, or \"N bugs/items/tasks\"):\n- You MUST init the list with EVERY item as its own task before working.\n- Enumerate all; NEVER summarize into fewer tasks, sample \"the important ones\", drop items, or track the rest from memory.\n</critical>",
        "eager_input_streaming": true,
        "input_schema": {
         "type": "object",
@@ -817,13 +817,13 @@
            "properties": {
             "phase": {
              "type": "string",
-             "description": "Phase name"
+             "description": "Phase name, in the language the user writes in"
             },
             "items": {
              "type": "array",
              "items": {
               "type": "string",
-              "description": "Task content"
+              "description": "Task content, in the language the user writes in"
              },
              "description": "Tasks for this phase",
              "minItems": 1
@@ -844,7 +844,7 @@
           "type": "array",
           "items": {
            "type": "string",
-           "description": "Task content"
+           "description": "Task content, in the language the user writes in"
           },
           "description": "Task texts to append"
          }
@@ -1499,23 +1499,55 @@
          "action": {
           "anyOf": [
            {
-            "type": "string",
-            "const": "run"
+            "anyOf": [
+             {
+              "anyOf": [
+               {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "const": "run"
+                 },
+                 {
+                  "type": "string",
+                  "const": "peek"
+                 },
+                 {
+                  "type": "string",
+                  "const": "stop"
+                 },
+                 {
+                  "type": "string",
+                  "const": "list"
+                 }
+                ],
+                "description": "Defaults to run. peek and stop require cell_id. list: live and recently settled cells across languages."
+               },
+               {
+                "type": "string",
+                "const": "run"
+               }
+              ]
+             },
+             {
+              "type": "string",
+              "const": "list"
+             }
+            ]
            },
            {
-            "type": "string",
-            "const": "peek"
-           },
-           {
-            "type": "string",
-            "const": "stop"
-           },
-           {
-            "type": "string",
-            "const": "list"
+            "anyOf": [
+             {
+              "type": "string",
+              "const": "peek"
+             },
+             {
+              "type": "string",
+              "const": "stop"
+             }
+            ]
            }
-          ],
-          "description": "Defaults to run. peek and stop require cell_id. list: live and recently settled cells across languages."
+          ]
          },
          "language": {
           "anyOf": [
@@ -1566,108 +1598,7 @@
           "description": "Eval cell id for peek or stop."
          }
         },
-        "anyOf": [
-         {
-          "type": "object",
-          "properties": {
-           "action": {
-            "type": "string",
-            "const": "run"
-           },
-           "language": {
-            "anyOf": [
-             {
-              "type": "string",
-              "const": "js"
-             },
-             {
-              "type": "string",
-              "const": "py"
-             }
-            ],
-            "description": "REQUIRED for run. Kernel that runs the cell; each language keeps its own persistent state across eval calls."
-           },
-           "code": {
-            "type": "string",
-            "description": "REQUIRED for run. Cell body, verbatim."
-           },
-           "summary": {
-            "type": "string",
-            "description": "REQUIRED for run. One line in the language the user writes in: a progress update saying what you are doing and why, not a label for the code; shown in the TUI while the cell runs."
-           },
-           "timeout": {
-            "type": "number",
-            "minimum": 1,
-            "description": "Run budget in seconds for this cell's own execution (default 300s); time parked in host tool calls such as agent() or tool.* is not charged. When it runs out the cell is killed, and a js cell that cannot settle (a pending timer or Bun.$ command, a synchronous call) restarts its kernel and loses every global. Raise it only for a declared long run; a value above 1800s also raises the wall-clock hard limit. It does not move the detach point."
-           },
-           "on_timeout": {
-            "anyOf": [
-             {
-              "type": "string",
-              "const": "detach"
-             },
-             {
-              "type": "string",
-              "const": "error"
-             }
-            ],
-            "description": "'detach' (interactive default): the call returns after 30s of the cell's own work (a host tool call in flight can hold it up to the 60s foreground window) while the cell keeps running; completion arrives as a notification. 'error' (print/json default): the call blocks until the cell settles or a deadline kills it."
-           },
-           "reset": {
-            "type": "boolean",
-            "description": "Reset this language kernel before running; refused while that language has live cells."
-           },
-           "cell_id": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Eval cell id for peek or stop."
-           }
-          },
-          "required": [
-           "language",
-           "code",
-           "summary"
-          ]
-         },
-         {
-          "type": "object",
-          "required": [
-           "action"
-          ],
-          "properties": {
-           "action": {
-            "type": "string",
-            "const": "list"
-           }
-          }
-         },
-         {
-          "type": "object",
-          "required": [
-           "action",
-           "cell_id"
-          ],
-          "properties": {
-           "action": {
-            "anyOf": [
-             {
-              "type": "string",
-              "const": "peek"
-             },
-             {
-              "type": "string",
-              "const": "stop"
-             }
-            ]
-           },
-           "cell_id": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Eval cell id for peek or stop."
-           }
-          }
-         }
-        ]
+        "description": "REQUIRED for action=run: language, code, summary. REQUIRED for action=list: action. REQUIRED for action=peek|stop: action, cell_id."
        }
       },
       {
@@ -1716,7 +1647,7 @@
       {
        "type": "function",
        "name": "todo",
-       "description": "**Tasks referenced by verbatim content string, NEVER an auto-generated ID: no \"task-1\"/\"task-N\" exists. Pass the content text in the task field.**\n\nOn each completion the earliest still-open task (in phase order) auto-promotes to in_progress.\nCompleting tasks out of phase order can move this pointer **back** to an earlier phase. This is expected; completed tasks are never reverted.\n\n## Operations\n\n| op | Required fields | Effect |\n|---|---|---|\n| init | list: [{phase, items: string[]}] | Initialize full list (replaces existing). Each list entry is exactly one phase; items holds only task strings |\n| init | items: string[] | Flattened single-phase init |\n| start | task | Mark in progress |\n| done | task or phase | Mark completed |\n| drop | task or phase | Mark abandoned |\n| rm | task or phase (optional) | Remove task or phase; omit both to clear |\n| append | phase?, items: string[] | Append tasks to phase; lazily creates phase |\n| view | - | Read-only: echo list |\n\nExample: {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"Survey code\",\"Write tests\"]}]}\n\n## Anatomy\n- **Task content**: 5–10 words; what, not how. Unique identifier.\n- **Phase name**: short noun phrase (e.g. Foundation, Auth, Verification). Unique identifier. NEVER prefix 1., A), Phase 1:.\n\n## Rules\n- Mark tasks done immediately after finishing, then re-check the list against the newest user message. Complete phases in order.\n- NEVER end a turn with a todo call as its only tool call - batch it with the real work: init with the first reads/edits, each done/start with the next action.\n- Blocked? append a task to the active phase, or drop.\n- Keep task/phase strings stable once introduced. done/start/drop take the task's EXACT text: copy it verbatim from the latest todo result; when it is lost, view echoes the list.\n\n## When to create a list\n- User explicitly requests one\n- User provides a set of tasks\n- New instructions arrive mid-task (reconcile before acting): keep what they don't conflict with, amend what they contradict, append what they add; replace only on explicit redirect\n\n<critical>\nUser hands you a multi-step plan (phased todo, numbered/bulleted checklist, or \"N bugs/items/tasks\"):\n- You MUST init the list with EVERY item as its own task before working.\n- Enumerate all; NEVER summarize into fewer tasks, sample \"the important ones\", drop items, or track the rest from memory.\n</critical>",
+       "description": "**Tasks referenced by verbatim content string, NEVER an auto-generated ID: no \"task-1\"/\"task-N\" exists. Pass the content text in the task field.**\n\nOn each completion the earliest still-open task (in phase order) auto-promotes to in_progress.\nCompleting tasks out of phase order can move this pointer **back** to an earlier phase. This is expected; completed tasks are never reverted.\n\n## Operations\n\n| op | Required fields | Effect |\n|---|---|---|\n| init | list: [{phase, items: string[]}] | Initialize full list (replaces existing). Each list entry is exactly one phase; items holds only task strings |\n| init | items: string[] | Flattened single-phase init |\n| start | task | Mark in progress |\n| done | task or phase | Mark completed |\n| drop | task or phase | Mark abandoned |\n| rm | task or phase (optional) | Remove task or phase; omit both to clear |\n| append | phase?, items: string[] | Append tasks to phase; lazily creates phase |\n| view | - | Read-only: echo list |\n\nExample: {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"Survey code\",\"Write tests\"]}]}\n\n## Anatomy\n- **Task content**: 5–10 words; what, not how, in the language the user writes in. Unique identifier.\n- **Phase name**: short noun phrase in the user's language (e.g. Foundation, Auth, Verification). Unique identifier. NEVER prefix 1., A), Phase 1:.\n\n## Rules\n- Mark tasks done immediately after finishing, then re-check the list against the newest user message. Complete phases in order.\n- NEVER end a turn with a todo call as its only tool call - batch it with the real work: init with the first reads/edits, each done/start with the next action.\n- Blocked? append a task to the active phase, or drop.\n- Keep task/phase strings stable once introduced. done/start/drop take the task's EXACT text: copy it verbatim from the latest todo result; when it is lost, view echoes the list.\n\n## When to create a list\n- User explicitly requests one\n- User provides a set of tasks\n- New instructions arrive mid-task (reconcile before acting): keep what they don't conflict with, amend what they contradict, append what they add; replace only on explicit redirect\n\n<critical>\nUser hands you a multi-step plan (phased todo, numbered/bulleted checklist, or \"N bugs/items/tasks\"):\n- You MUST init the list with EVERY item as its own task before working.\n- Enumerate all; NEVER summarize into fewer tasks, sample \"the important ones\", drop items, or track the rest from memory.\n</critical>",
        "parameters": {
         "type": "object",
         "properties": {
@@ -1764,13 +1695,13 @@
            "properties": {
             "phase": {
              "type": "string",
-             "description": "Phase name"
+             "description": "Phase name, in the language the user writes in"
             },
             "items": {
              "type": "array",
              "items": {
               "type": "string",
-              "description": "Task content"
+              "description": "Task content, in the language the user writes in"
              },
              "description": "Tasks for this phase",
              "minItems": 1
@@ -1791,7 +1722,7 @@
           "type": "array",
           "items": {
            "type": "string",
-           "description": "Task content"
+           "description": "Task content, in the language the user writes in"
           },
           "description": "Task texts to append"
          }
@@ -2070,7 +2001,7 @@
     },
     {
      "name": "todo",
-     "description": "**Tasks referenced by verbatim content string, NEVER an auto-generated ID: no \"task-1\"/\"task-N\" exists. Pass the content text in the task field.**\n\nOn each completion the earliest still-open task (in phase order) auto-promotes to in_progress.\nCompleting tasks out of phase order can move this pointer **back** to an earlier phase. This is expected; completed tasks are never reverted.\n\n## Operations\n\n| op | Required fields | Effect |\n|---|---|---|\n| init | list: [{phase, items: string[]}] | Initialize full list (replaces existing). Each list entry is exactly one phase; items holds only task strings |\n| init | items: string[] | Flattened single-phase init |\n| start | task | Mark in progress |\n| done | task or phase | Mark completed |\n| drop | task or phase | Mark abandoned |\n| rm | task or phase (optional) | Remove task or phase; omit both to clear |\n| append | phase?, items: string[] | Append tasks to phase; lazily creates phase |\n| view | - | Read-only: echo list |\n\nExample: {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"Survey code\",\"Write tests\"]}]}\n\n## Anatomy\n- **Task content**: 5–10 words; what, not how. Unique identifier.\n- **Phase name**: short noun phrase (e.g. Foundation, Auth, Verification). Unique identifier. NEVER prefix 1., A), Phase 1:.\n\n## Rules\n- Mark tasks done immediately after finishing, then re-check the list against the newest user message. Complete phases in order.\n- NEVER end a turn with a todo call as its only tool call - batch it with the real work: init with the first reads/edits, each done/start with the next action.\n- Blocked? append a task to the active phase, or drop.\n- Keep task/phase strings stable once introduced. done/start/drop take the task's EXACT text: copy it verbatim from the latest todo result; when it is lost, view echoes the list.\n\n## When to create a list\n- User explicitly requests one\n- User provides a set of tasks\n- New instructions arrive mid-task (reconcile before acting): keep what they don't conflict with, amend what they contradict, append what they add; replace only on explicit redirect\n\n<critical>\nUser hands you a multi-step plan (phased todo, numbered/bulleted checklist, or \"N bugs/items/tasks\"):\n- You MUST init the list with EVERY item as its own task before working.\n- Enumerate all; NEVER summarize into fewer tasks, sample \"the important ones\", drop items, or track the rest from memory.\n</critical>",
+     "description": "**Tasks referenced by verbatim content string, NEVER an auto-generated ID: no \"task-1\"/\"task-N\" exists. Pass the content text in the task field.**\n\nOn each completion the earliest still-open task (in phase order) auto-promotes to in_progress.\nCompleting tasks out of phase order can move this pointer **back** to an earlier phase. This is expected; completed tasks are never reverted.\n\n## Operations\n\n| op | Required fields | Effect |\n|---|---|---|\n| init | list: [{phase, items: string[]}] | Initialize full list (replaces existing). Each list entry is exactly one phase; items holds only task strings |\n| init | items: string[] | Flattened single-phase init |\n| start | task | Mark in progress |\n| done | task or phase | Mark completed |\n| drop | task or phase | Mark abandoned |\n| rm | task or phase (optional) | Remove task or phase; omit both to clear |\n| append | phase?, items: string[] | Append tasks to phase; lazily creates phase |\n| view | - | Read-only: echo list |\n\nExample: {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"Survey code\",\"Write tests\"]}]}\n\n## Anatomy\n- **Task content**: 5–10 words; what, not how, in the language the user writes in. Unique identifier.\n- **Phase name**: short noun phrase in the user's language (e.g. Foundation, Auth, Verification). Unique identifier. NEVER prefix 1., A), Phase 1:.\n\n## Rules\n- Mark tasks done immediately after finishing, then re-check the list against the newest user message. Complete phases in order.\n- NEVER end a turn with a todo call as its only tool call - batch it with the real work: init with the first reads/edits, each done/start with the next action.\n- Blocked? append a task to the active phase, or drop.\n- Keep task/phase strings stable once introduced. done/start/drop take the task's EXACT text: copy it verbatim from the latest todo result; when it is lost, view echoes the list.\n\n## When to create a list\n- User explicitly requests one\n- User provides a set of tasks\n- New instructions arrive mid-task (reconcile before acting): keep what they don't conflict with, amend what they contradict, append what they add; replace only on explicit redirect\n\n<critical>\nUser hands you a multi-step plan (phased todo, numbered/bulleted checklist, or \"N bugs/items/tasks\"):\n- You MUST init the list with EVERY item as its own task before working.\n- Enumerate all; NEVER summarize into fewer tasks, sample \"the important ones\", drop items, or track the rest from memory.\n</critical>",
      "eager_input_streaming": true,
      "input_schema": {
       "type": "object",
@@ -2119,13 +2050,13 @@
          "properties": {
           "phase": {
            "type": "string",
-           "description": "Phase name"
+           "description": "Phase name, in the language the user writes in"
           },
           "items": {
            "type": "array",
            "items": {
             "type": "string",
-            "description": "Task content"
+            "description": "Task content, in the language the user writes in"
            },
            "description": "Tasks for this phase",
            "minItems": 1
@@ -2146,7 +2077,7 @@
         "type": "array",
         "items": {
          "type": "string",
-         "description": "Task content"
+         "description": "Task content, in the language the user writes in"
         },
         "description": "Task texts to append"
        }
@@ -2634,7 +2565,7 @@
     },
     {
      "name": "todo",
-     "description": "**Tasks referenced by verbatim content string, NEVER an auto-generated ID: no \"task-1\"/\"task-N\" exists. Pass the content text in the task field.**\n\nOn each completion the earliest still-open task (in phase order) auto-promotes to in_progress.\nCompleting tasks out of phase order can move this pointer **back** to an earlier phase. This is expected; completed tasks are never reverted.\n\n## Operations\n\n| op | Required fields | Effect |\n|---|---|---|\n| init | list: [{phase, items: string[]}] | Initialize full list (replaces existing). Each list entry is exactly one phase; items holds only task strings |\n| init | items: string[] | Flattened single-phase init |\n| start | task | Mark in progress |\n| done | task or phase | Mark completed |\n| drop | task or phase | Mark abandoned |\n| rm | task or phase (optional) | Remove task or phase; omit both to clear |\n| append | phase?, items: string[] | Append tasks to phase; lazily creates phase |\n| view | - | Read-only: echo list |\n\nExample: {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"Survey code\",\"Write tests\"]}]}\n\n## Anatomy\n- **Task content**: 5–10 words; what, not how. Unique identifier.\n- **Phase name**: short noun phrase (e.g. Foundation, Auth, Verification). Unique identifier. NEVER prefix 1., A), Phase 1:.\n\n## Rules\n- Mark tasks done immediately after finishing, then re-check the list against the newest user message. Complete phases in order.\n- NEVER end a turn with a todo call as its only tool call - batch it with the real work: init with the first reads/edits, each done/start with the next action.\n- Blocked? append a task to the active phase, or drop.\n- Keep task/phase strings stable once introduced. done/start/drop take the task's EXACT text: copy it verbatim from the latest todo result; when it is lost, view echoes the list.\n\n## When to create a list\n- User explicitly requests one\n- User provides a set of tasks\n- New instructions arrive mid-task (reconcile before acting): keep what they don't conflict with, amend what they contradict, append what they add; replace only on explicit redirect\n\n<critical>\nUser hands you a multi-step plan (phased todo, numbered/bulleted checklist, or \"N bugs/items/tasks\"):\n- You MUST init the list with EVERY item as its own task before working.\n- Enumerate all; NEVER summarize into fewer tasks, sample \"the important ones\", drop items, or track the rest from memory.\n</critical>",
+     "description": "**Tasks referenced by verbatim content string, NEVER an auto-generated ID: no \"task-1\"/\"task-N\" exists. Pass the content text in the task field.**\n\nOn each completion the earliest still-open task (in phase order) auto-promotes to in_progress.\nCompleting tasks out of phase order can move this pointer **back** to an earlier phase. This is expected; completed tasks are never reverted.\n\n## Operations\n\n| op | Required fields | Effect |\n|---|---|---|\n| init | list: [{phase, items: string[]}] | Initialize full list (replaces existing). Each list entry is exactly one phase; items holds only task strings |\n| init | items: string[] | Flattened single-phase init |\n| start | task | Mark in progress |\n| done | task or phase | Mark completed |\n| drop | task or phase | Mark abandoned |\n| rm | task or phase (optional) | Remove task or phase; omit both to clear |\n| append | phase?, items: string[] | Append tasks to phase; lazily creates phase |\n| view | - | Read-only: echo list |\n\nExample: {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"Survey code\",\"Write tests\"]}]}\n\n## Anatomy\n- **Task content**: 5–10 words; what, not how, in the language the user writes in. Unique identifier.\n- **Phase name**: short noun phrase in the user's language (e.g. Foundation, Auth, Verification). Unique identifier. NEVER prefix 1., A), Phase 1:.\n\n## Rules\n- Mark tasks done immediately after finishing, then re-check the list against the newest user message. Complete phases in order.\n- NEVER end a turn with a todo call as its only tool call - batch it with the real work: init with the first reads/edits, each done/start with the next action.\n- Blocked? append a task to the active phase, or drop.\n- Keep task/phase strings stable once introduced. done/start/drop take the task's EXACT text: copy it verbatim from the latest todo result; when it is lost, view echoes the list.\n\n## When to create a list\n- User explicitly requests one\n- User provides a set of tasks\n- New instructions arrive mid-task (reconcile before acting): keep what they don't conflict with, amend what they contradict, append what they add; replace only on explicit redirect\n\n<critical>\nUser hands you a multi-step plan (phased todo, numbered/bulleted checklist, or \"N bugs/items/tasks\"):\n- You MUST init the list with EVERY item as its own task before working.\n- Enumerate all; NEVER summarize into fewer tasks, sample \"the important ones\", drop items, or track the rest from memory.\n</critical>",
      "eager_input_streaming": true,
      "input_schema": {
       "type": "object",
@@ -2683,13 +2614,13 @@
          "properties": {
           "phase": {
            "type": "string",
-           "description": "Phase name"
+           "description": "Phase name, in the language the user writes in"
           },
           "items": {
            "type": "array",
            "items": {
             "type": "string",
-            "description": "Task content"
+            "description": "Task content, in the language the user writes in"
            },
            "description": "Tasks for this phase",
            "minItems": 1
@@ -2710,7 +2641,7 @@
         "type": "array",
         "items": {
          "type": "string",
-         "description": "Task content"
+         "description": "Task content, in the language the user writes in"
         },
         "description": "Task texts to append"
        }
@@ -3286,23 +3217,55 @@
        "action": {
         "anyOf": [
          {
-          "type": "string",
-          "const": "run"
+          "anyOf": [
+           {
+            "anyOf": [
+             {
+              "anyOf": [
+               {
+                "type": "string",
+                "const": "run"
+               },
+               {
+                "type": "string",
+                "const": "peek"
+               },
+               {
+                "type": "string",
+                "const": "stop"
+               },
+               {
+                "type": "string",
+                "const": "list"
+               }
+              ],
+              "description": "Defaults to run. peek and stop require cell_id. list: live and recently settled cells across languages."
+             },
+             {
+              "type": "string",
+              "const": "run"
+             }
+            ]
+           },
+           {
+            "type": "string",
+            "const": "list"
+           }
+          ]
          },
          {
-          "type": "string",
-          "const": "peek"
-         },
-         {
-          "type": "string",
-          "const": "stop"
-         },
-         {
-          "type": "string",
-          "const": "list"
+          "anyOf": [
+           {
+            "type": "string",
+            "const": "peek"
+           },
+           {
+            "type": "string",
+            "const": "stop"
+           }
+          ]
          }
-        ],
-        "description": "Defaults to run. peek and stop require cell_id. list: live and recently settled cells across languages."
+        ]
        },
        "language": {
         "anyOf": [
@@ -3353,108 +3316,7 @@
         "description": "Eval cell id for peek or stop."
        }
       },
-      "anyOf": [
-       {
-        "type": "object",
-        "properties": {
-         "action": {
-          "type": "string",
-          "const": "run"
-         },
-         "language": {
-          "anyOf": [
-           {
-            "type": "string",
-            "const": "js"
-           },
-           {
-            "type": "string",
-            "const": "py"
-           }
-          ],
-          "description": "REQUIRED for run. Kernel that runs the cell; each language keeps its own persistent state across eval calls."
-         },
-         "code": {
-          "type": "string",
-          "description": "REQUIRED for run. Cell body, verbatim."
-         },
-         "summary": {
-          "type": "string",
-          "description": "REQUIRED for run. One line in the language the user writes in: a progress update saying what you are doing and why, not a label for the code; shown in the TUI while the cell runs."
-         },
-         "timeout": {
-          "type": "number",
-          "minimum": 1,
-          "description": "Run budget in seconds for this cell's own execution (default 300s); time parked in host tool calls such as agent() or tool.* is not charged. When it runs out the cell is killed, and a js cell that cannot settle (a pending timer or Bun.$ command, a synchronous call) restarts its kernel and loses every global. Raise it only for a declared long run; a value above 1800s also raises the wall-clock hard limit. It does not move the detach point."
-         },
-         "on_timeout": {
-          "anyOf": [
-           {
-            "type": "string",
-            "const": "detach"
-           },
-           {
-            "type": "string",
-            "const": "error"
-           }
-          ],
-          "description": "'detach' (interactive default): the call returns after 30s of the cell's own work (a host tool call in flight can hold it up to the 60s foreground window) while the cell keeps running; completion arrives as a notification. 'error' (print/json default): the call blocks until the cell settles or a deadline kills it."
-         },
-         "reset": {
-          "type": "boolean",
-          "description": "Reset this language kernel before running; refused while that language has live cells."
-         },
-         "cell_id": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Eval cell id for peek or stop."
-         }
-        },
-        "required": [
-         "language",
-         "code",
-         "summary"
-        ]
-       },
-       {
-        "type": "object",
-        "required": [
-         "action"
-        ],
-        "properties": {
-         "action": {
-          "type": "string",
-          "const": "list"
-         }
-        }
-       },
-       {
-        "type": "object",
-        "required": [
-         "action",
-         "cell_id"
-        ],
-        "properties": {
-         "action": {
-          "anyOf": [
-           {
-            "type": "string",
-            "const": "peek"
-           },
-           {
-            "type": "string",
-            "const": "stop"
-           }
-          ]
-         },
-         "cell_id": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Eval cell id for peek or stop."
-         }
-        }
-       }
-      ]
+      "description": "REQUIRED for action=run: language, code, summary. REQUIRED for action=list: action. REQUIRED for action=peek|stop: action, cell_id."
      }
     },
     {
@@ -3503,7 +3365,7 @@
     {
      "type": "function",
      "name": "todo",
-     "description": "**Tasks referenced by verbatim content string, NEVER an auto-generated ID: no \"task-1\"/\"task-N\" exists. Pass the content text in the task field.**\n\nOn each completion the earliest still-open task (in phase order) auto-promotes to in_progress.\nCompleting tasks out of phase order can move this pointer **back** to an earlier phase. This is expected; completed tasks are never reverted.\n\n## Operations\n\n| op | Required fields | Effect |\n|---|---|---|\n| init | list: [{phase, items: string[]}] | Initialize full list (replaces existing). Each list entry is exactly one phase; items holds only task strings |\n| init | items: string[] | Flattened single-phase init |\n| start | task | Mark in progress |\n| done | task or phase | Mark completed |\n| drop | task or phase | Mark abandoned |\n| rm | task or phase (optional) | Remove task or phase; omit both to clear |\n| append | phase?, items: string[] | Append tasks to phase; lazily creates phase |\n| view | - | Read-only: echo list |\n\nExample: {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"Survey code\",\"Write tests\"]}]}\n\n## Anatomy\n- **Task content**: 5–10 words; what, not how. Unique identifier.\n- **Phase name**: short noun phrase (e.g. Foundation, Auth, Verification). Unique identifier. NEVER prefix 1., A), Phase 1:.\n\n## Rules\n- Mark tasks done immediately after finishing, then re-check the list against the newest user message. Complete phases in order.\n- NEVER end a turn with a todo call as its only tool call - batch it with the real work: init with the first reads/edits, each done/start with the next action.\n- Blocked? append a task to the active phase, or drop.\n- Keep task/phase strings stable once introduced. done/start/drop take the task's EXACT text: copy it verbatim from the latest todo result; when it is lost, view echoes the list.\n\n## When to create a list\n- User explicitly requests one\n- User provides a set of tasks\n- New instructions arrive mid-task (reconcile before acting): keep what they don't conflict with, amend what they contradict, append what they add; replace only on explicit redirect\n\n<critical>\nUser hands you a multi-step plan (phased todo, numbered/bulleted checklist, or \"N bugs/items/tasks\"):\n- You MUST init the list with EVERY item as its own task before working.\n- Enumerate all; NEVER summarize into fewer tasks, sample \"the important ones\", drop items, or track the rest from memory.\n</critical>",
+     "description": "**Tasks referenced by verbatim content string, NEVER an auto-generated ID: no \"task-1\"/\"task-N\" exists. Pass the content text in the task field.**\n\nOn each completion the earliest still-open task (in phase order) auto-promotes to in_progress.\nCompleting tasks out of phase order can move this pointer **back** to an earlier phase. This is expected; completed tasks are never reverted.\n\n## Operations\n\n| op | Required fields | Effect |\n|---|---|---|\n| init | list: [{phase, items: string[]}] | Initialize full list (replaces existing). Each list entry is exactly one phase; items holds only task strings |\n| init | items: string[] | Flattened single-phase init |\n| start | task | Mark in progress |\n| done | task or phase | Mark completed |\n| drop | task or phase | Mark abandoned |\n| rm | task or phase (optional) | Remove task or phase; omit both to clear |\n| append | phase?, items: string[] | Append tasks to phase; lazily creates phase |\n| view | - | Read-only: echo list |\n\nExample: {\"op\":\"init\",\"list\":[{\"phase\":\"Setup\",\"items\":[\"Survey code\",\"Write tests\"]}]}\n\n## Anatomy\n- **Task content**: 5–10 words; what, not how, in the language the user writes in. Unique identifier.\n- **Phase name**: short noun phrase in the user's language (e.g. Foundation, Auth, Verification). Unique identifier. NEVER prefix 1., A), Phase 1:.\n\n## Rules\n- Mark tasks done immediately after finishing, then re-check the list against the newest user message. Complete phases in order.\n- NEVER end a turn with a todo call as its only tool call - batch it with the real work: init with the first reads/edits, each done/start with the next action.\n- Blocked? append a task to the active phase, or drop.\n- Keep task/phase strings stable once introduced. done/start/drop take the task's EXACT text: copy it verbatim from the latest todo result; when it is lost, view echoes the list.\n\n## When to create a list\n- User explicitly requests one\n- User provides a set of tasks\n- New instructions arrive mid-task (reconcile before acting): keep what they don't conflict with, amend what they contradict, append what they add; replace only on explicit redirect\n\n<critical>\nUser hands you a multi-step plan (phased todo, numbered/bulleted checklist, or \"N bugs/items/tasks\"):\n- You MUST init the list with EVERY item as its own task before working.\n- Enumerate all; NEVER summarize into fewer tasks, sample \"the important ones\", drop items, or track the rest from memory.\n</critical>",
      "parameters": {
       "type": "object",
       "properties": {
@@ -3551,13 +3413,13 @@
          "properties": {
           "phase": {
            "type": "string",
-           "description": "Phase name"
+           "description": "Phase name, in the language the user writes in"
           },
           "items": {
            "type": "array",
            "items": {
             "type": "string",
-            "description": "Task content"
+            "description": "Task content, in the language the user writes in"
            },
            "description": "Tasks for this phase",
            "minItems": 1
@@ -3578,7 +3440,7 @@
         "type": "array",
         "items": {
          "type": "string",
-         "description": "Task content"
+         "description": "Task content, in the language the user writes in"
         },
         "description": "Task texts to append"
        }
@@ -4168,11 +4030,11 @@
        "cacheWrite": 0,
        "totalTokens": 1,
        "cost": {
-        "input": 3e-06,
+        "input": 0.000003,
         "output": 0,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3e-06
+        "total": 0.000003
        },
        "cacheWrite1h": 0
       },
@@ -4193,11 +4055,11 @@
        "cacheWrite": 0,
        "totalTokens": 1,
        "cost": {
-        "input": 3e-06,
+        "input": 0.000003,
         "output": 0,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3e-06
+        "total": 0.000003
        },
        "cacheWrite1h": 0
       },
@@ -4216,11 +4078,11 @@
        "cacheWrite": 0,
        "totalTokens": 1,
        "cost": {
-        "input": 3e-06,
+        "input": 0.000003,
         "output": 0,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3e-06
+        "total": 0.000003
        },
        "cacheWrite1h": 0
       },
@@ -4291,11 +4153,11 @@
         "cacheWrite": 0,
         "totalTokens": 2,
         "cost": {
-         "input": 3e-06,
-         "output": 1.5e-05,
+         "input": 0.000003,
+         "output": 0.000015,
          "cacheRead": 0,
          "cacheWrite": 0,
-         "total": 1.8e-05
+         "total": 0.000018
         },
         "cacheWrite1h": 0
        },
@@ -4341,11 +4203,11 @@
          "cacheWrite": 0,
          "totalTokens": 2,
          "cost": {
-          "input": 3e-06,
-          "output": 1.5e-05,
+          "input": 0.000003,
+          "output": 0.000015,
           "cacheRead": 0,
           "cacheWrite": 0,
-          "total": 1.8e-05
+          "total": 0.000018
          },
          "cacheWrite1h": 0
         },
@@ -4822,11 +4684,11 @@
         "cacheWrite": 0,
         "totalTokens": 2,
         "cost": {
-         "input": 3e-06,
-         "output": 1.5e-05,
+         "input": 0.000003,
+         "output": 0.000015,
          "cacheRead": 0,
          "cacheWrite": 0,
-         "total": 1.8e-05
+         "total": 0.000018
         },
         "cacheWrite1h": 0
        },
@@ -4930,11 +4792,11 @@
        "cacheWrite": 0,
        "totalTokens": 1,
        "cost": {
-        "input": 3e-06,
+        "input": 0.000003,
         "output": 0,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3e-06
+        "total": 0.000003
        },
        "cacheWrite1h": 0
       },
@@ -4952,11 +4814,11 @@
        "cacheWrite": 0,
        "totalTokens": 1,
        "cost": {
-        "input": 3e-06,
+        "input": 0.000003,
         "output": 0,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3e-06
+        "total": 0.000003
        },
        "cacheWrite1h": 0
       },
@@ -4975,11 +4837,11 @@
        "cacheWrite": 0,
        "totalTokens": 1,
        "cost": {
-        "input": 3e-06,
+        "input": 0.000003,
         "output": 0,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3e-06
+        "total": 0.000003
        },
        "cacheWrite1h": 0
       },
@@ -5039,11 +4901,11 @@
         "cacheWrite": 0,
         "totalTokens": 2,
         "cost": {
-         "input": 3e-06,
-         "output": 1.5e-05,
+         "input": 0.000003,
+         "output": 0.000015,
          "cacheRead": 0,
          "cacheWrite": 0,
-         "total": 1.8e-05
+         "total": 0.000018
         },
         "cacheWrite1h": 0
        },
@@ -5086,11 +4948,11 @@
          "cacheWrite": 0,
          "totalTokens": 2,
          "cost": {
-          "input": 3e-06,
-          "output": 1.5e-05,
+          "input": 0.000003,
+          "output": 0.000015,
           "cacheRead": 0,
           "cacheWrite": 0,
-          "total": 1.8e-05
+          "total": 0.000018
          },
          "cacheWrite1h": 0
         },
@@ -5129,11 +4991,11 @@
         "cacheWrite": 0,
         "totalTokens": 2,
         "cost": {
-         "input": 3e-06,
-         "output": 1.5e-05,
+         "input": 0.000003,
+         "output": 0.000015,
          "cacheRead": 0,
          "cacheWrite": 0,
-         "total": 1.8e-05
+         "total": 0.000018
         },
         "cacheWrite1h": 0
        },
@@ -5225,11 +5087,11 @@
          "cacheWrite": 0,
          "totalTokens": 2,
          "cost": {
-          "input": 3e-06,
-          "output": 1.5e-05,
+          "input": 0.000003,
+          "output": 0.000015,
           "cacheRead": 0,
           "cacheWrite": 0,
-          "total": 1.8e-05
+          "total": 0.000018
          },
          "cacheWrite1h": 0
         },
@@ -5277,11 +5139,11 @@
          "cacheWrite": 0,
          "totalTokens": 2,
          "cost": {
-          "input": 3e-06,
-          "output": 1.5e-05,
+          "input": 0.000003,
+          "output": 0.000015,
           "cacheRead": 0,
           "cacheWrite": 0,
-          "total": 1.8e-05
+          "total": 0.000018
          },
          "cacheWrite1h": 0
         },
@@ -5837,11 +5699,11 @@
         "cacheWrite": 0,
         "totalTokens": 2,
         "cost": {
-         "input": 5e-06,
-         "output": 3e-05,
+         "input": 0.000005,
+         "output": 0.00003,
          "cacheRead": 0,
          "cacheWrite": 0,
-         "total": 3.5000000000000004e-05
+         "total": 0.000035000000000000004
         }
        },
        "stopReason": "stop",
@@ -5883,11 +5745,11 @@
          "cacheWrite": 0,
          "totalTokens": 2,
          "cost": {
-          "input": 5e-06,
-          "output": 3e-05,
+          "input": 0.000005,
+          "output": 0.00003,
           "cacheRead": 0,
           "cacheWrite": 0,
-          "total": 3.5000000000000004e-05
+          "total": 0.000035000000000000004
          }
         },
         "stopReason": "stop",
@@ -5925,11 +5787,11 @@
         "cacheWrite": 0,
         "totalTokens": 2,
         "cost": {
-         "input": 5e-06,
-         "output": 3e-05,
+         "input": 0.000005,
+         "output": 0.00003,
          "cacheRead": 0,
          "cacheWrite": 0,
-         "total": 3.5000000000000004e-05
+         "total": 0.000035000000000000004
         }
        },
        "stopReason": "stop",
@@ -5999,11 +5861,11 @@
          "cacheWrite": 0,
          "totalTokens": 2,
          "cost": {
-          "input": 5e-06,
-          "output": 3e-05,
+          "input": 0.000005,
+          "output": 0.00003,
           "cacheRead": 0,
           "cacheWrite": 0,
-          "total": 3.5000000000000004e-05
+          "total": 0.000035000000000000004
          }
         },
         "stopReason": "stop",
@@ -6315,11 +6177,11 @@
        "cacheWrite": 0,
        "totalTokens": 2,
        "cost": {
-        "input": 3e-06,
-        "output": 1.5e-05,
+        "input": 0.000003,
+        "output": 0.000015,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 1.8e-05
+        "total": 0.000018
        },
        "cacheWrite1h": 0
       },
@@ -6380,11 +6242,11 @@
        "cacheWrite": 0,
        "totalTokens": 2,
        "cost": {
-        "input": 3e-06,
-        "output": 1.5e-05,
+        "input": 0.000003,
+        "output": 0.000015,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 1.8e-05
+        "total": 0.000018
        },
        "cacheWrite1h": 0
       },
@@ -6543,11 +6405,11 @@
        "cacheWrite": 0,
        "totalTokens": 2,
        "cost": {
-        "input": 5e-06,
-        "output": 3e-05,
+        "input": 0.000005,
+        "output": 0.00003,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3.5000000000000004e-05
+        "total": 0.000035000000000000004
        }
       },
       "stopReason": "stop",

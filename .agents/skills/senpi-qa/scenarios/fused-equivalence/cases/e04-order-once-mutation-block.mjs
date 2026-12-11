@@ -19,6 +19,8 @@ export default {
 	observables: ALL_OBSERVABLES,
 	spec: {
 		extensions: [join(E04, "qa-extension.mjs"), join(E04, "block-extension.mjs")],
+		// The project ships its own hooks, so the folder needs the person's trust before they run.
+		extraArgs: ["--approve"],
 		turns: [
 			{
 				toolCalls: [

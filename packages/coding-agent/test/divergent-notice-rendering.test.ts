@@ -184,6 +184,7 @@ describe("divergent notice rendering", () => {
 					if (typeof content === "function") widgetFactory = content as (tui: TUI, theme: Theme) => Component;
 				},
 			},
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 		await beforeAgentStart?.({ prompt: "Analyze GitHub issue(s): https://github.com/org/repo/issues/1" }, ctx);
 		if (!widgetFactory) throw new Error("Prompt URL widget was not registered");

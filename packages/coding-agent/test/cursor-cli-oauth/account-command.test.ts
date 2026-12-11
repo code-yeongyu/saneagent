@@ -1,6 +1,7 @@
 import type { Credential } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../../src/core/auth-storage.ts";
+import { formatAccountRetryTime } from "../../src/core/credential-account-status.ts";
 import { subscribeProviderAccountEvents } from "../../src/core/extensions/builtin/anthropic-subscription/account-events.ts";
 import {
 	type CursorCliAccountCommandDeps,
@@ -98,6 +99,7 @@ function createContext(
 		ctx: {
 			hasUI: extra.hasUI ?? true,
 			cwd: "/tmp/cursor-account-command",
+			isProjectTrusted: () => false,
 			signal: undefined,
 			isIdle: () => true,
 			sessionManager: { getSessionId: () => sessionId },
@@ -406,7 +408,10 @@ describe("/cursor-account", () => {
 		expect(output).toContain("Executable: /opt/cursor-agent/cursor-agent");
 		expect(output).toContain("2026.08.09-e8db854");
 		expect(output).toContain(`below the minimum known-good ${CURSOR_CLI_MINIMUM_KNOWN_GOOD_VERSION}`);
-		expect(output).toContain("personal: rate_limit, expires 2026-08-17T12:01:00.000Z");
+		// senpi#5100: a block window reads in local time, as the account list does.
+		expect(output).toContain(
+			`personal: rate_limit, retry ${formatAccountRetryTime(Date.parse("2026-08-17T12:01:00.000Z"))}`,
+		);
 		expect(output).toContain("backup: auth_error, until re-login");
 		expect(output).toContain("Recommended default");
 		expect(output).toContain("native");

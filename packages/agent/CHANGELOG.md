@@ -12,6 +12,68 @@
 
 ### Removed
 
+## [2026.12.10] - 2026-12-10
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.12.9] - 2026-12-09
+
+### Breaking Changes
+
+- `createRemoteToolHost({ epoch })` and `createHandLink(..., epoch)` take an epoch provider (`() => number`) instead of a number; `createEpochGate(epoch, send)` takes the provider too. Pass `() => n` for a fixed epoch.
+
+### Added
+
+- The loop-hook link sends `hook.cancel` when a caller aborts a hook call, and the hand's runner receives an `AbortSignal` that it aborts ([#6753](https://github.com/code-yeongyu/senpi/pull/6753))
+
+### Changed
+
+### Fixed
+
+- A claim winner that died before raising its epoch floor no longer strands the scope (`src/execution/remote-epoch.ts`, senpi#5860): `ownerOf(scope)` may return the owner's recorded epoch, and the hand acks a raise by the owner of record up to exactly that epoch at any step from the floor. A raise above the recorded epoch or by anyone else is still refused, a floor never lowers, and every earlier owner stays fenced. When a raise's epoch is above the hand's copy of the record, the hand re-reads the record once (coalesced per scope) before deciding; a raise at or below the copy never triggers a read. With no floor yet, an earlier instance of the record's owner opens the floor at the recorded epoch, never its own lower one. The record is read before the raise joins the ledger's admission line, so a slow read never holds a ledger step. A raise by the record's principal below its recorded epoch is acked with the floor in force, and the session's floor gate (`src/execution/remote-epoch-gate.ts`) reads that answer as `epoch_superseded`.
+- A scope whose owner record was removed no longer lets the owner the hand last read raise its epoch floor (senpi#6040). The fence keeps the newest record read per scope, a removal included, and decides a raise at its turn on that newest read (unless the copy names a higher epoch). A missing copy, or a removal the newest read found, names no owner: a raise arriving then reads the record again, and a raise already on the admission line with no read of its own is refused `peer_unauthorized`.
+- A failed owner-record read no longer leaves the session's floor gate waiting for a resend (senpi#6040). Each attempt is bounded by `OWNER_RECORD_READ_TIMEOUT_MS` (the `AbortSignal` passed to `refreshOwner` aborts when an attempt is abandoned there), and a `refreshOwner` that rejects, throws synchronously or times out is tried again, up to `OWNER_RECORD_READ_ATTEMPTS` attempts with doubling backoff from `OWNER_RECORD_READ_BACKOFF_MS` (all three exported). Only then does the hand refuse the floor `peer_unauthorized` and report an `OwnerRecordReadError` (exported, with the last attempt's error as `cause`) to the executor's `onFault`.
+- A sender holds at most one owner-record read in flight, so it cannot force reads in parallel by raising on many scopes or epochs; a read that found no record for a scope with no copy and no earlier read is not kept (every raise there reads again), and a kept read is dropped only once a copy naming an epoch catches up with a read naming one: a later epoch, or the read's own principal at its epoch. A copy naming another principal at the read's epoch names no owner until a newer read decides (senpi#6040).
+- `ScopeOwner`, the type `ownerOf` and `refreshOwner` return, is exported from the package index (senpi#6040).
+- A tool call re-delivered at an older epoch after a same-instance reclaim is re-issued at the current epoch instead of ending as refused (senpi#6034). `createRemoteToolHost`'s `epoch` option is now an epoch provider (`() => number`), read at each transmission, and a scope lane's floor is raised again once the epoch rose. Invokes, file operations, aborts and acks carry the epoch the hand acked on their lane, never one the provider rose to while that floor's answer was on its way: such a send asks the newer floor and waits for its ack first. The hand's `epoch_fenced` refusal echoes the refused message's `epoch` and the scope's `floor` (`RemoteRefused.epoch` / `.floor`). A refusal echoing an epoch below the session's current one re-issues the same execution id at the current epoch, at most once per epoch; any other refusal ends the call as before. A refusal is never recorded on the hand.
+
+### Removed
+
+## [2026.12.8] - 2026-12-08
+
+### Breaking Changes
+
+### Added
+
+- A remote tool invoke carries `inlineHtml`, whether the issuing session's client shows a `show_html_page` result inline, and `createRemoteToolHost` takes an `inlineHtml` reader ([#7345](https://github.com/code-yeongyu/senpi/pull/7345))
+- `createRemoteToolHost(...).openScope(scopeId, signal?)` opens a scope's epoch floor before its first tool call, so a moved session fences its old owner before loop hooks run ([#8146](https://github.com/code-yeongyu/senpi/pull/8146)).
+- `transportSilenceTimeoutMs` ends a provider request that receives no bytes at all for that long on routes that send keep-alives, with a retryable stall error, and `Agent.onTransportSilence` reports the wait after 15 s on every route ([#8232](https://github.com/code-yeongyu/senpi/pull/8232))
+- Remote execution: the `ui-dialog` nested plane, so a dialog a tool raises on a hand is asked by the loop that owns the call ([#8304](https://github.com/code-yeongyu/senpi/pull/8304))
+- `HandAuthority` `{ kind: "device", device }`: a hand link fenced by the device its endpoint authenticated ([#8312](https://github.com/code-yeongyu/senpi/pull/8312))
+
+### Changed
+
+- Reverted the bounded raw-subscriber waits from #4080 because they regressed abort-time draft commits and fused-equivalence usage reporting. The entry for [#4054](https://github.com/code-yeongyu/senpi/issues/4054) in this release does not apply until it relands ([#8230](https://github.com/code-yeongyu/senpi/issues/8230)).
+
+### Fixed
+
+- Async event subscribers can no longer hold a run open indefinitely. Each has a 60-second budget by default (`AgentOptions.listenerTimeoutMs`), and abort releases held subscriber waits. A timeout names the listener and event, ends the run as a local failure rather than a provider failure, and preserves the subscription for later runs ([#4054](https://github.com/code-yeongyu/senpi/issues/4054)).
+- A resumed or moved brain no longer runs a remote tool call or a loop hook twice (senpi#5867). A remote call's execution id is now `remoteExecutionId(scope, turn, index, toolCallId)`, built only from durable turn state (`ToolHostCall.turn`, the issuing assistant message's identity), so every dispatch of that call by any brain instance carries the same id (given a durable execution scope id, which a coding-agent session binds) and the hand answers a repeat from its record: a call still running is joined, an outcome the session did not record is handed over, and one it already recorded is refused `result_expired`, never run again. `LoopHookHost.run(event, payload, signal, callKey)` takes a durable key (`loopHookCallKey(session, turn, event, ordinal)`), so a new loop host re-issues a pending hook under the same id: a settled hook is answered from the hand's stored answer and a started one is joined. `close()` rejects with the new `LoopHookClosedError`.
+- Re-landed bounded subscriber waits: an async event subscriber can no longer hold a run open indefinitely. Each has a 60-second budget by default (`AgentOptions.listenerTimeoutMs`), and abort releases held subscriber waits; a timeout ends the run as a local failure and keeps the subscription for later runs ([#4054](https://github.com/code-yeongyu/senpi/issues/4054)).
+- `message_start` and `message_update` events now report the usage as of the provider chunk that produced them. Before, a subscriber could see usage from a later chunk, because the provider keeps writing the shared partial while subscribers run ([#4054](https://github.com/code-yeongyu/senpi/issues/4054)).
+- Harness compaction keeps the session's first user message verbatim, exactly once, and refuses overflow recovery when that message alone fills the context window ([#8314](https://github.com/code-yeongyu/senpi/pull/8314))
+- After a session moves, its old owner's late loop-hook call no longer runs the user's hooks (senpi#5916). The hand admits an epoch-bearing hook call only through the tool scope's epoch fence and answers a refusal with `hook.refused {callId, reason, epoch, floor}` (`floor_missing`, `epoch_fenced` or `callId_taken`; never recorded as an answer). A fenced hand refuses a call without an epoch as `hook.refused {callId, reason: "epoch_missing"}` on every path, so an absent epoch never skips the fence. A known call is replayed before the floor check, but only to the sender that presented it or the scope's owner; any other sender is refused (`callId_taken` without `epoch`/`floor` on a hand with no fence) and never gets the record's answer. `serveLoopHooks` gains `ownerOf` and `records`; a record started by another process answers `hook.restarted`. The loop host's `epoch` option is now `() => number`, read at each transmission; a refusal echoing an older epoch re-issues the same call once per epoch, and other refusals reject `LoopHookRefusedError`.
+
+### Removed
+
 ## [2026.12.6] - 2026-12-06
 
 ### Breaking Changes

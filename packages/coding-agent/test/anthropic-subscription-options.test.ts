@@ -65,7 +65,7 @@ function layeredSettings(global: unknown = {}, project: unknown = {}): SettingsM
 	const storage = new InMemorySettingsStorage();
 	storage.withLock("global", () => JSON.stringify({ claudeSdkOauthProvider: global }));
 	storage.withLock("project", () => JSON.stringify({ claudeSdkOauthProvider: project }));
-	return SettingsManager.fromStorage(storage);
+	return SettingsManager.fromStorage(storage, { projectTrusted: true });
 }
 
 afterEach(() => {
@@ -412,7 +412,9 @@ describe("Claude SDK OAuth query options", () => {
 				tokenInjection: "unmanaged",
 			},
 		};
-		const providerSettings = loadAnthropicSubscriptionProviderSettings(SettingsManager.inMemory(malformed));
+		const providerSettings = loadAnthropicSubscriptionProviderSettings(
+			SettingsManager.inMemory(malformed, { projectTrusted: true }),
+		);
 		const queryOptions = optionsFor(providerSettings);
 
 		expect(providerSettings).toEqual({});

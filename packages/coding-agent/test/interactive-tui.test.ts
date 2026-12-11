@@ -275,7 +275,11 @@ describe("handleReloadCommand extension UI lifecycle", () => {
 		initTheme("dark");
 		const session = {
 			isCompacting: false,
-			settingsManager: { getHideThinkingBlock: () => false, getOutputPad: () => 0 },
+			settingsManager: {
+				getHideThinkingBlock: () => false,
+				getOutputPad: () => 0,
+				needsProjectTrustDecision: () => false,
+			},
 			checkReloadVeto: async () => ({ cancelled: false }),
 			reload: async () => ({ cancelled: true, reason: "subagents running" }),
 		};
@@ -292,7 +296,11 @@ describe("handleReloadCommand extension UI lifecycle", () => {
 		const sentinel = new Error("boom after commit point");
 		const session = {
 			isCompacting: false,
-			settingsManager: { getHideThinkingBlock: () => false, getOutputPad: () => 0 },
+			settingsManager: {
+				getHideThinkingBlock: () => false,
+				getOutputPad: () => 0,
+				needsProjectTrustDecision: () => false,
+			},
 			checkReloadVeto: async () => ({ cancelled: false }),
 			reload: async (options?: { beforeSessionStart?: () => void | Promise<void> }) => {
 				await options?.beforeSessionStart?.();

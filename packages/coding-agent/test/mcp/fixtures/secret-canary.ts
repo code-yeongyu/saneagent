@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { vi } from "vitest";
 
 /**
  * Canary scanning for sealed secrets (D11 secret phase 8.3). Every capture is scanned as bytes. A secret's needles are
@@ -34,6 +35,42 @@ export function secretNeedles(value: string): Buffer[] {
 
 export function sealedNeedles(frame: Readonly<Record<string, unknown>>): string[] {
 	return [String(frame.ct), String(frame.enc)];
+}
+
+/** Scans each named store; a leak is reported under the store's own label, so a failing case names the store. */
+export function scanStores<Store extends string>(
+	stores: Readonly<Record<Store, string | Buffer>>,
+	secrets: readonly string[],
+	tokens: readonly string[],
+): Record<Store, string> {
+	const entries = Object.entries<string | Buffer>(stores).map(([store, capture]) => [
+		store,
+		leaked(capture, secrets, tokens) ?? "clean",
+	]);
+	return Object.fromEntries(entries) as Record<Store, string>;
+}
+
+/** The expected scan: every listed store clean. */
+export function allClean<Store extends string>(stores: readonly Store[]): Record<Store, string> {
+	return Object.fromEntries(stores.map((store) => [store, "clean"])) as Record<Store, string>;
+}
+
+/**
+ * Captures host stdout/stderr (`process.*.write`) and every `console.*` method into one store. Call it in a
+ * `beforeEach`; `vi.restoreAllMocks()` ends the capture.
+ */
+export function captureStdio(): string[] {
+	const stdio: string[] = [];
+	for (const stream of [process.stdout, process.stderr])
+		vi.spyOn(stream, "write").mockImplementation((chunk: string | Uint8Array) => {
+			stdio.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+			return true;
+		});
+	for (const method of ["log", "info", "warn", "error", "debug"] as const)
+		vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+			stdio.push(args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join(" "));
+		});
+	return stdio;
 }
 
 export function leaked(
