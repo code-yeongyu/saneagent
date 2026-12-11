@@ -12,20 +12,18 @@ import type { AgentTool } from "../src/types.ts";
 
 function liveListenerCount(signal: AbortSignal): () => number {
 	const live = new Set<unknown>();
-	const add = signal.addEventListener.bind(signal);
-	const remove = signal.removeEventListener.bind(signal);
-	signal.addEventListener = (type: string, listener: EventListenerOrEventListenerObject | null, options?: unknown) => {
-		if (type === "abort") live.add(listener);
-		add(type, listener, options as AddEventListenerOptions);
-	};
-	signal.removeEventListener = (
-		type: string,
-		listener: EventListenerOrEventListenerObject | null,
-		options?: unknown,
-	) => {
-		if (type === "abort") live.delete(listener);
-		remove(type, listener, options as EventListenerOptions);
-	};
+	signal.addEventListener = new Proxy(signal.addEventListener, {
+		apply(target, _receiver, args: unknown[]) {
+			if (args[0] === "abort") live.add(args[1]);
+			return Reflect.apply(target, signal, args);
+		},
+	});
+	signal.removeEventListener = new Proxy(signal.removeEventListener, {
+		apply(target, _receiver, args: unknown[]) {
+			if (args[0] === "abort") live.delete(args[1]);
+			return Reflect.apply(target, signal, args);
+		},
+	});
 	return () => live.size;
 }
 
