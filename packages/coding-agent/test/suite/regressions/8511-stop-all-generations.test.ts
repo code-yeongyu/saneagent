@@ -33,6 +33,37 @@ async function liveGeneration(): Promise<{ child: ChildProcess; pid: number; pro
 	return { child, pid, processStartTime };
 }
 
+// Claims are best-effort (a failed publication still lets the open proceed), so no claim is never proof of an empty
+// generation, and nothing answers for a superseded one: its occupancy is unknown and refuses without force.
+it.skipIf(process.platform === "win32")(
+	"refuses without force when a superseded generation's occupancy is unknown",
+	async () => {
+		const socket = join(root, "rpc.sock");
+		const paths = createHostDaemonPaths({ socket, agentDir: root });
+		const predecessor = await liveGeneration();
+		const successor = await liveGeneration();
+		for (const [instanceId, generation, host] of [
+			["predecessor", 1, predecessor],
+			["successor", 2, successor],
+		] as const) {
+			await writeHostRegistration(paths, {
+				socket,
+				instanceId,
+				generation,
+				record: { pid: host.pid, processStartTime: host.processStartTime },
+				launchProfileId: "test",
+			});
+		}
+
+		const result = await stopAllHosts({ socket, agentDir: root, timeoutMs: 1_000 });
+
+		expect(result).toMatchObject({ action: "refuse", reason: "sessions_unknown" });
+		expect([predecessor, successor].every(({ child }) => child.exitCode === null && child.signalCode === null)).toBe(
+			true,
+		);
+	},
+);
+
 // The public socket only reaches the successor: an idle successor must not authorize killing a predecessor that still
 // holds sessions (review of #8512). Its claims in reservations/ are what prove it occupied.
 it.skipIf(process.platform === "win32")(

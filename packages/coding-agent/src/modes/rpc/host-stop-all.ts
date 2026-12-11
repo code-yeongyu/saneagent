@@ -9,7 +9,7 @@
  */
 import { generationPaths, type HostDaemonPaths } from "./host-daemon-paths.ts";
 import { provenOwner, readGenerationRegistration, releaseGeneration } from "./host-daemon-registration.ts";
-import { readGenerationRows } from "./host-generations.ts";
+import { type HostGenerationRow, readGenerationRows } from "./host-generations.ts";
 import { writeStopIntent } from "./host-stop-intent.ts";
 
 export interface StoppedGeneration {
@@ -28,11 +28,23 @@ export interface StopAllResult {
 }
 
 /**
- * Whether any live generation still claims a session. The public socket reaches only the current generation, so a
- * superseded one is judged by the session claims it published in `reservations/`, which need no answer from it.
+ * The occupancy gate of an unforced `stop --all`: every target generation must be PROVEN empty, or the stop refuses.
+ *
+ * A published claim proves a generation occupied (`sessions_live`). Nothing proves one empty except the current
+ * generation answering a count of zero through the public socket: claims are best-effort (an open proceeds when its
+ * publication fails, and an unreadable `reservations/` reads as no claims), and a superseded generation cannot be
+ * asked at all. So a superseded generation, or a current one that does not answer, is `sessions_unknown` - never
+ * empty (review of senpi#8512). Only `force` stops what cannot be proven empty.
  */
-export async function anyGenerationClaimsSessions(paths: HostDaemonPaths): Promise<boolean> {
-	return (await readGenerationRows(paths)).some((row) => row.sessions > 0);
+export function allGenerationsOccupancy(
+	rows: readonly Pick<HostGenerationRow, "current" | "sessions">[],
+	currentAnswered: boolean,
+	currentSessions: number | undefined,
+): "sessions_live" | "sessions_unknown" | undefined {
+	if (rows.some((row) => row.sessions > 0) || (currentSessions ?? 0) > 0) return "sessions_live";
+	if (rows.some((row) => !row.current)) return "sessions_unknown";
+	if (!currentAnswered || currentSessions === undefined) return rows.length === 0 ? undefined : "sessions_unknown";
+	return undefined;
 }
 
 /**

@@ -2440,7 +2440,9 @@ senpi host session <open|close|model|prompt|steer|abort|read|state|list|wait> ..
 ```
 
 `host stop --all [--force]` stops every live generation of the endpoint, not only the one the pointer names, under the
-endpoint lock and behind the same occupancy gate (senpi#8511). The answer is
+endpoint lock (senpi#8511). Without `--force` every target generation must be proven empty: a published session
+claim refuses `sessions_live`, and a superseded generation (nothing can ask it) or a current one that does not answer
+its count refuses `sessions_unknown`, because a missing claim never proves a generation empty. The answer is
 `{ action: "stopped_all", stopped: [{ instanceId, pid, current }], unproven: [{ instanceId, pid }], socket }`; a
 generation whose identity cannot be proven is never signalled, and any `unproven` entry makes the answer exit 3
 `unknown_owner`. It takes neither `--drain` nor `--expected-generation`.
