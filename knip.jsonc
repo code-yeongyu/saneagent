@@ -60,7 +60,6 @@
       ".agents/skills/senpi-qa/scripts/scenarios/goal-policy-rejection-fixture.ts": ["default"],
       // used outside this workspace's knip project: scenarios/fused-equivalence and scenarios/live-session case support
       // import it (retiring the export broke the fused-equivalence recorder)
-      ".agents/skills/senpi-qa/scripts/lib/common.mjs": ["readJsonl"],
       // pre-existing at origin main aceb1cc1d9: unused exports hierarchy
       "packages/agent/src/harness/utils/read-folders/compose.ts": ["hierarchy"],
       // pre-existing at origin main aceb1cc1d9: unused exports TREE_SITTER_PARSE_BUDGET_MS
@@ -254,6 +253,30 @@
       // pre-existing at origin main aceb1cc1d9: unused exports foldToolName
       "packages/ai/src/utils/tool-name-match.ts": ["foldToolName"],
       // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      // pre-existing when test fixtures became knip entries (senpi#4550): default export of an extension loaded by path (`-e <file>`)
+      "packages/coding-agent/test/fixtures/closure-ext/index.ts": ["default"],
+      // pre-existing when test fixtures became knip entries (senpi#4550): exports a test or job runner reaches by name, not by import
+      "packages/coding-agent/test/fixtures/module-job-ext/capacity-fanout.ts": ["fanOut"],
+      // pre-existing when test fixtures became knip entries (senpi#4550): exports a test or job runner reaches by name, not by import
+      "packages/coding-agent/test/fixtures/module-job-ext/offload.ts": ["whoAmI", "notAFunction", "sleepFor", "dieOnce", "dieAlways", "launchTrue", "askHost", "fanOut", "sinkLarge", "blobLarge", "waitForCancel", "ownedSleepThenHang", "startNestedWorker", "appendWhenGated", "appendLocked", "writeIfAllowed", "sinkMany", "digestArgs"],
+      // pre-existing when test fixtures became knip entries (senpi#4550): exports a test or job runner reaches by name, not by import
+      "packages/coding-agent/test/fixtures/module-job-ext/win-gated.ts": ["startGated", "sleepFor"],
+      // pre-existing when test fixtures became knip entries (senpi#4550): default export of an extension loaded by path (`-e <file>`)
+      "packages/coding-agent/test/fixtures/private-fd-extension.ts": ["default"],
+      // pre-existing when test fixtures became knip entries (senpi#4550): default export of an extension loaded by path (`-e <file>`)
+      "packages/coding-agent/test/fixtures/qa-offload-extension.ts": ["default"],
+      // pre-existing when test fixtures became knip entries (senpi#4550): exports a test or job runner reaches by name, not by import
+      "packages/coding-agent/test/fixtures/qa-offload/whoami.ts": ["whoami"],
+      // pre-existing when test fixtures became knip entries (senpi#4550): default export of an extension loaded by path (`-e <file>`)
+      "packages/coding-agent/test/fixtures/qa-tools-extension.ts": ["default"],
+      // pre-existing when test fixtures became knip entries (senpi#4550): exports a test or job runner reaches by name, not by import
+      "packages/coding-agent/test/fixtures/qa-tools/child-bodies.ts": ["qa_sleep", "qa_blob", "qa_sink", "qa_spawn", "qa_hostcall", "qa_mutate", "qa_segv"],
+      // pre-existing when test fixtures became knip entries (senpi#4550): exports a test or job runner reaches by name, not by import
+      "packages/coding-agent/test/fixtures/realm-registry/config-reference-redaction-2026.11.10-3.ts": ["rememberResolvedReferenceValue", "redactResolvedReferenceValues", "redactResolvedReferenceData"],
+      // pre-existing when test fixtures became knip entries (senpi#4550): exports a test or job runner reaches by name, not by import
+      "packages/coding-agent/test/fixtures/rpc-classic-harness.ts": ["MockAssistantStream", "createAssistantMessage"],
+      // pre-existing when test fixtures became knip entries (senpi#4550): default export of an extension loaded by path (`-e <file>`)
+      "packages/coding-agent/test/fixtures/sdk-host-private-fds-extension.ts": ["default"],
       "packages/coding-agent/examples/extensions/auto-commit-on-exit.ts": ["default"],
       // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
       "packages/coding-agent/examples/extensions/bash-spawn-hook.ts": ["default"],
@@ -394,6 +417,8 @@
       // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
       "packages/coding-agent/examples/extensions/truncated-tool.ts": ["default"],
       // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/two-line-footer/index.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
       "packages/coding-agent/examples/extensions/widget-placement.ts": ["default"],
       // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
       "packages/coding-agent/examples/extensions/with-deps/index.ts": ["default"],
@@ -481,11 +506,9 @@
       // pre-existing at origin main aceb1cc1d9: unused exports validateThemeJson
       "packages/coding-agent/src/modes/interactive/theme/theme.ts": ["validateThemeJson"],
       // pre-existing at origin main aceb1cc1d9: unused exports RPC_ERROR_SESSION_IDENTITY_MISMATCH, RPC_ERROR_SESSION_BUSY_LIFECYCLE, RPC_ERROR_ATTACHED_ELSEWHERE, RPC_ERROR_SESSION_PATH_IN_USE, RPC_ERROR_SESSION_RESERVATION_LIMIT, RPC_ERROR_SESSION_NOT_HELD (+6 more)
-      "packages/coding-agent/src/modes/rpc/rpc-error-types.ts": ["RPC_ERROR_ATTACHED_ELSEWHERE", "RPC_ERROR_EMPTY_TEXT", "RPC_ERROR_HOST_MEMORY_PRESSURE", "RPC_ERROR_HOST_STOPPING", "RPC_ERROR_INVALID_SESSION_ID", "RPC_ERROR_SESSION_BUSY_LIFECYCLE", "RPC_ERROR_SESSION_IDENTITY_MISMATCH", "RPC_ERROR_SESSION_ID_IN_USE", "RPC_ERROR_SESSION_NOT_HELD", "RPC_ERROR_SESSION_PATH_IN_USE", "RPC_ERROR_SESSION_RESERVATION_LIMIT", "RPC_ERROR_STREAMING"],
+      "packages/coding-agent/src/modes/rpc/rpc-error-types.ts": ["RPC_ERROR_ATTACHED_ELSEWHERE", "RPC_ERROR_EMPTY_TEXT", "RPC_ERROR_HOST_MEMORY_PRESSURE", "RPC_ERROR_HOST_STOPPING", "RPC_ERROR_SESSION_BUSY_LIFECYCLE", "RPC_ERROR_SESSION_IDENTITY_MISMATCH", "RPC_ERROR_SESSION_ID_IN_USE", "RPC_ERROR_SESSION_NOT_HELD", "RPC_ERROR_SESSION_PATH_IN_USE", "RPC_ERROR_SESSION_RESERVATION_LIMIT", "RPC_ERROR_STREAMING"],
       // pre-existing at origin main aceb1cc1d9: unused exports RPC_ERROR_ATTACHED_ELSEWHERE, RPC_ERROR_EMPTY_TEXT, RPC_ERROR_HOST_MEMORY_PRESSURE, RPC_ERROR_HOST_STOPPING, RPC_ERROR_INVALID_SESSION_ID, RPC_ERROR_SESSION_BUSY_LIFECYCLE (+6 more)
-      "packages/coding-agent/src/modes/rpc/rpc-types.ts": ["RPC_ERROR_ATTACHED_ELSEWHERE", "RPC_ERROR_EMPTY_TEXT", "RPC_ERROR_HOST_MEMORY_PRESSURE", "RPC_ERROR_HOST_STOPPING", "RPC_ERROR_INVALID_SESSION_ID", "RPC_ERROR_SESSION_BUSY_LIFECYCLE", "RPC_ERROR_SESSION_IDENTITY_MISMATCH", "RPC_ERROR_SESSION_ID_IN_USE", "RPC_ERROR_SESSION_NOT_HELD", "RPC_ERROR_SESSION_PATH_IN_USE", "RPC_ERROR_SESSION_RESERVATION_LIMIT", "RPC_ERROR_STREAMING"],
-      // pre-existing at origin main aceb1cc1d9: unused exports cleanupManagedInstall
-      "packages/coding-agent/src/package-manager-cli.ts": ["cleanupManagedInstall"],
+      "packages/coding-agent/src/modes/rpc/rpc-types.ts": ["RPC_ERROR_ATTACHED_ELSEWHERE", "RPC_ERROR_EMPTY_TEXT", "RPC_ERROR_HOST_MEMORY_PRESSURE", "RPC_ERROR_HOST_STOPPING", "RPC_ERROR_SESSION_BUSY_LIFECYCLE", "RPC_ERROR_SESSION_IDENTITY_MISMATCH", "RPC_ERROR_SESSION_ID_IN_USE", "RPC_ERROR_SESSION_NOT_HELD", "RPC_ERROR_SESSION_PATH_IN_USE", "RPC_ERROR_SESSION_RESERVATION_LIMIT", "RPC_ERROR_STREAMING"],
       // pre-existing at origin main aceb1cc1d9: unused exports compareVersions, getChangelogPath
       "packages/coding-agent/src/utils/changelog.ts": ["compareVersions", "getChangelogPath"],
       // pre-existing at origin main aceb1cc1d9: unused exports isWaylandSession, extensionForImageMimeType
@@ -673,6 +696,7 @@
         "src/cli.ts",
         "src/rpc-entry.ts",
         "src/client/index.ts",
+        "src/presenter-authority.ts",
         // Embedder contract entries (package.json exports ./mcp, ./extension-host, ...; senpi#7691).
         "src/contracts/*.ts",
         // The Bun-compiled binary entry (build-binaries.sh).
@@ -703,6 +727,8 @@
         "test/setup.ts",
         // The vitest globalSetup file vitest.config.ts loads by path (shared Node compile cache, #4614).
         "test/helpers/source-compile-cache-global-setup.ts",
+        // Test fixtures are loaded by tests (imported or spawned by path), so their exports are checked (senpi#4550).
+        "test/fixtures/**/*.{ts,mts,mjs,js}",
       ],
       "includeEntryExports": true,
       // Minified vendor bundles read as text by export-html.
@@ -738,8 +764,6 @@
         "src/experimental/mini/worker/entry.ts",
         // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
         "src/experimental/mini/worker/lane-service.ts",
-        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
-        "src/experimental/mini/worker/models-service.ts",
         // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
         "src/experimental/mini/worker/run.ts",
         // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
@@ -787,8 +811,12 @@
       "includeEntryExports": true,
     },
     "packages/pty": {
-      // Run by path from package.json scripts (scripts/knip-entry-exports.test.mjs fails when one is missing).
-      "entry": ["native/check-prebuild-fresh.mjs"],
+      "entry": [
+        // Run by path from package.json scripts (scripts/knip-entry-exports.test.mjs fails when one is missing).
+        "native/check-prebuild-fresh.mjs",
+        // These sidecars type an .mjs module for its importers and tests.
+        "runtime/*.d.mts",
+      ],
       "includeEntryExports": true,
     },
     "packages/senpi-codemode": {

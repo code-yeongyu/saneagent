@@ -67,7 +67,7 @@ export type RpcSessionCommand =
 			id?: string;
 			type: "resume_session";
 			expectedSeq?: number;
-			mode?: "continue" | "release";
+			mode?: "continue" | "release" | "interrupted";
 			message?: string;
 			effectId?: string;
 			/** Answer `stopped` and resume nothing while a person's Stop or a parent's run hold is live (senpi#7016). */
@@ -433,6 +433,12 @@ export type RpcSessionCommand =
 			type: "set_client_info";
 			width: number;
 			capabilities?: string[];
+			/**
+			 * Who this client is, the same on every connection it opens (senpi#6443): an opaque string of 1-256
+			 * characters, compared byte for byte and never shown to a model. Holds of connections that share it are
+			 * this caller's own, for the `attached` refusal and the unload dry run. Capability `client_identity`.
+			 */
+			client_id?: string;
 			/** Declared by a relay forwarder for the remote device this connection speaks for (senpi#5475). */
 			remoteOrigin?: RpcRemoteOrigin;
 	  };

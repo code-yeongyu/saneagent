@@ -112,7 +112,7 @@ export function getReleaseChangelogUrl(version: string): string {
 	const trimmedVersion = version.trim();
 	const channel = brandProfile()?.update;
 	if (channel?.changelogUrl) {
-		return channel.changelogUrl.replace("{version}", trimmedVersion);
+		return channel.changelogUrl.replace("{version}", () => trimmedVersion);
 	}
 	const tag = trimmedVersion.startsWith("v") ? trimmedVersion : `v${trimmedVersion}`;
 	return `${RELEASE_CHANGELOG_BASE_URL}/${tag}/${RELEASE_CHANGELOG_PATH}`;

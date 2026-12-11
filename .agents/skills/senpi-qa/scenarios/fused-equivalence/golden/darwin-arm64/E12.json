@@ -7872,7 +7872,7 @@
         },
         "origin": "core-route"
        },
-       "estimatedTokensAfter": 11
+       "estimatedTokensAfter": 13
       },
       "aborted": false,
       "willRetry": false,
@@ -8355,6 +8355,7 @@
     {
      "type": "session",
      "version": 3,
+     "engineVersion": "<engine-version>",
      "id": "<uuid:1>",
      "timestamp": "<ts:entries.timestamp:1>",
      "cwd": "<sandbox>/work"
@@ -9001,7 +9002,20 @@
       },
       "origin": "core-route"
      },
-     "fromHook": true
+     "fromHook": true,
+     "firstUserMessage": {
+      "entryId": "<id:6>",
+      "message": {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "first"
+        }
+       ],
+       "timestamp": "<ts:message.timestamp:7>"
+      }
+     }
     },
     {
      "type": "custom",
@@ -9276,6 +9290,7 @@
      "pausedHeldInputCount": 0,
      "runPaused": false,
      "pause": {
+      "guardedResumeAdmission": 1,
       "pauseSeq": 0,
       "records": []
      },
@@ -9289,11 +9304,15 @@
      "sessionId": "<uuid:1>",
      "cwd": "<sandbox>/work",
      "projectTrusted": false,
+     "effectiveProjectTrust": {
+       "trusted": false,
+       "basis": "vacuous"
+     },
      "steering": [],
      "followUp": [],
      "ordered": [],
      "autoCompactionEnabled": true,
-     "messageCount": 2,
+     "messageCount": 3,
      "pendingMessageCount": 0,
      "usageTotals": {
       "input": 3,
@@ -9304,9 +9323,9 @@
       "latestCacheHitRate": 0
      },
      "contextUsage": {
-      "tokens": 11,
+      "tokens": 13,
       "contextWindow": 128000,
-      "percent": 0.008593749999999999
+      "percent": 0.01015625
      },
      "favoriteModels": [],
      "scopedModels": []

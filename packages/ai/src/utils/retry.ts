@@ -104,6 +104,10 @@ const QUOTA_EXHAUSTION_PATTERNS = [
 
 	// Anthropic billing a subscription token as a third-party app (senpi#3259).
 	escapeRegExp(ANTHROPIC_THIRD_PARTY_BILLING_MARKER),
+
+	// Google per-user quota route (senpi#8485): the monthly allowance all plan models share is used up
+	// until it resets, so neither a retry nor another plan model can serve the request.
+	"Monthly Google AI Ultra plan allowance reached",
 ] as const;
 
 const QUOTA_EXHAUSTION_PATTERN = buildProviderErrorPattern(QUOTA_EXHAUSTION_PATTERNS);
@@ -129,9 +133,17 @@ const STRONG_QUOTA_EXHAUSTION_PATTERN = buildProviderErrorPattern(
 const TRANSIENT_SERVER_SIGNAL_PATTERN =
 	/(?:^|[^0-9])(?:500|502|503|504|520|522|524)(?:[^0-9]|$)|"type"\s*:\s*"server_error"/i;
 
+/**
+ * Google per-user quota route (senpi#8485): Google answers a per-minute burst limit with "Quota exceeded for quota
+ * metric ...PerMinute", which would read as a spent account. The route's classifier appends this marker to such a
+ * 429, and it outranks every quota and terminal pattern: the request is retryable and the account is not exhausted.
+ */
+export const GOOGLE_PLAN_RATE_LIMIT_MARKER = "Per-minute limit on the Google AI Ultra plan";
+
 export function isQuotaExhaustionMessage(errorMessage: string | undefined): boolean {
 	if (errorMessage === undefined) return false;
 	const text = stripProviderRequestIds(errorMessage);
+	if (text.includes(GOOGLE_PLAN_RATE_LIMIT_MARKER)) return false;
 	if (!QUOTA_EXHAUSTION_PATTERN.test(text)) return false;
 	// senpi#4632: bare "billing" prose on a transient 5xx is not a quota
 	// exhaustion unless a stronger quota marker is also present.
@@ -160,6 +172,10 @@ const NON_QUOTA_NON_RETRYABLE_PATTERNS = [
 	// The same payload fails every time, whatever status a gateway wraps it in.
 	"does not support disabled thinking",
 	"thinking\\.type\\.disabled\\W{0,3}is not supported",
+
+	// Google per-user quota route (senpi#8485): a model or feature the plan does not include is refused
+	// the same way on every attempt.
+	"(?:is not|are not) (?:supported|available) on the Google AI Ultra plan",
 
 	// Legacy text-only SIWC failures. Structured diagnostics take precedence below;
 	// this code alone proves no reset time.
@@ -575,7 +591,7 @@ export function isRetryableAssistantError(message: AssistantMessage): boolean {
  * timeout diagnostics.
  */
 const PROVIDER_STREAM_STALL_ERROR_PATTERN =
-	/^(?:Idle timeout waiting for provider stream after \d+ms|Provider stream start timed out after \d+ms(?: \([^)]*\))?|Provider stream sent only keep-alives and timed out after \d+ms(?: \([^)]*\))?|WebSocket liveness timeout after \d+ms \(\d+ pings unanswered\)|Provider stream stalled after the last output item: response\.completed timed out after \d+ms)$/i;
+	/^(?:Idle timeout waiting for provider stream after \d+ms|Provider stream start timed out after \d+ms(?: \([^)]*\))?|Provider stream sent only keep-alives and timed out after \d+ms(?: \([^)]*\))?|Provider transport went silent and timed out after \d+ms(?: \([^)]*\))?|WebSocket liveness timeout after \d+ms \(\d+ pings unanswered\)|Provider stream stalled after the last output item: response\.completed timed out after \d+ms)$/i;
 const PROVIDER_TRANSPORT_TIMEOUT_ERROR_PATTERN = /^Request timed out\.?$/i;
 
 export function isProviderStreamStallError(message: AssistantMessage): boolean {
@@ -599,6 +615,11 @@ const PROVIDER_STALL_PHASES: ReadonlyArray<{
 		pattern: /^Provider stream sent only keep-alives and timed out after (\d+)ms/i,
 		symptom: "kept the connection alive but sent no response",
 		setting: "retry.provider.keepAliveTimeoutMs",
+	},
+	{
+		pattern: /^Provider transport went silent and timed out after (\d+)ms/i,
+		symptom: "sent no bytes at all (not even keep-alives)",
+		setting: "retry.provider.transportSilenceTimeoutMs",
 	},
 	{
 		pattern: /^Idle timeout waiting for provider stream after (\d+)ms/i,
@@ -705,6 +726,7 @@ export function classifyErrorMessage(
 	httpStatus?: number,
 ): "non-retryable" | "retryable" | "unknown" {
 	const text = stripProviderRequestIds(errorMessage);
+	if (text.includes(GOOGLE_PLAN_RATE_LIMIT_MARKER)) return "retryable";
 	if (NON_RETRYABLE_PROVIDER_ERROR_PATTERN.test(text)) {
 		// senpi#4632: when the only non-retryable signal is bare "billing" prose
 		// on a transient 5xx, the failure is a server-side transient, not a

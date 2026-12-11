@@ -54,6 +54,10 @@ export function headlessEndpoint(
 
 export function headlessHostOptions(options: HeadlessHostOptions): MultiSessionHostOptions {
 	const { presence, hands, ...host } = options;
+	// A worker-runtime session lives in its isolate, with no session object here for a hand to take over: list_hands and
+	// select_hand would answer unknown_session for every open session, so the two are refused together (senpi#6026).
+	if (hands !== undefined && host.workerConfiguration !== undefined)
+		throw new Error("headless engine: hands are not supported with the worker session runtime");
 	const runtimes = new Map<string, CreateAgentSessionRuntimeResult>();
 	const handSelection =
 		hands === undefined
@@ -130,11 +134,23 @@ function presenceRuntime(
 	createRuntime: CreateAgentSessionRuntimeFactory,
 	binding: HeadlessPresenceBinding,
 ): CreateAgentSessionRuntimeFactory {
+	const current = new Map<string, CreateAgentSessionRuntimeResult>();
 	const tracked: CreateAgentSessionRuntimeFactory = async (input) => {
 		const runtime = await createRuntime(input);
 		const { session } = runtime;
-		await binding.presence.track(session.sessionId, binding.handsOf(runtime));
-		gatePresence(session.agent, binding.presence, session.sessionId);
+		const sessionId = session.sessionId;
+		current.set(sessionId, runtime);
+		await binding.presence.track(sessionId, binding.handsOf(runtime));
+		gatePresence(session.agent, binding.presence, sessionId);
+		// A closed session leaves presence; a later runtime of the same id is tracked afresh (senpi#8522).
+		session.onDispose(() => {
+			if (current.get(sessionId) !== runtime) return;
+			current.delete(sessionId);
+			binding.presence.untrack(sessionId).catch((error: unknown) => {
+				// The open pause stays durable, so the next start recovers and resumes it.
+				process.emitWarning(`headless presence: forgetting closed session ${sessionId} failed: ${String(error)}`);
+			});
+		});
 		return runtime;
 	};
 	return Object.assign(tracked, createRuntime);

@@ -118,6 +118,8 @@ export type ResolvedCodemodeSettings = CodemodeSettings & {
 export interface LoadCodemodeSettingsOptions {
 	readonly cwd?: string;
 	readonly homeDir?: string;
+	/** The session's decided project trust: the project's codemode file is read only when true. */
+	readonly projectTrusted: boolean;
 }
 
 export interface LoadedCodemodeSettings {
@@ -177,10 +179,11 @@ export const defaultCodemodeSettings: ResolvedCodemodeSettings = {
 	memory: validatedMemorySettings(undefined).settings,
 };
 
-export async function loadCodemodeSettings(options: LoadCodemodeSettingsOptions = {}): Promise<LoadedCodemodeSettings> {
+export async function loadCodemodeSettings(options: LoadCodemodeSettingsOptions): Promise<LoadedCodemodeSettings> {
 	const cwd = options.cwd ?? process.cwd();
 	const homeDir = options.homeDir ?? homedir();
-	const candidates = [join(cwd, ".senpi", "codemode.json"), join(homeDir, ".senpi", "agent", "codemode.json")];
+	const userFile = join(homeDir, ".senpi", "agent", "codemode.json");
+	const candidates = options.projectTrusted ? [join(cwd, ".senpi", "codemode.json"), userFile] : [userFile];
 
 	for (const candidate of candidates) {
 		if (!(await fileExists(candidate))) {

@@ -3,7 +3,7 @@
  */
 
 export { InteractiveMode, type InteractiveModeOptions } from "./interactive/interactive-mode.ts";
-export type { JsonAgentSessionEvent } from "./json-event.ts";
+export type { JsonAgentSessionEvent, JsonMessageEndEvent } from "./json-event.ts";
 export { type PrintModeOptions, runPrintMode } from "./print-mode.ts";
 // The shard naming contract every client computes identically; `senpi host shard-path` prints the same.
 export {
@@ -103,6 +103,7 @@ export {
 	type RpcEventListener,
 	RpcTransportGoneError,
 } from "./rpc/rpc-client.ts";
+export type { RpcSessionLifecycle, RpcSessionLifecycleEvent } from "./rpc/lifecycle-delivery.ts";
 export { runRpcMode } from "./rpc/rpc-mode.ts";
 export type {
 	RpcCommand,

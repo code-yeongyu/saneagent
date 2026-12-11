@@ -1,5 +1,8 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { validMcpFormContent } from "../../core/extensions/builtin/mcp/modern/form-schema.ts";
+import {
+	mcpFormContentWithinLimits,
+	validMcpFormContent,
+} from "../../core/extensions/builtin/mcp/modern/form-schema.ts";
 import type { MrtrInputResponse } from "../../core/extensions/builtin/mcp/modern/elicitation.ts";
 import type { McpFormRequest, McpFormResolved, McpFormSettled } from "../../core/mcp-form-types.ts";
 import type { McpFormGroup } from "./mcp-presenter-form-group.ts";
@@ -91,10 +94,7 @@ export class McpFormDialog {
 		let result: MrtrInputResponse;
 		switch (action) {
 			case "accept":
-				if (
-					!validMcpFormContent(this.request.schema, content) ||
-					Buffer.byteLength(JSON.stringify(content)) > 1024 * 1024
-				)
+				if (!mcpFormContentWithinLimits(content) || !validMcpFormContent(this.request.schema, content))
 					return { error: "invalid_form_response" };
 				result = { action, content: structuredClone(content) };
 				break;

@@ -150,7 +150,11 @@ export interface LoopExtensionDeps {
 	readonly timers?: () => LoopTimerPort;
 	readonly ids?: LoopIdFactory;
 	readonly storeRef?: (ctx: ExtensionContext) => LoopStoreRef;
-	readonly resolveLoopFile?: (options: { cwd: string; homeDir: string }) => Promise<LoopFileResult>;
+	readonly resolveLoopFile?: (options: {
+		cwd: string;
+		homeDir: string;
+		projectTrusted: boolean;
+	}) => Promise<LoopFileResult>;
 	readonly readState?: (ref: LoopStoreRef) => Promise<LoopState | null>;
 	readonly writeState?: (ref: LoopStoreRef, state: LoopState) => Promise<void>;
 	/**
@@ -305,8 +309,14 @@ export function createLoopExtension(deps: LoopExtensionDeps = {}): ExtensionFact
 	const storeRefOf = deps.storeRef ?? defaultStoreRef;
 	const resolveLoopFile =
 		deps.resolveLoopFile ??
-		((options: { cwd: string; homeDir: string }) =>
-			resolveLoopFileDefault({ cwd: options.cwd, homeDir: options.homeDir, fs: nodeFs, path: { join } }));
+		((options: { cwd: string; homeDir: string; projectTrusted: boolean }) =>
+			resolveLoopFileDefault({
+				cwd: options.cwd,
+				homeDir: options.homeDir,
+				projectTrusted: options.projectTrusted,
+				fs: nodeFs,
+				path: { join },
+			}));
 	const readState = deps.readState ?? readLoopState;
 	const writeState = deps.writeState ?? writeLoopState;
 
@@ -559,7 +569,11 @@ export function createLoopExtension(deps: LoopExtensionDeps = {}): ExtensionFact
 
 		async function resolveLoopFileSafely(currentCtx: ExtensionContext): Promise<LoopFileResult> {
 			try {
-				return await resolveLoopFile({ cwd: currentCtx.cwd, homeDir: homedir() });
+				return await resolveLoopFile({
+					cwd: currentCtx.cwd,
+					homeDir: homedir(),
+					projectTrusted: currentCtx.isProjectTrusted(),
+				});
 			} catch {
 				// A loop file that cannot be read is treated as absent for this tick; the loop
 				// stays alive and picks the file up again once it is readable.
@@ -812,7 +826,7 @@ export function createLoopExtension(deps: LoopExtensionDeps = {}): ExtensionFact
 			// A user turn is never an attributed loop iteration, so keepalive must not see it.
 			// A tick dispatched by this extension arrives with source "extension" and MUST keep
 			// its attribution, or no dynamic iteration would ever be judged.
-			if (event.source === "extension") return;
+			if (event.source === "extension" || event.source === "session_control") return;
 			attributedLoopId = undefined;
 			attributedDeliveryId = undefined;
 			attributionResolved = false;

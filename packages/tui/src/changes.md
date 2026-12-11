@@ -1,3 +1,136 @@
+## 2026-12-08 - Enter after a key-by-key typed message submits it (senpi#5249)
+
+### What changed
+
+- `packages/tui/src/components/editor.ts`: a typing-driven autocomplete refresh that returns an empty-prefix listing while the cursor sits after whitespace outside a slash command closes the list, and Enter on a typing-opened (`regular`) list with the cursor past any token cancels the list and submits.
+
+### Why
+
+- A message typed key by key (a multiplexer "send text", an agent lane reporting back) with an `@`, `#` or `$` token and a trailing space left the list open on the working-directory listing; Enter inserted its first entry and the message stayed unsent.
+
+### Why an extension could not handle it
+
+- Enter handling and the autocomplete list state live inside the editor component; no extension hook sees the key before the list consumes it.
+
+### Expected merge conflict zones
+
+- LOW: the confirm-key guard before the autocomplete block in `handleInput`, the empty-result branch of `runAutocompleteRequest`, and the new `isCursorPastAnyToken` helper.
+
+## 2026-12-08 - Shared clipboard transport survives redirection and tmux (senpi#4263)
+
+### What changed
+
+- `packages/tui/src/clipboard.ts`: encode OSC 52 once, wrap for `TMUX`, prefer a per-call controlling tty handle with finally-close, and retain the caller output route when unavailable or on Windows.
+- `packages/tui/src/index.ts`: export the shared clipboard transport.
+- `packages/tui/src/tui-alt-screen.ts`: use the shared transport for standalone selection copy, preserving the injected clipboard and terminal fallback routes.
+
+### Why
+
+- `packages/tui/src/clipboard.ts`: clipboard escapes must reach the terminal rather than a redirected stdout log.
+- `packages/tui/src/index.ts`: the coding-agent and standalone TUI need one transport implementation.
+- `packages/tui/src/tui-alt-screen.ts`: the fallback needs the same tmux DCS envelope and tty delivery as the coding-agent.
+
+### Why an extension could not handle it
+
+- `packages/tui/src/clipboard.ts`: terminal I/O and descriptor ownership belong to the TUI package.
+- `packages/tui/src/index.ts`: package exports cannot be changed by an extension.
+- `packages/tui/src/tui-alt-screen.ts`: the standalone fallback runs without a host-injected clipboard implementation.
+
+### Expected merge conflict zones
+
+- LOW: `packages/tui/src/clipboard.ts`: new clipboard transport.
+- LOW: `packages/tui/src/index.ts`: clipboard export.
+- LOW: `packages/tui/src/tui-alt-screen.ts`: clipboard import and fallback write.
+
+## 2026-12-07 - Shared direct-WSL boundary for Warp and Windows Terminal (senpi#619)
+
+### What changed
+
+- `packages/tui/src/terminal.ts`: `isWarpWslSession` keeps its Warp marker check and delegates the Linux, SSH/multiplexer and `/run/WSL/<n>_interop` socket checks to a private `isDirectWslInteropSession`; new `isWindowsTerminalWslSession` applies the same boundary to a non-blank `WT_SESSION`.
+- `packages/tui/src/index.ts`: exports `isWindowsTerminalWslSession`.
+
+### Why
+
+- Coding-agent needs to recognize Windows Terminal on WSL for empty bracketed image paste without duplicating the interop-socket and remote-session boundaries.
+
+### Why an extension could not handle it
+
+- Terminal-session detection is a renderer-library predicate consumed by the core editor.
+
+### Expected merge conflict zones
+
+- LOW: `isWarpWslSession` in `terminal.ts` and the terminal exports in `index.ts`.
+
+## 2026-11-22 - The catch-up scrollback replay skips ESC[3J on Windows (senpi#3926)
+
+### What changed
+
+- `packages/tui/src/tui.ts`: `renderScrollbackReplay` emits the `ESC[3J` scrollback clear only when `process.platform !== "win32"`, the same guard `fullRender` already applies.
+
+### Why
+
+- On ConPTY `ESC[3J` makes the host re-emit the whole buffer; the key-press catch-up replay after a held turn added that re-emit on top of its own full-history rewrite, contributing to the Windows repaint freeze in senpi#3926.
+
+### Why an extension could not handle it
+
+- The scrollback replay is internal to the TUI render loop; no extension hook sees or filters the bytes it writes.
+
+### Expected merge conflict zones
+
+- LOW: the first lines of `renderScrollbackReplay` in `tui.ts`.
+
+## 2026-11-22 - A held repaint keeps rows that moved up across the viewport top (senpi#3669)
+
+### What changed
+
+- `packages/tui/src/viewport-shift.ts`:
+  - New `movedAboveViewport` finds how far the last frame's visible rows moved up across the old viewport top.
+  - Re-laid rows are new strings, so each upward offset is scored by the prefix every changed old visible row shares with the new row at that offset.
+  - An offset counts only when it scores strictly higher than staying in place.
+  - `shiftedBlockMoved` became `shiftedBlockCheck`, which builds one check per frame for every candidate shift.
+  - The check has no fixed `2 x height` scan floor. The walk stops at the frame's first changed row, and one Z-array pass over the unchanged rows above the viewport answers the repeated-rows question for every shift.
+  - `insertedAboveViewport` takes that first changed row.
+- `packages/tui/src/tui.ts`:
+  - `renderHeldRepaint()` takes `firstChanged` and starts its rewrite `movedAboveViewport` rows higher when no insertion above was found.
+  - In `doRender()`, a held frame whose visible rows moved up takes `renderHeldRepaint()` instead of the visible-row diff.
+  - `planViewportInsertScroll` is passed `firstChanged`.
+- `packages/tui/src/viewport-insert-scroll.ts`: `planViewportInsertScroll` takes `firstChanged` and asks `shiftedBlockCheck` for its single shift.
+- `packages/tui/test/regression-3669-held-relayout-rows.test.ts` (new): every row seen on screen stays in the buffer at each held frame of a table that re-lays out while growing, and an insertion above past identical rows longer than twice the screen height pushes no copies.
+
+### Why
+
+- `packages/tui/src/tui.ts`, `packages/tui/src/viewport-shift.ts`: with the scrollback replay hold on (#2836), a re-layout that shortened rows above the viewport (a wrapped table cell unwrapping) while the table grew below moved the old top row above the viewport.
+  - The held frame overwrote that row's screen row, so the row was missing from the scrollback until the catch-up replay.
+  - With an unchanged line count, the frame never reached `renderHeldRepaint()`.
+- `packages/tui/src/viewport-shift.ts`, `packages/tui/src/viewport-insert-scroll.ts`: the fixed scan floor hid an insertion above when the identical rows above the viewport ran longer than twice the screen height, so each frame pushed extra copies.
+
+### Why an extension could not handle it
+
+- `packages/tui/src/tui.ts`, `packages/tui/src/viewport-shift.ts`, `packages/tui/src/viewport-insert-scroll.ts`: the repaint start row and the rows written into native scrollback are private renderer state (`previousLines`, viewport top, hardware cursor, synchronized frame writes).
+
+### Expected merge conflict zones
+
+- LOW: `packages/tui/src/tui.ts`: the start row and signature of `renderHeldRepaint()`, its two call sites, the new held branch before the visible-row diff in `doRender()`, and the `planViewportInsertScroll` call. `viewport-shift.ts` and `viewport-insert-scroll.ts` are fork-only.
+
+## 2026-11-22 - Split terminal string sequences never reach the prompt as text (senpi#4352)
+
+### What changed
+
+- `packages/tui/src/stdin-buffer.ts`: `StdinBuffer` records the sequence its flush timer released. When the next read continues an APC/DCS/OSC string sequence (a released introducer with a body always continues; a bare introducer or lone ESC continues only on a multi-character read), the bytes up to ST or BEL are dropped, across further reads when needed. Dropping stops at an ESC that does not start ST or at any other control character. A lone ESC held past the escape window is not released as Escape when the read that follows continues a string sequence. 8-bit C1 introducers (U+0090, U+009D, U+009F) and ST (U+009C) are normalised to their 7-bit forms outside bracketed paste; a paste opener split across reads is recognised by joining the partial opener still buffered from the earlier read, so a paste body is never normalised whichever read the opener or closer spans.
+- `packages/tui/src/terminal-string-tail.ts` (new): C1 normalisation, the continuation rule, and the tail scanner.
+
+### Why
+
+- A Kitty graphics delete APC echoed back as input inside herdr reached the prompt as `Ga=d,d=I,i=...,q=2`: the timer released `ESC _` as Alt+_ before the body was read, and the body was framed as typed characters.
+
+### Why an extension could not handle it
+
+- Stdin framing happens inside `ProcessTerminal`'s `StdinBuffer`, before any extension or input listener sees the input. Once the body has been split into single characters, a listener cannot tell it from typing.
+
+### Expected merge conflict zones
+
+- MEDIUM: `StdinBuffer.process()` (the C1 normalisation after decoding, the string-tail block after the mouse-fragment discard, the stale-ESC condition) and the flush-timer callback; LOW: `clear()`.
+
 ## 2026-11-26 - OSC 7577 Program Resume encoder (senpi#7493)
 
 ### What changed

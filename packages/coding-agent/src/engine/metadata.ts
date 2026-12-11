@@ -154,6 +154,7 @@ export const ENGINE_COMMANDS: readonly EngineCommandMetadata[] = [
 			flag(["--instance"], true, input("instance")),
 			flag(["--wait-ms"], true, input("wait_ms")),
 			flag(["--if-idle"], false, input("if_idle", true)),
+			flag(["--all"], false, input("all", true)),
 			flag(["--force"], false, input("force", true)),
 			flag(["--immediate"], false, input("immediate", true)),
 			flag(["--expected-generation"], true, input("expected_generation")),

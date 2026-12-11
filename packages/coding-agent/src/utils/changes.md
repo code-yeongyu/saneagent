@@ -1,5 +1,77 @@
 # changes
 
+## 2026-12-11 - `foldAgentDirGuardCase` sits beside the guard's hook key (senpi#8526)
+
+### What changed
+
+- `packages/coding-agent/src/utils/paths.ts`: `foldAgentDirGuardCase(path)` lowercases on win32 and darwin and returns the path unchanged elsewhere. `config.ts` and `test/support/agent-dir-guard-path-forms.ts` both use it.
+
+### Why
+
+- Case folding is a string operation, so the guard can apply it without the preload's synchronous canonicalization. One definition keeps the product fallback and the test hook from drifting apart.
+
+### Why an extension could not handle it
+
+- It is a helper of the core test-run guard, and `config.ts` cannot take it from a module that imports `config.ts`.
+
+### Expected merge conflict zones
+
+- LOW: one new export after `AGENT_DIR_GUARD_PATH_FORMS_KEY`.
+
+## 2026-11-22 - Handle-inherit clearing caches a failed loader and rejects -2 (senpi#7310)
+
+### What changed
+
+- `packages/coding-agent/src/utils/private-fd-inherit.ts`: a failed native loader is cached as fail-closed, and `_get_osfhandle` results of -2 are rejected with the other invalid handles.
+
+### Why
+
+- A partial `dlopen` failure repeated both load attempts on every descriptor, and -2 reached `SetHandleInformation` (senpi#4873).
+
+### Why an extension could not handle it
+
+- Descriptor inheritance is cleared at the process receipt boundary before extensions load.
+
+### Expected merge conflict zones
+
+- LOW: `clearPrivateFdInherit` in `private-fd-inherit.ts`.
+
+## 2026-12-08 - Clipboard OSC 52 reaches the controlling terminal (senpi#4263)
+
+### What changed
+
+- `packages/coding-agent/src/utils/clipboard.ts`: delegate OSC 52 delivery to the shared TUI clipboard transport while retaining the encoded-size limit.
+
+### Why
+
+- `packages/coding-agent/src/utils/clipboard.ts`: ipmaru diagnosed and supplied a patch for clipboard escapes diverted into a log by stdout redirection and consumed by tmux without DCS passthrough.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/utils/clipboard.ts`: the clipboard utility owns the terminal write before callers report copy success.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/utils/clipboard.ts`: imports and the final write in `emitOsc52`.
+
+## 2026-12-06 - Reuse the path utility for the settings guard hook (#6246, #8213)
+
+### What changed
+
+- `paths.ts` owns `AGENT_DIR_GUARD_PATH_FORMS_KEY`, shared by config and the test preload. The standalone key module is removed.
+
+### Why
+
+- The extra module made the supervisor's measured base graph 56 modules against its unchanged 55-module ceiling. Reusing config's existing path dependency removes that load without moving synchronous canonicalization into production code or importing config before quarantine.
+
+### Why an extension could not handle it
+
+- The test preload installs the hook before extensions and config load.
+
+### Expected merge conflict zones
+
+- LOW: the exported key above the path helpers.
+
 ## 2026-12-04 - processIsRunning reads a zombie state from the kernel instead of a ps child (oh-my-openagent#16191)
 
 ### What changed

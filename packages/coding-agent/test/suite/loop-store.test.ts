@@ -31,7 +31,6 @@ import {
 	loopStateFilePath,
 	mutateLoopState,
 	readLoopState,
-	snapshotLoopState,
 	UnsupportedLoopStoreVersionError,
 } from "../../src/core/extensions/builtin/loop/store.ts";
 import type {
@@ -213,19 +212,6 @@ describe("loop store round trip", () => {
 			updatedAt: 0,
 		});
 		expect(await readLoopState(ref)).toBeNull();
-	});
-
-	it("exposes the last loaded state through a synchronous snapshot", async () => {
-		// Given
-		const ref = await tempStore("session-snapshot");
-		const state = populatedState(ref);
-		expect(snapshotLoopState(ref)).toBeUndefined();
-
-		// When
-		await mutateLoopState(ref, () => state);
-
-		// Then
-		expect(snapshotLoopState(ref)).toEqual(state);
 	});
 });
 

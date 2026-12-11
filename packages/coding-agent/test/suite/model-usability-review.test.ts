@@ -5,6 +5,13 @@ import { createHarness, type Harness } from "./harness.ts";
 async function seed(harness: Harness, tokens: number): Promise<void> {
 	const model = harness.getModel();
 	const timestamp = Date.now();
+	// A small first turn: the switch charges the first user message compaction keeps (senpi#8411), so the large
+	// context must be later history a compaction can summarize, not the brief itself.
+	harness.sessionManager.appendMessage({
+		role: "user",
+		content: [{ type: "text", text: "session brief" }],
+		timestamp: timestamp - 1,
+	});
 	harness.sessionManager.appendMessage({
 		role: "user",
 		content: [{ type: "text", text: "context ".repeat(30_000) }],

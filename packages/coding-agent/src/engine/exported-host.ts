@@ -97,6 +97,8 @@ async function stop(input: HostStopInput = {}) {
 	if (isInvalid(immediate)) return immediate;
 	const ifIdle = optionalBoolean(input, "if_idle");
 	if (isInvalid(ifIdle)) return ifIdle;
+	const all = optionalBoolean(input, "all");
+	if (isInvalid(all)) return all;
 	const instance = optionalString(input, "instance");
 	if (isInvalid(instance)) return instance;
 	const waitMs = optionalNumber(input, "wait_ms");
@@ -113,6 +115,7 @@ async function stop(input: HostStopInput = {}) {
 			force: force === true,
 			...(immediate === true ? { immediate: true } : {}),
 			...(ifIdle === true ? { if_idle: true } : {}),
+			...(all === true ? { all: true } : {}),
 			...(instance === undefined ? {} : { instance }),
 			...(waitMs === undefined ? {} : { wait_ms: waitMs }),
 			...(generation === undefined ? {} : { expected_generation: generation }),

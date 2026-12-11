@@ -37,7 +37,10 @@ async function resolveState(model: NativeImageGenTarget, ctx: ExtensionContext):
 		return { kind: "native", modelKey, source: model.baseUrl };
 	}
 
-	const availability = await imageGenAvailability({ modelRegistry: imageGenRegistryOverride() ?? ctx.modelRegistry });
+	const availability = await imageGenAvailability({
+		modelRegistry: imageGenRegistryOverride() ?? ctx.modelRegistry,
+		sessionId: ctx.sessionManager.getSessionId(),
+	});
 	if (availability.kind !== "none") {
 		return {
 			kind: "client",
@@ -56,7 +59,7 @@ export default function openaiImageGenExtension(pi: ExtensionAPI): void {
 		// Cross-builtin wiring: the client tool defers only while this builtin will
 		// actually inject the server tool for this exact model. Both flip directions
 		// run through here, so a switch back to a proxied endpoint re-arms the tool.
-		setNativeBypass(state.kind === "native");
+		setNativeBypass(ctx.sessionManager, state.kind === "native");
 	}
 
 	/**
@@ -113,7 +116,7 @@ export default function openaiImageGenExtension(pi: ExtensionAPI): void {
 		return message === undefined ? undefined : { message };
 	});
 
-	pi.on("session_shutdown", async () => {
-		setNativeBypass(false);
+	pi.on("session_shutdown", async (_event, ctx) => {
+		setNativeBypass(ctx.sessionManager, false);
 	});
 }

@@ -745,20 +745,25 @@ export const stream: StreamFunction<"cursor-agent", CursorAgentOptions> = (
 		// snapshot. The wait is bounded by the abort signal: exec handlers have
 		// no cancellation contract, so a hung tool must not hold the terminal
 		// event hostage after the user already gave up on the turn.
-		let abortSettled: Promise<void> | undefined;
 		const drainInFlightDispatches = async (): Promise<void> => {
 			const signal = options?.signal;
-			while (inFlightDispatches.size > 0) {
-				if (signal?.aborted) return;
-				const settled = Promise.all([...inFlightDispatches]);
-				if (!signal) {
-					await settled;
-					continue;
+			if (!signal) {
+				while (inFlightDispatches.size > 0) await Promise.all([...inFlightDispatches]);
+				return;
+			}
+			if (inFlightDispatches.size === 0 || signal.aborted) return;
+			// One abort wait per drain, removed when the drain ends: the caller's signal can outlive this request.
+			let onAbort = (): void => {};
+			const aborted = new Promise<void>((resolve) => {
+				onAbort = resolve;
+			});
+			signal.addEventListener("abort", onAbort, { once: true });
+			try {
+				while (inFlightDispatches.size > 0 && !signal.aborted) {
+					await Promise.race([Promise.all([...inFlightDispatches]), aborted]);
 				}
-				abortSettled ??= new Promise<void>((resolve) =>
-					signal.addEventListener("abort", () => resolve(), { once: true }),
-				);
-				await Promise.race([settled, abortSettled]);
+			} finally {
+				signal.removeEventListener("abort", onAbort);
 			}
 		};
 
@@ -820,6 +825,7 @@ export const stream: StreamFunction<"cursor-agent", CursorAgentOptions> = (
 			// This attempt's live hold and blob pins, released when it settles.
 			let attemptLiveKey: string | undefined;
 			let attemptPinnedStore: ConversationBlobStore | undefined;
+			let detachAttemptAbort: (() => void) | undefined;
 			try {
 				const apiKey = options?.apiKey;
 				if (!apiKey) {
@@ -1118,11 +1124,14 @@ export const stream: StreamFunction<"cursor-agent", CursorAgentOptions> = (
 					);
 				});
 
-				if (options?.signal) {
-					options.signal.addEventListener("abort", () => {
+				const attemptSignal = options?.signal;
+				if (attemptSignal) {
+					const onAttemptAbort = () => {
 						h2Request?.close();
 						settleH2(new Error("Request was aborted"));
-					});
+					};
+					attemptSignal.addEventListener("abort", onAttemptAbort);
+					detachAttemptAbort = () => attemptSignal.removeEventListener("abort", onAttemptAbort);
 				}
 
 				h2Request.write(frameConnectMessage(requestBytes));
@@ -1251,6 +1260,7 @@ export const stream: StreamFunction<"cursor-agent", CursorAgentOptions> = (
 					stream.end();
 				}
 			} finally {
+				detachAttemptAbort?.();
 				attemptPinnedStore?.releaseRequestPins();
 				if (attemptLiveKey !== undefined) releaseLiveConversation(attemptLiveKey);
 				if (attemptPinnedStore) enforceConversationTotalBlobLimit();

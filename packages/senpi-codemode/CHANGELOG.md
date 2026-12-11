@@ -12,6 +12,79 @@
 
 ### Removed
 
+## [2026.12.11-2] - 2026-12-11
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.12.11] - 2026-12-11
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.12.10] - 2026-12-10
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.12.9] - 2026-12-09
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- On Windows, a bare `bash` or `sh` started from an `eval` cell (`Bun.$`, `Bun.spawn`, Python `subprocess`, `%%bash`) now runs the same Git Bash the bash tool uses, instead of `System32\bash.exe`, which booted the WSL VM. Its Git `bin` directory goes first on the kernels' PATH only when it holds `bash.exe` and `sh.exe` and no coreutils that would shadow Windows' `find`/`sort`/`timeout`. Without a Git Bash nothing changes; macOS and Linux are unaffected. Reported by @JunesuChoi. ([oh-my-openagent#10894](https://github.com/code-yeongyu/oh-my-openagent/issues/10894))
+- Under Bun, a Worker a JavaScript eval cell creates through `import("node:worker_threads")` is now owned by the cell and ends when the cell is stopped, in both the worker and the process isolation (the default on a POSIX Bun host) ([#7323](https://github.com/code-yeongyu/senpi/pull/7323))
+- Python kernel permission checks: a module added to, removed from or replaced in the real module registry outside an import is refused with `ImportRegistryTamperError` while it stands, not only a change to a name present when the kernel started; a change to the import machinery's loader or to `sys.meta_path`/`sys.path_hooks` is refused too and, once detected, at every later decision even after it is undone ([#8364](https://github.com/code-yeongyu/senpi/pull/8364))
+- Python eval cells in a kernel with both the permission core and the kill guard on are no longer refused with `helper was rebound (kill|execv|...)` on every authorized spawn or bytecode write: the kill guard now installs before the trusted region records its bindings, and a helper the cell rebinds is still refused ([#8461](https://github.com/code-yeongyu/senpi/pull/8461))
+
+### Removed
+
+## [2026.12.8] - 2026-12-08
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- Reverted the #5521 change to the JS kernel worker scope together with the PTY environment change it belonged to ([#8230](https://github.com/code-yeongyu/senpi/issues/8230)).
+
+### Fixed
+
+- A Python cell whose environment fails to activate reports the original error without timing out or resetting the kernel ([#7238](https://github.com/code-yeongyu/senpi/pull/7238)).
+- Cell-started Workers with a custom environment honor the host's `SENPI_KEEP_POWER_THROTTLING=1` preference ([#7274](https://github.com/code-yeongyu/senpi/pull/7274)).
+- The process-group signal notice charges an unquoted heredoc body once against its scan budget, so a long heredoc whose body mentions `kill -- -<pgid>` no longer raises a false notice ([#8154](https://github.com/code-yeongyu/senpi/pull/8154))
+- Python kernel permission checks: the value that was checked is the value that runs. Arguments are converted once, open modes are judged from their real value, `posix_spawn` file actions are checked, the working directory cannot change between check and run, helpers rebound inside an authorized spawn no longer run unchecked, cell code reached inside an authorized spawn cannot start an unchecked one, and a program found on a cell-controlled PATH is judged by its real path ([#8317](https://github.com/code-yeongyu/senpi/pull/8317))
+- Python kernel starts on Windows again: the permission layer no longer fails at startup on Python 3.12+ where `os.path.isfile` is a C builtin ([#8397](https://github.com/code-yeongyu/senpi/pull/8397))
+
+### Removed
+
 ## [2026.12.6] - 2026-12-06
 
 ### Breaking Changes

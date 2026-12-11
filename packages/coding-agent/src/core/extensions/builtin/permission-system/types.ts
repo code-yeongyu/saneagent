@@ -16,6 +16,15 @@ export type PermissionConfig = Record<string, Action | Record<string, Action>>;
 
 export type PermissionPresetName = "full-access" | "workspace" | "accept-edits" | "auto" | "read-only" | "ask";
 
+/** The settings layer the active preset came from; `project` is the repository's own `.senpi/settings.json`. */
+export type PermissionPresetLayer = "default" | "global" | "project" | "cli";
+
+/** An enforced preset and the layer that chose it; the layer is required, so no caller can name a preset without it. */
+export interface ActivePermissionPreset {
+	readonly name: PermissionPresetName;
+	readonly layer: PermissionPresetLayer;
+}
+
 /** User reply to a permission request */
 export type Reply = "once" | "always" | "reject";
 
@@ -46,7 +55,13 @@ export type Request = {
 export type ReplyInput = {
 	requestID: string;
 	reply: Reply;
+	/** With reply "reject": the user's feedback, delivered as a correction the model should follow. */
 	message?: string;
+	/**
+	 * With reply "reject": a refusal no user made (no UI to ask). Delivered to the model as is, never framed as the
+	 * user's feedback (senpi#4401). Takes precedence over `message`.
+	 */
+	refusal?: string;
 	/** With reply "always": the patterns to approve instead of the request's own (a wider scope). */
 	always?: string[];
 };
@@ -105,12 +120,22 @@ export class DeniedError extends Error {
 	}
 }
 
+/** A refusal the system made with no user to ask; its message is the full model-facing reason. */
+export class RefusedError extends Error {
+	readonly _tag = "PermissionRefusedError";
+
+	constructor(reason: string) {
+		super(reason);
+		this.name = "RefusedError";
+	}
+}
+
 /** Union of all permission-related errors */
-export type PermissionError = RejectedError | CorrectedError | DeniedError;
+export type PermissionError = RejectedError | CorrectedError | DeniedError | RefusedError;
 
 /** Internal pending request entry */
 export type PendingEntry = {
 	info: Request;
 	resolve: () => void;
-	reject: (err: RejectedError | CorrectedError) => void;
+	reject: (err: RejectedError | CorrectedError | RefusedError) => void;
 };

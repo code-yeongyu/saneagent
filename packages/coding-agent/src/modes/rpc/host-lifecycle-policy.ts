@@ -26,6 +26,16 @@ export function handoffGraceMs(env: Readonly<Record<string, string | undefined>>
 	return parseIdleExitMs(env[HANDOFF_GRACE_MS_ENV]) ?? DEFAULT_HANDOFF_GRACE_MS;
 }
 
+/**
+ * Hard handoff deadline (senpi#8511): a generation still draining this long after its drain began retires through its
+ * ordinary shutdown. Defaults to three grace periods, so the overdue alarm fires twice before anything is ended.
+ */
+export const HANDOFF_RETIRE_MS_ENV = "SENPI_RPC_HANDOFF_RETIRE_MS";
+
+export function handoffRetireMs(env: Readonly<Record<string, string | undefined>>): number {
+	return parseIdleExitMs(env[HANDOFF_RETIRE_MS_ENV]) ?? 3 * handoffGraceMs(env);
+}
+
 /** The policy fields ensureHost() records in rpc-host-daemon/settings.json. */
 export interface HostLifecyclePolicyInput {
 	readonly coldStart?: HostColdStart;

@@ -51,6 +51,7 @@ export function retirableContext(options: RetirableContextOptions): RetirableCon
 		get sessionManager() {
 			return guarded(sessionManager);
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 	const successor = { ui: options.ui, mode: "tui", hasUI: true, cwd: options.cwd, model, sessionManager };
 	return {

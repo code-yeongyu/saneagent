@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
@@ -5,10 +6,14 @@ import { createLoopHookHost, createReliableTransport } from "@earendil-works/pi-
 import { expect, it } from "vitest";
 import { parseHookConfig } from "../../../src/core/extensions/builtin/hooks/index.ts";
 import { createHookTrustEntry, hookTrustId } from "../../../src/core/extensions/builtin/hooks/trust.ts";
+import { ProjectTrustStore } from "../../../src/core/trust-manager.ts";
 import type { HookSourceMetadata, HookTrustEntry } from "../../../src/core/extensions/builtin/hooks/types.ts";
 import { handSocketPath } from "../../../src/modes/hand/hand-entry.ts";
 import { attachSocketCarrier } from "../../../src/modes/hand/socket-carrier.ts";
 import { scratch, spawnRpc, stopChild, waitForStderr } from "../../helpers/rpc-socket-host-support.ts";
+
+/** The device this test's carriers prove to the hand (senpi#5924). */
+const DEVICE_KEY = generateKeyPairSync("ed25519").privateKey;
 
 // senpi#5898: `--hand` serves a hosted loop's loop hooks as its extensions' home, so a forwarded session_start runs the
 // user's SessionStart shell hook on the hand's machine and its context comes back for the loop to send.
@@ -41,6 +46,8 @@ it("a spawned --hand runs the user's SessionStart shell hook for a forwarded ses
 	writeFileSync(join(senpiDir, "hooks-state.json"), JSON.stringify({ version: 1, hooks }));
 
 	const agentDir = mkdtempSync(join("/tmp", "s5898h-"));
+	// The person trusts this project, as `/trust` saves it: its project hooks may run (senpi#8324).
+	await new ProjectTrustStore(agentDir).set(qa.cwd, true);
 	const endpoint = handSocketPath(agentDir);
 	const child = spawnRpc(["--hand", "--no-skills", "--no-context-files"], qa, undefined, {
 		SENPI_CODING_AGENT_DIR: agentDir,
@@ -66,7 +73,7 @@ it("a spawned --hand runs the user's SessionStart shell hook for a forwarded ses
 			socket?.once("connect", resolve);
 			socket?.once("error", reject);
 		});
-		attachSocketCarrier(socket, brain, () => {});
+		attachSocketCarrier(socket, brain, () => {}, DEVICE_KEY);
 		const host = createLoopHookHost({ transport: brain, lane: "loop-hooks" });
 		const reply = (await host.run("session_start", {
 			sessionId: "s5898-session",

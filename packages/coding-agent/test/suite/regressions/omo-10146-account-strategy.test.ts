@@ -42,7 +42,7 @@ function settings(global: unknown, project: unknown = {}): SettingsManager {
 	const storage = new InMemorySettingsStorage();
 	storage.withLock("global", () => JSON.stringify({ anthropicSubscriptionProvider: global }));
 	storage.withLock("project", () => JSON.stringify({ anthropicSubscriptionProvider: project }));
-	return SettingsManager.fromStorage(storage);
+	return SettingsManager.fromStorage(storage, { projectTrusted: true });
 }
 
 describe("account strategy settings", () => {
@@ -252,7 +252,44 @@ describe.each(["generic", "claude"] as const)("%s account strategies", (lane) =>
 		expect(await choose("rr-headroom", "round-robin")).toBe(replacement);
 	});
 
+	function nearLimit(accountNames: readonly string[], window: { resetsAt?: string } = {}, reportedAt = NOW) {
+		vi.spyOn(subscriptionLimits, "snapshot").mockReturnValue(
+			accountNames.map((account) => ({
+				provider,
+				account,
+				windows: [{ id: "quota", label: "5h", usedPercent: 99, ...window }],
+				reportedAt: new Date(reportedAt).toISOString(),
+			})),
+		);
+	}
+
+	// senpi#5100 (b): a near-limit window that names no reset stops counting 24 h after its reading.
+	it("ignores a near-limit reading without a reset once it is a day old", async () => {
+		nearLimit(["alpha"], {}, NOW - 25 * 3_600_000);
+		expect(await choose("stale-reading", "fill-first", { order: names })).toBe("alpha");
+		nearLimit(["alpha"], {}, NOW - 23 * 3_600_000);
+		expect(await choose("fresh-reading", "fill-first", { order: names })).toBe("beta");
+	});
+
+	// senpi#5100 (c): a pinned request never takes a round-robin turn.
+	it("does not advance the round-robin cursor for a pinned request", async () => {
+		const first = await choose("rr-pin-a", "round-robin");
+		expect(await choose("rr-pin-b", "round-robin", { pinned: "gamma" })).toBe("gamma");
+		const next = await choose("rr-pin-c", "round-robin");
+		expect(next).toBe(names[(names.indexOf(first ?? "") + 1) % names.length]);
+	});
+
 	if (lane === "generic") {
+		// senpi#5100 (a): the user's order wins over the headroom memory, which only breaks a headroom tie.
+		it("lets the stored order win back over the headroom memory once its first account has headroom", async () => {
+			nearLimit(["alpha", "beta"]);
+			expect(await choose("memory", "fill-first", { order: names })).toBe("gamma");
+			nearLimit(["alpha"]);
+			expect(await choose("memory", "fill-first", { order: names })).toBe("gamma");
+			nearLimit([]);
+			expect(await choose("memory", "fill-first", { order: names })).toBe("alpha");
+		});
+
 		it("preserves legacy affinity false unless a strategy is explicit", async () => {
 			const key = Array.from({ length: 20 }, (_, index) => `legacy-${index}`).find(
 				(candidate) => rendezvousOrder(candidate, accounts)[0]?.name !== "alpha",
@@ -262,6 +299,19 @@ describe.each(["generic", "claude"] as const)("%s account strategies", (lane) =>
 			expect(await choose(key, "cache-affine", { affinity: false })).toBe(rendezvousOrder(key, accounts)[0]?.name);
 		});
 	} else {
+		// senpi#5100 (c, d): account fallback off never takes a turn, and a request without a key takes a fresh one.
+		it("takes no round-robin turn with account fallback off and a fresh turn for a request without a key", () => {
+			const first = selectAccount(accounts, { accountStrategy: "round-robin", sessionId: "rr-fallback-a" }).name;
+			selectAccount(accounts, {
+				accountStrategy: "round-robin",
+				sessionId: "rr-fallback-b",
+				accountFallback: false,
+			});
+			const keyless = [0, 1, 2].map(() => selectAccount(accounts, { accountStrategy: "round-robin" }).name);
+			const start = names.indexOf(first) + 1;
+			expect(keyless).toEqual([0, 1, 2].map((index) => names[(start + index) % names.length]));
+		});
+
 		it.each(["cache-affine", "fill-first", "round-robin"] as const)(
 			"preserves resident account and disabled fallback under %s",
 			(accountStrategy) => {

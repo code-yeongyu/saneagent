@@ -67,7 +67,10 @@ export function registerWorkspaceSourceResolver(): void {
 				if (wildcard === undefined) continue;
 				matchedPattern ??= alias.pattern;
 				for (const replacement of alias.replacements) {
-					const resolved = resolveSourcePath(repositoryRoot, replacement.replace("*", wildcard));
+					const resolved = resolveSourcePath(
+						repositoryRoot,
+						replacement.replace("*", () => wildcard),
+					);
 					if (resolved) return { url: pathToFileURL(resolved).href, shortCircuit: true };
 				}
 			}

@@ -34,6 +34,8 @@ import { reserveSessionWrite, unregisterSessionWriter } from "./session-write-re
 import type { SettingsManager } from "./settings-manager.ts";
 import { resetTimings, time } from "./timings.ts";
 import { getSavedProjectTrust, ProjectTrustStore } from "./trust-manager.ts";
+import { listTrustGatedProjectContentAsync } from "./trust-gated-content.ts";
+import { DefaultResourceLoader } from "./resource-loader.ts";
 
 /**
  * Result returned by runtime creation.
@@ -191,6 +193,7 @@ function extractUserMessageText(content: string | Array<{ type: string; text?: s
 export class AgentSessionRuntime {
 	private rebindSession?: (session: AgentSession) => Promise<void>;
 	private beforeSessionInvalidate?: () => void;
+	private afterSessionSwap?: () => void;
 	private readonly sessionReplaceListeners = new Set<() => void>();
 	private _session: AgentSession;
 	private _services: AgentSessionServices;
@@ -328,11 +331,21 @@ export class AgentSessionRuntime {
 				);
 				// The session may have been retired while the decision was read; a retired session is never rebuilt.
 				if (session === this._disposedSession) return;
-				if (preset !== "full-access" && settings.isTrustFromFullAccess() && saved !== true)
+				// The trust always follows the preset. The session is rebuilt only when that can change what it loads: a
+				// session whose loader never saw gated content under trust, in a folder that has none now, has nothing to
+				// load or unload either way, and a rebuild would only race the prompt that follows the preset change.
+				const loader = session.resourceLoader;
+				const nothingToRebuild = async (): Promise<boolean> =>
+					loader instanceof DefaultResourceLoader &&
+					!loader.hasLoadedProjectContent() &&
+					(await listTrustGatedProjectContentAsync(session.sessionManager.getCwd(), session.agentDir)).length ===
+						0;
+				if (preset !== "full-access" && settings.isTrustFromFullAccess() && saved !== true) {
 					settings.setProjectTrusted(false);
-				else if (preset === "full-access" && settings.canRestoreFullAccessTrust() && saved !== false)
+				} else if (preset === "full-access" && settings.canRestoreFullAccessTrust() && saved !== false) {
 					settings.setProjectTrusted(true);
-				else return;
+				} else return;
+				if (await nothingToRebuild()) return;
 				await session.applyProjectTrustChange().catch((error: unknown) => {
 					this._trustChangeDiagnostics = [
 						...this._trustChangeDiagnostics,
@@ -404,6 +417,14 @@ export class AgentSessionRuntime {
 
 	setRebindSession(rebindSession?: (session: AgentSession) => Promise<void>): void {
 		this.rebindSession = rebindSession;
+	}
+
+	/**
+	 * Called in the same synchronous step that makes a replacement's session the current one, before anything can run
+	 * against it: a host that keeps its own record of the session behind a handle brings that record in line here.
+	 */
+	setAfterSessionSwap(afterSessionSwap?: () => void): void {
+		this.afterSessionSwap = afterSessionSwap;
 	}
 
 	/**
@@ -562,6 +583,7 @@ export class AgentSessionRuntime {
 		}
 		const profile = this._launchProfile;
 		this._session = result.session;
+		this.afterSessionSwap?.();
 		if (profile?.permissionPreset !== undefined)
 			this._session.extensionRunner.setFlagValue("permission-preset", profile.permissionPreset);
 		markHostDefaultPresetFlag(this._session, profile);

@@ -244,9 +244,8 @@ export abstract class SessionEventWriterConnections extends SessionEventWriterLa
 	/**
 	 * Return worker credit once this session's destinations have ACCEPTED the record
 	 * into their bounded queues - never when the slowest peer's kernel has drained it.
-	 * A client that is merely busy would otherwise pace the producing worker into
-	 * session_worker_credit_timeout and force the dead-peer budget under
-	 * SESSION_WORKER_LIMITS.controlMs (#1774). Delivery stays bounded by each queue's
+	 * A client that is merely busy would otherwise pace the producing worker's credit
+	 * wait (#1774; then a 5 s fatal timeout, now the creditDeadlockMs backstop). Delivery stays bounded by each queue's
 	 * maxQueueBytes and its dead-peer cut. A destination that failed (byte overflow or
 	 * stall) was already cut and closed by the fanout's onFailure; it is a cut peer,
 	 * not a writer failure. The shared stdio lane keeps its stdout backpressure wait.

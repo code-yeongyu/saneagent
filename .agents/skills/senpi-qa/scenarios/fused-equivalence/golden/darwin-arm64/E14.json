@@ -4639,6 +4639,7 @@
     {
      "type": "session",
      "version": 3,
+     "engineVersion": "<engine-version>",
      "id": "<uuid:1>",
      "timestamp": "<ts:entries.timestamp:1>",
      "cwd": "<sandbox>/work"
@@ -5294,6 +5295,7 @@
      "pausedHeldInputCount": 0,
      "runPaused": false,
      "pause": {
+      "guardedResumeAdmission": 1,
       "pauseSeq": 1,
       "records": []
      },
@@ -5307,6 +5309,10 @@
      "sessionId": "<uuid:1>",
      "cwd": "<sandbox>/work",
      "projectTrusted": false,
+     "effectiveProjectTrust": {
+       "trusted": false,
+       "basis": "vacuous"
+     },
      "steering": [],
      "followUp": [],
      "ordered": [],

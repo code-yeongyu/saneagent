@@ -89,6 +89,7 @@ function context(sessionFile: string, entries: ReturnType<typeof branch> | [] = 
 			getBranch: () => entries,
 			getLeafId: () => entries.at(-1)?.id ?? null,
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 

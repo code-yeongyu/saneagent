@@ -9,7 +9,10 @@ import type { ExtensionAPI } from "../src/core/extensions/types.ts";
 const ANTHROPIC_ENABLE_ENV = "PI_ANTHROPIC_WEB_SEARCH";
 const OPENAI_ENABLE_ENV = "PI_OPENAI_WEB_SEARCH";
 
-type CommandHandler = (rawArgs: string, ctx: { ui: { notify: ReturnType<typeof vi.fn> } }) => Promise<void>;
+type CommandHandler = (
+	rawArgs: string,
+	ctx: { ui: { notify: ReturnType<typeof vi.fn> }; isProjectTrusted: () => boolean },
+) => Promise<void>;
 type SessionHandler = (event: unknown, ctx: unknown) => Promise<unknown> | unknown;
 
 describe("websearch /websearch status provider labels", () => {
@@ -61,12 +64,13 @@ describe("websearch /websearch status provider labels", () => {
 				model: { provider: "exa", id: "exa-1", api: "openai-completions" },
 				hasUI: false,
 				ui: { notify: vi.fn(), setStatus: vi.fn(), setWidget: vi.fn() },
+				isProjectTrusted: () => true,
 			},
 		);
 		const notify = vi.fn();
 
 		// when
-		await statusCommand?.("status", { ui: { notify } });
+		await statusCommand?.("status", { ui: { notify }, isProjectTrusted: () => true });
 
 		// then
 		expect(notify).toHaveBeenCalledTimes(1);

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { getOrCreateDeviceId } from "./cli-device-id.ts";
 import type { AuthPrompt, OAuthCredential, Provider } from "./index.ts";
 import { builtinProviders } from "./providers/all.ts";
 import { redactOAuthUrl } from "./utils/oauth-url.ts";
@@ -30,20 +30,6 @@ function loadAuth(): Record<string, OAuthCredential> {
 
 function saveAuth(auth: Record<string, OAuthCredential>): void {
 	writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2), "utf-8");
-}
-
-function getOrCreateDeviceId(): string {
-	const directory = join(homedir(), ".senpi", "ai");
-	const path = join(directory, "device-id");
-	mkdirSync(directory, { recursive: true, mode: 0o700 });
-	if (!existsSync(path)) {
-		try {
-			writeFileSync(path, randomUUID(), { flag: "wx", mode: 0o600 });
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-		}
-	}
-	return readFileSync(path, "utf-8").trim();
 }
 
 async function answerPrompt(rl: ReturnType<typeof createInterface>, authPrompt: AuthPrompt): Promise<string> {
@@ -86,7 +72,7 @@ async function login(providerId: string): Promise<void> {
 					}
 				},
 			},
-			{ getDeviceId: getOrCreateDeviceId },
+			{ getDeviceId: () => getOrCreateDeviceId(join(homedir(), ".senpi", "ai")) },
 		);
 		const auth = loadAuth();
 		auth[providerId] = credential;

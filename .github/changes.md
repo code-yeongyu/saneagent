@@ -1,3 +1,226 @@
+## 2026-12-11 - The config-dir guard tests run on the Windows and macOS runners (senpi#8526)
+
+### What changed
+
+- `.github/workflows/ci.yml`: `Windows combined` and `macOS combined` each run a `Test-run config-dir guard tests` step (`6246-project-settings-real-home.test.ts`, `4753-agent-directory-command.test.ts`). Each job cap grows by its step's cap (28 to 30, 104 to 109).
+
+### Why
+
+- The guard's case-variant and directory-link cases run only on a case-insensitive file system, and neither platform job ran those two files, so they never ran in CI.
+
+### Why an extension could not handle it
+
+- CI job layout is repository configuration.
+
+### Expected merge conflict zones
+
+- MEDIUM: the `.github/workflows/ci.yml` job graph whenever upstream restructures its CI.
+
+## 2026-12-11 - Knip export coverage finds the merge base on a dispatch of a branch (senpi#8505)
+
+### What changed
+
+- `.github/workflows/ci.yml`: outside a pull request, the `Knip export coverage` step of the `check` job (`Static checks`) also fetches the checked-out commit at each depth of its fetch loop, and after depth 4096 it fetches with `--unshallow`. Pull request runs and pushes to `main` resolve their merge base as before. `scripts/ci-knip-coverage-fetch.test.mjs` runs the step's own fetch shell against a local repository for a dispatch of a branch forked 4200 generations back, a pull request, and a push to `main`.
+
+### Why
+
+- On a `workflow_dispatch` of a branch the loop deepened only `origin/main`, so HEAD stayed the single grafted commit of the shallow checkout and `git merge-base` never resolved. Every dispatched full CI run of a branch failed `Static checks`.
+
+### Why an extension could not handle it
+
+- CI workflow steps are repository infrastructure, not runtime behavior an extension can reach.
+
+### Expected merge conflict zones
+
+- LOW: the `Knip export coverage` step and its comment in `ci.yml`.
+
+## 2026-12-10 - The release binary build runs on InstaBox CI (senpi#8490)
+
+### What changed
+
+- `.github/workflows/build-binaries.yml`: the `build` job runs on `instabox-large` (a fresh 8 vCPU / 16 GiB machine per job, deleted after it) instead of `ubuntu-latest`. The npm publish (`publish-npm.yml`), the native prebuilds and the smoke tests stay on GitHub's runners.
+
+### Why
+
+- A release's build waited in the account's shared hosted-runner pool behind PR CI (senpi#8489). Blacksmith serves GitHub organisations only, so it can't run this repository; InstaBox is allowed for this public repository's publish runs, and this workflow starts only from a tag push or a dispatch.
+
+### Why an extension could not handle it
+
+- Runner placement is a workflow setting; no extension point reaches GitHub Actions.
+
+### Expected merge conflict zones
+
+- LOW: the `build` job header of `.github/workflows/build-binaries.yml` (its `runs-on` line and the comment above it).
+
+## 2026-12-09 - A failed coding-agent test shard uploads the scratch dirs its tests kept (senpi#8454)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the coding-agent test shard jobs gain an `Upload kept test scratch` step that runs only on failure. It uploads `packages/coding-agent/test-artifacts/` with `actions/upload-artifact` (pinned to v7.0.1) as `coding-agent-test-artifacts-<shard>-attempt-<n>`, kept for 14 days; a shard whose failing tests kept nothing uploads nothing (`if-no-files-found: ignore`).
+
+### Why
+
+- The 8345 takeover regression flaked on CI (#8453), and its evidence was lost because the test deleted its scratch dir on the way out. The test now keeps that dir under `test-artifacts/` when it fails, and this step uploads it, so the next occurrence leaves the host logs and session files needed to turn the flake into a deterministic RED.
+
+### Why an extension could not handle it
+
+- CI workflow steps are repository infrastructure, not runtime behavior an extension can reach.
+
+### Expected merge conflict zones
+
+- LOW: the steps after the coverage upload in the coding-agent test shard job of `ci.yml`.
+
+## 2026-12-08 - A dispatch rebuilds a pull request's darwin-arm64 PTY prebuild on hosted macOS (senpi#8418)
+
+### What changed
+
+- `.github/workflows/pty-prebuild-refresh.yml`: new `workflow_dispatch` workflow. Given an open pull request from this repository, a `macos-latest` job rebuilds `packages/pty/native/prebuilds/darwin-arm64/senpi_pty.darwin-arm64.node` from its head with `packages/pty/native/check-prebuild-fresh.mjs --update`. The job then rebuilds and byte-compares it, checks that it is a Mach-O arm64 binary, probes it and uploads it. A second job, which runs none of the pull request's code, commits it to the pull request's branch without force, naming the run.
+- `scripts/pty-prebuild-place.sh` (with `scripts/pty-prebuild-place.test.mjs`): the second job's placement and commit, run from the workflow's own commit rather than the pull request's tree. The pull request controls both the checkout and the artifact, so the script accepts only a Mach-O 64-bit arm64 dylib of plausible size matching the build's sha256. It refuses a destination with a symlink, `..` or `.git` component anywhere in its path, or a non-regular tree entry, and writes through a temp file and rename(2). It compares and commits through the object database with no system or global git config, fsmonitor off and hooks at `/dev/null`, and refuses if `.git/config` changed since checkout. The push token lives only in a push-only step that re-checks that digest, computed inline so the step executes no file an artifact could overwrite (review on #8418: a tracked symlink to `.git/config` let a crafted artifact set `core.fsmonitor` and run PR code beside the token).
+
+### Why
+
+- A Rust change under `crates/senpi-pty` needs the checked-in darwin-arm64 prebuild rebuilt on a real Mac (#8417, the re-land of #5521; #8231 reverted #5521 partly because that prebuild was stale). A Linux cross build cannot reproduce the bytes, and a hand-built binary has no provenance.
+
+### Why an extension could not handle it
+
+- CI workflow configuration is repository tooling.
+
+### Expected merge conflict zones
+
+- None: a new file.
+
+## 2026-12-08 - Knip export coverage holds a PR to its merge base, not main's tip (senpi#8360)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `Knip export coverage` step of the `check` job (`Static checks`) fetches the base branch and, for a pull request, the PR head at depths 1, 64, 256, 1024 and 4096 until `git merge-base` of the two resolves. A plain `--depth` replaces the `--shallow-exclude` fetch and its bounded-depth fallback (senpi#4714). `scripts/check-knip-export-coverage.mjs` now compares the tree's `knip.jsonc` against the one at that merge base instead of the base tip.
+
+### Why
+
+- A knip widening that landed on `main` after a PR branched (#8313) failed `Static checks` on every older open PR (#8322, #8327) although none dropped coverage. The invariant is that a PR does not shrink coverage relative to where it forked. Refetching a PR head that merged the base after a `--shallow-exclude` fetch dies with `error in object: unshallow`, so the merge base cannot be reached on top of that fetch.
+
+### Why an extension could not handle it
+
+- CI workflow steps are repository infrastructure, not runtime behavior an extension can reach.
+
+### Expected merge conflict zones
+
+- LOW: the `Knip export coverage` step and its comment in `ci.yml`.
+
+## 2026-12-08 - Only a pull request run is ever cancelled, in every workflow (senpi#8348)
+
+### What changed
+
+- `.github/workflows/ci.yml`: document that its `cancel-in-progress: ${{ github.event_name == 'pull_request' }}` cancels only a pull request run; a push to main, the checkpoint schedule and a dispatch are never cancelled, and a newer dispatch on a branch still replaces an older queued one.
+- `.github/workflows/publish-model-catalog.yml`: the `publish-model-catalog-r2` job no longer cancels an in-progress publish (`cancel-in-progress: false`); a newer publish waits for it.
+- `.github/workflows/model-catalog-refresh.yml` and `.github/workflows/opengateway-catalog-refresh.yml`: a pull request dry run is replaced by its newer push; the scheduled, dispatched and main-push refresh never cancels.
+- `.github/workflows/registry-packages-published.yml`: the group is per pull request number or per commit sha, and only a pull request run is cancelled, so a main push is never cancelled.
+- `scripts/workflow-cancel-policy.test.mjs`: new policy test over every concurrency block, workflow-level and job-level, of every workflow file; `cancel-in-progress` must be absent/`false`, the pull-request-only expression, or `true` in a workflow only a pull request can start.
+- `scripts/ci-concurrency.test.mjs`: assertions follow the new concurrency blocks.
+
+### Why
+
+- A cancelled push, publish, schedule or dispatch run leaves a commit or a release without a result while hosted capacity is short; cancelling is only safe for a pull request run that a newer push to the same pull request replaces.
+
+### Why an extension could not handle it
+
+- Workflow concurrency is repository CI configuration, outside runtime extension hooks.
+
+### Expected merge conflict zones
+
+- LOW: the `concurrency` blocks of the five workflows above, and `scripts/ci-concurrency.test.mjs`.
+
+## 2026-12-08 - Pull requests that change prompt sources run the EQ cases whose goldens capture that text (senpi#8311)
+
+### What changed
+
+- `.github/workflows/ci.yml`: a new `prompt-eq-scope` job diffs the pull request merge commit against its base parent and selects EQ cases with `scripts/ci-prompt-eq-scope.mjs` (`prompt-preset/**` selects E27; `core/system-prompt.ts`, `core/dynamic-prompt/**`, `senpi-codemode/src/prompt/**` and the built-in tool definitions (`core/tools/**`, `senpi-codemode/src/tool/**`, and the `ask-user`, `goal`, `mcp`, `terminal/tools`, `todotools`, `tool-search`, `webfetch` and `websearch` builtin extensions) select every case, since each request body's tool list carries the tools' descriptions, schemas and prompt guidelines). `fused-equivalence` now also runs on a light pull request run when cases were selected, passing them through `EQ_CASES` to `--cases`; the gondolin provisioning steps run only for an all-case run and the Node smoke only on heavy runs. The `Check and test` fan-in passes `--eq-cases`, so a skipped `fused-equivalence` run fails the gate once cases were selected.
+
+### Why
+
+- A pull request runs the light checks only, so 12756ec45b reworded the GPT eval-routing sentence without re-recording E27's goldens, merged green, and turned main red. The selector recognizes that commit's paths and selects E27.
+
+### Why an extension could not handle it
+
+- This is the CI workflow. Extensions do not run in it.
+
+### Expected merge conflict zones
+
+- LOW: the `fused-equivalence` job's condition, env and step conditions, the new `prompt-eq-scope` job, and the `check-and-test` needs list, verify step and summary in `.github/workflows/ci.yml`.
+
+## 2026-12-07 - Coding-agent CI uses thirteen shards with the same 900-second budget (senpi#8254)
+
+### What changed
+
+- `.github/workflows/ci.yml`: expand the shared planner count, test matrix, Vitest shard denominator, job name, budget label, and summary from ten to thirteen shards. Keep the 900-second budget, 25-minute test timeout, and 30-minute job timeout unchanged.
+- `scripts/ci-coding-agent-shards.test.mjs`: refresh the sizing baseline from run 47791805896 and require the shared planner count to match the runner denominator.
+
+### Why
+
+- All ten test steps passed in run 47791805896, but the slowest took 963 seconds and failed the 900-second budget. The test steps totaled 7045 seconds. Thirteen is the smallest width preserving the existing 15% projected headroom rule with the observed slowest-to-mean ratio; actual hosted timing remains enforced by the budget step.
+
+### Why an extension could not handle it
+
+- CI sharding is repository workflow configuration, outside runtime extension hooks.
+
+### Expected merge conflict zones
+
+- LOW: the `build-coding-agent` shard-count environment and `test-coding-agent` matrix, names, and command in `.github/workflows/ci.yml`; the sizing baseline and workflow-contract assertions in `scripts/ci-coding-agent-shards.test.mjs`.
+
+## 2026-12-07 - CI runs the EQ record-guard summary tests (senpi#8235)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `senpi-qa harness unit tests` step also runs `.agents/skills/senpi-qa/scripts/lib/equivalence-deferred.test.mjs`.
+
+### Why
+
+- The step lists its test files by name and never listed `equivalence-deferred.test.mjs`, so CI did not run the `summarizeRun`/`unrecordedGoldens` cases, including the #5215 fixes.
+
+### Why an extension could not handle it
+
+- CI workflow configuration is repository tooling.
+
+### Expected merge conflict zones
+
+- LOW: the `node --test` line of the `senpi-qa harness unit tests` step.
+
+## 2026-12-06 - The zod 3.x npm-audit exception is renewed after a re-check (senpi#8208)
+
+### What changed
+
+- `.github/npm-audit-exceptions.json`: the GHSA-mrhx-c7xc-m3w5 entry for the zod 3.x copy that `@anthropic-ai/sandbox-runtime` requires now expires 2027-01-04 instead of 2026-12-10, and its reason records the 2026-12-06 re-check.
+
+### Why
+
+- The entry expired on 2026-12-10, and an expired exception fails the daily npm-audit gate by itself. The re-check found nothing that lets the copy move: the newest `@anthropic-ai/sandbox-runtime` (0.0.83) still requires `zod ^3.25.0`, and the advisory's first patched version is still 4.6.6. Tracked in #6399.
+
+### Why an extension could not handle it
+
+- The exception list is repository CI configuration read by `scripts/npm-audit-gate.mjs`; no extension runs there.
+
+### Expected merge conflict zones
+
+- LOW: the single entry in `.github/npm-audit-exceptions.json`, if another change renews or removes it.
+
+## 2026-11-25 - The Windows Python kernel job keeps a stalled kernel's diagnostics (senpi#3600)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `python-kernel-windows` job installs `py-spy==0.4.4` before `Slow and hung bootstrap regressions`, and afterwards uploads `$RUNNER_TEMP/py-kernel-diagnostics` as the `py-kernel-stall-diagnostics` artifact (`if: always()`, `if-no-files-found: ignore`). The bundle is written by `packages/senpi-codemode/test/py-kernel/stall-diagnostics.ts` only when a live kernel makes no progress for 10 s.
+
+### Why
+
+- The job's cold-start stall (senpi#3600: no progress at `interpreter-launch` or `stdlib-imports`, or a 30 s test timeout) appears on main about once in a dozen runs and did not reproduce on demand. The next occurrence has to carry its own mechanism: the stage reached, the CPU samples, the thread wait reasons and `py-spy dump --native` stacks. The verdict and the timeouts are unchanged.
+
+### Why an extension could not handle it
+
+- This is the CI workflow. Extensions do not run in it.
+
+### Expected merge conflict zones
+
+- LOW: the steps of the `python-kernel-windows` job in `.github/workflows/ci.yml`.
+
 ## 2026-12-05 - The CI check step's heap-cap comment describes the current command (senpi#4783)
 
 ### What changed

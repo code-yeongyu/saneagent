@@ -1,3 +1,40 @@
+## 2026-12-08 - Image generation gateway auth authenticates as the session's account (senpi#2210)
+
+### What changed
+
+- `auth.ts` (`ResolveImageGenAuthDeps.sessionId`, threaded through `imageGenCandidates`, `imageGenAvailability` and `unsupportedImageGateways` into `resolveGateway`), `openai-auth.ts` (`resolveConfiguredOpenAi`), `index.ts` and `tool.ts` pass `sessionId: <this session>` to `getApiKeyAndHeaders`, so the key sent belongs to the account the session's own turns use instead of the flat credential.
+
+### Why
+
+- See "The credential-resolver port carries the session id" in `src/core/changes.md`.
+
+### Why an extension could not handle it
+
+- This is the builtin's own auth call.
+
+### Expected merge conflict zones
+
+- LOW: the `getApiKeyAndHeaders` calls and the `sessionId` dependency field.
+
+## 2026-12-05 - The native-bypass decision is per session (senpi#5674)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/imagegen/state.ts`: the native bypass is recorded per session in a `WeakSet` keyed by the session's `sessionManager`; `setNativeBypass(session, enabled)` and `isNativeBypass(session)` replace the module-level flag.
+- `packages/coding-agent/src/core/extensions/builtin/imagegen/tool.ts`: `generate_image` reads the bypass for its own `ctx.sessionManager`.
+
+### Why
+
+- senpi#5674: in a host running several sessions in one process, whichever session refreshed the arbitration last decided the bypass for every session, so a Claude session was told to call a native image tool it does not have.
+
+### Why an extension could not handle it
+
+- The bypass seam is this builtin's own state, shared with the openai-image-gen builtin.
+
+### Expected merge conflict zones
+
+- LOW: the `setNativeBypass`/`isNativeBypass` signatures in `state.ts` and their callers.
+
 ## Bundled skill resolves to a real file beside the executable (2026-11-22)
 
 ### What changed

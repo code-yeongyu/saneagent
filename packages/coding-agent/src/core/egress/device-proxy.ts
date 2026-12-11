@@ -29,7 +29,7 @@ import {
 	planDispatch,
 	type StoredRequest,
 } from "./device-proxy-request.ts";
-import { createAbortion, nextKeyBackoffMs, stepWaits } from "./device-proxy-waits.ts";
+import { nextKeyBackoffMs, stepWaits } from "./device-proxy-waits.ts";
 import type { EgressCallRow } from "./ledger-schema.ts";
 
 type DoneReason = Extract<AssistantMessageEvent, { type: "done" }>["reason"];
@@ -49,8 +49,7 @@ interface StepRun {
 
 export function createDeviceProxyEgress(deps: DeviceProxyEgressDeps): DeviceProxyEgress {
 	const { ledger, route, host } = deps;
-	const abortion = createAbortion();
-	const waitsOf = (run: StepRun) => stepWaits(run.out, host, run.step, run.signal, abortion);
+	const waitsOf = (run: StepRun) => stepWaits(run.out, host, run.step, run.signal);
 	const callContext = (run: StepRun, deviceId: DeviceId) => ({
 		out: run.out,
 		model: run.model,
@@ -62,7 +61,6 @@ export function createDeviceProxyEgress(deps: DeviceProxyEgressDeps): DeviceProx
 		clock: deps.clock,
 		bounds: deps.bounds,
 		signal: run.signal,
-		abortion,
 		claim: deps.claims.current,
 		live: run.live,
 	});
@@ -124,6 +122,8 @@ export function createDeviceProxyEgress(deps: DeviceProxyEgressDeps): DeviceProx
 				await waitsOf(run).hold({ reason: "claim-expired", steer, waitFor }, deps.claims.renew(code));
 			}
 			row = await ledger.replaceRefused(outcome.row, crypto.randomUUID());
+			// The refused row is gone: an abort from here on cancels its replacement (senpi#6241).
+			run.live.row = row;
 		}
 	};
 
@@ -186,6 +186,9 @@ export function createDeviceProxyEgress(deps: DeviceProxyEgressDeps): DeviceProx
 				hooksApplied: plan.hooksApplied,
 			};
 			const row = await ledger.dispatch(next, plan.requestJson, previous);
+			// W4 retired `previous` in that same write: an abort before `followCall` takes over cancels the new row,
+			// never the retired one (senpi#6241).
+			run.live.row = row;
 			const outcome = await startWithClaim(run, row, decision, plan);
 			if (outcome.kind === "ended") return;
 			previous = await retire(run, outcome);

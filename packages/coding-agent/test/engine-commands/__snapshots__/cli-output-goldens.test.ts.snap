@@ -84,6 +84,7 @@ usage: senpi host <ensure|status|stop|handoff|shard-path|gc> [options]
   status      [--include-workers] [--all] [--socket <path>]   (--all: every endpoint, ignores --socket)
   stop        [--drain [--instance <id>] [--wait-ms <n>] [--if-idle]] [--force] [--expected-generation <json>] [--socket <path>]
               (--if-idle requires --drain and --instance; busy or attached generations refuse)
+  stop --all  [--force] [--immediate] [--socket <path>]   (every live generation of the endpoint, each named)
   handoff     [--launch-spec <file>] [--socket <path>] [--allow-downgrade]
               [--when idle --operation <id> --if-instance <id> --if-generation <n> --target-build <sha256:...>]
               (--when idle: the running host hands over to THIS runtime at its next safe idle point)
@@ -120,6 +121,7 @@ usage: senpi host <ensure|status|stop|handoff|shard-path|gc> [options]
   status      [--include-workers] [--all] [--socket <path>]   (--all: every endpoint, ignores --socket)
   stop        [--drain [--instance <id>] [--wait-ms <n>] [--if-idle]] [--force] [--expected-generation <json>] [--socket <path>]
               (--if-idle requires --drain and --instance; busy or attached generations refuse)
+  stop --all  [--force] [--immediate] [--socket <path>]   (every live generation of the endpoint, each named)
   handoff     [--launch-spec <file>] [--socket <path>] [--allow-downgrade]
               [--when idle --operation <id> --if-instance <id> --if-generation <n> --target-build <sha256:...>]
               (--when idle: the running host hands over to THIS runtime at its next safe idle point)
@@ -147,6 +149,7 @@ usage: senpi host <ensure|status|stop|handoff|shard-path|gc> [options]
   status      [--include-workers] [--all] [--socket <path>]   (--all: every endpoint, ignores --socket)
   stop        [--drain [--instance <id>] [--wait-ms <n>] [--if-idle]] [--force] [--expected-generation <json>] [--socket <path>]
               (--if-idle requires --drain and --instance; busy or attached generations refuse)
+  stop --all  [--force] [--immediate] [--socket <path>]   (every live generation of the endpoint, each named)
   handoff     [--launch-spec <file>] [--socket <path>] [--allow-downgrade]
               [--when idle --operation <id> --if-instance <id> --if-generation <n> --target-build <sha256:...>]
               (--when idle: the running host hands over to THIS runtime at its next safe idle point)
@@ -185,7 +188,7 @@ exports[`engine-forwarded command output (senpi#7450 parity baseline) > models >
 exports[`engine-forwarded command output (senpi#7450 parity baseline) > models > discover unknown provider 1`] = `
 {
   "status": 1,
-  "stderr": "Error: Cannot read <TMP>/agent/models.json: ENOENT: no such file or directory, open '<TMP>/agent/models.json'
+  "stderr": "Error: Provider "no-such-provider" is not declared in <TMP>/agent/models.json. models discover fills the "models" list of an OpenAI-compatible provider declared there with "baseUrl", "api" and "apiKey"; see "Discovering Models From an Endpoint" in docs/models.md.
 ",
   "stdout": "",
 }

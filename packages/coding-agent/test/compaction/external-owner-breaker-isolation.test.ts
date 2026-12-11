@@ -155,6 +155,7 @@ function buildContext(options: {
 		// Deliberately below the 50% reduction gate, so `breakerFallback` is the
 		// only input that can pull the reduction pass in.
 		getContextUsage: () => ({ tokens: 1_000, contextWindow: 100_000, percent: 1 }),
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 	const event: ContextEvent = { type: "context", messages: reducibleMessages() };
 	return JSON.stringify(

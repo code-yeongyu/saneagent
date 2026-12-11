@@ -1,5 +1,74 @@
 # core/tools changes
 
+## 2026-12-08 - Reland the core Bash timeout description (senpi#5345)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/bash-schema.ts`, the bash-timeout and websearch builtins and the README tool descriptions: #7294 relanded unchanged after its #8231 revert (senpi#8230), with the E29 gondolin fused-equivalence golden re-recorded for the new `timeout` description and prompt line.
+
+### Why
+
+- The revert was only for the stale E29 golden. Without the change, the core Bash schema still promises "no default timeout" while the bash-timeout extension applies 1800 s.
+
+### Why an extension could not handle it
+
+- The `timeout` parameter description is part of the core tool schema.
+
+### Expected merge conflict zones
+
+- The core Bash timeout parameter and the bash-timeout builtin prompt guidance.
+
+## 2026-12-06 - Revert the core Bash timeout description change (senpi#8230)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/bash-schema.ts`, the bash-timeout and websearch builtins and the README tool descriptions: restored to their state before #7294 (`git revert -m 1 0e9ee7b68c`). The "Avoid a false core Bash default (senpi#5345)" entry is withdrawn until #5345 relands.
+
+### Why
+
+#7294 changed the bash `timeout` schema description and the system prompt text (+67 chars) without re-recording the E29 gondolin golden, so `E29 example extension gondolin, unmodified` failed on `main` (senpi#8230).
+
+### Why an extension could not handle it
+
+This is a revert of the core tool schema text.
+
+### Expected merge conflict zones
+
+The core Bash timeout parameter and the bash-timeout builtin prompt guidance.
+
+## 2026-11-22 - Windows bash redirects to nul reach /dev/null instead of creating a nul file (senpi#3765)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/bash.ts`: `createLocalBashOperations` passes every command through `commandForShell` (new fork-only `windows-nul-redirect.ts`), deciding by the platform of the machine that runs it (`machine.ops.info.host().os`), so a session's Windows device gets the mapping and a non-Windows device does not. The same helper runs in the terminal tools' `spawnCommandSession` (PTY `bash`, `monitor`, durable commands) and the tool child's `!` user command (`user-bash-job.ts`).
+- `commandForShell` changes the command only on Windows and only for a POSIX shell (`bash`, `sh`): cmd.exe and PowerShell keep `nul`, their own null device. `mapWindowsNulRedirects` rewrites an unquoted output-redirect target that is exactly `nul` to `/dev/null`, and returns the command unchanged when it holds syntax the scanner does not track (`$'...'`, `[[ ]]`, `(( ))`, `$[ ]`, `${...}`, a here-document, or a command substitution inside double quotes). A `#` after whitespace or `;`, `&`, `|`, `(`, `)` starts a comment. A rewrite is logged once at debug level (`windows_nul_redirect_rewritten`, with the shell kind and the count).
+
+### Why
+
+- Git Bash creates a literal `nul` file for a cmd.exe-style `2>nul`/`>nul`, which git cannot index, so later checkpoints failed on every turn.
+
+### Why an extension could not handle it
+
+- The local bash operations are built inside the core tool; a `spawnHook` is per-tool-instance user configuration and is not applied to `user_bash` or other callers of `createLocalBashOperations`.
+
+### Expected merge conflict zones
+
+- LOW: `createLocalBashOperations` in `bash.ts`; the fork-only callers (`terminal/tools/spawn.ts`, `tool-child/user-bash-job.ts`) take the command from the helper where they build the shell argv.
+
+## 2026-11-22 - Avoid a false core Bash default (senpi#5345)
+
+### What changed
+- `packages/coding-agent/src/core/tools/bash-schema.ts` describes an optional timeout without claiming the runtime applies no default.
+
+### Why
+- The timeout builtin supplies a configured deadline when the caller leaves the timeout out.
+
+### Why an extension could not handle it
+- The core definition supplies the schema text independently of the extension's prompt.
+
+### Expected merge conflict zones
+- The core Bash timeout parameter.
+
 ## 2026-11-27 - The read path variants take an injected existence check (senpi#4565, senpi#7574)
 
 ### What changed

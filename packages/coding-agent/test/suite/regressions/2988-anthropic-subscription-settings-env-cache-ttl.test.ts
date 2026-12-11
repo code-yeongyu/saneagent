@@ -71,8 +71,8 @@ describe("senpi#2988 a lifetime set in a loaded settings file is visible to the 
 	it("resolves to nothing when the attempt loads no settings sources", async () => {
 		// given an explicit empty source list, and the default prompt mode (which
 		// also loads none): no merge runs in either case
-		expect(await resolveQuerySettingsEnv("/work/project", { settingSources: [] })).toBeUndefined();
-		expect(await resolveQuerySettingsEnv("/work/project", {})).toBeUndefined();
+		expect(await resolveQuerySettingsEnv("/work/project", { settingSources: [] }, false)).toBeUndefined();
+		expect(await resolveQuerySettingsEnv("/work/project", {}, false)).toBeUndefined();
 	});
 
 	it("falls back to the old pin behavior when settings resolution fails", async () => {

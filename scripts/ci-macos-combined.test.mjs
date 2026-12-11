@@ -13,7 +13,7 @@ const combined = jobs["macos-combined"];
 // (senpi#7700), so this job owns those commands.
 const windowsPart = (job, ids) => jobs[job].steps.filter((step) => ids.includes(step.id));
 const originals = {
-	"windows-combined terminal": windowsPart("windows-combined", ["terminal_pty", "terminal_extension"]),
+	"windows-combined terminal": windowsPart("windows-combined", ["terminal_pty", "terminal_extension", "agent_dir_guard"]),
 	"windows-combined-build inspector": windowsPart("windows-combined-build", ["inspector"]),
 	"webview-kernel": jobs["webview-kernel"].steps,
 };
@@ -77,10 +77,10 @@ test("shared setup preserves the toolchain pins and installs and builds once", (
 
 test("all original commands and execution guards remain with WebView last", () => {
 	assert.deepEqual(suites.map((step) => step.id),
-		["process", "rpc", "terminal_pty", "terminal_extension", "inspector", "webview", "webview_launch"]);
+		["process", "rpc", "terminal_pty", "terminal_extension", "agent_dir_guard", "inspector", "webview", "webview_launch"]);
 	// Keep the macOS suite budgets from #3939 until #7192; the Linux/Windows caps can change independently.
 	// webview_launch: the senpi#4174 launch file alone, after the other WebView files (senpi#7984).
-	const macosSuiteCaps = { process: 12, rpc: 15, terminal_pty: 15, terminal_extension: 15, inspector: 20, webview: 12, webview_launch: 5 };
+	const macosSuiteCaps = { process: 12, rpc: 15, terminal_pty: 15, terminal_extension: 15, agent_dir_guard: 5, inspector: 20, webview: 12, webview_launch: 5 };
 	for (const steps of Object.values(originals)) {
 		for (const step of steps.filter((candidate) =>
 			/run-tests\.mjs|npm run test/.test(candidate.run ?? ""))) {
@@ -126,7 +126,8 @@ test("suite conditions survive earlier failures but refuse failed installs, snap
 			[name, { result: name === "macos-combined" ? result : "success" }]));
 		const script = gate.run
 			.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.full\s*\}\}/, full)
-			.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.heavy\s*\}\}/, "true");
+			.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.heavy\s*\}\}/, "true")
+			.replace(/\$\{\{\s*needs\.prompt-eq-scope\.outputs\.cases\s*\}\}/, "");
 		const run = spawnSync("bash", ["-c", script], {
 			cwd: new URL("..", import.meta.url), encoding: "utf8", timeout: 5000,
 			env: { ...process.env, NEEDS_JSON: JSON.stringify(needs) },
@@ -170,6 +171,8 @@ const WINDOWS_PARTS = {
 		"terminal-cross-os": { suites: [
 			{ id: "terminal_pty", cap: 2, run: "npm run test --workspace @earendil-works/pi-pty" },
 			{ id: "terminal_extension", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/suite/terminal-extension.test.ts test/suite/terminal-settings-notify.test.ts test/suite/shell-config-kind.test.ts test/suite/regressions/issue-1229-win-fswatch-noncanonical-abort.test.ts" },
+			// senpi#8526: the guard's case-variant and directory-link cases need a case-insensitive file system.
+			{ id: "agent_dir_guard", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/suite/regressions/6246-project-settings-real-home.test.ts test/suite/regressions/4753-agent-directory-command.test.ts" },
 		] },
 	},
 	"windows-combined-build": {

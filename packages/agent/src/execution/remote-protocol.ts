@@ -106,6 +106,8 @@ export interface RemoteInvoke {
 	 * tool on the hand reports what that client did with the page (senpi#6346).
 	 */
 	readonly inlineHtml?: boolean;
+	/** The nested planes the session serves to this call (S26b: `ui-dialog` makes the hand's UI answerable); absent: none. */
+	readonly planes?: readonly string[];
 }
 
 export interface RemoteAbort {
@@ -143,11 +145,17 @@ export interface RemoteSettled {
 	readonly result: RemoteToolResult;
 }
 
-/** The hand refused the call before anything ran (duplicate execution, scope binding, an unopenable scope). */
+/**
+ * The hand refused the call before anything ran (duplicate execution, scope binding, an unopenable scope). An
+ * `epoch_fenced` refusal echoes the refused message's `epoch` and the scope's `floor` (senpi#6034), so a session that
+ * owns the scope at a newer epoch can tell a stale re-delivery from a real refusal.
+ */
 export interface RemoteRefused {
 	readonly kind: "refused";
 	readonly executionId: string;
 	readonly reason: string;
+	readonly epoch?: number;
+	readonly floor?: number;
 }
 
 /** The serializable part of an {@link AgentToolResult}. */
@@ -238,7 +246,8 @@ export function decodeRemoteMessage(payload: Uint8Array): RemoteHandMessage {
 				!isString(value.name) ||
 				(value.sessionRef !== undefined && typeof value.sessionRef !== "string") ||
 				(value.promptSurface !== undefined && typeof value.promptSurface !== "string") ||
-				(value.inlineHtml !== undefined && typeof value.inlineHtml !== "boolean")
+				(value.inlineHtml !== undefined && typeof value.inlineHtml !== "boolean") ||
+				(value.planes !== undefined && (!Array.isArray(value.planes) || !value.planes.every(isString)))
 			)
 				throw new RemoteProtocolError("malformed invoke");
 			return value as unknown as RemoteInvoke;
@@ -274,7 +283,8 @@ export function decodeRemoteMessage(payload: Uint8Array): RemoteHandMessage {
 			return value as unknown as RemoteSettled;
 		}
 		case "refused":
-			if (typeof value.reason !== "string") throw new RemoteProtocolError("malformed refusal");
+			if (typeof value.reason !== "string" || (value.floor !== undefined && !isEpoch(value.floor)))
+				throw new RemoteProtocolError("malformed refusal");
 			return value as unknown as RemoteRefused;
 		default:
 			throw new RemoteProtocolError("unknown message kind");

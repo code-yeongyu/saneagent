@@ -33,10 +33,10 @@ type PendingStop = {
 };
 
 export type StopLifecycleDeps = {
-	readonly refreshState: (ctx: ExtensionContext) => {
+	readonly refreshState: (ctx: ExtensionContext) => Promise<{
 		readonly parsed: ParsedHookConfig;
 		readonly trust: HookTrustState;
-	};
+	}>;
 };
 
 export type StopLifecycle = {
@@ -57,7 +57,7 @@ export function registerStopLifecycle(pi: ExtensionAPI, deps: StopLifecycleDeps)
 	let drainTimer: ReturnType<typeof setTimeout> | undefined;
 
 	async function dispatchStop({ ctx, input, sessionId }: PendingStop, signal: AbortSignal | undefined): Promise<void> {
-		const state = deps.refreshState(ctx);
+		const state = await deps.refreshState(ctx);
 		const result = await dispatchHookEvent({
 			cwd: ctx.cwd,
 			handlers: state.parsed.executableHandlers,

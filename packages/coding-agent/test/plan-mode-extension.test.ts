@@ -77,6 +77,7 @@ function setup(options: { activeTools?: string[]; selectChoice?: string; editorT
 		sessionManager: { getEntries: () => [] },
 		isIdle: () => false,
 		hasPendingMessages: () => false,
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 
 	async function runCommand(name: string): Promise<void> {

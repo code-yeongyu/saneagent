@@ -64,7 +64,7 @@ describe("resolveLoopFile", () => {
 			[agentPath]: { content: Buffer.from("agent tasks"), mtimeMs: 2000 },
 		});
 
-		const result = await resolveLoopFile({ cwd, homeDir, fs, path: { join } });
+		const result = await resolveLoopFile({ projectTrusted: true, cwd, homeDir, fs, path: { join } });
 
 		expect(result.found).toBe(true);
 		if (!result.found) return;
@@ -84,7 +84,7 @@ describe("resolveLoopFile", () => {
 			[agentPath]: { content: Buffer.from("agent tasks"), mtimeMs: 2000 },
 		});
 
-		const result = await resolveLoopFile({ cwd, homeDir, fs, path: { join } });
+		const result = await resolveLoopFile({ projectTrusted: true, cwd, homeDir, fs, path: { join } });
 
 		expect(result.found).toBe(true);
 		if (!result.found) return;
@@ -100,7 +100,7 @@ describe("resolveLoopFile", () => {
 		const homeDir = "/home/user";
 		const fs = makeFs({});
 
-		const result = await resolveLoopFile({ cwd, homeDir, fs, path: { join } });
+		const result = await resolveLoopFile({ projectTrusted: true, cwd, homeDir, fs, path: { join } });
 
 		expect(result.found).toBe(false);
 	});
@@ -114,7 +114,7 @@ describe("resolveLoopFile", () => {
 			[projectPath]: { content: Buffer.from(longContent), mtimeMs: 1000 },
 		});
 
-		const result = await resolveLoopFile({ cwd, homeDir, fs, path: { join } });
+		const result = await resolveLoopFile({ projectTrusted: true, cwd, homeDir, fs, path: { join } });
 
 		expect(result.found).toBe(true);
 		if (!result.found) return;
@@ -138,7 +138,7 @@ describe("resolveLoopFile", () => {
 			[projectPath]: { content: Buffer.from(content), mtimeMs: 1000 },
 		});
 
-		const result = await resolveLoopFile({ cwd, homeDir, fs, path: { join } });
+		const result = await resolveLoopFile({ projectTrusted: true, cwd, homeDir, fs, path: { join } });
 
 		expect(result.found).toBe(true);
 		if (!result.found) return;
@@ -155,7 +155,7 @@ describe("resolveLoopFile", () => {
 			[projectPath]: { content: Buffer.from("tasks"), mtimeMs: 1000 },
 		});
 
-		const first = await resolveLoopFile({ cwd, homeDir, fs, path: { join } });
+		const first = await resolveLoopFile({ projectTrusted: true, cwd, homeDir, fs, path: { join } });
 		expect(first.found).toBe(true);
 		if (!first.found) return;
 
@@ -163,7 +163,7 @@ describe("resolveLoopFile", () => {
 		const fsMtime = makeFs({
 			[projectPath]: { content: Buffer.from("tasks"), mtimeMs: 2000 },
 		});
-		const second = await resolveLoopFile({ cwd, homeDir, fs: fsMtime, path: { join } });
+		const second = await resolveLoopFile({ projectTrusted: true, cwd, homeDir, fs: fsMtime, path: { join } });
 		expect(second.found).toBe(true);
 		if (!second.found) return;
 		expect(second.fingerprint.contentHash).toBe(first.fingerprint.contentHash);
@@ -174,7 +174,7 @@ describe("resolveLoopFile", () => {
 		const fsSize = makeFs({
 			[projectPath]: { content: Buffer.from("tasks extended"), mtimeMs: 2000 },
 		});
-		const third = await resolveLoopFile({ cwd, homeDir, fs: fsSize, path: { join } });
+		const third = await resolveLoopFile({ projectTrusted: true, cwd, homeDir, fs: fsSize, path: { join } });
 		expect(third.found).toBe(true);
 		if (!third.found) return;
 		expect(third.fingerprint.size).not.toBe(second.fingerprint.size);
@@ -195,8 +195,10 @@ describe("resolveLoopFile", () => {
 			readBytes: async (_path: string, _maxBytes: number): Promise<Buffer> => Buffer.from(""),
 		};
 
-		await expect(resolveLoopFile({ cwd, homeDir, fs, path: { join } })).rejects.toThrow(LoopFileError);
-		await expect(resolveLoopFile({ cwd, homeDir, fs, path: { join } })).rejects.toMatchObject({
+		await expect(resolveLoopFile({ projectTrusted: true, cwd, homeDir, fs, path: { join } })).rejects.toThrow(
+			LoopFileError,
+		);
+		await expect(resolveLoopFile({ projectTrusted: true, cwd, homeDir, fs, path: { join } })).rejects.toMatchObject({
 			code: "stat_failed",
 		});
 	});
@@ -222,8 +224,10 @@ describe("resolveLoopFile", () => {
 			},
 		};
 
-		await expect(resolveLoopFile({ cwd, homeDir, fs, path: { join } })).rejects.toThrow(LoopFileError);
-		await expect(resolveLoopFile({ cwd, homeDir, fs, path: { join } })).rejects.toMatchObject({
+		await expect(resolveLoopFile({ projectTrusted: true, cwd, homeDir, fs, path: { join } })).rejects.toThrow(
+			LoopFileError,
+		);
+		await expect(resolveLoopFile({ projectTrusted: true, cwd, homeDir, fs, path: { join } })).rejects.toMatchObject({
 			code: "read_failed",
 		});
 	});

@@ -60,8 +60,9 @@ export function sweepDrain(host: RouterContext): Promise<void> {
 
 async function drainOnce(host: RouterContext): Promise<void> {
 	abandonOverduePreflights(host);
-	// An accepted open can still be constructing a runtime or binding.
-	if (host.activeRequests.has(undefined) || host.opensInFlight > 0) return;
+	// An accepted open can still be constructing a runtime or binding: the pass waits for it, except for the sessions
+	// whose late turn input was refused, which park now so their clients' reattach reaches the successor (senpi#8514).
+	if ((host.activeRequests.has(undefined) || host.opensInFlight > 0) && host.refusedParks.size === 0) return;
 	// Whether a transcript directory is gone is checked off the host thread (senpi#4565). A pass that cannot list the
 	// sessions failed as a whole, exactly like one whose verdicts throw: the drain timer retries it (senpi#2285).
 	let removed: ReadonlySet<string>;
@@ -71,18 +72,25 @@ async function drainOnce(host: RouterContext): Promise<void> {
 		process.stderr.write(`senpi rpc handoff drain pass failed, retrying: ${String(cause)}\n`);
 		return;
 	}
-	if (host.activeRequests.has(undefined) || host.opensInFlight > 0) return;
+	const opening = host.activeRequests.has(undefined) || host.opensInFlight > 0;
+	if (opening && host.refusedParks.size === 0) return;
+	const refused = new Set(host.refusedParks);
 	// A pass that failed as a whole is retried by the drain timer armed before it (senpi#2285).
 	const verdicts = readDrainVerdicts(
 		host.registry,
-		(sessionId) => requestInFlight(host, sessionId),
+		(sessionId) => (opening && !refused.has(sessionId)) || requestInFlight(host, sessionId),
 		sessionDirectoryRemovedIn(removed),
 	);
 	if (!verdicts) return;
+	// A refused session this pass did not park is busy again; the drain parks it once it settles, like any other.
+	for (const sessionId of refused) host.refusedParks.delete(sessionId);
 	holdDrainedTurns(host);
 	for (const sessionId of verdicts.gone) parkForHandoff(host, sessionId, "session_dir_removed");
 	for (const sessionId of verdicts.park) parkForHandoff(host, sessionId, "handoff_parked");
+	if (opening) return;
 	if (host.registry.size > 0 || host.parks.size > 0 || host.handoffParks > 0 || host.finalizations.size > 0) return;
+	// A drain ends no work: work outside the registry (machine terminals, senpi#6752) holds the host as a turn does.
+	if (!(host.canExitWhenEmpty?.() ?? true)) return;
 	if (host.drainTimer !== undefined) {
 		clearInterval(host.drainTimer);
 		host.drainTimer = undefined;
@@ -93,15 +101,32 @@ async function drainOnce(host: RouterContext): Promise<void> {
 	host.onEmptyExit?.();
 }
 
+/** Whether this generation's drain has run for its whole handoff grace (senpi#8061). */
+export function pastHandoffGrace(host: RouterContext): boolean {
+	return host.drainStartedAt !== undefined && host.idleNow() - host.drainStartedAt >= host.handoffGraceMs;
+}
+
 /**
- * senpi#8061: a prompt the drain waited on for the whole handoff grace without its preflight answering (a hung model,
+ * senpi#8061: a prompt the drain waited on for a whole handoff grace without its preflight answering (a hung model,
  * auth or extension step) is cancelled and failed to its client, so it can never pin this generation. Its session parks
  * on a later pass, once that failure is answered and the prompt has left `pendingPrompts`. A prompt whose turn already
  * started is not a preflight: its run is never cut short.
+ *
+ * senpi#8514: the wait is each preflight's own, counted from the first pass that saw it (the drain's start for one
+ * acknowledged before it), so a fresh input is never failed by an old drain's age. It still ends one grace before the
+ * retirement deadline, so the client hears the failure before the generation retires (senpi#8511).
  */
 function abandonOverduePreflights(host: RouterContext): void {
-	if (host.drainStartedAt === undefined || host.idleNow() - host.drainStartedAt < host.handoffGraceMs) return;
-	for (const binding of host.bindings.values()) binding.abandonPreflights?.();
+	if (host.drainStartedAt === undefined) return;
+	const now = host.idleNow();
+	const retiring = now - host.drainStartedAt >= host.handoffRetireMs - host.handoffGraceMs;
+	for (const binding of host.bindings.values()) {
+		for (const preflight of binding.openPreflights?.() ?? []) {
+			const since = host.preflightsSeenAt.get(preflight) ?? now;
+			host.preflightsSeenAt.set(preflight, since);
+			if (retiring || now - since >= host.handoffGraceMs) preflight.abandon();
+		}
+	}
 }
 
 function parkForHandoff(

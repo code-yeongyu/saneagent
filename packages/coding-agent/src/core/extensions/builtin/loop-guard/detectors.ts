@@ -2,6 +2,7 @@ import {
 	CYCLE_MAX_PERIOD,
 	CYCLE_MIN_PERIOD,
 	CYCLE_REPETITION_THRESHOLD,
+	DISCOVERY_VARIANT_REPEAT_THRESHOLD,
 	ESCALATION_FACTOR,
 	IDENTICAL_RUN_THRESHOLD,
 	SIMILAR_RUN_THRESHOLD,
@@ -22,6 +23,7 @@ const TARGET_FIELDS = new Map<string, readonly string[]>([
 
 export type LoopGuardDetection =
 	| { readonly kind: "identical"; readonly toolName: string; readonly count: number; readonly fingerprint: string }
+	| { readonly kind: "discovery"; readonly toolName: string; readonly count: number; readonly fingerprint: string }
 	| {
 			readonly kind: "similar";
 			readonly toolName: string;
@@ -38,6 +40,31 @@ export type LoopGuardDetection =
 	  };
 
 export type LoopGuardKind = LoopGuardDetection["kind"];
+
+const DISCOVERY_TOOL = "mcp_list_resources";
+const NAMED_SERVER_ARGS = /^\{"server":"(?:[^"\\]|\\.)+"\}$/;
+
+function detectDiscoveryRun(records: readonly ToolCallRecord[]): LoopGuardDetection | undefined {
+	let named: ToolCallRecord | undefined;
+	let namedCount = 0;
+	let unscopedCount = 0;
+	for (let i = records.length - 1; i >= 0; i--) {
+		const record = records[i];
+		if (record?.toolName !== DISCOVERY_TOOL) break;
+		if (record.argsJson === "{}") {
+			unscopedCount++;
+		} else {
+			if (named === undefined) {
+				if (!NAMED_SERVER_ARGS.test(record.argsJson)) break;
+				named = record;
+			} else if (named.signature !== record.signature) break;
+			namedCount++;
+		}
+	}
+	const count = Math.min(namedCount, unscopedCount);
+	if (named === undefined || count < DISCOVERY_VARIANT_REPEAT_THRESHOLD) return undefined;
+	return { kind: "discovery", toolName: DISCOVERY_TOOL, count, fingerprint: named.signature };
+}
 
 function targetIdentity(record: ToolCallRecord): string | undefined {
 	const fields = TARGET_FIELDS.get(record.toolName);
@@ -138,6 +165,8 @@ function maximumObservableCount(detection: LoopGuardDetection): number {
 		case "identical":
 		case "similar":
 			return TRACK_WINDOW;
+		case "discovery":
+			return Math.floor(TRACK_WINDOW / 2);
 		case "cycle":
 			return Math.floor(TRACK_WINDOW / detection.period);
 	}
@@ -179,7 +208,12 @@ export class NoticeGate {
 }
 
 export function detectLoop(records: readonly ToolCallRecord[], gate: NoticeGate): LoopGuardDetection | undefined {
-	const detections = [detectIdenticalRun(records), detectCycle(records), detectSimilarRun(records)];
+	const detections = [
+		detectDiscoveryRun(records),
+		detectIdenticalRun(records),
+		detectCycle(records),
+		detectSimilarRun(records),
+	];
 	const active = new Map<LoopGuardKind, string>();
 	for (const detection of detections) {
 		if (detection !== undefined) active.set(detection.kind, detection.fingerprint);

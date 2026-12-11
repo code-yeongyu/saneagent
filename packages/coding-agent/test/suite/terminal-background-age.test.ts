@@ -204,6 +204,7 @@ describe("background age delivery through the extension sinks", () => {
 			mode: "tui",
 			model: { provider: "faux", id: "faux" },
 			ui: { notify: (text: string, level: string) => notices.push({ text, level }) },
+			isProjectTrusted: () => true,
 		} as unknown as ExtensionContext;
 		const state = {
 			ctx,

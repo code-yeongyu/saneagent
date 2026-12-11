@@ -152,7 +152,7 @@ function extractPluginRootTargets(command: string, pluginRoot: string): readonly
 	for (const word of readCommandWords(command)) {
 		for (const token of PLUGIN_ROOT_TOKENS) {
 			if (!word.expanded.includes(token)) continue;
-			const expanded = word.expanded.replaceAll(token, pluginRoot).replaceAll("\\", "/");
+			const expanded = word.expanded.replaceAll(token, () => pluginRoot).replaceAll("\\", "/");
 			targets.push({ raw: word.raw, resolvedPath: resolve(expanded) });
 		}
 	}

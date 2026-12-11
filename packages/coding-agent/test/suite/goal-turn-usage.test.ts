@@ -59,6 +59,7 @@ async function makeCtx(threadId = "thread-usage", branch: SessionEntry[] = []): 
 			getSessionId: () => threadId,
 			getBranch: () => branch,
 		},
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 

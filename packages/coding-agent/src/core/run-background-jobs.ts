@@ -67,9 +67,16 @@ export class RunBackgroundJobs {
 		return await this.#stopTargets(this.#targets([turnId]), turnId);
 	}
 
-	/** Stops every recorded job, whichever turn (or none) started it: the session's whole background set. */
-	async stopAll(): Promise<RunBackgroundStopOutcome> {
-		return await this.#stopTargets(this.#targets([...this.#byTurn.keys()]), undefined);
+	/**
+	 * Stops every recorded job, whichever turn (or none) started it: the session's whole background set. A job named in
+	 * `tried` (one the same interrupt already failed to stop) is left for a later stop, so one interrupt tries each job
+	 * once and names it once (senpi#6712).
+	 */
+	async stopAll(tried: readonly StoppedRunBackgroundJob[] = []): Promise<RunBackgroundStopOutcome> {
+		const untried = this.#targets([...this.#byTurn.keys()]).filter(
+			({ job }) => !tried.some((done) => done.kind === job.kind && done.id === job.id),
+		);
+		return await this.#stopTargets(untried, undefined);
 	}
 
 	/** The recorded jobs under `keys` that no earlier stop is still settling, so no job is signalled twice at once. */
