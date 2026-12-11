@@ -21,6 +21,7 @@ import handoffHintExtension from "./handoff-hint/index.ts";
 import helpExtension from "./help/index.ts";
 import herdrExtension from "./herdr/index.ts";
 import historySearchExtension from "./history-search/index.ts";
+import usageReportExtension from "./usage-report/index.ts";
 import hooksExtension from "./hooks/index.ts";
 import imageGenExtension from "./imagegen/index.ts";
 import killGuardExtension from "./kill-guard/index.ts";
@@ -126,6 +127,7 @@ export const builtinExtensions: BuiltinExtensionFactory[] = [
 	{ id: "tool-pair-guard", factory: toolPairGuardExtension },
 	{ id: "compaction", factory: compactionExtension },
 	{ id: "history-search", factory: historySearchExtension },
+	{ id: "usage-report", factory: usageReportExtension },
 	{ id: "help", factory: helpExtension },
 	{ id: "import-repro", factory: importReproExtension },
 	{ id: "repository-identity", factory: repositoryIdentityExtension },
