@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { windowsSystemEnvironment } from "../../support/windows-system-env.ts";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const fixtureRoots: string[] = [];
@@ -27,6 +28,7 @@ function fixture(input: { readonly selector?: string; readonly project?: boolean
 	const configDir = input.branded ? ".omo" : ".senpi";
 	if (input.project) mkdirSync(join(home, "project", configDir, "agent"), { recursive: true });
 	const env: NodeJS.ProcessEnv = {
+		...windowsSystemEnvironment(),
 		PATH: process.env.PATH,
 		HOME: home,
 		USERPROFILE: home,
