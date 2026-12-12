@@ -306,6 +306,7 @@ See [compaction.md](compaction.md#proactive-compaction) for how each of these be
 | `retry.maxRetries` | number | `5` | Maximum agent-level retry attempts |
 | `retry.baseDelayMs` | number | `2000` | Base delay for agent-level exponential backoff (2s, 4s, 8s) |
 | `retry.modelFallback` | boolean | `true` | Let eligible retry failures advance through configured per-model fallback chains |
+| `retry.modelConfigFallback` | boolean | `false` | Let a model configuration error (a route that does not serve the model, such as a gateway's `unknown provider for model`) advance to the next fallback rung on another provider or model id; rungs of the failing model at other thinking levels are skipped. Off, the turn ends without retry or fallback |
 | `retry.fallbackChains` | `Record<string, string[]>` | shipped chains for Fable 5, 5.1, 5.2 and Opus 5.5 | Ordered exact model-selector to fallback-selector chains. Your keys are added to the shipped ones; see [Model fallback chains](#model-fallback-chains) |
 | `retry.fallbackRevertPolicy` | `"turn"` \| `"cooldown-expiry"` \| `"never"` | `"turn"` | When a model fallback ends: with its turn, or (opt-in) after the primary recovers or never |
 | `retry.abortServerSideFallback` | boolean | `true` | Abort a turn when the provider substitutes a different model after a classifier decline |

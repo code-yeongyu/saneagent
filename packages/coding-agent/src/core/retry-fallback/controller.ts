@@ -40,6 +40,9 @@ export class RetryFallbackController {
 	private heldForNetworkBlip = false;
 	// The model a network blip just failed on: none of its rungs is tried in that walk (senpi#3344).
 	private blipModel: string | undefined;
+	// The model a configuration error just failed on: none of its rungs is tried in that walk, rescans included
+	// (senpi#8557). Another thinking level of a model the route does not serve fails the same way.
+	private configFailedModel: string | undefined;
 	// Entries this session itself saw fail out of a chain: only these (or an entry spent for everyone)
 	// may move the session off its model at a turn boundary (senpi#3467).
 	private readonly ownFailures = new Set<string>();
@@ -150,6 +153,22 @@ export class RetryFallbackController {
 	 */
 	canTryFallback(refusedProvider?: string): boolean {
 		return this.nextCandidate(false, false, refusedProvider) !== undefined;
+	}
+
+	/**
+	 * Whether a model configuration error may hop: only with `retry.modelConfigFallback` on, and only onto a rung that
+	 * is another provider or another model id. The same model at another thinking level would fail the same way, so
+	 * this scans with the exclusion `tryFallback({ modelConfig: true })` applies to its whole walk.
+	 */
+	canHopModelConfigFailure(refusedProvider?: string): boolean {
+		const current = this.deps.getCurrentSelector();
+		if (!this.deps.getSettings().modelConfigFallback || !current) return false;
+		this.configFailedModel = formatSelector(current.model);
+		try {
+			return this.nextCandidate(false, false, refusedProvider) !== undefined;
+		} finally {
+			this.configFailedModel = undefined;
+		}
 	}
 
 	/**
@@ -348,17 +367,19 @@ export class RetryFallbackController {
 
 	async tryFallback(
 		reason: FallbackReason,
-		failure: { errorMessage?: string; retryAfterMs?: number; refusedProvider?: string },
+		failure: { errorMessage?: string; retryAfterMs?: number; refusedProvider?: string; modelConfig?: boolean },
 		failureObserved = true,
 	): Promise<boolean> {
 		if (failure.refusedProvider !== undefined) this.refusedProviders.add(failure.refusedProvider);
 		const current = this.deps.getCurrentSelector();
 		const blip = reason === "transient" && isPureNetworkTransient(failure.errorMessage);
 		this.blipModel = blip && current ? formatSelector(current.model) : undefined;
+		this.configFailedModel = failure.modelConfig && current ? formatSelector(current.model) : undefined;
 		try {
 			return await this.walkFallback(reason, failure, failureObserved);
 		} finally {
 			this.blipModel = undefined;
+			this.configFailedModel = undefined;
 		}
 	}
 
@@ -520,7 +541,8 @@ export class RetryFallbackController {
 			isCircuitOpen: (base) => this.deps.circuits?.isOpen(base) ?? false,
 			isSpent: (selector) => this.unusable.isSpent(selector),
 			isProviderRefused: (provider) => provider === refusedProvider || this.refusedProviders.has(provider),
-			isModelSkipped: (base) => base === this.blipModel,
+			skippedModel: (base) =>
+				base === this.configFailedModel ? "model-config" : base === this.blipModel ? "network-blip" : undefined,
 			skip: (raw, skipReason) => this.skip(raw, skipReason),
 		});
 		if (candidate) {

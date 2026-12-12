@@ -16,6 +16,7 @@ const RETRY_KEY_HINTS = {
 	modelFallback: true,
 	fallbackChains: true,
 	fallbackRevertPolicy: true,
+	modelConfigFallback: true,
 	abortServerSideFallback: true,
 	hintedWaitCapMs: true,
 	probeBackMaxMs: true,

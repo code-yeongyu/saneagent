@@ -101,6 +101,7 @@ export const TelemetryDeclaration = Type.Object({ consent: TelemetryConsent }, {
 export const RetryFallback = Type.Object({
 	modelFallback: Bool,
 	fallbackChains: Type.Record(Id, Type.Immutable(Strings), { maxProperties: RPC_INBOUND_LIMITS.recordKeys }),
+	modelConfigFallback: OptBool,
 });
 /** `open_session.persona`; `sessionPersonaError` (`core/session-persona.ts`) holds the prompt and list caps. */
 export const SessionPersona = Type.Object(

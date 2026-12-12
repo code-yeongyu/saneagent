@@ -125,6 +125,8 @@ export interface SessionRetryFallbackProfile {
 	readonly modelFallback: boolean;
 	/** Chain key (selector, optionally `:thinking`) to its ordered fallback selectors. */
 	readonly fallbackChains: Readonly<Record<string, readonly string[]>>;
+	/** `retry.modelConfigFallback` for this session; omitted keeps the settings value. */
+	readonly modelConfigFallback?: boolean;
 }
 
 /** Overlays a session's fallback policy on its settings in memory: never saved, never shared. */
@@ -138,6 +140,7 @@ export function applyRetryFallbackProfile(
 			fallbackChains: Object.fromEntries(
 				Object.entries(profile.fallbackChains).map(([key, entries]) => [key, [...entries]]),
 			),
+			...(profile.modelConfigFallback === undefined ? {} : { modelConfigFallback: profile.modelConfigFallback }),
 		},
 	});
 }
@@ -404,6 +407,7 @@ export class AgentSessionRuntime {
 					Object.entries(profile.fallbackChains).map(([key, entries]) => [key, Object.freeze([...entries])]),
 				),
 			),
+			...(profile.modelConfigFallback === undefined ? {} : { modelConfigFallback: profile.modelConfigFallback }),
 		});
 		this._launchProfile = Object.freeze({ ...(this._launchProfile ?? { cwd: this.cwd }), retryFallback });
 		applyRetryFallbackProfile(this._session.settingsManager, retryFallback);

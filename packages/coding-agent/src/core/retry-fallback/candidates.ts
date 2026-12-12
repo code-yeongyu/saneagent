@@ -20,8 +20,11 @@ export interface CandidateFilters {
 	isSuppressed(base: string): boolean;
 	isAuthAvailable(provider: string): boolean;
 	isCircuitOpen(base: string): boolean;
-	/** A model whose every rung is out for this walk (a network blip on it, senpi#3344). */
-	isModelSkipped?(base: string): boolean;
+	/**
+	 * Why a model's every rung is out for this walk, or undefined when it is not: a network blip on it (senpi#3344), or
+	 * a configuration error its route answered (senpi#8557).
+	 */
+	skippedModel?(base: string): "network-blip" | "model-config" | undefined;
 	/** Entries whose account or upstream this session saw hit a usage limit or billing failure: they are skipped. */
 	isSpent?(selector: Pick<FallbackSelector, "provider" | "id">): boolean;
 	/** Provider-wide conservative skip after a request refusal; credentials are unavailable at this scan (senpi#2491). */
@@ -84,8 +87,9 @@ function scanCandidates(
 			continue;
 		}
 		const base = baseSelector(selector);
-		if (filters.isModelSkipped?.(base)) {
-			filters.skip(raw, "network-blip");
+		const modelSkip = filters.skippedModel?.(base);
+		if (modelSkip) {
+			filters.skip(raw, modelSkip);
 			continue;
 		}
 		if (filters.tried.has(rungSelector(selector))) {
