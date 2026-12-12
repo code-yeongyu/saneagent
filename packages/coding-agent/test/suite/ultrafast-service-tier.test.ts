@@ -166,6 +166,18 @@ describe("Ultrafast service-tier selection", () => {
 		}
 	});
 
+	it("accepts GPT-6.3 Astra Ultrafast on ChatGPT Subscription by upstream ID", () => {
+		const id = "gpt-6.3-astra";
+		for (const model of [
+			{ ...astra, id },
+			{ ...astra, id: `${id}-ultrafast`, upstreamModelId: id },
+		]) {
+			const resolved = parseModelPattern(`${PROVIDER}/${model.id}:ultrafast`, [model]);
+			expect(resolved).toMatchObject({ model, serviceTier: "ultrafast" });
+			expect(resolved.warning).toBeUndefined();
+		}
+	});
+
 	it("does not warn for a pinned Ultrafast variant selected with :ultrafast", () => {
 		// senpi#2978: the documented-model check must use the upstream id, as the pricing code does.
 		const solUltrafast = getModel(PROVIDER, "gpt-6.1-sol-ultrafast");

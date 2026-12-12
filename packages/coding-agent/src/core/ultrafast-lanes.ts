@@ -28,6 +28,9 @@ export function ultrafastSelectionWarning(
 	}
 	// A tier-pinned row (for example `gpt-6.1-sol-ultrafast`) is documented by its upstream model,
 	// as the pricing code already checks (senpi#2978).
-	if (ULTRAFAST_DOCUMENTED_MODEL_IDS.has(model.upstreamModelId ?? model.id)) return undefined;
+	const id = model.upstreamModelId ?? model.id;
+	// ChatGPT accepts this tier independently of the API pricing table.
+	if (model.provider === "chatgpt-subscription" && id === "gpt-6.3-astra") return undefined;
+	if (ULTRAFAST_DOCUMENTED_MODEL_IDS.has(id)) return undefined;
 	return `Ultrafast is documented for GPT-6 Astra and GPT-6.1 Sol; ${model.provider}/${model.id} may reject or ignore it`;
 }
