@@ -49,7 +49,7 @@ describe("lock-site scan tokenizer", () => {
 
 	it("RED: a proper-lockfile reference after an object literal, a newline and a division stays visible", () => {
 		const hidden = `const q = {}\n / 2; const s = "a/b//c"; import("proper-lockfile");\n`;
-		expect(referenceViolations(hidden, false)).toEqual(["references proper-lockfile"]);
+		expect(referenceViolations(hidden)).toEqual(["references proper-lockfile"]);
 	});
 
 	// #4035 review: a division after a postfix ++/-- or a closing bracket is not a regex, so nothing after it is hidden.
@@ -162,6 +162,6 @@ describe("lock-site scan tokenizer", () => {
 	it("refuses to scan source it cannot tokenize instead of skipping part of it", () => {
 		const broken = `const q = {\n / 2; ${IMPORT}\n`;
 		expect(() => vendoredSelfContainedViolations(`${broken}${VALID}`)).toThrow(/cannot tokenize/);
-		expect(() => referenceViolations(`${broken}import("proper-lockfile");\n`, false)).toThrow(/cannot tokenize/);
+		expect(() => referenceViolations(`${broken}import("proper-lockfile");\n`)).toThrow(/cannot tokenize/);
 	});
 });

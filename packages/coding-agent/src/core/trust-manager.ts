@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile, rename, stat, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { dirname, join } from "node:path";
-import lockfile from "proper-lockfile";
+import { lockSyncOwnerChecked } from "./file-lock.ts";
 import { resolvePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
 import { linkedWorktreeMainCheckoutDir } from "./linked-worktree-checkout.ts";
@@ -191,7 +191,7 @@ function lockTrustDirSync(path: string): () => void {
 
 	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
 		try {
-			return lockfile.lockSync(trustDir, { realpath: false, lockfilePath: `${path}.lock` });
+			return lockSyncOwnerChecked(trustDir, { realpath: false, lockfilePath: `${path}.lock` });
 		} catch (error) {
 			const code =
 				typeof error === "object" && error !== null && "code" in error

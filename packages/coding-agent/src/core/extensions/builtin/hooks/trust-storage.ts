@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import lockfile from "proper-lockfile";
+import { lockSyncOwnerChecked } from "../../../file-lock.ts";
 import { CONFIG_DIR_NAME, getAgentDir } from "../../../../config.ts";
 import type { HookTrustStorageScope } from "./trust.ts";
 import { emptyHookTrustState, parseHookTrustStateJson, readHookTrustStateJson } from "./trust-state-json.ts";
@@ -153,7 +153,7 @@ function acquireHookStateLockSync(path: string): () => void {
 
 	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
 		try {
-			return lockfile.lockSync(stateDir, { realpath: false, lockfilePath: `${path}.lock` });
+			return lockSyncOwnerChecked(stateDir, { realpath: false, lockfilePath: `${path}.lock` });
 		} catch (error) {
 			const code = errorCode(error);
 			if (code !== "ELOCKED" || attempt === maxAttempts) {

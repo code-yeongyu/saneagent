@@ -2,27 +2,13 @@ import { parse, stringValues } from "./js-ast.ts";
 import { codeOnly, withoutComments } from "./js-literal-tokenizer.ts";
 import { lossHandlingUses } from "./loss-handling-calls.ts";
 
-const SYNC_ONLY_IMPORT = /^\s*import\s+(\w+)\s+from\s+["']proper-lockfile["'];?\s*$/m;
-
-/** A lockSync-only file may hold one default import and use it only for the sync calls. */
-export function referenceViolations(source: string, lockSyncOnly: boolean, fileName?: string): string[] {
+/** Any reference to proper-lockfile outside the helper (and the vendored self-contained files) is a violation. */
+export function referenceViolations(source: string, fileName?: string): string[] {
 	// Strings are read by value (senpi#8321), so an escaped or concatenated specifier names the package too.
-	const named = stringValues(parse(source, fileName).program).filter((value) =>
-		value.includes("proper-lockfile"),
-	).length;
+	const named = stringValues(parse(source, fileName).program).some((value) => value.includes("proper-lockfile"));
+	// Always tokenized: source the tokenizer cannot read throws instead of being skipped.
 	const code = withoutComments(source, fileName);
-	if (named === 0 && !code.includes("proper-lockfile")) return [];
-	if (!lockSyncOnly) return ["references proper-lockfile"];
-	const [importLine, binding] = code.match(SYNC_ONLY_IMPORT) ?? [];
-	if (!importLine || !binding) return ["lockSync-only file must use one plain default import"];
-	const rest = code.replace(importLine, "");
-	if (named > 1 || rest.includes("proper-lockfile")) return ["second proper-lockfile reference"];
-	const uses = [
-		...rest.matchAll(new RegExp(`(?<![\\w.$/-])${binding}\\b(?![-.]\\w*\\.ts)(\\s*\\.\\s*\\w+\\s*\\()?`, "g")),
-	];
-	return uses
-		.filter(([, call]) => !call || !/^\s*\.\s*(lockSync|unlockSync|checkSync)\s*\($/.test(call))
-		.map(([use]) => `non-sync use: ${use.trim()}`);
+	return named || code.includes("proper-lockfile") ? ["references proper-lockfile"] : [];
 }
 
 /** A tab-indented top-level function or class method header (formatter output: indent 0 or 1). */

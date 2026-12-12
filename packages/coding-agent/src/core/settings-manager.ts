@@ -24,7 +24,6 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { mkdir, readFile, rename, rm, writeFile } from "fs/promises";
 import { homedir } from "os";
 import { dirname, join, relative } from "path";
-import lockfile from "proper-lockfile";
 import { isDeepStrictEqual } from "util";
 import { assertSettingsWriteAllowedInTests, getAgentDir } from "../config.ts";
 import { resolveProjectSettingsDirectory, resolveProjectSettingsSource } from "./trust-gated-content.ts";
@@ -44,7 +43,7 @@ import {
 	MAX_ENGINE_TURNS_PER_USER_INPUT,
 	MAX_TOOL_FREE_ENGINE_TURNS_PER_WINDOW,
 } from "./engine-turn-limit.ts";
-import { type HeldFileLock, lockWithLossHandling } from "./file-lock.ts";
+import { type HeldFileLock, lockSyncOwnerChecked, lockWithLossHandling } from "./file-lock.ts";
 import { DEFAULT_HTTP_IDLE_TIMEOUT_MS, parseHttpIdleTimeoutMs } from "./http-dispatcher.ts";
 import {
 	CredentialStoreBusyError,
@@ -675,7 +674,7 @@ export class FileSettingsStorage implements SettingsStorage {
 
 	private tryAcquireLockSync(path: string): () => void {
 		try {
-			return lockfile.lockSync(path, { ...FILE_STORAGE_LOCK_OPTIONS, retries: 0 });
+			return lockSyncOwnerChecked(path, { ...FILE_STORAGE_LOCK_OPTIONS, retries: 0 });
 		} catch (error) {
 			if (isLockError(error)) throw new SettingsLockBusy();
 			throw error;
@@ -687,7 +686,7 @@ export class FileSettingsStorage implements SettingsStorage {
 		let attempt = 0;
 		while (true) {
 			try {
-				return lockfile.lockSync(path, { ...FILE_STORAGE_LOCK_OPTIONS, retries: 0 });
+				return lockSyncOwnerChecked(path, { ...FILE_STORAGE_LOCK_OPTIONS, retries: 0 });
 			} catch (error) {
 				if (!isLockError(error)) throw error;
 				const waitedMs = Date.now() - startedAt;
