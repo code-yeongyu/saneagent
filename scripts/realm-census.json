@@ -3975,6 +3975,14 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/cmd-cli/models.ts#ANSI_REGEX": {
+			"class": "per-copy-safe",
+			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/cmd-cli/models.ts#STATIC_CMD_CLI_MODELS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/compaction/checkpoint-state.ts#latestAgentName": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
