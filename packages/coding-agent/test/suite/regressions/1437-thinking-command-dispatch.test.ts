@@ -38,6 +38,8 @@ type SubmitContext = {
 	takeSubmissionImages: (submittedText: string) => unknown[];
 	beginUserEcho: (text: string, images: unknown[]) => string;
 	handleThinkingCommand: (searchTerm?: string) => Promise<void>;
+	updatePendingMessagesDisplay: () => void;
+	ui: { requestRender: () => void };
 };
 
 type ThinkingContext = {
@@ -85,6 +87,8 @@ function createSubmitContext(): SubmitContext {
 		takeSubmissionImages: vi.fn(() => []),
 		beginUserEcho: vi.fn(() => "pending-test"),
 		handleThinkingCommand: vi.fn(async () => {}),
+		updatePendingMessagesDisplay: vi.fn(),
+		ui: { requestRender: vi.fn() },
 	};
 	context.takeSubmissionImages = prototype.takeSubmissionImages.bind(context);
 	return context;

@@ -25,6 +25,8 @@ type StartupView = {
 	defaultEditor: CustomEditor;
 	editor: { getText(): string };
 	pendingUserInputs: readonly { text: string; unknownCommandAsText?: boolean }[];
+	pendingMessagesContainer: { render(width: number): string[] };
+	getUserInput(): Promise<{ text: string }>;
 };
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -109,15 +111,21 @@ it("holds a submit made during startup binding until the restored history is ren
 		await init;
 	}
 
-	// Startup replays the parked submit once the real submit path is installed (senpi#5731): it lands after the
-	// restored history exactly once, and the editor is empty again.
+	// Startup replays the parked submit once the real submit path is installed (senpi#5731): the editor is empty
+	// again and the input waits for the main loop, shown as queued (senpi#6425).
+	expect(view.editor.getText()).toBe("");
+	expect(view.pendingUserInputs.map((input) => input.text)).toEqual(["NEW-4826"]);
+	expect(transcript(view).some((line) => line.includes("NEW-4826"))).toBe(false);
+	expect(view.pendingMessagesContainer.render(120).some((line) => line.includes("NEW-4826"))).toBe(true);
+
+	// When the main loop takes it, it lands after the restored history exactly once.
+	await expect(view.getUserInput()).resolves.toMatchObject({ text: "NEW-4826" });
 	const after = transcript(view);
 	expect(rowOf(after, "OLD-4826-FIRST")).toBeGreaterThanOrEqual(0);
 	expect(rowOf(after, "OLD-4826-FIRST")).toBeLessThan(rowOf(after, "OLD-4826-SECOND"));
-	expect(view.editor.getText()).toBe("");
 	expect(after.filter((line) => line.includes("NEW-4826"))).toHaveLength(1);
 	expect(rowOf(after, "OLD-4826-SECOND")).toBeLessThan(rowOf(after, "NEW-4826"));
-	expect(view.pendingUserInputs.map((input) => input.text)).toEqual(["NEW-4826"]);
+	expect(view.pendingMessagesContainer.render(120).some((line) => line.includes("NEW-4826"))).toBe(false);
 });
 
 it("replays a leading-space command parked during startup as text, keeping its raw text (#5731)", async () => {

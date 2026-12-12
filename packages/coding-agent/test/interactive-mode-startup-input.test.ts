@@ -35,17 +35,21 @@ type SubmitContext = {
 	hideShortcutOverlay: () => void;
 	isExtensionCommand: (text: string) => boolean;
 	lastEditorText: string;
-	onInputCallback?: (input: { text: string; images?: unknown[]; pendingEchoId: string }) => void;
-	pendingUserInputs: { text: string; images?: unknown[]; pendingEchoId: string }[];
+	onInputCallback?: (input: { text: string; images?: unknown[]; pendingEchoId: string | undefined }) => void;
+	pendingUserInputs: { text: string; images?: unknown[]; pendingEchoId: string | undefined }[];
 	pendingImages: Map<number, unknown>;
 	optimisticUserEchoes: EchoControllerStub;
 	takeSubmissionImages: (submittedText: string) => unknown[];
 	beginUserEcho: (text: string, images?: readonly unknown[]) => string | undefined;
+	updatePendingMessagesDisplay: () => void;
+	ui: { requestRender: () => void };
 };
 
 type InputContext = {
 	onInputCallback?: (input: { text: string; images?: unknown[]; pendingEchoId?: string }) => void;
 	pendingUserInputs: { text: string; images?: unknown[]; pendingEchoId?: string }[];
+	beginUserEcho: (text: string, images?: readonly unknown[]) => string | undefined;
+	updatePendingMessagesDisplay: () => void;
 };
 
 type StartupSubmitContext = {
@@ -137,6 +141,8 @@ function createSubmitContext(): SubmitContext {
 		optimisticUserEchoes: createEchoControllerStub(),
 		takeSubmissionImages: vi.fn(() => []),
 		beginUserEcho: vi.fn(() => undefined),
+		updatePendingMessagesDisplay: vi.fn(),
+		ui: { requestRender: vi.fn() },
 	};
 	// Borrowed receiver: resolve markers with the REAL production helper (its
 	// only dependencies are the pendingImages map above).
@@ -223,7 +229,9 @@ describe("InteractiveMode startup input", () => {
 
 		await context.defaultEditor.onSubmit?.(" early prompt ");
 
-		expect(context.pendingUserInputs).toEqual([{ text: "early prompt", pendingEchoId: "pending-test" }]);
+		expect(context.pendingUserInputs).toEqual([{ text: "early prompt", pendingEchoId: undefined }]);
+		expect(context.optimisticUserEchoes.begin).not.toHaveBeenCalled();
+		expect(context.updatePendingMessagesDisplay).toHaveBeenCalledTimes(1);
 		expect(context.flushPendingBashComponents).toHaveBeenCalledTimes(1);
 		expect(context.editor.addToHistory).toHaveBeenCalledWith("early prompt");
 	});
@@ -231,11 +239,16 @@ describe("InteractiveMode startup input", () => {
 	it("returns queued startup input before installing a new input callback", async () => {
 		const context: InputContext = {
 			pendingUserInputs: [{ text: "queued prompt" }],
+			beginUserEcho: vi.fn(() => "pending-test"),
+			updatePendingMessagesDisplay: vi.fn(),
 		};
 
 		await expect(interactiveModePrototype.getUserInput.call(context)).resolves.toEqual({
 			text: "queued prompt",
+			pendingEchoId: "pending-test",
 		});
+		expect(context.beginUserEcho).toHaveBeenCalledWith("queued prompt", undefined);
+		expect(context.updatePendingMessagesDisplay).toHaveBeenCalledTimes(1);
 		expect(context.onInputCallback).toBeUndefined();
 		expect(context.pendingUserInputs).toEqual([]);
 	});
