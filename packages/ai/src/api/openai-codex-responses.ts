@@ -57,7 +57,6 @@ import { attachProviderDiagnostic } from "../utils/provider-diagnostic-carrier.t
 import { transportProviderDiagnosticFromError } from "../utils/provider-diagnostic-sources.ts";
 import { appendRetryAfterMsMarker, extract429RetryAfterMs } from "../utils/retry-hint.ts";
 import { sleep } from "../utils/sleep.ts";
-import { getSystemMessageText } from "../utils/text.ts";
 import { getDeclaredTools, getInitialSystemMessage, normalizeContext, resolveTranscript } from "../utils/transcript.ts";
 import { uuidv7 } from "../utils/uuid.ts";
 import { describeChatGptUsageLimitEvent, describeChatGptUsageLimitResponse } from "./chatgpt-usage-limit.ts";
@@ -620,7 +619,6 @@ function buildRequestBody(
 		resolveResponsesDeferredToolsMode(model.compat) !== undefined,
 	);
 	const messages = convertResponsesMessages(model, context, CODEX_TOOL_CALL_PROVIDERS, {
-		includeSystemPrompt: false,
 		preserveThinking: reasoningRequested,
 		preserveTextSignatures: true,
 		grammarToolInputProperties,
@@ -630,13 +628,14 @@ function buildRequestBody(
 		toolOptions: { strict: null, supportsStrictMode, supportsOpenAIGrammarTools },
 	});
 
-	const initialSystemMessage = getInitialSystemMessage(context.messages);
-	const instructions = initialSystemMessage ? getSystemMessageText(initialSystemMessage) : "";
+	// senpi#8569: the system prompt travels as the leading developer input item. GPT-6.2-generation
+	// models append top-level `instructions` after the input, so a prompt there never forms a cacheable
+	// prefix; the endpoint still expects the field, so it stays empty when the prompt has moved.
 	const body: RequestBody = {
 		model: model.id,
 		store: false,
 		stream: true,
-		instructions: instructions || "You are a helpful assistant.",
+		instructions: getInitialSystemMessage(context.messages) ? "" : "You are a helpful assistant.",
 		input: messages,
 		text: { verbosity: options?.textVerbosity || "low" },
 		include: ["reasoning.encrypted_content"],
