@@ -1632,11 +1632,7 @@ export class ExtensionRunner {
 	}
 
 	private reportHandlerFailure(extensionPath: string, event: string, err: unknown): void {
-		this.emitError({
-			extensionPath,
-			event,
-			...extensionFailureFields(err),
-		});
+		this.reportDispatchError({ extensionPath, event, ...extensionFailureFields(err) }, err);
 	}
 
 	/**
@@ -1690,6 +1686,18 @@ export class ExtensionRunner {
 		for (const listener of this.errorListeners) {
 			listener(error);
 		}
+	}
+
+	/**
+	 * Reports a failure from event dispatch. Once the runner is retired (session replaced, reloaded
+	 * or disposed), a handler that fails on its stale context leaves a leftover, not an extension
+	 * failure, so that report is dropped. Every other failure is reported, including a cleanup
+	 * handler that a session replacement dispatches on the retired runner on purpose
+	 * (session_extensions_removed). Direct reports, such as a command's failure, go through emitError.
+	 */
+	private reportDispatchError(error: ExtensionError, cause?: unknown): void {
+		if (this.staleMessage !== undefined && cause instanceof StaleExtensionContextError) return;
+		this.emitError(error);
 	}
 
 	hasHandlers(eventType: string): boolean {
@@ -2649,11 +2657,7 @@ export class ExtensionRunner {
 						}
 					}
 				} catch (err) {
-					this.emitError({
-						extensionPath: ext.path,
-						event: event.type,
-						...extensionFailureFields(err),
-					});
+					this.reportHandlerFailure(ext.path, event.type, err);
 				}
 			}
 		}
@@ -2697,11 +2701,7 @@ export class ExtensionRunner {
 						}
 					}
 				} catch (err) {
-					this.emitError({
-						extensionPath: ext.path,
-						event: "model_select",
-						...extensionFailureFields(err),
-					});
+					this.reportHandlerFailure(ext.path, "model_select", err);
 				}
 			}
 		}
@@ -2823,11 +2823,7 @@ export class ExtensionRunner {
 					const failure = extensionFailureFields(err);
 					endStatus = "failed";
 					errorMessage = failure.error;
-					this.emitError({
-						extensionPath: ext.path,
-						event: "tool_result",
-						...failure,
-					});
+					this.reportHandlerFailure(ext.path, "tool_result", err);
 					options.onHandlerFailure?.({ extensionPath: ext.path, error: failure.error });
 				} finally {
 					hookRun.end(endStatus, errorMessage);
@@ -2958,11 +2954,7 @@ export class ExtensionRunner {
 					}
 					return handlerResult;
 				} catch (err) {
-					this.emitError({
-						extensionPath: ext.path,
-						event: "user_bash",
-						...extensionFailureFields(err),
-					});
+					this.reportHandlerFailure(ext.path, "user_bash", err);
 					throw err;
 				}
 			}
@@ -2987,7 +2979,7 @@ export class ExtensionRunner {
 				? []
 				: snapshotEventHandlers(this.extensions, "context_with_system"),
 			createContext: (path) => this.createContext(path),
-			emitError: (error) => this.emitError(error),
+			emitError: (error, cause) => this.reportDispatchError(error, cause),
 			excludeExtensionPath,
 			source,
 		});
@@ -3041,11 +3033,7 @@ export class ExtensionRunner {
 						currentPayload = handlerResult;
 					}
 				} catch (err) {
-					this.emitError({
-						extensionPath: ext.path,
-						event: "before_provider_request",
-						...extensionFailureFields(err),
-					});
+					this.reportHandlerFailure(ext.path, "before_provider_request", err);
 				}
 			}
 		}
@@ -3067,11 +3055,7 @@ export class ExtensionRunner {
 					};
 					await handler(event, this.createContext(ext.path));
 				} catch (err) {
-					this.emitError({
-						extensionPath: ext.path,
-						event: "before_provider_headers",
-						...extensionFailureFields(err),
-					});
+					this.reportHandlerFailure(ext.path, "before_provider_headers", err);
 				}
 			}
 		}
@@ -3191,11 +3175,7 @@ export class ExtensionRunner {
 						});
 					}
 				} catch (err) {
-					this.emitError({
-						extensionPath: ext.path,
-						event: "before_agent_start",
-						...extensionFailureFields(err),
-					});
+					this.reportHandlerFailure(ext.path, "before_agent_start", err);
 				}
 			}
 		}
@@ -3258,11 +3238,7 @@ export class ExtensionRunner {
 						skillAllowList = narrowSkillAllowList(skillAllowList, result.skillAllowList);
 					}
 				} catch (err) {
-					this.emitError({
-						extensionPath: ext.path,
-						event: "resources_discover",
-						...extensionFailureFields(err),
-					});
+					this.reportHandlerFailure(ext.path, "resources_discover", err);
 				}
 			}
 		}
@@ -3327,11 +3303,7 @@ export class ExtensionRunner {
 						currentImages = result.images ?? currentImages;
 					}
 				} catch (err) {
-					this.emitError({
-						extensionPath: ext.path,
-						event: "input",
-						...extensionFailureFields(err),
-					});
+					this.reportHandlerFailure(ext.path, "input", err);
 				}
 			}
 		}
