@@ -600,14 +600,20 @@ describe("resolveHostChildLaunch", () => {
 		});
 	});
 
-	it("quotes cmd launchers before adding shell metacharacter escaping", () => {
+	it("hardens Windows batch launchers with cmd flags, double-escaped metacharacters, and env neutralization", () => {
 		const launch = spawnableChildLaunch(
-			{ command: "C:\\Program Files\\launcher.cmd", args: ["hello world", "x&y"] },
+			{ command: "C:\\Program Files\\launcher.cmd . ", args: ["hello world", "x&y", "%PATH%"] },
 			"win32",
 		);
-		expect(launch.shell).toBe(true);
-		expect(launch.command).toBe('"C:\\Program Files\\launcher.cmd"');
-		expect(launch.args).toEqual(['"hello world"', '"x^&y"']);
+		expect(launch.shell).toBe(false);
+		expect(launch.windowsVerbatimArguments).toBe(true);
+		expect(launch.args.slice(0, 5)).toEqual(["/d", "/e:on", "/v:off", "/s", "/c"]);
+		const cmdline = launch.args[5];
+		expect(cmdline).toContain("^^^&");
+		expect(cmdline).toContain("%%cd:~,%");
+		expect(() =>
+			spawnableChildLaunch({ command: "C:\\launcher.bat", args: ["line1\nline2"] }, "win32"),
+		).toThrow(/line breaks/);
 	});
 
 	it("passes the mode flags directly to the executable in compiled binaries", () => {

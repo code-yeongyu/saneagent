@@ -221,34 +221,51 @@ export function resolveHostChildLaunch(
 	};
 }
 
-/** Mirrors cross-spawn: survives cmd.exe parsing and `CommandLineToArgvW`. */
-function quoteWindowsShellArg(value: string): string {
-	const escaped = value
+function isWindowsBatchCommand(command: string): boolean {
+	const trimmed = command.trimEnd().replace(/\.+$/, "");
+	const extension = extname(trimmed).toLowerCase();
+	return extension === ".cmd" || extension === ".bat";
+}
+
+/** Hardened Windows batch escaping (cross-spawn 7.1 style) for `cmd.exe` + `%*` forwarding. */
+function escapeWindowsBatchToken(value: string, doubleEscapeMeta: boolean): string {
+	if (/[\r\n]/.test(value)) {
+		throw new Error("Windows batch launch arguments cannot contain line breaks");
+	}
+	let escaped = value
+		.replace(/%/g, "%%cd:~,%")
 		.replace(/(\\*)"/g, '$1$1\\"')
-		.replace(/(\\*)$/, "$1$1")
-		.replace(/([()%!^"<>&|;,])/g, "^$1");
-	return `"${escaped}"`;
+		.replace(/(\\*)$/, "$1$1");
+	escaped = `"${escaped}"`;
+	escaped = escaped.replace(/([()%!^"<>&|;,])/g, "^$1");
+	if (doubleEscapeMeta) {
+		escaped = escaped.replace(/([()%!^"<>&|;,])/g, "^$1");
+	}
+	return escaped;
 }
 
 /**
- * Windows refuses to spawn a `.cmd`/`.bat` without a shell, and Node's
- * `shell: true` concatenates argv without escaping it. Escape each original
- * value before adding the surrounding quotes so `.cmd`/`.bat` launchers survive
- * cmd.exe parsing without double-escaping.
+ * Windows refuses to spawn a `.cmd`/`.bat` directly. Invoke `cmd.exe /d /e:on /v:off /s /c`
+ * with `windowsVerbatimArguments: true` and hardened batch escaping so trailing dots/spaces,
+ * `%VAR%` expansion, delayed `!VAR!` expansion, and `%*` re-parsing cannot break out of quotes.
  * Exported for tests.
  */
 export function spawnableChildLaunch(
 	launch: { command: string; args: string[] },
 	platform: NodeJS.Platform = process.platform,
-): { command: string; args: string[]; shell: boolean } {
-	const extension = extname(launch.command).toLowerCase();
-	if (platform !== "win32" || (extension !== ".cmd" && extension !== ".bat")) {
+): { command: string; args: string[]; shell: boolean; windowsVerbatimArguments?: boolean } {
+	if (platform !== "win32" || !isWindowsBatchCommand(launch.command)) {
 		return { ...launch, shell: false };
 	}
+	const cmdline = [
+		escapeWindowsBatchToken(launch.command, false),
+		...launch.args.map((arg) => escapeWindowsBatchToken(arg, true)),
+	].join(" ");
 	return {
-		command: quoteWindowsShellArg(launch.command),
-		args: launch.args.map(quoteWindowsShellArg),
-		shell: true,
+		command: process.env.ComSpec || "cmd.exe",
+		args: ["/d", "/e:on", "/v:off", "/s", "/c", `"${cmdline}"`],
+		shell: false,
+		windowsVerbatimArguments: true,
 	};
 }
 
@@ -332,7 +349,8 @@ export function spawnHostChild(options: HostChildOptions): ChildProcess {
 	const { launch, internalSocket } = options;
 	const childLaunch = spawnableChildLaunch(resolveHostChildLaunch(launch, internalSocket));
 	// A shell wrapper cannot prove preservation of the private inherited handle.
-	const bootstrap = launch.presenterBootstrapFd !== undefined && !childLaunch.shell;
+	const bootstrap =
+		launch.presenterBootstrapFd !== undefined && !childLaunch.shell && !childLaunch.windowsVerbatimArguments;
 	if (bootstrap) childLaunch.args.push("--mcp-presenter-fd", "4");
 	// Property access also preserves OS-level instrumentation on runtimes with captured builtin exports.
 	const startupStdio = hostChildStdio(bootstrap, options.reportsStartup === true);
@@ -348,6 +366,7 @@ export function spawnHostChild(options: HostChildOptions): ChildProcess {
 			// Slot 3 is the lifetime pipe: "pipe" gives the child a read end it can
 			// wait on and keeps the write end owned by this process alone.
 			shell: childLaunch.shell,
+			windowsVerbatimArguments: childLaunch.windowsVerbatimArguments,
 			stdio: startupStdio.stdio,
 			// The supervisor is spawned detached, so on win32 it owns no console. A
 			// console-subsystem child started from it would allocate a fresh one,
