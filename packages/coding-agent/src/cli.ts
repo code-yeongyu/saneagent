@@ -21,6 +21,7 @@ import { dispatchSessionOfPidCommand } from "./cli/session-of-pid-command.ts";
 import { dispatchKillGuardCommand } from "./cli/kill-guard-command.ts";
 import { enableStartupCompileCache } from "./compile-cache.ts";
 import {
+	APP_COMMAND,
 	APP_NAME,
 	DISPLAY_VERSION,
 	findNodePackageDir,
@@ -141,7 +142,7 @@ await dispatchSessionOfPidCommand(args);
 // inherits this process's cache directory instead of resolving and re-filling its own.
 await enableStartupCompileCache();
 
-process.title = APP_NAME;
+process.title = APP_COMMAND;
 process.env.PI_CODING_AGENT = "true";
 process.env.AI_AGENT = APP_NAME;
 process.emitWarning = (() => {}) as typeof process.emitWarning;

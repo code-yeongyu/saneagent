@@ -28,7 +28,7 @@ import { dispatchAgentDirectoryCommand } from "./cli/agent-dir-command.js";
 import { dispatchSessionOfPidCommand } from "./cli/session-of-pid-command.js";
 import { dispatchKillGuardCommand } from "./cli/kill-guard-command.js";
 import { enableStartupCompileCache } from "./compile-cache.js";
-import { APP_NAME, DISPLAY_VERSION, findNodePackageDir, getAgentDir, getInstallPackageDir, isBundledNode, } from "./config.js";
+import { APP_COMMAND, APP_NAME, DISPLAY_VERSION, findNodePackageDir, getAgentDir, getInstallPackageDir, isBundledNode, } from "./config.js";
 import { hasInheritedInspectorOption, releaseInheritedInspectorForChild } from "./inspector-policy.js";
 import { ensureAgentDir } from "./utils/ensure-agent-dir.js";
 import { runtimeExecArgv } from "./utils/runtime-exec-argv.js";
@@ -138,7 +138,7 @@ await dispatchSessionOfPidCommand(args);
 // imports on the fast path below, and it publishes NODE_COMPILE_CACHE so a spawned cli-main child
 // inherits this process's cache directory instead of resolving and re-filling its own.
 await enableStartupCompileCache();
-process.title = APP_NAME;
+process.title = APP_COMMAND;
 process.env.PI_CODING_AGENT = "true";
 process.env.AI_AGENT = APP_NAME;
 process.emitWarning = (() => { });
