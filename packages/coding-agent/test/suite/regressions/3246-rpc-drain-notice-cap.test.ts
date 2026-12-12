@@ -12,7 +12,7 @@ import { HostSessionControl } from "../../../src/modes/rpc/host-session-control.
 const roots: string[] = [];
 
 afterEach(() => {
-	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 function fakeSession(): AgentSession {
@@ -30,6 +30,26 @@ describe.skipIf(process.platform === "win32")("senpi#3246 host session drain fai
 		roots.push(root);
 		const reports: string[] = [];
 		const control = new HostSessionControl(fakeSession(), join(root, "host.sock"), (line) => reports.push(line));
+		let whileFailing = 0;
+		try {
+			let failing = true;
+			const registration = await control.register({
+				inboxDir: join(root, "inbox"),
+				drain: () => {
+					if (failing) throw new Error("inbox store unreadable");
+					return undefined;
+				},
+			});
+			expect(registration.status).toBe("registered");
+			for (let wake = 0; wake < 3; wake += 1) await control.wake();
+			whileFailing = reports.filter((line) => line.includes("drain failed")).length;
+			failing = false;
+			await control.wake();
+			failing = true;
+			await control.wake();
+		} finally {
+			control.dispose();
+		}
 		let failing = true;
 		const registration = await control.register({
 			inboxDir: join(root, "inbox"),
