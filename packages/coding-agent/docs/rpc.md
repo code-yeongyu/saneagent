@@ -1742,7 +1742,9 @@ Response:
 shown, not chosen. `selected` is present only when the request named a session: that session's recorded hand, or
 `null` when its tools run in this process.
 
-Errors: `hand_selection_unsupported` (no hand directory), `unknown_session` (`sessionId` names no open session).
+Errors: `hand_selection_unsupported` (no hand directory), `unknown_session` (`sessionId` names no session the host
+holds). As an observing read it does not go through the command gate, so a session that is still closing is answered
+with its `selected` hand until its close finishes; `select_hand` on that session is refused.
 
 Who may call it: any connection. It changes nothing and is an observing read (method class `observe`), so like
 `list_sessions` and `get_state` it is exempt from the attachment gate: a connection that is not attached to a session

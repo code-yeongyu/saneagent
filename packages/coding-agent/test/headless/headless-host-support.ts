@@ -48,6 +48,10 @@ export interface HostRig {
 	listSessions(connection: string): Promise<readonly SessionRow[]>;
 	detach(connection: string): Promise<void>;
 	releaseTurn(): void;
+	/** With `holdShutdown`: resolves when a session's teardown has reached its session_shutdown handlers. */
+	readonly shutdownStarted: Promise<void>;
+	/** With `holdShutdown`: lets the held session_shutdown handler return, so the close can finish. */
+	releaseShutdown(): void;
 	dispose(): Promise<void>;
 }
 
@@ -57,6 +61,7 @@ export async function startHostRig(
 	kind: HostKind,
 	idle: HostIdleOverrides = {},
 	host: Pick<MultiSessionHostOptions, "sessionTakeover"> & Pick<HeadlessHostOptions, "hands"> = {},
+	hooks: { readonly holdShutdown?: boolean } = {},
 ): Promise<HostRig> {
 	const root = await mkdtemp(join(tmpdir(), "headless-host-"));
 	const records: unknown[] = [];
@@ -64,6 +69,8 @@ export async function startHostRig(
 	const writer = new SessionEventWriter((line) => records.push(JSON.parse(line)));
 	const started = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<void>();
+	const shutdownStarted = Promise.withResolvers<void>();
+	const shutdownRelease = Promise.withResolvers<void>();
 	const sessions: AgentSession[] = [];
 	const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, sessionManager, sessionStartEvent }) => {
 		const services = await createAgentSessionServices({
@@ -82,6 +89,13 @@ export async function startHostRig(
 								pi.appendEntry(OWNED_TURN_ENTRY, { complete: true });
 							},
 						});
+						// Holds a session's teardown at its session_shutdown handlers, so a test can act inside a real close.
+						if (hooks.holdShutdown === true) {
+							pi.on("session_shutdown", async () => {
+								shutdownStarted.resolve();
+								await shutdownRelease.promise;
+							});
+						}
 					},
 				],
 			},
@@ -117,6 +131,7 @@ export async function startHostRig(
 		writer,
 		sessions,
 		turnStarted: started.promise,
+		shutdownStarted: shutdownStarted.promise,
 		newSessionFile: async () => {
 			const file = join(root, `${randomUUID()}.jsonl`);
 			const header = {
@@ -165,8 +180,10 @@ export async function startHostRig(
 			await core.router.releaseConnection(connection);
 		},
 		releaseTurn: () => release.resolve(),
+		releaseShutdown: () => shutdownRelease.resolve(),
 		dispose: async () => {
 			release.resolve();
+			shutdownRelease.resolve();
 			await core.router.dispose();
 			await rm(root, { recursive: true, force: true });
 		},

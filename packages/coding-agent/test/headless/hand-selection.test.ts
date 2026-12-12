@@ -194,9 +194,12 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 				throw new RpcSessionRegistryError("session_closing");
 			},
 		};
+		// linkTo swallows a throwing link, so the refusal alone cannot show that no link was opened: count the calls.
+		let linkCalls = 0;
 		const selection = createHandSelection({
 			list: () => [ROW],
 			link: () => {
+				linkCalls += 1;
 				throw new Error("a closing session is never linked");
 			},
 		});
@@ -208,6 +211,70 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 
 		expect(answer).toMatchObject({ success: false, error: "session_closing" });
 		expect(selection.selected("s-closing")).toBeNull();
+		expect(linkCalls).toBe(0);
+	});
+
+	it("refuses select_hand during the host's real close of that session, and opens no link", async () => {
+		// A real close, not a fake registry: it is held at its session_shutdown handlers (a long close grace keeps the
+		// host from cutting that wait short) while the select arrives. Through the router the closing client is refused
+		// at the attachment gate, before the registry's session_closing branch that the test above pins.
+		const rig = await startHostRig(
+			"headless",
+			{ closeGraceMs: 60_000 },
+			{ hands: await handDirectory([ROW]) },
+			{
+				holdShutdown: true,
+			},
+		);
+		rigs.push(rig);
+		rig.connect("a");
+		const sessionId = await rig.openSession("a", await rig.newSessionFile());
+
+		const closing = rig.send("a", { type: "close_session", id: "close", sessionId, retire: true });
+		await rig.shutdownStarted;
+		expect(rig.core.peekSession(sessionId)?.state).toBe("closing");
+
+		expect(await call(rig, { type: "select_hand", sessionId, device: "dev-b" })).toMatchObject({
+			success: false,
+			error: "session_not_attached",
+		});
+		expect(links).toBe(0);
+
+		rig.releaseShutdown();
+		await closing;
+		expect(await rig.response("close")).toMatchObject({ success: true });
+		expect(rig.core.peekSession(sessionId)).toBeUndefined();
+	});
+
+	it("closes the transport a link handed out when the remote host cannot be built on it", () => {
+		let closed = 0;
+		const transport = {
+			send: async () => {},
+			onFrame: () => {
+				throw new Error("this transport takes no receiver");
+			},
+			inFlight: () => 0,
+			close: () => {
+				closed += 1;
+			},
+		};
+		const selection = createHandSelection({
+			list: () => [ROW],
+			link: () => ({ transport, placement: "split-local" }),
+		});
+		const session = {
+			agent: { toolHost: undefined, subscribe: () => () => {} },
+			isStreaming: false,
+			promptSurface: "terminal" as const,
+			rendersHtmlInline: false,
+			extensionRunner: { getUIContext: () => noOpUIContext },
+			sessionManager: { entries: entriesOf([]), appendCustomEntry: () => "unused" },
+			sessionId: "s-unbuildable",
+		};
+
+		expect(selection.select("s-unbuildable", session, "dev-b")).toEqual({ ok: false, refusal: "hand_unreachable" });
+		expect(closed).toBe(1);
+		expect(selection.selected("s-unbuildable")).toBeNull();
 	});
 
 	it("a recorded hand that is gone when the session reopens fails its calls; nothing runs in this process", async () => {

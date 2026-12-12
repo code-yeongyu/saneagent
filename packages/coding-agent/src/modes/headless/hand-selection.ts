@@ -191,10 +191,12 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 		};
 	};
 	const linkTo = (device: string, session: HandSession): Remote => {
+		let linked: ReturnType<HandDirectory["link"]> | undefined;
 		try {
+			linked = directory.link(device);
 			return {
 				host: createRemoteToolHost({
-					...directory.link(device),
+					...linked,
 					promptSurface: () => session.promptSurface,
 					inlineHtml: () => session.rendersHtmlInline,
 					planes: sessionUiPlanes(session.extensionRunner),
@@ -202,6 +204,9 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 				linked: true,
 			};
 		} catch {
+			// The directory already handed this session a transport: a host that could not be built on it closes it here,
+			// or it stays open with nothing left to close it (senpi#6026).
+			linked?.transport.close();
 			return unreachable();
 		}
 	};
