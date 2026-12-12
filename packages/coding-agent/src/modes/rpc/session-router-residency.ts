@@ -19,6 +19,7 @@ import { currentResidentWriter } from "./host-handover-resident-writer.ts";
 import { hostInstanceId } from "./protocol-identity.ts";
 import type { RouterContext } from "./session-router-context.ts";
 import type { RpcSessionEntry } from "./session-registry-types.ts";
+import { heldByStandaloneProcess } from "./session-held.ts";
 import { sessionFileFields } from "./session-status-source.ts";
 
 const reportRecordFailure = (sessionId: string) => (cause: unknown) => {
@@ -42,6 +43,26 @@ export async function recordRetainedSession(
 	const dir = host.handoverParkedDir;
 	if (dir === undefined) return;
 	const durableSessionId = retained.runtime?.session.sessionId ?? retained.durableSessionId;
+	// A park of a session a live standalone process (a TUI) holds is that process's: it would make every later start of
+	// this endpoint adopt the session again (oh-my-openagent#16533). Its entry goes, and nothing is written in its place.
+	// Only a park asks: a resident write follows an open this host made, which the same holder check admitted, and it
+	// runs inside the open's retirement lock, which a process listing must not hold longer.
+	if (
+		!resident &&
+		(await heldByStandaloneProcess(
+			sessionPath,
+			durableSessionId,
+			(observedStarts) => host.registry.holderPids?.(observedStarts) ?? Promise.resolve([]),
+		))
+	) {
+		const keys = new Set([retained.recordedPath, sessionPath]);
+		retained.recordedPath = undefined;
+		for (const key of keys) if (key !== undefined) await clearHandoverParkedSession(dir, key);
+		process.stderr.write(
+			`senpi rpc retained session ${sessionPath} not recorded: a live standalone process holds it\n`,
+		);
+		return;
+	}
 	const choices = completeParkedEntry(
 		parkedEntryFromProfile(
 			{
