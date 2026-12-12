@@ -83,6 +83,10 @@ const INTERNAL_HOP_LEAVES = new Set(
 		// internal-channel, jsonl and socket-transport, all already in the graph; the proxy shrank from 12,996 to 10,152).
 		"host-spare-hop",
 		"host-lifecycle-readiness",
+		// senpi#8573: the loop-aware pre-auth deadline internal-channel arms on the hop (e221d251f2, #8553 for senpi#7168),
+		// so a stalled host is charged only for time its loop could run. Measured: 86 modules with it (11 hop leaves),
+		// 1,808 source / 1,857 built bytes, 37 code lines; it imports nothing (only timer and performance globals).
+		"served-deadline",
 	]
 		.map((name) => `packages/coding-agent/dist/modes/rpc/${name}.js`)
 		// One clock domain per platform for the recorded supervisor start (senpi#3816 delta review): /proc start ticks
