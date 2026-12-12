@@ -135,7 +135,7 @@ describe("MCP Tier-A exposure policy", () => {
 	it("treats an includeTools filter matching zero tools as a non-error zero-exposure result", async () => {
 		const root = mcpRoot("zero-match");
 		setConfig(root, { fx: { ...stdioServer(["--tools", "5"]), includeTools: ["missing_*"] } });
-		const pi = capturingPi(["bash", "mcp_fx_tool_1"]);
+		const pi = capturingPi(["bash"]);
 
 		await attach(root, pi);
 		// Zero exposed tools: the searchable catalog stays empty, so await the

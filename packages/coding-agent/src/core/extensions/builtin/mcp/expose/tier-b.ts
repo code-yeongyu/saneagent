@@ -55,7 +55,9 @@ export interface McpTierBRegistration {
 	activate(names: readonly string[]): void;
 }
 
-const managedNamesByRegistrar = new WeakMap<object, ReadonlySet<string>>();
+// Every name MCP has registered on a session. Ownership is proven by this record, never by
+// naming convention: another extension may register `mcp_`-prefixed tools of its own (#8546).
+const ownedNamesByRegistrar = new WeakMap<object, Set<string>>();
 // Names a by-name call already promoted from stub to full. A cold lazy server's
 // background connect re-registers the whole catalog; without this memory that
 // refresh would hand the promoted tool back to the model as a stub.
@@ -109,8 +111,8 @@ export function registerMcpTierBTools(
 		...gatewayNames,
 	];
 	const managedNames = new Set([...fullDefs.map((def) => def.name), ...gatewayNames]);
-	const previousManagedNames = managedNamesByRegistrar.get(pi as object) ?? new Set<string>();
-	managedNamesByRegistrar.set(pi as object, managedNames);
+	const ownedNames = ownedNamesByRegistrar.get(pi as object) ?? new Set<string>();
+	ownedNamesByRegistrar.set(pi as object, ownedNames);
 
 	const stubSwap = input.searchMode && input.settings.stubSwap === true;
 	const stubbed = new Set<string>();
@@ -138,11 +140,11 @@ export function registerMcpTierBTools(
 	for (const doc of toolSearchService.getCatalog()) catalogNames.add(doc.name);
 
 	const reference = pi.getActiveTools();
-	// MCP owns only names from its previous/current registration generation.
-	// Everything else is a base tool, regardless of naming convention.
-	const currentBase = reference.filter(
-		(name) => !isLegacyMcpRegistrationName(name) && !previousManagedNames.has(name) && !managedNames.has(name),
-	);
+	// MCP owns only names it registered on this session; one it no longer manages is stale.
+	// The session never keeps an unregistered name active, so this record covers every stale
+	// MCP name, and a tool another extension registered stays a base tool whatever its name.
+	const currentBase = reference.filter((name) => !ownedNames.has(name) && !managedNames.has(name));
+	for (const name of managedNames) ownedNames.add(name);
 
 	if (!input.searchMode) {
 		registerToolsPreservingActiveSet(
@@ -210,12 +212,6 @@ export function orderActiveSet(
 
 function unionStable(current: readonly string[], added: readonly string[]): string[] {
 	return [...new Set([...current, ...added])];
-}
-
-/** Preserve the existing stale-generation cleanup for active sets created
- * before MCP catalog ownership was tracked. Ordering itself is catalog-based. */
-function isLegacyMcpRegistrationName(name: string): boolean {
-	return name.startsWith("mcp_");
 }
 
 /** How a stub promotes itself: swap to the full definition, then run that definition. */

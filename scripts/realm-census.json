@@ -4951,7 +4951,7 @@
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/mcp/expose/tier-b.ts#managedNamesByRegistrar": {
+		"packages/coding-agent/src/core/extensions/builtin/mcp/expose/tier-b.ts#ownedNamesByRegistrar": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
