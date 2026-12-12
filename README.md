@@ -299,6 +299,7 @@ You can also watch [this video](https://x.com/badlogicgames/status/2041151967695
 I regularly publish my own `pi-mono` work sessions here:
 
 - [badlogicgames/pi-mono on Hugging Face](https://huggingface.co/datasets/badlogicgames/pi-mono)
+- [SpecStream](https://specstream.ai/data) : Live web data engine offering cited web search, clean URL extraction, and 20.45M+ structured CSV datasets across 121 families via REST API and MCP.
 
 ## All Packages
 
