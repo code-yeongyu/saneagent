@@ -34,48 +34,22 @@
 // never prompt text.
 
 import { APP_NAME } from "../../../../config.ts";
-import {
-	type BuildDynamicSystemPromptOptions,
-	buildDynamicSystemPrompt,
-	type DynamicPromptCoreContext,
-	type PromptSurface,
-} from "../../../dynamic-prompt/build.ts";
+import type { BuildDynamicSystemPromptOptions } from "../../../dynamic-prompt/build.ts";
 import {
 	DEEPSEEK_V41_FLASH_RULES,
 	DEEPSEEK_V41_FLASH_SECTIONS,
-	type DeepseekV41FlashRule,
 	type DeepseekV41FlashSection,
 } from "./deepseek-v4-1-flash-rules.ts";
+import { buildRuleTablePrompt, type RuleTable, type RuleTablePrompt } from "./rule-table.ts";
 
-const LIST_SECTIONS: readonly DeepseekV41FlashSection[] = ["Code", "Limits"];
+const DEEPSEEK_V41_FLASH_TABLE: RuleTable<DeepseekV41FlashSection> = {
+	rules: DEEPSEEK_V41_FLASH_RULES,
+	sections: DEEPSEEK_V41_FLASH_SECTIONS,
+	listSections: ["Code", "Limits"],
+	opening: (appName) =>
+		`You are ${appName}, a coding agent working in the user's workspace. You carry the user's goal to a finished, verified result: they hand you a problem and come back to find it solved.`,
+};
 
-function activeRules(toolNames: readonly string[], surface: PromptSurface): readonly DeepseekV41FlashRule[] {
-	return DEEPSEEK_V41_FLASH_RULES.filter((rule: DeepseekV41FlashRule) => {
-		const hasTool = rule.requiresTool === undefined || rule.requiresTool.some((name) => toolNames.includes(name));
-		return hasTool && (rule.surfaces === undefined || rule.surfaces.includes(surface));
-	});
-}
-
-function buildDeepseekV41FlashCore(context: DynamicPromptCoreContext): string {
-	const rules = activeRules(
-		context.tools.map((tool) => tool.name),
-		context.surface,
-	);
-	const sections = DEEPSEEK_V41_FLASH_SECTIONS.flatMap((section) => {
-		const directives = rules.filter((rule) => rule.section === section).map((rule) => rule.directive);
-		if (directives.length === 0) return [];
-		const body = LIST_SECTIONS.includes(section)
-			? directives.map((directive) => `- ${directive}`).join("\n")
-			: directives.join("\n\n");
-		return [`## ${section}\n\n${body}`];
-	});
-	// Only the guidelines: the provider request carries every tool schema, so the core renders no tool list.
-	const guidelinesAt = context.toolSection.indexOf("## Tool Guidelines");
-	if (guidelinesAt !== -1) sections.push(context.toolSection.slice(guidelinesAt));
-
-	return `You are ${context.appName ?? APP_NAME}, a coding agent working in the user's workspace. You carry the user's goal to a finished, verified result: they hand you a problem and come back to find it solved.\n\n${sections.join("\n\n")}`;
-}
-
-export function buildDeepseekV41FlashPrompt(options: BuildDynamicSystemPromptOptions): string {
-	return buildDynamicSystemPrompt({ ...options, corePrompt: buildDeepseekV41FlashCore, workstationDialect: "codex" });
+export function buildDeepseekV41FlashPrompt(options: BuildDynamicSystemPromptOptions): RuleTablePrompt {
+	return buildRuleTablePrompt(options, DEEPSEEK_V41_FLASH_TABLE, APP_NAME);
 }

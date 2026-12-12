@@ -22,7 +22,7 @@ const FEEDBACK_GUIDANCE = /tool and hook feedback/i;
 const COVERED_BY_EVIDENCE = "covered by the evidence that did run";
 const HANDOFF_TEMPLATE = [/Ask: \[/, /For you:/, /Now: \[/, /handoff block/i];
 const HANDOFF_SLOT = /For you|You need/;
-const BLOCKLESS_PRESETS = ["gpt-6.2", "deepseek-v4-1-flash"] as const satisfies readonly PromptPresetName[];
+const BLOCKLESS_PRESETS = ["gpt-6.3", "gpt-6.2", "deepseek-v4-1-flash"] as const satisfies readonly PromptPresetName[];
 const UNRUN_CHECK_REPORTING =
 	/flag the unverified explicitly|could not (verify|run)|cannot run, say so|what you could not and why/i;
 

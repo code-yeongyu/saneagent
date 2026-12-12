@@ -30,6 +30,7 @@ import { buildGpt56Prompt } from "./gpt-5.6.ts";
 import { buildGpt5Prompt } from "./gpt-5.ts";
 import { buildGpt6AstraPrompt } from "./gpt-6-astra.ts";
 import { buildGpt62Prompt } from "./gpt-6.2.ts";
+import { buildGpt63Prompt } from "./gpt-6.3.ts";
 import { buildGrok45Prompt } from "./grok-4.5.ts";
 import { buildGrok46Prompt } from "./grok-4.6.ts";
 import { buildGrok47Prompt } from "./grok-4.7.ts";
@@ -48,6 +49,8 @@ type ResolvedPresetName = ContractResolvedPresetName;
 export interface ResolvedPromptPreset {
 	name: ResolvedPresetName;
 	prompt: string;
+	/** The ids of the rules a rule-table preset rendered, so a host can ask whether the core states a rule. */
+	readonly renderedRuleIds?: readonly string[];
 	readonly parts: readonly DynamicSystemPromptPart[];
 }
 
@@ -91,8 +94,10 @@ function renderPreset(
 	options: BuildDynamicSystemPromptOptions,
 ): Omit<ResolvedPromptPreset, "parts"> {
 	switch (name) {
+		case "gpt-6.3":
+			return { name, ...buildGpt63Prompt(options) };
 		case "gpt-6.2":
-			return { name, prompt: buildGpt62Prompt(options) };
+			return { name, ...buildGpt62Prompt(options) };
 		case "gpt-6-astra":
 			return { name, prompt: buildGpt6AstraPrompt(options) };
 		case "gpt-5.6":
@@ -116,7 +121,7 @@ function renderPreset(
 		case "deepseek-v4-flash-0731":
 			return { name, prompt: buildDeepseekV4Flash0731Prompt(options) };
 		case "deepseek-v4-1-flash":
-			return { name, prompt: buildDeepseekV41FlashPrompt(options) };
+			return { name, ...buildDeepseekV41FlashPrompt(options) };
 		case "deepseek-v4-pro":
 			return { name, prompt: buildDeepseekV4ProPrompt(options) };
 		case "grok-4.7":

@@ -58,44 +58,18 @@
 // the older GPT cores share.
 
 import { APP_NAME } from "../../../../config.ts";
-import {
-	type BuildDynamicSystemPromptOptions,
-	buildDynamicSystemPrompt,
-	type DynamicPromptCoreContext,
-	type PromptSurface,
-} from "../../../dynamic-prompt/build.ts";
-import { GPT62_RULES, GPT62_SECTIONS, type Gpt62Rule, type Gpt62Section } from "./gpt-6.2-rules.ts";
+import type { BuildDynamicSystemPromptOptions } from "../../../dynamic-prompt/build.ts";
+import { GPT62_RULES, GPT62_SECTIONS, type Gpt62Section } from "./gpt-6.2-rules.ts";
+import { buildRuleTablePrompt, type RuleTable, type RuleTablePrompt } from "./rule-table.ts";
 
-const LIST_SECTIONS: readonly Gpt62Section[] = ["Code", "Limits"];
+const GPT62_TABLE: RuleTable<Gpt62Section> = {
+	rules: GPT62_RULES,
+	sections: GPT62_SECTIONS,
+	listSections: ["Code", "Limits"],
+	opening: (appName) =>
+		`You are ${appName}, a coding agent working in the user's workspace. You carry the user's goal to a finished, verified result: they hand you a problem and come back to find it solved.`,
+};
 
-function activeGpt62Rules(toolNames: readonly string[], surface: PromptSurface): readonly Gpt62Rule[] {
-	return GPT62_RULES.filter((rule: Gpt62Rule) => {
-		const hasTool = rule.requiresTool === undefined || rule.requiresTool.some((name) => toolNames.includes(name));
-		return hasTool && (rule.surfaces === undefined || rule.surfaces.includes(surface));
-	});
-}
-
-function buildGpt62Core(context: DynamicPromptCoreContext): string {
-	const rules = activeGpt62Rules(
-		context.tools.map((tool) => tool.name),
-		context.surface,
-	);
-	const sections = GPT62_SECTIONS.flatMap((section) => {
-		const directives = rules.filter((rule) => rule.section === section).map((rule) => rule.directive);
-		// A section whose rules are all bound to tools the session lacks renders nothing.
-		if (directives.length === 0) return [];
-		const body = LIST_SECTIONS.includes(section)
-			? directives.map((directive) => `- ${directive}`).join("\n")
-			: directives.join("\n\n");
-		return [`## ${section}\n\n${body}`];
-	});
-	// Only the guidelines: the provider request carries every tool schema, so the core renders no tool list.
-	const guidelinesAt = context.toolSection.indexOf("## Tool Guidelines");
-	if (guidelinesAt !== -1) sections.push(context.toolSection.slice(guidelinesAt));
-
-	return `You are ${context.appName ?? APP_NAME}, a coding agent working in the user's workspace. You carry the user's goal to a finished, verified result: they hand you a problem and come back to find it solved.\n\n${sections.join("\n\n")}`;
-}
-
-export function buildGpt62Prompt(options: BuildDynamicSystemPromptOptions): string {
-	return buildDynamicSystemPrompt({ ...options, corePrompt: buildGpt62Core, workstationDialect: "codex" });
+export function buildGpt62Prompt(options: BuildDynamicSystemPromptOptions): RuleTablePrompt {
+	return buildRuleTablePrompt(options, GPT62_TABLE, APP_NAME);
 }
