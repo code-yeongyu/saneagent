@@ -337,10 +337,12 @@ const MAX_RETRY_FALLBACK_SELECTOR_LENGTH = 512;
  */
 export function sessionRetryFallbackError(value: unknown): string | undefined {
 	if (value === undefined) return undefined;
-	const shape = "retryFallback must be { modelFallback: boolean, fallbackChains: Record<string, string[]> }.";
+	const shape =
+		"retryFallback must be { modelFallback: boolean, fallbackChains: Record<string, string[]>, modelConfigFallback?: boolean }.";
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return shape;
 	const record = value as Record<string, unknown>;
 	if (typeof record.modelFallback !== "boolean") return shape;
+	if (record.modelConfigFallback !== undefined && typeof record.modelConfigFallback !== "boolean") return shape;
 	const chains = record.fallbackChains;
 	if (typeof chains !== "object" || chains === null || Array.isArray(chains)) return shape;
 	const entries = Object.entries(chains as Record<string, unknown>);

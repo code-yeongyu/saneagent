@@ -235,6 +235,9 @@ export function frozenProfile(profile: RpcSessionLaunchProfile): Readonly<RpcSes
 								]),
 							),
 						),
+						...(profile.retryFallback.modelConfigFallback === undefined
+							? {}
+							: { modelConfigFallback: profile.retryFallback.modelConfigFallback }),
 					}),
 				}
 			: {}),

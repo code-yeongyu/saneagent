@@ -8,7 +8,10 @@ import { contextHost, responseData } from "./rpc-session-context-support.ts";
 const USAGE_LIMIT = "You've hit your session limit · resets 3pm";
 const USER_SETTINGS = { retry: { enabled: true, baseDelayMs: 1, maxRetries: 0 }, defaultThinkingLevel: "off" };
 
-function fauxWherePrimaryIsAtItsUsageLimit() {
+const UNKNOWN_PROVIDER =
+	'400 {"error":{"message":"unknown provider for model primary","type":"invalid_request_error"}}';
+
+function fauxWherePrimaryIsAtItsUsageLimit(primaryError = USAGE_LIMIT) {
 	const faux = fauxProvider({
 		api: "faux-fallback",
 		provider: "faux-fallback",
@@ -16,7 +19,7 @@ function fauxWherePrimaryIsAtItsUsageLimit() {
 	});
 	const step: FauxResponseStep = (_context, _options, _state, model) =>
 		model.id === "primary"
-			? fauxAssistantMessage("", { stopReason: "error", errorMessage: USAGE_LIMIT })
+			? fauxAssistantMessage("", { stopReason: "error", errorMessage: primaryError })
 			: fauxAssistantMessage(`answered by ${model.id}`);
 	faux.setResponses(Array.from({ length: 12 }, () => step));
 	const spare = fauxProvider({
@@ -64,6 +67,38 @@ it("runs each session on its own fallback chain from open_session, and leaves th
 	expect(lastAssistantText(host, String(toB.sessionId))).toBe("answered by spare-b");
 	expect(await readFile(settingsPath)).toEqual(settingsBefore);
 }, 120_000);
+
+// senpi#8557 review: the profile's `modelConfigFallback` survives the open_session copy, both ways.
+it.each([
+	{ profile: true, host: undefined, answer: "answered by spare-a" },
+	{ profile: false, host: true, answer: "unknown provider for model primary" },
+	{ profile: undefined, host: true, answer: "answered by spare-a" },
+])(
+	"opens with modelConfigFallback $profile over host $host and ends the turn with: $answer",
+	async ({ profile, host, answer }) => {
+		// given
+		const { faux, spare } = fauxWherePrimaryIsAtItsUsageLimit(UNKNOWN_PROVIDER);
+		const globalSettings =
+			host === undefined
+				? USER_SETTINGS
+				: { ...USER_SETTINGS, retry: { ...USER_SETTINGS.retry, modelConfigFallback: host } };
+		await using contextHostHandle = await contextHost({
+			faux,
+			additionalProviders: [spare.provider],
+			globalSettings,
+		});
+		const chain = { modelFallback: true, fallbackChains: { "faux-fallback/primary": ["faux-spare/spare-a"] } };
+		const opened = await contextHostHandle.open("conn-a", {
+			retryFallback: profile === undefined ? chain : { ...chain, modelConfigFallback: profile },
+		});
+
+		// when
+		await contextHostHandle.prompt("conn-a", String(opened.sessionId), "go");
+
+		// then
+		expect(lastAssistantText(contextHostHandle, String(opened.sessionId))).toContain(answer);
+	},
+);
 
 it("keeps a session opened without a profile on the host's settings: its usage limit has no chain and fails cleanly", async () => {
 	// given
