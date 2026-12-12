@@ -16,8 +16,9 @@
  *      instant - both are alive and serving.
  *
  * Two guards make this safe rather than merely clever. SIGUSR1 has a DEFAULT DISPOSITION OF
- * TERMINATE, so a host that does not advertise `generation_handoff` is never signalled - it
- * would die, taking its sessions with it. And a host whose pidfile identity cannot be proven
+ * TERMINATE, so a host that advertises neither `generation_handoff` nor `handoff_admission` is never
+ * signalled - it would die, taking its sessions with it. A host that advertises `handoff_admission`
+ * is asked first (`admit_handoff`) and can refuse the successor's engine itself (senpi#7044). And a host whose pidfile identity cannot be proven
  * is never signalled either (I1), because "the process at this pid" is not evidence.
  *
  * win32 has neither a renameable named pipe nor SIGUSR1, so every entry point here refuses
@@ -37,7 +38,8 @@ import {
 import type { Duplex } from "node:stream";
 import { createDaemonDirectories, createHostDaemonPaths } from "./host-daemon-paths.ts";
 import { provenOwner, readHostRegistration } from "./host-daemon-registration.ts";
-import { GENERATION_HANDOFF_CAPABILITY } from "./host-decision.ts";
+import { drainsOnSignal, HANDOFF_ADMISSION_CAPABILITY } from "./host-decision.ts";
+import { requestHandoffAdmission } from "./host-handoff-admission.ts";
 import { acquireHostEnsureLock } from "./host-ensure-lock.ts";
 import { foreignAgentDirRefusal, localForeignAgentDirRefusal } from "./host-handoff-agent-dir.ts";
 import { handoffUnregisteredHost } from "./host-handoff-unregistered.ts";
@@ -127,6 +129,8 @@ export type HandoffRefusal =
 	| "successor_unavailable"
 	/** The successor's engine is older than the running host's and the caller did not allow a downgrade. */
 	| "older_engine"
+	/** The running host judges its handoffs and gave no usable answer to `admit_handoff` (senpi#7044). */
+	| "not_admitted"
 	/** The host answered but could not be proven from the caller's key root; nothing was asked of it (omo#15197). */
 	| RpcEndpointAuthErrorCode;
 
@@ -183,7 +187,7 @@ export async function handoffHostLocked(requested: HandoffHostOptions): Promise<
 	if (isIdentityRefusal(host))
 		return { action: "refuse", reason: host.refused, upgradeable: false, detail: host.detail };
 	if (!host) return { action: "refuse", reason: "no_host", upgradeable: false };
-	if (!host.capabilities.includes(GENERATION_HANDOFF_CAPABILITY)) {
+	if (!drainsOnSignal(host.capabilities)) {
 		return { action: "refuse", reason: "handoff_unsupported", upgradeable: false };
 	}
 	const downgrade = downgradeRefusal(options, host);
@@ -194,6 +198,9 @@ export async function handoffHostLocked(requested: HandoffHostOptions): Promise<
 	await electPointer(paths);
 	const registered = await readHostRegistration(paths);
 	const owner = await provenOwner(registered, options.socket);
+	// The running host's own verdict, asked last so it judges only a handoff this requester would make (senpi#7044).
+	const vetoed = await hostVeto(options, host);
+	if (vetoed) return vetoed;
 	if (!owner) return handoffUnregisteredHost(options, paths, host);
 	return startSuccessor({ options, paths, host, owner });
 }
@@ -203,6 +210,28 @@ function downgradeRefusal(options: HandoffHostOptions, host: HostProtocolInfo): 
 	const running = engineIdentityOf(host.engineVersion ?? "", host.engineOrdinal);
 	const detail = olderEngineDetail(options.successorEngine ?? engineBuildIdentity(), running);
 	return detail === undefined ? undefined : { action: "refuse", reason: "older_engine", upgradeable: false, detail };
+}
+
+/** A host from before senpi#7044 cannot be asked; this requester's own `downgradeRefusal` stands for it. */
+async function hostVeto(options: HandoffHostOptions, host: HostProtocolInfo): Promise<HandoffResult | undefined> {
+	if (!host.capabilities.includes(HANDOFF_ADMISSION_CAPABILITY)) return undefined;
+	const admission = await requestHandoffAdmission(
+		options.socket,
+		options.successorEngine ?? engineBuildIdentity(),
+		options.allowDowngrade === true,
+		HANDOFF_PROBE_TIMEOUT_MS,
+	);
+	if (admission === undefined) {
+		return {
+			action: "refuse",
+			reason: "not_admitted",
+			upgradeable: false,
+			detail: "the running host gave no usable answer to admit_handoff",
+		};
+	}
+	if ("admitted" in admission) return undefined;
+	const reason = admission.refused === "older_engine" ? "older_engine" : "not_admitted";
+	return { action: "refuse", reason, upgradeable: false, detail: admission.detail };
 }
 
 function handoffUnsupported(options: HandoffHostOptions): boolean {

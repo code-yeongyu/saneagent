@@ -1979,7 +1979,7 @@ string takes no part in it.
 | a required capability is missing | `refuse` (`fallback` under policy `fallback`) | `capability` |
 | policy `fallback` and the host runs a different engine build | `fallback` | `engine_mismatch` |
 | compatible, on win32 | `reuse`, `upgradeable: false` | `win32_attach_only` |
-| compatible, host does not advertise `generation_handoff` | `reuse`, `upgradeable: false` | `handoff_unsupported` |
+| compatible, host advertises neither `generation_handoff` nor `handoff_admission` | `reuse`, `upgradeable: false` | `handoff_unsupported` |
 | compatible, policy `upgrade`, this build's ordinal is STRICTLY greater and its extensions cover the host's | `handoff` | `newer_engine` (`profile` when both are the same release and only the extensions grew) |
 | compatible, anything else | `reuse` | `compatible` |
 
@@ -2112,8 +2112,8 @@ client's sessions. A GENERATION HANDOFF replaces the process while its sessions 
 
 Three guards decide whether a handoff is attempted at all, and all of them fail closed:
 
-- The running host must advertise `generation_handoff`. SIGUSR1 TERMINATES a process that installed no
-  handler for it, so a host from before the drain existed is never signalled - `handoffHost` answers
+- The running host must advertise `generation_handoff` or `handoff_admission`. SIGUSR1 TERMINATES a process that
+  installed no handler for it, so a host from before the drain existed is never signalled - `handoffHost` answers
   `{ action: "refuse", reason: "handoff_unsupported" }` and `decideHostAction` reports `upgradeable: false`.
 - The registration must prove which process serves the socket (pid + start time, and the record's `socket`
   must be this endpoint) before that process is signalled. Without such a registration a handoff never
@@ -2140,6 +2140,17 @@ Three guards decide whether a handoff is attempted at all, and all of them fail 
   successor therefore cannot be proven not older (senpi#7040); `detail` names both engines. An `ensure` with the
   upgrade policy keeps such a host and writes one `engine order uncomparable` line to stderr. `allowDowngrade` (`host handoff --allow-downgrade`)
   is the caller's explicit consent and skips the check. A host that advertises no ordinal is not judged.
+- The running host admits the handoff itself (senpi#7044). A host that advertises `handoff_admission` is asked
+  `admit_handoff { successor_engine: { text, ordinal }, allow_downgrade? }` on its public socket after every check
+  above passed and before anything is spawned. The host judges the successor's engine against its own by the same
+  rule, and answers with `success: true` whatever the verdict: `{ admitted: true }`, or
+  `{ refused: "older_engine", detail }` for an older successor, a pair it cannot order, or a request that states no
+  engine (`{ refused: "invalid_request", detail }` for a malformed one). `allow_downgrade: true` is admitted. Each
+  verdict is one host log line, and an admission by `allow_downgrade` names both engines. `handoffHost` maps a refusal
+  to `older_engine`, and a missing or unusable answer to `not_admitted`; the host keeps its pid and every session.
+  Such a host does NOT advertise `generation_handoff`: a client from before the admission acts only on that name, so
+  it refuses `handoff_unsupported` and spawns or signals nothing. A host that advertises only `generation_handoff`
+  cannot be asked and is judged by the requester alone.
 - Transition window: a host from before the `agentDir` field, serving a socket that is not another agent
   dir's default `<dir>/rpc/rpc.sock` (or whose layout-2 record there proves no live owner), cannot be
   placed and stays replaceable through the idle path above. Every host built with the field avoids it.
@@ -2198,7 +2209,7 @@ The request needs no signal and is the same on every platform:
    an immediate wake).
 
 A generation without the marker - one from before the request existed - is drained by SIGUSR1 as before, and only
-on POSIX, when the endpoint advertises `generation_handoff` AND answers as the named instance; otherwise the
+on POSIX, when the endpoint advertises `generation_handoff` or `handoff_admission` AND answers as the named instance; otherwise the
 answer is `drain_unsupported`. The answer is `{ action: "drained", pid, instanceId }`; with `waitMs` it also
 carries `exited`, `true` once the generation's process is gone (or its pid names another process) within the
 bound, `false` otherwise - an identity that cannot be read is not an exit. A client that did not wait learns the
@@ -2361,9 +2372,9 @@ stamps as `socket`, or, when unstamped, the agent directory's default socket `<a
 pid and start time must match the live process, so a recycled pid proves nothing:
 
 - `stopHost({ drain: true })` (`host stop --drain`) accepts it when that endpoint is the target socket and
-  the host advertises `generation_handoff`, and sends the drain. A hard stop still needs a layout-2 owner.
+  the host advertises `generation_handoff` or `handoff_admission`, and sends the drain. A hard stop still needs a layout-2 owner.
 - An ensure on ANY endpoint of the agent directory drains a live legacy host and waits for it to exit when
-  its endpoint answers with `generation_handoff` and `list_sessions` (workers included) lists no session.
+  its endpoint answers with `generation_handoff` or `handoff_admission` and `list_sessions` (workers included) lists no session.
   Otherwise it refuses `legacy_host`, and the CLI refusal carries `detail`: the pid, its endpoint, how many
   sessions it holds and the `host stop --drain --socket <endpoint>` that retires it.
 - A handoff (`host handoff`, and an ensure's upgrade) on an endpoint no layout-2 record proves counts the

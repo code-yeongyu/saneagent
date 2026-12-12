@@ -7,13 +7,12 @@
  */
 
 import type { HostInstall } from "./host-install.ts";
-import { type EngineBuildIdentity, engineIdentityOf } from "../../core/engine-build-identity.ts";
 import { writeDaemonEnvKeys } from "./host-daemon-env.ts";
 import { createHostDaemonPaths } from "./host-daemon-paths.ts";
 import { handoffHost } from "./host-handoff.ts";
 import type { HandoverAnswer, HandoverOutcome, HandoverView, IdleHandoverRequest } from "./host-idle-handover.ts";
 import { probeProtocolInfo } from "./host-probe.ts";
-import { parseEngineOrdinal } from "./host-protocol-info.ts";
+import { parseWireEngine } from "./host-protocol-info.ts";
 import type { RpcResponse } from "./rpc-types.ts";
 import type { Duplex } from "node:stream";
 
@@ -44,7 +43,8 @@ export function parseBeginHandover(record: Readonly<Record<string, unknown>>): I
 	if (agent_dir !== undefined && (typeof agent_dir !== "string" || agent_dir === "")) {
 		return "agent_dir must be a non-empty string";
 	}
-	const targetEngine = parseTargetEngine(record.target_engine);
+	// `undefined` when the requester sent none (a CLI before senpi#7018), `null` when what it sent is malformed.
+	const targetEngine = parseWireEngine(record.target_engine);
 	if (targetEngine === null) return "target_engine must be { text, ordinal: [y, m, d, n, epoch] }";
 	const allowDowngrade = record.allow_downgrade;
 	if (allowDowngrade !== undefined && typeof allowDowngrade !== "boolean") return "allow_downgrade must be a boolean";
@@ -67,14 +67,6 @@ export function parseBeginHandover(record: Readonly<Record<string, unknown>>): I
 		...(targetEngine !== undefined && { targetEngine }),
 		...(allowDowngrade === true && { allowDowngrade }),
 	};
-}
-
-/** `undefined` when the requester sent none (a CLI before senpi#7018), `null` when what it sent is malformed. */
-function parseTargetEngine(value: unknown): EngineBuildIdentity | undefined | null {
-	if (value === undefined) return undefined;
-	if (!isRecord(value) || typeof value.text !== "string") return null;
-	const ordinal = parseEngineOrdinal(value.ordinal);
-	return ordinal === undefined ? null : engineIdentityOf(value.text, ordinal);
 }
 
 export function beginHandoverResponse(id: unknown, answer: HandoverAnswer | string): Record<string, unknown> {

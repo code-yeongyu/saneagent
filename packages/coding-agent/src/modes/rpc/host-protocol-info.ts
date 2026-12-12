@@ -10,7 +10,7 @@
  * before the field existed therefore fails closed instead of matching.
  */
 import { parsePathIdentityResolverStatus, type PathIdentityResolverStatus } from "./path-identity-status.ts";
-import type { EngineOrdinal } from "../../core/engine-build-identity.ts";
+import { type EngineBuildIdentity, type EngineOrdinal, engineIdentityOf } from "../../core/engine-build-identity.ts";
 import type { RpcLaunchProfile } from "./rpc-types.ts";
 import { parseRuntimeBuildId } from "./runtime-build-id.ts";
 
@@ -108,6 +108,14 @@ export function parseEngineOrdinal(value: unknown): EngineOrdinal | undefined {
 	if (!Array.isArray(value) || value.length !== 5 || !value.every((part) => typeof part === "number"))
 		return undefined;
 	return [value[0], value[1], value[2], value[3], value[4]];
+}
+
+/** A requester's stated engine `{ text, ordinal }`: `undefined` when it sent none, `null` when what it sent is malformed. */
+export function parseWireEngine(value: unknown): EngineBuildIdentity | undefined | null {
+	if (value === undefined) return undefined;
+	if (!isRecord(value) || typeof value.text !== "string") return null;
+	const ordinal = parseEngineOrdinal(value.ordinal);
+	return ordinal === undefined ? null : engineIdentityOf(value.text, ordinal);
 }
 
 function parseLaunchProfile(value: unknown): RpcLaunchProfile | undefined {

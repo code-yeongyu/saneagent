@@ -48,6 +48,18 @@ export const HOST_PROTOCOL_VERSION = 1;
 export const GENERATION_HANDOFF_CAPABILITY = "generation_handoff";
 
 /**
+ * HOST capability (senpi#7044): this host drains on SIGUSR1 like a `generation_handoff` host, and it judges every handoff
+ * itself (`admit_handoff`, host-handoff-admission.ts). It replaces `generation_handoff` on such a host, so a client
+ * from before the admission, which acts only on that name, never hands it off.
+ */
+export const HANDOFF_ADMISSION_CAPABILITY = "handoff_admission";
+
+/** Whether the host installed the SIGUSR1 drain: it advertises either handoff capability. */
+export function drainsOnSignal(capabilities: readonly string[]): boolean {
+	return capabilities.includes(HANDOFF_ADMISSION_CAPABILITY) || capabilities.includes(GENERATION_HANDOFF_CAPABILITY);
+}
+
+/**
  * HOST capability (senpi#4602): every rename or remove this host makes on its public socket entry runs under the
  * endpoint's mutation fence and re-reads the endpoint owner token. Only a predecessor that advertises it is handed
  * off with the owner-token guard; an older one gets today's handoff and its late-rename race.
@@ -230,7 +242,7 @@ export function decideHostAction(
 		if (policy === "fallback") return { action: "fallback", reason: "capability", upgradeable: false };
 		return { action: "refuse", reason: "capability", upgradeable: false };
 	}
-	const upgradeable = client.platform !== "win32" && host.capabilities.includes(GENERATION_HANDOFF_CAPABILITY);
+	const upgradeable = client.platform !== "win32" && drainsOnSignal(host.capabilities);
 	if (policy === "fallback" && host.engineVersion !== client.identity.text) {
 		return { action: "fallback", reason: "engine_mismatch", upgradeable };
 	}

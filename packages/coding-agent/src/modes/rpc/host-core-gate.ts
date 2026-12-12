@@ -4,7 +4,14 @@
  * reads, and the runtime identity `get_protocol_info` reports. A host without hooks routes every command exactly as before.
  */
 
+import type { EngineBuildIdentity } from "../../core/engine-build-identity.ts";
 import { agentDirMismatch } from "./host-handoff-agent-dir.ts";
+import {
+	ADMIT_HANDOFF_COMMAND,
+	handoffAdmissionLogLine,
+	handoffAdmissionResponse,
+	judgeHandoffAdmission,
+} from "./host-handoff-admission.ts";
 import {
 	BEGIN_HANDOVER_COMMAND,
 	beginHandoverResponse,
@@ -28,6 +35,8 @@ export interface HostCoreHooks {
 	readonly installPath?: string;
 	/** Present on a host that can hand over to another runtime (a POSIX socket host). */
 	readonly handover?: HostIdleHandoverOptions;
+	/** Present on a host that judges handoffs itself (`admit_handoff`, senpi#7044): its own engine and its log. */
+	readonly admission?: { readonly engine: EngineBuildIdentity; readonly log: (line: string) => void };
 	/** This host's agent dir and public socket: a `begin_handover` naming another agent dir is refused (#3560). */
 	readonly endpoint?: { readonly agentDir: string; readonly socket: string };
 	/** Called with the in-process registry's session count after every open and close. */
@@ -105,6 +114,13 @@ export class HostCoreGate {
 			} finally {
 				this.answering.delete(answering);
 			}
+			return true;
+		}
+		const admission = this.hooks.admission;
+		if (isRecord(parsed) && parsed.type === ADMIT_HANDOFF_COMMAND && admission !== undefined) {
+			const verdict = judgeHandoffAdmission(parsed, admission.engine);
+			admission.log(handoffAdmissionLogLine(parsed, verdict, admission.engine));
+			await deliver(handoffAdmissionResponse(parsed.id, verdict));
 			return true;
 		}
 		if (!isRecord(parsed) || parsed.type !== BEGIN_HANDOVER_COMMAND) return false;

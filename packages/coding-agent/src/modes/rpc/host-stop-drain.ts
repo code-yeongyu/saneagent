@@ -32,7 +32,7 @@ import {
 	readGenerationRegistration,
 	readHostRegistration,
 } from "./host-daemon-registration.ts";
-import { GENERATION_HANDOFF_CAPABILITY } from "./host-decision.ts";
+import { drainsOnSignal } from "./host-decision.ts";
 import { provenLegacyOwner } from "./host-legacy.ts";
 import { probeProtocolInfo } from "./host-probe.ts";
 import { isIdentityRefusal, probeOrIdentityRefusal } from "./host-identity-refusal.ts";
@@ -115,11 +115,7 @@ export async function drainHost(paths: HostDaemonPaths, options: DrainHostOption
 	// SIGUSR1 terminates a process that installed no handler for it: only a POSIX host that advertises
 	// the drain, and that is the generation being asked, is signalled.
 	const answersAsTarget = named === undefined || host?.instanceId === named;
-	if (
-		!host?.capabilities.includes(GENERATION_HANDOFF_CAPABILITY) ||
-		!answersAsTarget ||
-		process.platform === "win32"
-	) {
+	if (!host || !drainsOnSignal(host.capabilities) || !answersAsTarget || process.platform === "win32") {
 		return { action: "refuse", reason: "drain_unsupported" };
 	}
 	signalDrain(pid);
