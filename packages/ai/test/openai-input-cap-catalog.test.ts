@@ -74,6 +74,10 @@ describe("OpenAI flagship catalog rows store the input cap", () => {
 		["openrouter", "openai/gpt-6.2-astra", 600_000],
 		["openrouter", "openai/gpt-6.2-sol", 400_000],
 		["venice", "openai-gpt-62-sol", 400_000],
+		["openrouter", "openai/gpt-6.3-astra", 600_000],
+		["vercel-ai-gateway", "openai/gpt-6.3-astra-fast", 600_000],
+		["venice", "openai-gpt-63-astra", 600_000],
+		["opencode", "gpt-6.3-astra", 600_000],
 		["opencode", "gpt-6.1-sol", 400_000],
 		["github-copilot", "gpt-6.1-sol", 400_000],
 		["openai", "gpt-5-pro", 272_000],
@@ -86,6 +90,7 @@ describe("OpenAI flagship catalog rows store the input cap", () => {
 		["chatgpt-subscription", "gpt-6.2-sol", 500_000],
 		["chatgpt-subscription", "gpt-6.2-sol-ultrafast", 500_000],
 		["chatgpt-subscription", "gpt-6.2-astra", 600_000],
+		["chatgpt-subscription", "gpt-6.3-astra", 600_000],
 		["chatgpt-subscription", "gpt-6-sol", 400_000],
 		["chatgpt-subscription", "gpt-6-astra", 600_000],
 		["chatgpt-subscription", "gpt-6-luna", 922_000],
@@ -114,6 +119,7 @@ describe("OpenAI flagship catalog rows store the input cap", () => {
 		expect(byId.get("gpt-6.1-sol")).toBe(400_000);
 		expect(byId.get("gpt-6.2-sol")).toBe(400_000);
 		expect(byId.get("gpt-6.2-astra")).toBe(600_000);
+		expect(byId.get("gpt-6.3-astra")).toBe(600_000);
 		expect(byId.get("gpt-6-luna")).toBe(922_000);
 	});
 });

@@ -1372,7 +1372,7 @@ const GPT_6_ASTRA_THINKING_LEVEL_MAP: ThinkingLevelMap = {
 };
 
 /** GPT-6 tiers that document no `none` effort, so a map-less row must not offer `off`. */
-const GPT_6_NO_NONE_EFFORT_MODEL_IDS = ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"];
+const GPT_6_NO_NONE_EFFORT_MODEL_IDS = ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"];
 
 /** Infer documented OpenAI reasoning controls only when generated metadata is absent. */
 export function inferOpenAIThinkingLevelMap<TApi extends Api>(model: Model<TApi>): ThinkingLevelMap | undefined {
@@ -1451,6 +1451,7 @@ const XHIGH_MODEL_IDS = [
 	"gpt-6.1-sol",
 	"gpt-6.2-astra",
 	"gpt-6.2-sol",
+	"gpt-6.3-astra",
 	"gpt-6-sol",
 	"gpt-6-luna",
 	"deepseek-v4-pro",
@@ -1529,6 +1530,7 @@ const OPENAI_MAX_MODEL_IDS = [
 	"gpt-6.1-sol",
 	"gpt-6.2-astra",
 	"gpt-6.2-sol",
+	"gpt-6.3-astra",
 	"gpt-6-sol",
 	"gpt-6-luna",
 ];

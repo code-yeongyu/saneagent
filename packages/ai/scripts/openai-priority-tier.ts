@@ -1,6 +1,7 @@
 // OpenAI models with Priority processing support, per the OpenAI pricing page's
 // Priority table. `-fast` catalog variants are generated for exactly this set.
 export const OPENAI_PRIORITY_TIER_MODEL_IDS = new Set([
+	"gpt-6.3-astra",
 	"gpt-6.2-astra",
 	"gpt-6.2-sol",
 	"gpt-6-astra",
@@ -32,6 +33,7 @@ export const OPENAI_PRIORITY_TIER_MODEL_IDS = new Set([
 // the Codex Responses API; older Codex-only SKUs (gpt-5.3-codex-spark) are
 // Priority-ineligible.
 export const CHATGPT_SUBSCRIPTION_PRIORITY_TIER_MODEL_IDS = new Set([
+	"gpt-6.3-astra",
 	"gpt-6.2-astra",
 	"gpt-6.2-sol",
 	"gpt-6-astra",
