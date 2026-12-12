@@ -36,6 +36,7 @@ import {
 	type ClaudeCliLoginResult,
 	startClaudeCliLogin,
 } from "./claude-cli-auth.ts";
+import { clearReloginPending, markReloginPending } from "./claude-cli-relogin-pending.ts";
 import { writeAccountLink } from "./claude-cli-account-link.ts";
 import { type ClaudeCliAuthStatus, logoutClaudeCli, readClaudeCliAuthStatus } from "./claude-cli-auth-status.ts";
 import {
@@ -368,6 +369,8 @@ export function createOAuthConfig(deps: {
 			let loginSaved = false;
 			let signedInCredential: AnthropicSubscriptionCredential;
 			let written: ClaudeCliAccountSlot | undefined;
+			// The previous dir this re-login may roll back to, marked so no duplicate-dir retirement removes it meanwhile.
+			let rollbackDir: string | undefined;
 			// One guarded step from the moment the dir exists to the end of login(): any throw or cancel undoes it all.
 			// The slot this login wrote is taken back (removed for a new account; for a re-login only the fields this
 			// login changed and nobody changed since are restored, re-read under the lock), the fresh dir is signed out
@@ -383,6 +386,8 @@ export function createOAuthConfig(deps: {
 						return { ...base, accounts: withoutThisLogin(base.accounts ?? [], ours, previous) };
 					});
 				}
+				// Only once the slot references the previous dir again; a marker left behind protects a referenced dir.
+				if (rollbackDir !== undefined) await clearReloginPending(agentDir(), rollbackDir).catch(() => undefined);
 				if (loginStarted) {
 					const signedOut = await logoutClaudeCli(run).catch(() => false);
 					// Before the CLI reported success it may have saved nothing, and logout also fails when there is nothing
@@ -418,6 +423,11 @@ export function createOAuthConfig(deps: {
 					const holder = connectedAs(base.accounts ?? [], name, status.profile);
 					if (holder !== undefined) throw alreadyConnected(holder);
 					previous = base.accounts?.find((candidate) => candidate.name === name);
+					// Marked before this write publishes the slot that stops referencing the previous dir.
+					if (previous?.store === "claude-cli") {
+						await markReloginPending(agentDir(), previous.dirId);
+						rollbackDir = previous.dirId;
+					}
 					claimed.slot = signedInSlot(previous, name, dirId, status.profile, signedInAt);
 					written = claimed.slot;
 					// A rename uses this same lock. Publish the dir record before it can rename the slot.
@@ -485,7 +495,9 @@ export function createOAuthConfig(deps: {
 					dirId: retiring.dirId,
 					executable,
 					parentEnv: env,
-				}).catch((error: unknown) => {
+				}).catch(async (error: unknown) => {
+					// The dir is left as an ordinary duplicate for a later load to retire.
+					await clearReloginPending(agentDir(), retiring.dirId).catch(() => undefined);
 					callbacks.onProgress?.(
 						`Signed in, but the previous Claude account dir could not be removed: ${error instanceof Error ? error.message : String(error)}`,
 					);
