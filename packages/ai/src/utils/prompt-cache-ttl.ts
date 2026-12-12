@@ -236,6 +236,12 @@ function detectOpenAICompletionsCompat(model: Model<"openai-completions">): Reso
 	const isGrok = provider === "xai" || baseUrl.includes("api.x.ai");
 	const isOpenRouterDeveloperRoleModel =
 		isOpenRouter && (model.id.startsWith("anthropic/") || model.id.startsWith("openai/"));
+	// The empty-tools injection below exists for Anthropic-backed models routed
+	// through an OpenAI-compatible proxy: the Anthropic side requires `tools` to
+	// be present when the history holds tool calls. Every other OpenAI-compatible
+	// endpoint omits the field instead, because several of them reject `[]`.
+	const isAnthropicModel = provider === "anthropic" || model.id.startsWith("anthropic/") || /claude/i.test(model.id);
+	const isOpenAI = baseUrl.includes("api.openai.com");
 	const openRouterCacheControlPrefixes = ["anthropic/", "qwen/", "google/"];
 	const cacheControlModelId = model.id.startsWith("~") ? model.id.slice(1) : model.id;
 	const supportsOpenRouterCacheControl = openRouterCacheControlPrefixes.some((prefix) =>
@@ -246,6 +252,10 @@ function detectOpenAICompletionsCompat(model: Model<"openai-completions">): Reso
 	return {
 		supportsStore: !isNonStandard,
 		supportsDeveloperRole: isOpenRouterDeveloperRoleModel || (!isNonStandard && !isOpenRouter),
+		// Custom OpenAI-compatible endpoints (e.g. Z.AI, MiniMax, MiMo, Qwen)
+		// reject `tools: []` with a 400; real OpenAI accepts it, and
+		// Anthropic-backed models routed through a proxy keep it.
+		omitEmptyTools: !(isOpenAI || isAnthropicModel),
 		supportsReasoningEffort:
 			!isGrok && !isZai && !isMoonshot && !isTogether && !isCloudflareAiGateway && !isNvidia && !isAntLing,
 		supportsUsageInStreaming: true,
@@ -307,6 +317,7 @@ export function getOpenAICompletionsCompat(model: Model<"openai-completions">): 
 		supportsWebSearch: model.compat.supportsWebSearch,
 		supportsStore: model.compat.supportsStore ?? detected.supportsStore,
 		supportsDeveloperRole: model.compat.supportsDeveloperRole ?? detected.supportsDeveloperRole,
+		omitEmptyTools: model.compat.omitEmptyTools ?? detected.omitEmptyTools,
 		supportsReasoningEffort: model.compat.supportsReasoningEffort ?? detected.supportsReasoningEffort,
 		supportsUsageInStreaming: model.compat.supportsUsageInStreaming ?? detected.supportsUsageInStreaming,
 		supportsFinishReason: model.compat.supportsFinishReason ?? detected.supportsFinishReason,
