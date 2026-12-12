@@ -105,6 +105,7 @@ export type RenameEditorHost = RenameCommandHost & {
 	extensionInput: unknown;
 	commitSessionRename: (value: string) => Promise<void>;
 	hideExtensionInput: () => void;
+	dismissExtensionDialog: () => void;
 };
 
 type ApplySessionName = { applySessionName: (name: string) => Promise<void> };
@@ -150,6 +151,7 @@ type InteractiveModeInternals = {
 	applySessionName(this: RenameCommandHost, name: string): Promise<void>;
 	showSessionRenameInput(this: RenameEditorHost): void;
 	hideExtensionInput(this: RenameEditorHost): void;
+	dismissExtensionDialog(this: RenameEditorHost): void;
 	takeSubmissionImages(this: RenameSubmitContext, submittedText: string): unknown[];
 	beginUserEcho(this: RenameSubmitContext, text: string, images?: readonly unknown[]): string | undefined;
 };
@@ -182,11 +184,13 @@ export function createRenameEditorHost(initialName?: string): RenameEditorHost {
 		extensionInput: undefined,
 		commitSessionRename: async () => {},
 		hideExtensionInput: () => {},
+		dismissExtensionDialog: () => {},
 	};
 	host.applySessionName = interactiveModeInternals.applySessionName.bind(host);
 	host.showSessionRenameInput = interactiveModeInternals.showSessionRenameInput.bind(host);
 	host.commitSessionRename = interactiveModeInternals.commitSessionRename.bind(host);
 	host.hideExtensionInput = interactiveModeInternals.hideExtensionInput.bind(host);
+	host.dismissExtensionDialog = interactiveModeInternals.dismissExtensionDialog.bind(host);
 	host.editorContainer.addChild(host.editor);
 	return host;
 }
