@@ -102,6 +102,6 @@ describe("InteractiveMode rename command dispatch", () => {
 
 		expect(context.session.renameCalls).toEqual([]);
 		expect(context.renameEditorOpens).toBe(0);
-		expect(context.pendingUserInputs).toEqual([{ text: "/renamed the session", pendingEchoId: "pending-test" }]);
+		expect(context.pendingUserInputs).toEqual([{ text: "/renamed the session", pendingEchoId: undefined }]);
 	});
 });

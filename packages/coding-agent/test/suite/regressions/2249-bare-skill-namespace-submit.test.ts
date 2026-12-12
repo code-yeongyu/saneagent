@@ -29,6 +29,8 @@ type SubmitContext = {
 	takeSubmissionImages: (submittedText: string) => unknown[];
 	beginUserEcho: (text: string) => string | undefined;
 	optimisticUserEchoes: { begin: () => string; promptOptions: () => object; reject: () => void };
+	updatePendingMessagesDisplay: () => void;
+	ui: { requestRender: () => void };
 };
 
 type InteractiveModePrivate = {
@@ -63,6 +65,8 @@ function createContext(options: { skills?: string[]; enableSkillCommands?: boole
 		takeSubmissionImages: vi.fn(() => []),
 		beginUserEcho: vi.fn(() => undefined),
 		optimisticUserEchoes: { begin: vi.fn(() => "echo"), promptOptions: vi.fn(() => ({})), reject: vi.fn() },
+		updatePendingMessagesDisplay: vi.fn(),
+		ui: { requestRender: vi.fn() },
 	};
 	context.openSkillPickerForBareNamespace = prototype.openSkillPickerForBareNamespace.bind(context);
 	return context;

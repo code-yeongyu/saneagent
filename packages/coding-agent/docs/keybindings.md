@@ -147,7 +147,7 @@ The first matching context wins:
 | Idle, editor empty | A second press within 500 ms runs `doubleEscapeAction` (`tree` by default, `fork`, or `none`) |
 | Idle, editor holds a draft | Nothing; the draft stays |
 
-A message sent while a turn runs is queued, not delivered: it is shown below the transcript as `Steering:` or `Follow-up:` until the turn takes it, and only then appears as a sent message.
+A message sent while a turn runs is queued, not delivered: it is shown below the transcript as `Steering:` or `Follow-up:` until the turn takes it, and only then appears as a sent message. A message sent after a turn ended but while its `agent_settled` handlers still run is queued for the next turn the same way: it is shown as `Follow-up:` until settle finishes, then starts its own turn, in the order the messages were sent. `app.message.dequeue` does not restore these.
 
 Direct local Warp-on-WSL sessions accept both `ctrl+v` and `alt+v` for clipboard paste. Other Windows/WSL terminals keep `alt+v`; SSH and multiplexer sessions do not enable the Warp-specific default. Explicit user bindings replace the shortcut defaults, but do not disable terminal-native bracketed-paste events.
 

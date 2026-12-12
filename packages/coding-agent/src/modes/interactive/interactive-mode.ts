@@ -5482,19 +5482,22 @@ export class InteractiveMode {
 				this.flushPendingBashComponents();
 
 				const images = preResolvedImages ?? this.takeSubmissionImages(text);
-				const pendingEchoId = this.beginUserEcho(text, images);
 				const ticket = this.sessionControlHost?.claimHandoff();
 				const submission: InteractiveUserInput = {
 					text,
-					pendingEchoId,
+					pendingEchoId: undefined,
 					...(images.length > 0 ? { images } : {}),
 					...(unknownCommandAsText ? { unknownCommandAsText } : {}),
 					...(ticket ? { ticket } : {}),
 				};
 				if (this.onInputCallback) {
-					this.onInputCallback(submission);
+					this.onInputCallback({ ...submission, pendingEchoId: this.beginUserEcho(text, images) });
 				} else {
+					// The main loop is still inside the previous prompt (its turn ended but settle runs, senpi#6425): the
+					// input waits in the pending region and gets its echo when the loop takes it for the next turn.
 					this.pendingUserInputs.push(submission);
+					this.updatePendingMessagesDisplay();
+					this.ui.requestRender();
 				}
 				this.editor.addToHistory?.(text);
 			} catch (error) {
@@ -7096,7 +7099,9 @@ export class InteractiveMode {
 	async getUserInput(): Promise<InteractiveUserInput> {
 		const queuedInput = this.pendingUserInputs.shift();
 		if (queuedInput !== undefined) {
-			return queuedInput;
+			this.updatePendingMessagesDisplay();
+			// Buffered input is painted as sent only now, as the loop hands it to the session (senpi#6425).
+			return { ...queuedInput, pendingEchoId: this.beginUserEcho(queuedInput.text, queuedInput.images) };
 		}
 
 		return new Promise((resolve) => {
@@ -7898,6 +7903,12 @@ export class InteractiveMode {
 			const dequeueHint = this.getAppKeyDisplay("app.message.dequeue");
 			const hintText = theme.fg("dim", `↳ ${dequeueHint} to edit all queued messages`);
 			this.pendingMessagesContainer.addChild(new TruncatedText(hintText, 1, 0));
+		}
+		// Input buffered behind the main loop starts the next turn; the dequeue hint above does not cover it.
+		if (this.pendingUserInputs.length > 0 && steeringMessages.length + followUpMessages.length === 0)
+			this.pendingMessagesContainer.addChild(new Spacer(1));
+		for (const input of this.pendingUserInputs) {
+			this.pendingMessagesContainer.addChild(new TruncatedText(theme.fg("dim", `Follow-up: ${input.text}`), 1, 0));
 		}
 	}
 

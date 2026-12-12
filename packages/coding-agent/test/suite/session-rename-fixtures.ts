@@ -124,6 +124,7 @@ export type RenameSubmitContext = RenameCommandHost & {
 	optimisticUserEchoes: { begin: (text: string) => string; promptOptions: () => unknown; reject: () => void };
 	takeSubmissionImages: (text: string) => unknown[];
 	beginUserEcho: (text: string, images?: readonly unknown[]) => string | undefined;
+	updatePendingMessagesDisplay: () => void;
 };
 
 export type RenameKeyHandlersContext = {
@@ -217,6 +218,7 @@ export function createRenameSubmitContext(initialName?: string): RenameSubmitCon
 		},
 		takeSubmissionImages: () => [],
 		beginUserEcho: () => undefined,
+		updatePendingMessagesDisplay: () => {},
 	};
 	context.showSessionRenameInput = () => {
 		context.renameEditorOpens += 1;

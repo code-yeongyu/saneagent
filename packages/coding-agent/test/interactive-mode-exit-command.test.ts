@@ -39,6 +39,8 @@ type SubmitContext = {
 	takeSubmissionImages: (submittedText: string) => unknown[];
 	beginUserEcho: (text: string, images?: readonly unknown[]) => string | undefined;
 	shutdown: () => Promise<void>;
+	updatePendingMessagesDisplay: () => void;
+	ui: { requestRender: () => void };
 };
 
 type InteractiveModePrivate = {
@@ -73,6 +75,8 @@ function createSubmitContext(): SubmitContext {
 		takeSubmissionImages: vi.fn(() => []),
 		beginUserEcho: vi.fn(() => undefined),
 		shutdown: vi.fn(async () => {}),
+		updatePendingMessagesDisplay: vi.fn(),
+		ui: { requestRender: vi.fn() },
 	};
 	// Borrowed receiver: resolve markers with the REAL production helper (its
 	// only dependencies are the pendingImages map above).
