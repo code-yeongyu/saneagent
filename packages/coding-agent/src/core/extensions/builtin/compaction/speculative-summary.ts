@@ -47,7 +47,19 @@ function summaryMaxTokens(model: Model<any>, contextWindow: number): number {
  */
 function summarizationReasoningOptions(model: Model<any>): Record<string, unknown> {
 	if (!model.reasoning) return {};
-	if (model.api === "anthropic-messages") return { thinkingEnabled: false };
+	if (model.api === "anthropic-messages") {
+		// Thinking-only models reject a disabled thinking block (Kimi K3.1 Pro answers
+		// 400 "does not support disabled thinking mode"). Their catalog entry marks
+		// `thinkingLevelMap.off` as null, so keep thinking enabled at the cheapest
+		// supported effort instead of turning it off.
+		if (model.thinkingLevelMap !== undefined && model.thinkingLevelMap.off === null) {
+			const enablingEffort = (["low", "medium", "high", "max"] as const).find(
+				(level) => model.thinkingLevelMap?.[level] != null,
+			);
+			return enablingEffort ? { reasoning: enablingEffort } : {};
+		}
+		return { thinkingEnabled: false };
+	}
 	const reasoningEffort = (["low", "medium", "high"] as const).find(
 		(level) => model.thinkingLevelMap?.[level] !== null,
 	);
