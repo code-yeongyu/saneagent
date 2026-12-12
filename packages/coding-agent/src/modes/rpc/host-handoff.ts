@@ -212,9 +212,12 @@ function downgradeRefusal(options: HandoffHostOptions, host: HostProtocolInfo): 
 	return detail === undefined ? undefined : { action: "refuse", reason: "older_engine", upgradeable: false, detail };
 }
 
-/** A host from before senpi#7044 cannot be asked; this requester's own `downgradeRefusal` stands for it. */
+/**
+ * A host from before senpi#7044 cannot be asked, and neither can a child its supervisor reports `unresponsive` (the
+ * replacement oh-my-openagent#14659 needs); this requester's own `downgradeRefusal` stands for both.
+ */
 async function hostVeto(options: HandoffHostOptions, host: HostProtocolInfo): Promise<HandoffResult | undefined> {
-	if (!host.capabilities.includes(HANDOFF_ADMISSION_CAPABILITY)) return undefined;
+	if (!host.capabilities.includes(HANDOFF_ADMISSION_CAPABILITY) || host.lifecycle === "unresponsive") return undefined;
 	const admission = await requestHandoffAdmission(
 		options.socket,
 		options.successorEngine ?? engineBuildIdentity(),

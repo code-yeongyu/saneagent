@@ -11,11 +11,21 @@
  * `admit_handoff` is answered with `success: true` whatever the verdict, like `begin_handover`:
  * `{ admitted: true }` or `{ refused, detail }`.
  */
-import { type EngineBuildIdentity, olderEngineDetail } from "../../core/engine-build-identity.ts";
+import { type EngineBuildIdentity, engineIdentityOf, olderEngineDetail } from "../../core/engine-build-identity.ts";
 import { requestOnSocket } from "./host-probe.ts";
-import { parseWireEngine } from "./host-protocol-info.ts";
+import { parseEngineOrdinal } from "./host-protocol-info.ts";
 
 export const ADMIT_HANDOFF_COMMAND = "admit_handoff";
+
+/** A requester's stated engine `{ text, ordinal }`: `undefined` when it sent none, `null` when what it sent is malformed. */
+export function parseWireEngine(value: unknown): EngineBuildIdentity | undefined | null {
+	if (value === undefined) return undefined;
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const { text, ordinal } = value as Record<string, unknown>;
+	if (typeof text !== "string") return null;
+	const parsed = parseEngineOrdinal(ordinal);
+	return parsed === undefined ? null : engineIdentityOf(text, parsed);
+}
 
 export type HandoffAdmission =
 	| { readonly admitted: true }

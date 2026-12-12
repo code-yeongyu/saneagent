@@ -10,9 +10,9 @@ import type { HostInstall } from "./host-install.ts";
 import { writeDaemonEnvKeys } from "./host-daemon-env.ts";
 import { createHostDaemonPaths } from "./host-daemon-paths.ts";
 import { handoffHost } from "./host-handoff.ts";
+import { parseWireEngine } from "./host-handoff-admission.ts";
 import type { HandoverAnswer, HandoverOutcome, HandoverView, IdleHandoverRequest } from "./host-idle-handover.ts";
 import { probeProtocolInfo } from "./host-probe.ts";
-import { parseWireEngine } from "./host-protocol-info.ts";
 import type { RpcResponse } from "./rpc-types.ts";
 import type { Duplex } from "node:stream";
 
