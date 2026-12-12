@@ -608,6 +608,10 @@ Behavior notes:
 - Overriding `name` changes model matching and secondary detail text only; the footer and primary model lists continue to show the model `id`.
 - If `models` is also defined for a provider, custom models are merged after built-in overrides. A custom model with the same `id` replaces the overridden built-in model entry.
 
+**Why does GPT-6.3 Astra still show 272K?** [Codex](https://developers.openai.com/codex/models/) defaults to 272K and supports up to 872K. The `chatgpt-subscription` catalog in senpi sets a 600K input budget for both `gpt-6.3-astra` and `gpt-6.3-astra-fast`. The 128K maximum output is listed separately.
+
+Run `senpi --list-models gpt-6.3-astra` to check both IDs. If you added them before senpi shipped them, look under `providers.chatgpt-subscription` in `~/.senpi/agent/models.json`. To use the built-in budget, remove any `contextWindow` override for each ID in `modelOverrides` and delete any matching `models` entry you no longer need. If you keep a custom entry, set `contextWindow` on that entry. Run the command again to check the result.
+
 ## Anthropic Messages Compatibility
 
 For providers or proxies using `api: "anthropic-messages"`, use `compat` to control Anthropic-specific request compatibility.
