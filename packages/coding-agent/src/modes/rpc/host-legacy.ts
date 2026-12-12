@@ -27,7 +27,7 @@ import {
 } from "../../utils/process-identity.ts";
 import { type HostDaemonPaths, sameEndpoint } from "./host-daemon-paths.ts";
 import { parseJson, readFileOrUndefined } from "./host-daemon-state.ts";
-import { GENERATION_HANDOFF_CAPABILITY } from "./host-decision.ts";
+import { drainsOnSignal } from "./host-decision.ts";
 import { probeProtocolInfo, probeSessionCount } from "./host-probe.ts";
 import { logUnknownHostIdentity } from "./host-supervisor-log.ts";
 
@@ -124,7 +124,7 @@ async function judgeLegacyHost(
 		return { verdict: "held", detail: `${where} cannot be drained on win32; it exits once idle, then retry` };
 	}
 	const protocol = await probeProtocolInfo(host.socket, LEGACY_PROBE_TIMEOUT_MS);
-	if (!protocol?.capabilities.includes(GENERATION_HANDOFF_CAPABILITY)) {
+	if (!protocol || !drainsOnSignal(protocol.capabilities)) {
 		return {
 			verdict: "held",
 			detail: `${where} ${protocol ? "cannot drain" : "does not answer"}; it is never signalled - stop it by hand, then retry`,

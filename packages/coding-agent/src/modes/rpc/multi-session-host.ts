@@ -29,7 +29,7 @@ import { HostCoreGate, type HostCoreHooks } from "./host-core-gate.ts";
 import { answerLine } from "./host-line-answer.ts";
 import { bindRegisteredEndpoint } from "./host-bare-endpoint-registration.ts";
 import { createHostDaemonPaths } from "./host-daemon-paths.ts";
-import { ENDPOINT_OWNER_FENCE_CAPABILITY, GENERATION_HANDOFF_CAPABILITY } from "./host-decision.ts";
+import { ENDPOINT_OWNER_FENCE_CAPABILITY, HANDOFF_ADMISSION_CAPABILITY } from "./host-decision.ts";
 import { HandoffAnnouncement } from "./host-handoff-announcement.ts";
 import { reopenHandoverParkedSessions } from "./host-handover-reopen.ts";
 import { performIdleHandover } from "./host-handover-wire.ts";
@@ -473,8 +473,10 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			...parseClientCapabilities(envValue("RPC_CLIENT_CAPABILITIES")),
 			// A socket host installs the SIGUSR1 drain below, so it can be handed off to a newer
 			// generation instead of being killed. A host that does not advertise this is never
-			// signalled - SIGUSR1 would simply terminate it, sessions and all.
-			GENERATION_HANDOFF_CAPABILITY,
+			// signalled - SIGUSR1 would simply terminate it, sessions and all. It judges each handoff
+			// itself (`admit_handoff`), and does not advertise the `generation_handoff` a client from
+			// before that admission acts on without asking (senpi#7044).
+			HANDOFF_ADMISSION_CAPABILITY,
 			// Every rename/remove of its public entry runs under the endpoint fence (senpi#4602 Q1).
 			ENDPOINT_OWNER_FENCE_CAPABILITY,
 			// The host reports the runtime it loaded and can hand over at its next idle point.
@@ -513,6 +515,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			// A draining predecessor parks its retained sessions for the successor and must not reopen
 			// them into its own registry (senpi#3282). Gate the reopen watch on not draining.
 			shouldReopenParked: () => !draining,
+			admission: { engine: engineBuildIdentity(), log: hostLog },
 			...(runtimeBuildId !== undefined && { runtimeBuildId }),
 			installPath: runningInstallPath(),
 			...(canHandOver && {
