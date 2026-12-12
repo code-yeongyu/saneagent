@@ -1,12 +1,12 @@
 /**
- * The opaque replay signature each assistant content block may carry: an encrypted reasoning payload or
+ * Opaque replay signatures assistant content blocks may carry: an encrypted reasoning payload or
  * provider metadata handed back for multi-turn continuity, never context text. The visible estimate
  * (`computeEstimateTokens`) already prices them at zero.
  */
-const OPAQUE_SIGNATURE_FIELD = new Map<string, string>([
-	["thinking", "thinkingSignature"],
-	["text", "textSignature"],
-	["toolCall", "thoughtSignature"],
+const OPAQUE_SIGNATURE_FIELDS = new Map<string, readonly string[]>([
+	["thinking", ["thinkingSignature"]],
+	["text", ["textSignature"]],
+	["toolCall", ["thoughtSignature", "openAICompletionsGoogleThoughtSignature"]],
 ]);
 
 /**
@@ -15,5 +15,5 @@ const OPAQUE_SIGNATURE_FIELD = new Map<string, string>([
  */
 export function withoutOpaqueSignatures(this: unknown, key: string, value: unknown): unknown {
 	if (typeof value !== "string" || typeof this !== "object" || this === null || !("type" in this)) return value;
-	return typeof this.type === "string" && OPAQUE_SIGNATURE_FIELD.get(this.type) === key ? undefined : value;
+	return typeof this.type === "string" && OPAQUE_SIGNATURE_FIELDS.get(this.type)?.includes(key) ? undefined : value;
 }

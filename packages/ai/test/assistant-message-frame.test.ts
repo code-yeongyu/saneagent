@@ -408,6 +408,7 @@ describe("assistant message frames", () => {
 					name: "read",
 					arguments: {},
 					thoughtSignature: "stale-tool",
+					openAICompletionsGoogleThoughtSignature: "c3RhbGU=",
 					namespace: "stale-namespace",
 				},
 			},
@@ -434,9 +435,10 @@ describe("assistant message frames", () => {
 		partial.content.push(toolCall);
 
 		const encoder = new AssistantMessageFrameEncoder();
-		frame(encoder, { type: "start", partial });
-		frame(encoder, { type: "toolcall_start", contentIndex: 0, partial });
-		const end = frame(encoder, { type: "toolcall_end", contentIndex: 0, toolCall, partial });
+		const start = frame(encoder, { type: "start", partial });
+		const toolStart = frame(encoder, { type: "toolcall_start", contentIndex: 0, partial });
+		const completed = { ...toolCall, openAICompletionsGoogleThoughtSignature: "ZmluYWw=" };
+		const end = frame(encoder, { type: "toolcall_end", contentIndex: 0, toolCall: completed, partial });
 		expect(end).toEqual({
 			type: "toolcall_end",
 			contentIndex: 0,
@@ -444,8 +446,12 @@ describe("assistant message frames", () => {
 			name: "read",
 			arguments: { path: "README.md" },
 			thoughtSignature: "thought",
+			openAICompletionsGoogleThoughtSignature: "ZmluYWw=",
 			namespace: "files",
 		});
+		expect(reduceAssistantMessageFrames(JSON.parse(JSON.stringify([start, toolStart, end])))?.content).toEqual([
+			completed,
+		]);
 	});
 
 	it("whitelists public block fields from provider-shaped partials", () => {
@@ -464,6 +470,7 @@ describe("assistant message frames", () => {
 			name: "run",
 			arguments: { value: 1 },
 			thoughtSignature: "tool-sig",
+			openAICompletionsGoogleThoughtSignature: "c2VlZA==",
 			namespace: "tools",
 			partialJson: '{"value":',
 			streamIndex: 6,
@@ -484,6 +491,7 @@ describe("assistant message frames", () => {
 		expect(thinkingStart).not.toHaveProperty("content.index");
 		expect(toolStart).not.toHaveProperty("toolCall.partialJson");
 		expect(toolStart).not.toHaveProperty("toolCall.streamIndex");
+		expect(toolStart).toHaveProperty("toolCall.openAICompletionsGoogleThoughtSignature", "c2VlZA==");
 	});
 
 	it("supports interleaved streams by contentIndex", () => {

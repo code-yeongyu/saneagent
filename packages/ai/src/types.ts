@@ -570,6 +570,8 @@ export interface ToolCall {
 	/** Error explaining why an incomplete tool call could not be recovered. */
 	errorMessage?: string;
 	thoughtSignature?: string; // Google-specific: opaque signature for reusing thought context
+	/** Opaque `extra_content.google.thought_signature` from OpenAI Chat Completions. */
+	openAICompletionsGoogleThoughtSignature?: string;
 	/** OpenAI Responses namespace for calls to dynamically loaded or namespaced tools. */
 	namespace?: string;
 }

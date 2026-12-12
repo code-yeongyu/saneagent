@@ -4047,7 +4047,7 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/compaction/opaque-signatures.ts#OPAQUE_SIGNATURE_FIELD": {
+		"packages/coding-agent/src/core/extensions/builtin/compaction/opaque-signatures.ts#OPAQUE_SIGNATURE_FIELDS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},

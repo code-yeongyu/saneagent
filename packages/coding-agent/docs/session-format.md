@@ -76,6 +76,7 @@ interface ToolCall {
   name: string;
   arguments: Record<string, any>;
   thoughtSignature?: string;
+  openAICompletionsGoogleThoughtSignature?: string; // replay only via the originating Chat Completions model
   namespace?: string;
 }
 ```

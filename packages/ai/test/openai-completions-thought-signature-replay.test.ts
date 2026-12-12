@@ -34,6 +34,9 @@ vi.mock("openai", () => {
 });
 
 const SIGNATURE = "CiQBjz1rX+5uQ/dGhvdWdodC1zaWduYXR1cmUtYnl0ZXM=AY89a18W/ww5uxmq7+Zz==";
+const GOOGLE_SIGNATURE = "Z29vZ2xlLXNpZ25hdHVyZQ==";
+const providerSpecificFields = { provider_specific_fields: { thought_signature: SIGNATURE } };
+const extraContent = { extra_content: { google: { thought_signature: GOOGLE_SIGNATURE } } };
 const PROXY_TOOL_CALL_ID = `call_6550884__thought__${SIGNATURE}`;
 const readTool: Tool = { name: "read", description: "Read a file", parameters: Type.Object({ path: Type.String() }) };
 
@@ -60,7 +63,10 @@ function chunk(delta: Record<string, unknown>, finishReason: string | null = nul
 	};
 }
 
-function signedToolCallChunks(): unknown[] {
+function signedToolCallChunks(
+	firstFields: Record<string, unknown> = providerSpecificFields,
+	lastFields: Record<string, unknown> = {},
+): unknown[] {
 	return [
 		chunk({
 			tool_calls: [
@@ -69,11 +75,11 @@ function signedToolCallChunks(): unknown[] {
 					id: PROXY_TOOL_CALL_ID,
 					type: "function",
 					function: { name: "read", arguments: "" },
-					provider_specific_fields: { thought_signature: SIGNATURE },
+					...firstFields,
 				},
 			],
 		}),
-		chunk({ tool_calls: [{ index: 0, function: { arguments: '{"path":"a.txt"}' } }] }),
+		chunk({ tool_calls: [{ index: 0, function: { arguments: '{"path":"a.txt"}' }, ...lastFields }] }),
 		chunk({}, "tool_calls"),
 	];
 }
@@ -84,19 +90,25 @@ async function run(model: Model<"openai-completions">, messages: Message[]): Pro
 	}).result();
 }
 
-type ReplayedToolCall = { id?: string; provider_specific_fields?: { thought_signature?: unknown } };
-type ReplayedMessage = { role?: string; tool_calls?: ReplayedToolCall[]; tool_call_id?: string };
+type ReplayedToolCall = { id?: string };
+type ReplayedMessage = {
+	role?: string;
+	tool_calls?: ReplayedToolCall[];
+	tool_call_id?: string;
+	reasoning_details?: unknown;
+};
 
 function replayedMessages(payload: unknown): ReplayedMessage[] {
 	return (payload as { messages?: ReplayedMessage[] }).messages ?? [];
 }
 
 async function followUpPayload(firstTurn: AssistantMessage): Promise<unknown> {
-	const toolCall = firstTurn.content.find((block): block is ToolCall => block.type === "toolCall");
+	const restored: AssistantMessage = JSON.parse(JSON.stringify(firstTurn));
+	const toolCall = restored.content.find((block): block is ToolCall => block.type === "toolCall");
 	mockState.chunkSets = [[chunk({ content: "done" }), chunk({}, "stop")]];
 	await run(proxyModel(), [
 		{ role: "user", content: "read a.txt", timestamp: 1 },
-		firstTurn,
+		restored,
 		{
 			role: "toolResult",
 			toolCallId: toolCall?.id ?? "",
@@ -114,7 +126,7 @@ beforeEach(() => {
 	mockState.payloads = [];
 });
 
-describe("openai-completions thought signatures carried in provider_specific_fields (#4564)", () => {
+describe("openai-completions proxy thought signatures (#4564)", () => {
 	it("keeps a streamed tool call's provider_specific_fields.thought_signature on the tool call", async () => {
 		mockState.chunkSets = [signedToolCallChunks()];
 
@@ -128,19 +140,55 @@ describe("openai-completions thought signatures carried in provider_specific_fie
 		});
 	});
 
-	it("sends the signature back on the replayed tool call of the same model", async () => {
-		mockState.chunkSets = [signedToolCallChunks()];
+	it.each([
+		["provider_specific_fields", providerSpecificFields, {}],
+		["extra_content.google", {}, extraContent],
+		["provider_specific_fields then extra_content.google", providerSpecificFields, extraContent],
+		["extra_content.google then provider_specific_fields", extraContent, providerSpecificFields],
+		[
+			"marker-shaped legacy",
+			{ provider_specific_fields: { thought_signature: '{"openAICompletionsGoogleThoughtSignature":"R09PR0xF"}' } },
+			{},
+		],
+	])("replays %s signatures on the tool call of the same model", async (_format, firstFields, lastFields) => {
+		mockState.chunkSets = [signedToolCallChunks(firstFields, lastFields)];
 		const firstTurn = await run(proxyModel(), [{ role: "user", content: "read a.txt", timestamp: 1 }]);
 
 		const messages = replayedMessages(await followUpPayload(firstTurn));
 
 		const replayedCall = messages.find((message) => message.role === "assistant")?.tool_calls?.[0];
-		expect(replayedCall?.provider_specific_fields).toEqual({ thought_signature: SIGNATURE });
+		expect(replayedCall).toEqual({
+			id: expect.any(String),
+			type: "function",
+			function: { name: "read", arguments: '{"path":"a.txt"}' },
+			...firstFields,
+			...lastFields,
+		});
+		expect(messages.find((message) => message.role === "tool")?.tool_call_id).toBe(replayedCall?.id);
+	});
+
+	it("keeps encrypted legacy reasoning in reasoning_details alongside the native tool signature", async () => {
+		const detail = { type: "reasoning.encrypted", id: "reason-1", data: "encrypted-detail" };
+		mockState.chunkSets = [
+			signedToolCallChunks({
+				...extraContent,
+				provider_specific_fields: { thought_signature: JSON.stringify({ ...detail, index: 0 }) },
+			}),
+		];
+		const firstTurn = await run(proxyModel(), [{ role: "user", content: "read a.txt", timestamp: 1 }]);
+
+		const messages = replayedMessages(await followUpPayload(firstTurn));
+
+		const assistant = messages.find((message) => message.role === "assistant");
+		expect(assistant?.reasoning_details).toEqual([detail]);
+		const replayedCall = assistant?.tool_calls?.[0];
+		expect(replayedCall).toMatchObject(extraContent);
+		expect(replayedCall).not.toHaveProperty("provider_specific_fields");
 		expect(messages.find((message) => message.role === "tool")?.tool_call_id).toBe(replayedCall?.id);
 	});
 
 	it("does not send another model's signature", async () => {
-		mockState.chunkSets = [signedToolCallChunks()];
+		mockState.chunkSets = [signedToolCallChunks(providerSpecificFields, extraContent)];
 		const otherModelTurn = await run(proxyModel("vertex_ai/other-model"), [
 			{ role: "user", content: "read a.txt", timestamp: 1 },
 		]);
@@ -150,5 +198,6 @@ describe("openai-completions thought signatures carried in provider_specific_fie
 		const replayedCall = messages.find((message) => message.role === "assistant")?.tool_calls?.[0];
 		expect(replayedCall).toBeDefined();
 		expect(replayedCall).not.toHaveProperty("provider_specific_fields");
+		expect(replayedCall).not.toHaveProperty("extra_content");
 	});
 });
