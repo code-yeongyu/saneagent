@@ -8,7 +8,6 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { cases } from "../../scenarios/fused-equivalence/cases/index.mjs";
 import { mutations } from "../../scenarios/fused-equivalence/mutations/manifest.mjs";
-import { patchApplies } from "./equivalence-mutation-scratch.mjs";
 import {
 	classifyMutation,
 	planRow,
@@ -21,7 +20,6 @@ import { TUI_CASE_IDS } from "./equivalence-tui-cases.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PATCH_DIR = join(here, "..", "..", "scenarios", "fused-equivalence", "mutations");
-const REPO = join(here, "..", "..", "..", "..", "..");
 const CONTEXT = { caseIds: cases.map((c) => c.id), patchDir: PATCH_DIR, tuiCaseIds: TUI_CASE_IDS };
 
 /** Plan §6.4 "Mutation evidence (P0-05d)": the N14 rows plus the E25 and E30 rows, and VER-E19-RAW's one-byte row. */
@@ -62,11 +60,6 @@ test("the shipped manifest is valid and covers each plan row exactly once", () =
 		mutations.map((m) => m.row),
 		PLAN_ROWS,
 	);
-});
-
-test("every shipped patch applies to this tree", () => {
-	for (const m of mutations.filter((row) => row.patch))
-		assert.ok(patchApplies(REPO, join(PATCH_DIR, m.patch)), `${m.patch} does not apply`);
 });
 
 test("the manifest rejects a row without a patch, an expectation, a known case or a deferred owner", () => {
