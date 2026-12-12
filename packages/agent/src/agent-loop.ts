@@ -46,6 +46,7 @@ import { createTransportLiveness, StreamKeepAliveTimeoutError, type TransportLiv
 import { prepareAgentToolCallArguments } from "./tool-arguments.ts";
 import { StreamTransportSilentError, type TransportSilenceWatch, watchTransportSilence } from "./transport-silence.ts";
 import { withToolNameCorrection } from "./tool-name-alias.ts";
+import { runBody } from "./execution/prepared/executor-body.ts";
 import { createPreparedToolHost } from "./execution/prepared/pipeline-prepared.ts";
 import { BatchStoreMissingError, PreflightCarryMissingError, type ToolHost } from "./execution/tool-host.ts";
 import {
@@ -946,8 +947,6 @@ async function streamAssistantResponse(
 	}
 }
 
-const ABORTED = Symbol("aborted");
-
 type AssistantEventReader = {
 	next(): Promise<IteratorResult<AssistantRecord>>;
 };
@@ -1418,29 +1417,6 @@ async function prepareResolvedToolCall(
 	}
 }
 
-/**
- * Resolves as soon as `signal` aborts, so a tool that never settles and never
- * observes its signal cannot pin the run forever. Without this the abort has no
- * wakeup once `execute()` is entered: no `agent_end`, the session never goes
- * idle, and every queued prompt parks behind the session work barrier while the
- * TUI shows "Running <tool>" with a dead ESC.
- */
-function abortRelease(
-	signal: AbortSignal | undefined,
-): { readonly aborted: Promise<typeof ABORTED>; readonly release: () => void } | undefined {
-	if (signal === undefined) return undefined;
-	if (signal.aborted) return { aborted: Promise.resolve(ABORTED), release: () => {} };
-	// The listener goes when the call settles: one per call left on the run's signal kept every call's race, and the
-	// result it settled with, for the whole run (senpi#8522).
-	let release = (): void => {};
-	const aborted = new Promise<typeof ABORTED>((resolve) => {
-		const onAbort = (): void => resolve(ABORTED);
-		signal.addEventListener("abort", onAbort, { once: true });
-		release = () => signal.removeEventListener("abort", onAbort);
-	});
-	return { aborted, release };
-}
-
 /** Options for {@link runToolCall}. */
 export interface RunToolCallOptions extends ToolCallHooks {
 	/** Boundaries for callers recording nested-call stage timings. Immediate outcomes stay in preflight. */
@@ -1472,47 +1448,9 @@ export async function runToolCall(toolCall: AgentToolCall, options: RunToolCallO
 		return { toolCall, result: preparation.result, isError: preparation.isError };
 	}
 	options.onStage?.("execute");
-	const executed = await executePreparedToolCall(preparation, signal, options.onUpdate ?? (() => {}));
+	const executed = await runBody(preparation, signal, options.onUpdate ?? (() => {}));
 	options.onStage?.("after");
 	return finalizeExecutedToolCall(context, assistantMessage, preparation, executed, options, signal);
-}
-
-async function executePreparedToolCall(
-	prepared: PreparedToolCall,
-	signal: AbortSignal | undefined,
-	onUpdate: ToolUpdateSink,
-): Promise<ExecutedToolCallOutcome> {
-	const updateEvents: Promise<void>[] = [];
-	let acceptingUpdates = true;
-
-	try {
-		const execution = prepared.tool.execute(prepared.toolCall.id, prepared.args as never, signal, (partialResult) => {
-			if (!acceptingUpdates) return;
-			updateEvents.push(Promise.resolve(onUpdate(partialResult)));
-		});
-		const release = abortRelease(signal);
-		const settled = release
-			? await Promise.race([execution, release.aborted]).finally(release.release)
-			: await execution;
-		if (settled === ABORTED) {
-			void Promise.resolve(execution).catch(() => undefined);
-			acceptingUpdates = false;
-			await Promise.all(updateEvents);
-			return { result: createErrorToolResult("Tool execution aborted"), isError: true };
-		}
-		acceptingUpdates = false;
-		await Promise.all(updateEvents);
-		return { result: settled, isError: settled.isError === true };
-	} catch (error) {
-		acceptingUpdates = false;
-		await Promise.all(updateEvents);
-		return {
-			result: createErrorToolResult(error instanceof Error ? error.message : String(error)),
-			isError: true,
-		};
-	} finally {
-		acceptingUpdates = false;
-	}
 }
 
 async function finalizeExecutedToolCall(

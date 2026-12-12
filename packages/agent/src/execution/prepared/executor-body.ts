@@ -28,10 +28,16 @@ export function messageOf(error: unknown): string {
 
 const ABORTED = Symbol("aborted");
 
-// Today's body semantics (agent-loop `executePreparedToolCall`): an abort releases the wait even when the tool never
-// settles, and updates stop at settlement.
+/** What running a body needs; `runToolCall` in agent-loop passes its own preparation, the executor a {@link PreparedBody}. */
+export type ToolBody = Pick<PreparedBody, "tool" | "toolCall" | "args">;
+
+/**
+ * The one implementation of running a tool body (senpi#8535). An abort releases the wait even when the tool never
+ * settles and never observes its signal, so the run reaches `agent_end`; updates stop at settlement; the abort
+ * listener leaves the run's signal once the call settles, so the signal keeps no result alive (senpi#8522).
+ */
 export async function runBody(
-	body: PreparedBody,
+	body: ToolBody,
 	signal: AbortSignal | undefined,
 	onUpdate: AgentToolUpdateCallback<unknown>,
 ): Promise<BodyOutcome> {
@@ -71,7 +77,7 @@ export async function runBody(
 	}
 }
 
-// Today's after-hook merge (agent-loop `finalizeExecutedToolCall`), field by field.
+// The after-hook merge, field by field, as agent-loop `finalizeExecutedToolCall` does it.
 export async function finalizeBody(
 	body: PreparedBody,
 	executed: BodyOutcome,
