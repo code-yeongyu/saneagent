@@ -17,7 +17,9 @@ afterEach(async () => {
 	}
 });
 
-async function rig(adoptMember?: (pid: number) => void, sendAck: (launchId: string) => void = () => {}) {
+type Adopt = (pid: number) => "assigned" | "exited";
+
+async function rig(adoptMember?: Adopt, sendAck: (launchId: string) => void = () => {}) {
 	const root = await mkdtemp(join(tmpdir(), "tlm-"));
 	const log = new LaunchLog(join(root, "launches.jsonl"));
 	roots.push({ root, log });
@@ -67,7 +69,10 @@ const started = (
 describe("LaunchEnforcer and command_started", () => {
 	it("assigns a started job command to the job and never a breakaway one", async () => {
 		const adopted: number[] = [];
-		const { enforcer, violations, records } = await rig((pid) => adopted.push(pid));
+		const { enforcer, violations, records } = await rig((pid) => {
+			adopted.push(pid);
+			return "assigned";
+		});
 		await enforcer.onLaunch(launch("in-job", "job"));
 		await enforcer.onLaunch(launch("away", "breakaway"));
 		enforcer.onCommandStarted(started("in-job", { creatorInJob: true, breakaway: false }));
@@ -84,7 +89,10 @@ describe("LaunchEnforcer and command_started", () => {
 	it("assigns a launch that names its process before acknowledging it", async () => {
 		const order: string[] = [];
 		const { enforcer, violations } = await rig(
-			(pid) => order.push(`adopt:${pid}`),
+			(pid) => {
+				order.push(`adopt:${pid}`);
+				return "assigned";
+			},
 			(launchId) => order.push(`ack:${launchId}`),
 		);
 		await enforcer.onLaunch(launch("pty", "own-group", 4100));
@@ -93,18 +101,46 @@ describe("LaunchEnforcer and command_started", () => {
 		expect(violations).toEqual([]);
 	});
 
-	it("records a failed assignment as non-membership with its cause, without ending the generation", async () => {
-		const { enforcer, violations, records } = await rig(() => {
-			throw new Error("tool_child_job_assign_failed: OpenProcess failed (win32 error 87)");
-		});
+	it("tolerates a command that exited before it could be assigned, without ending the generation", async () => {
+		const { enforcer, violations, records } = await rig(() => "exited");
 		await enforcer.onLaunch(launch("l", "job"));
 		enforcer.onCommandStarted(started("l", { creatorInJob: true, breakaway: false }));
 		expect((await records()).find((record) => record.type === "job_membership")).toMatchObject({
 			member: false,
 			evidence: "assigned",
-			error: "tool_child_job_assign_failed: OpenProcess failed (win32 error 87)",
+			exited: true,
 		});
 		expect(violations).toEqual([]);
+	});
+
+	// senpi#8555 review P1: an assignment that fails while the process may still run is never tolerated.
+	const liveFailure: Adopt = () => {
+		throw new Error("tool_child_job_assign_failed: AssignProcessToJobObject failed (win32 error 5)");
+	};
+	const unproven = {
+		launchId: "l",
+		jobId: "j1",
+		reason: "membership_unproven",
+		code: "tool_child_containment_violation",
+	};
+
+	it("ends the generation when a started command cannot be assigned while it runs", async () => {
+		const { enforcer, violations, records } = await rig(liveFailure);
+		await enforcer.onLaunch(launch("l", "job"));
+		enforcer.onCommandStarted(started("l", { creatorInJob: true, breakaway: false }));
+		expect(violations).toEqual([unproven]);
+		expect((await records()).find((record) => record.type === "job_membership")).toMatchObject({
+			member: false,
+			error: "tool_child_job_assign_failed: AssignProcessToJobObject failed (win32 error 5)",
+		});
+	});
+
+	it("refuses a held launch whose process cannot be assigned: it is never acknowledged", async () => {
+		const acked: string[] = [];
+		const { enforcer, violations } = await rig(liveFailure, (launchId) => acked.push(launchId));
+		await enforcer.onLaunch(launch("l", "own-group", 4100));
+		expect(acked).toEqual([]);
+		expect(violations).toEqual([unproven]);
 	});
 
 	it("raises tool_child_containment_violation when breakaway contradicts the ledgered containment, both ways", async () => {

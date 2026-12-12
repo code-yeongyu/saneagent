@@ -21,7 +21,7 @@ export function createGenerationBarrier(options: {
 	readonly channel: ToolChildChannel;
 	readonly onViolation: (violation: BarrierViolation) => void;
 	readonly holdAck?: (launchId: string) => Promise<void>;
-	readonly adoptMember?: (pid: number) => void;
+	readonly adoptMember?: (pid: number) => "assigned" | "exited";
 }): GenerationBarrier {
 	const controls = readTestControls(process.env);
 	const holdAck =

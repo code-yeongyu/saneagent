@@ -6,8 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BarrierClock } from "./barrier-clock.ts";
-import { breakawayCommandLine, createGatedChildProcess } from "./gated-child-process.ts";
-import { LAUNCH_SHIM_COMMAND_LINE_ENV, TOOL_CHILD_REENTRY_ENV, withoutInternalEnv } from "./launch-env-names.ts";
+import { createGatedChildProcess } from "./gated-child-process.ts";
+import {
+	LAUNCH_SHIM_COMMAND_LINE_ENV,
+	LAUNCH_SHIM_REPORT_ENV,
+	TOOL_CHILD_JOB_ENV,
+	TOOL_CHILD_REENTRY_ENV,
+	withoutInternalEnv,
+} from "./launch-env-names.ts";
+import { breakawayCommandLine } from "./shim-launch.ts";
 import { WorkerLaunchClient, type WorkerLaunchMessage } from "./worker-launch.ts";
 
 function recordingClient() {
@@ -21,16 +28,88 @@ function recordingClient() {
 	return { client, messages };
 }
 
+/**
+ * A stand-in for the launch shim in job mode: it writes `report` to the report file, prints what it was asked to start
+ * on stdout and `stderr` on stderr, and exits with `exit`.
+ */
+function jobShim(report: object, exit: number, stderr = ""): string {
+	const script = [
+		'const fs = require("node:fs");',
+		`fs.writeFileSync(process.env.${LAUNCH_SHIM_REPORT_ENV}, ${JSON.stringify(JSON.stringify(report))});`,
+		`process.stdout.write(JSON.stringify({ role: process.env.SENPI_INTERNAL_ROLE, job: process.env.${TOOL_CHILD_JOB_ENV}, line: process.env.${LAUNCH_SHIM_COMMAND_LINE_ENV}, reentry: process.env.${TOOL_CHILD_REENTRY_ENV} ?? null }));`,
+		`process.stderr.write(${JSON.stringify(stderr)});`,
+		`process.exit(${exit});`,
+	].join(" ");
+	return JSON.stringify({ command: process.execPath, args: ["-e", script] });
+}
+
+const JOB = "Local\\senpi-tool-child-test";
+const ENOENT_REPORT = { code: "ENOENT", message: "tool_child_breakaway_failed: CreateProcessW failed (win32 error 2)" };
+
 describe("gated child_process in win32 mode", () => {
-	it("records job containment and reports the started pid for spawnSync", () => {
+	// senpi#8555 review P1: a synchronous launch's pid arrives only after it ended, too late for the server to assign
+	// it, so the launch shim starts it already inside the generation's job.
+	it("runs spawnSync through the job shim, which starts the command inside the job, and returns its result", () => {
 		const { client, messages } = recordingClient();
-		const cp = createGatedChildProcess(realChildProcess, client, "win32");
-		const result = cp.spawnSync("true");
-		const launch = messages.find((message) => message.kind === "launch");
-		expect(launch?.kind === "launch" ? launch.request.containment : undefined).toBe("job");
-		expect(messages.filter((message) => message.kind === "started")).toEqual([
-			{ kind: "started", launchId: launch?.launchId, pid: result.pid, breakaway: false },
-		]);
+		const cp = createGatedChildProcess(realChildProcess, client, "win32", jobShim({ pid: 4321 }, 3), JOB);
+		const result = cp.spawnSync("x.exe", ["a b"], {
+			encoding: "utf8",
+			env: { ...process.env, [TOOL_CHILD_REENTRY_ENV]: "stale" },
+		});
+		expect(result.status).toBe(3);
+		expect(result.pid).toBe(4321);
+		expect(JSON.parse(result.stdout)).toEqual({ role: "launch-shim", job: JOB, line: 'x.exe "a b"', reentry: null });
+		expect(messages.find((message) => message.kind === "launch")).toMatchObject({
+			request: { api: "cp.spawnSync", containment: "job", lifetime: "owned" },
+		});
+		expect(messages.at(-1)).toMatchObject({ kind: "done", exitCode: 3 });
+	});
+
+	it("runs execSync through the shim with the shell's command line, and throws on a failed command as Node does", () => {
+		const { client } = recordingClient();
+		const cp = createGatedChildProcess(realChildProcess, client, "win32", jobShim({ pid: 4321 }, 3, "boom"), JOB);
+		let caught: unknown;
+		try {
+			cp.execSync("echo hi", { encoding: "utf8", stdio: "pipe", env: { ...process.env, ComSpec: "cmd.exe" } });
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(Error);
+		expect(caught).toMatchObject({ status: 3, stderr: "boom", message: "Command failed: echo hi\nboom" });
+		expect(JSON.parse(String(Reflect.get(Object(caught), "stdout")))).toMatchObject({
+			line: 'cmd.exe /d /s /c "echo hi"',
+		});
+	});
+
+	it("returns execFileSync's stdout when the command succeeds", () => {
+		const { client } = recordingClient();
+		const cp = createGatedChildProcess(realChildProcess, client, "win32", jobShim({ pid: 4321 }, 0), JOB);
+		const out = cp.execFileSync("x.exe", ["--version"], { encoding: "utf8" });
+		expect(JSON.parse(out)).toMatchObject({ line: "x.exe --version" });
+	});
+
+	it("reports a program the shim could not find as ENOENT, like an ungated launch", () => {
+		const { client } = recordingClient();
+		const cp = createGatedChildProcess(realChildProcess, client, "win32", jobShim(ENOENT_REPORT, 70), JOB);
+		const result = cp.spawnSync("missing.exe", []);
+		expect(result.status).toBeNull();
+		expect(result.error).toMatchObject({ code: "ENOENT", path: "missing.exe" });
+		expect(() => cp.execFileSync("missing.exe")).toThrow(expect.objectContaining({ code: "ENOENT" }));
+	});
+
+	it("refuses a synchronous launch when the shim cannot place the command in the job", () => {
+		const { client } = recordingClient();
+		// A job that cannot be opened fails with win32 error 2 too: it is a refusal, never a missing program.
+		const refused = {
+			code: "tool_child_job_assign_failed",
+			message: "tool_child_job_assign_failed: OpenJobObjectW failed (win32 error 2)",
+		};
+		const cp = createGatedChildProcess(realChildProcess, client, "win32", jobShim(refused, 70), JOB);
+		const result = cp.spawnSync("x.exe");
+		expect(result.status).toBeNull();
+		expect(result.error).toMatchObject({ code: "tool_child_job_assign_failed", message: refused.message });
+		const noName = createGatedChildProcess(realChildProcess, client, "win32", jobShim({ pid: 1 }, 0), undefined);
+		expect(() => noName.spawnSync("x.exe")).toThrow(/^tool_child_job_assign_failed: /);
 	});
 
 	it("reports the started pid for spawn", async () => {

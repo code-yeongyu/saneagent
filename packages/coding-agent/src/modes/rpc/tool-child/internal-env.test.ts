@@ -10,6 +10,7 @@ import { ToolChildClient } from "./client.ts";
 import { TOOL_CHILD_GENERATION_ENV } from "./entry.ts";
 import {
 	TOOL_CHILD_INTERNAL_ENV,
+	TOOL_CHILD_JOB_ENV,
 	TOOL_CHILD_LEDGER_ENV,
 	TOOL_CHILD_REENTRY_ENV,
 	TOOL_CHILD_REFS_ROOT_ENV,
@@ -36,6 +37,8 @@ describe("tool-child internal environment", () => {
 				TOOL_CHILD_REFS_ROOT_ENV,
 				// senpi#3590 review MEDIUM 2: launch.ts sets it, so the child scrubs it too.
 				TOOL_CHILD_REENTRY_ENV,
+				// senpi#4230: Windows names the generation's job for the launch shim.
+				TOOL_CHILD_JOB_ENV,
 			].sort(),
 		);
 	});

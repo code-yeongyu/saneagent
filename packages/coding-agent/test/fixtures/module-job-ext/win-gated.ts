@@ -1,16 +1,22 @@
-// Windows module-job body for the kill-before-heartbeat test (senpi#3566 todo 4): starts a long command that waits on a
-// named event and returns its pid at once, leaving the command running inside the tool child's job.
-import { spawn } from "node:child_process";
+// Windows module-job bodies for the tool-job tests (senpi#3566 todo 4, senpi#4230). Each recorded command is one process
+// with no children: the job lets a member's children leave silently, so a child would outlive the test's teardown.
+import { execFileSync, spawn } from "node:child_process";
 
-export function startGated(input: { readonly params: { readonly marker: string; readonly gate: string } }) {
-	// cmd.exe parses its own command line, not the C runtime's quoting Node applies to an argument array: the line goes
-	// verbatim, wrapped for /s.
-	const command = spawn(
-		"cmd.exe",
-		["/d", "/s", "/c", `"echo.> "${input.params.marker}" && waitfor ${input.params.gate} /t 300"`],
-		{ stdio: "ignore", windowsVerbatimArguments: true },
-	);
+/** Starts a long command that writes `marker` and returns its pid at once, leaving it running inside the job. */
+export function startGated(input: { readonly params: { readonly marker: string } }) {
+	const script = `require("node:fs").writeFileSync(${JSON.stringify(input.params.marker)}, ""); setInterval(() => {}, 1000);`;
+	const command = spawn(process.execPath, ["-e", script], { stdio: "ignore" });
 	return { content: [{ type: "text", text: String(command.pid) }], details: { pid: command.pid } };
+}
+
+/**
+ * senpi#8555 review: a synchronous command that writes its pid to `pidFile` and never ends, so the job never returns -
+ * the generation is torn down while the command still runs.
+ */
+export function holdSync(input: { readonly params: { readonly pidFile: string } }) {
+	const script = `require("node:fs").writeFileSync(${JSON.stringify(input.params.pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`;
+	execFileSync(process.execPath, ["-e", script], { stdio: "ignore" });
+	return { content: [{ type: "text", text: "returned" }], details: {} };
 }
 
 /**

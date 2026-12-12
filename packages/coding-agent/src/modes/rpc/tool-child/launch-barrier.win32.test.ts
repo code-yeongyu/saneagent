@@ -108,7 +108,7 @@ describe.skipIf(reason !== undefined)(`tool child job on kernel32${reason ? ` (s
 			const started = (await victim.run("module", {
 				modulePath: join(extensionDir, "win-gated.ts"),
 				export: "startGated",
-				args: { params: { marker, gate: `SenpiGateKill${process.pid}` }, toolCallId: "t1" },
+				args: { params: { marker }, toolCallId: "t1" },
 			})) as { details: { pid: number } };
 			const commandPid = started.details.pid;
 			const log = join(dirs[0] ?? "", "launches.jsonl");
@@ -140,6 +140,45 @@ describe.skipIf(reason !== undefined)(`tool child job on kernel32${reason ? ` (s
 			for (const dir of dirs) await rm(dir, { recursive: true, force: true });
 		}
 	}, 60_000);
+
+	// senpi#8555 review P1: a synchronous command's pid reaches the server only after it ended, so it is placed in the job
+	// before it runs; tearing the generation down while it still runs ends it.
+	it("ends a recorded synchronous command that is still running when the generation is torn down", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "tsy-"));
+		const client = new ToolChildClient({
+			dir,
+			cwd: dir,
+			command: { command: process.execPath, args: [roleEntry] },
+			env: { ...process.env, [TOOL_CHILD_MODULE_ROOTS_ENV]: JSON.stringify([extensionDir]) },
+		});
+		let commandPid: number | undefined;
+		try {
+			await client.start();
+			const pidFile = join(dir, "sync.pid");
+			const held = client.run("module", {
+				modulePath: join(extensionDir, "win-gated.ts"),
+				export: "holdSync",
+				args: { params: { pidFile }, toolCallId: "t1" },
+			});
+			const settled = held.then(
+				() => "resolved",
+				(error: unknown) => (error instanceof Error ? error.message : String(error)),
+			);
+			await fileContains(pidFile, "", 15_000);
+			commandPid = Number(readFileSync(pidFile, "utf8"));
+			expect(Number.isSafeInteger(commandPid) && processAlive(commandPid), `sync command ${commandPid}`).toBe(true);
+
+			process.kill(client.pid ?? -1);
+
+			expect(await goneWithin(commandPid, 5_000), `sync command ${commandPid} after teardown`).toBe(true);
+			expect(await settled).toMatch(/tool_child_exited/);
+		} finally {
+			await client.close();
+			if (commandPid !== undefined && Number.isSafeInteger(commandPid) && processAlive(commandPid))
+				execFileSync("taskkill", ["/F", "/PID", String(commandPid)], { stdio: "ignore" });
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
 
 	// senpi#4230: a daemon a CLI starts itself (plain CreateProcess, no breakaway) leaves the job silently and outlives the
 	// generation, while the command senpi recorded still ends with it.

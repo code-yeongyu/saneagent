@@ -10136,6 +10136,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/tool-child/launch-env-names.ts#jobName": {
+			"class": "per-copy-safe",
+			"reason": "the tool child's own job name, read once from its environment like the re-entry command; workers get it through their worker data"
+		},
 		"packages/coding-agent/src/modes/rpc/tool-child/launch-env-names.ts#reentry": {
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"

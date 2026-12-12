@@ -10,13 +10,24 @@ import {
 	WindowsJobError,
 } from "./windows-job.ts";
 
+const utf16 = (bytes: Uint8Array | null) =>
+	bytes === null ? null : String.fromCharCode(...new Uint16Array(bytes.buffer)).replace(/\0$/, "");
+
 function recordedKernel(overrides: Partial<Kernel32Job> = {}) {
 	const calls: string[] = [];
 	let limits: Uint8Array | undefined;
 	const kernel: Kernel32Job = {
-		CreateJobObjectW: () => {
-			calls.push("CreateJobObjectW");
+		CreateJobObjectW: (_attributes, name) => {
+			calls.push(name === null ? "CreateJobObjectW" : `CreateJobObjectW:${utf16(name)}`);
 			return "job";
+		},
+		OpenJobObjectW: (access, inherit, name) => {
+			calls.push(`OpenJobObjectW:${access}:${inherit}:${utf16(name)}`);
+			return "opened";
+		},
+		WaitForSingleObject: (handle, ms) => {
+			calls.push(`Wait:${String(handle)}:${ms}`);
+			return 258;
 		},
 		SetInformationJobObject: (_job, infoClass, info, length) => {
 			calls.push(`SetInformationJobObject:${infoClass}:${length}`);
@@ -76,14 +87,52 @@ describe("WindowsJob", () => {
 
 	it("assigns a pid, proves it with IsProcessInJob, and closes the process handle", () => {
 		const { kernel, calls } = recordedKernel();
-		WindowsJob.create(kernel).assign(42);
+		expect(WindowsJob.create(kernel).assign(42)).toBe("assigned");
 		expect(calls.slice(2)).toEqual(["OpenProcess:42", "Assign", "IsProcessInJob", "Close:proc42"]);
 	});
 
-	it("fails the assignment when IsProcessInJob reports the process outside the job", () => {
+	it("fails the assignment when IsProcessInJob reports a live process outside the job", () => {
 		const { kernel, calls } = recordedKernel({ IsProcessInJob: () => 1 });
 		expect(() => WindowsJob.create(kernel).assign(42)).toThrow(WindowsJobError);
-		expect(calls.at(-1)).toBe("Close:proc42");
+		expect(calls.slice(-2)).toEqual(["Wait:proc42:0", "Close:proc42"]);
+	});
+
+	// senpi#8555 review: only a confirmed exit is tolerated; a live or unknown process that cannot be assigned throws.
+	it("reports a process that is gone or has exited as exited, never as assigned", () => {
+		const gone = recordedKernel({ OpenProcess: () => null, GetLastError: () => 87 });
+		expect(WindowsJob.create(gone.kernel).assign(42)).toBe("exited");
+		const exited = recordedKernel({ AssignProcessToJobObject: () => 0, WaitForSingleObject: () => 0 });
+		expect(WindowsJob.create(exited.kernel).assign(42)).toBe("exited");
+		expect(exited.calls.at(-1)).toBe("Close:proc42");
+	});
+
+	it("throws when a process it cannot open is not proven gone", () => {
+		const { kernel } = recordedKernel({ OpenProcess: () => null, GetLastError: () => 5 });
+		expect(() => WindowsJob.create(kernel).assign(42)).toThrow(/OpenProcess failed \(win32 error 5\)/);
+	});
+
+	it("throws when AssignProcessToJobObject refuses a process that is still running", () => {
+		const { kernel } = recordedKernel({ AssignProcessToJobObject: () => 0 });
+		expect(() => WindowsJob.create(kernel).assign(42)).toThrow(/AssignProcessToJobObject failed/);
+	});
+
+	// The launch shim reaches the generation's job by name to assign a synchronous command before it runs.
+	it("creates a named job, refuses a name that already exists, and opens one by name for assignment", () => {
+		const named = recordedKernel();
+		WindowsJob.create(named.kernel, "Local\\senpi-x");
+		expect(named.calls[0]).toBe("CreateJobObjectW:Local\\senpi-x");
+		const taken = recordedKernel({ GetLastError: () => 183 });
+		expect(() => WindowsJob.create(taken.kernel, "Local\\senpi-x")).toThrow(
+			/CreateJobObjectW failed \(win32 error 183\)/,
+		);
+		expect(taken.calls.at(-1)).toBe("Close:job");
+		const opened = recordedKernel();
+		expect(WindowsJob.open(opened.kernel, "Local\\senpi-x").assign(7)).toBe("assigned");
+		expect(opened.calls[0]).toBe("OpenJobObjectW:5:0:Local\\senpi-x");
+		const missing = recordedKernel({ OpenJobObjectW: () => null, GetLastError: () => 2 });
+		expect(() => WindowsJob.open(missing.kernel, "Local\\senpi-x")).toThrow(
+			/OpenJobObjectW failed \(win32 error 2\)/,
+		);
 	});
 
 	it("closes the job handle when the limits cannot be set", () => {

@@ -4,29 +4,30 @@
  * group and run only after the ack. `spawn` without `detached` and with `detached: true` leads its own group through
  * the POSIX shim, so the handle is on record before the program runs; `detached: true` is ledgered as detached and
  * never swept. `fork` keeps its IPC channel, so it stays in the child's group (ack-gated). The worker blocks until the
- * ack in every case, so a caller can never write to a shim's stdin before its go-line.
+ * ack in every case, so a caller can never write to a shim's stdin before its go-line. On Windows a synchronous launch
+ * runs through the job-mode launch shim (`shim-launch.ts`), which places the command in the job before it runs.
  */
 import type * as ChildProcessModule from "node:child_process";
-import type { ChildProcess, IOType, SpawnOptions, StdioOptions } from "node:child_process";
+import type { ChildProcess, IOType, SpawnOptions, SpawnSyncOptions, StdioOptions } from "node:child_process";
 import { Socket } from "node:net";
-import { promisify } from "node:util";
 import { TOOL_CHILD_ROLE_ENV } from "./channel.ts";
 import { controlFd, enoentError, goShimScript, shimTarget, withControlPipe } from "./go-shim.ts";
 import {
 	LAUNCH_SHIM_COMMAND_LINE_ENV,
-	TOOL_CHILD_REENTRY_ENV,
+	toolChildJob,
 	toolChildReentry,
 	withoutInternalEnv,
 } from "./launch-env-names.ts";
+import { withPromisified } from "./promisified-exec.ts";
 import type { LaunchApi } from "./protocol.ts";
-import { quoteWindowsArgument, windowsCommandLine } from "./windows-command-line.ts";
+import { breakawayCommandLine, jobExecSync, jobSpawnSync, parseReentry, type ShimConfig } from "./shim-launch.ts";
 import type { WorkerLaunchClient } from "./worker-launch.ts";
 
 type ChildProcessApi = typeof ChildProcessModule;
 /** One entry of a spawn `stdio` array. */
 type StdioEntry = Exclude<StdioOptions, IOType>[number];
 
-function isArgList(value: readonly string[] | SpawnOptions | undefined): value is readonly string[] {
+function isArgList<O>(value: readonly string[] | O | undefined): value is readonly string[] {
 	return Array.isArray(value);
 }
 
@@ -49,20 +50,18 @@ function trackExit(
 	return child;
 }
 
-function runInherited<T>(
+/** A synchronous launch: inherited on POSIX; on Windows a `job` launch the caller runs through the job shim. */
+function runSync<T>(
 	client: WorkerLaunchClient,
 	api: LaunchApi,
 	call: () => T,
 	statusOf: (value: T) => number | null,
 	containment: "inherited" | "job",
-	pidOf: (value: T) => number | undefined = () => undefined,
 ): T {
 	const launchId = client.acquire({ origin: "kernel", api, containment, lifetime: "owned" });
 	client.invoke(launchId);
 	try {
 		const value = call();
-		const pid = containment === "job" ? pidOf(value) : undefined;
-		if (pid !== undefined) client.started(launchId, pid);
 		client.done(launchId, { exitCode: statusOf(value) });
 		return value;
 	} catch (error) {
@@ -168,68 +167,13 @@ function breakawaySpawn(
 	return trackExit(client, launchId, shim);
 }
 
-/**
- * The command line the shim starts, by Node's own rules for `shell` on Windows: a shell named `cmd` or `cmd.exe` gets
- * `/d /s /c "<command>"` with the command passed through verbatim (cmd.exe does not understand the C runtime's `\"`
- * escaping); any other shell gets `-c <command>` with normal quoting. `shell: true` means `%ComSpec%`, else cmd.exe.
- */
-export function breakawayCommandLine(
-	command: string,
-	args: readonly string[],
-	shell: SpawnOptions["shell"],
-	env: NodeJS.ProcessEnv = process.env,
-): string {
-	if (!shell) return windowsCommandLine([command, ...args]);
-	const program = typeof shell === "string" ? shell : (env.ComSpec ?? "cmd.exe");
-	const line = [command, ...args].join(" ");
-	if (/^(?:.*\\)?cmd(?:\.exe)?$/i.test(program)) return `${quoteWindowsArgument(program)} /d /s /c "${line}"`;
-	return windowsCommandLine([program, "-c", line]);
-}
-
-function parseReentry(raw: string | undefined): { readonly command: string; readonly args: readonly string[] } {
-	const parsed: unknown = raw === undefined ? undefined : JSON.parse(raw);
-	if (
-		typeof parsed !== "object" ||
-		parsed === null ||
-		typeof Reflect.get(parsed, "command") !== "string" ||
-		!Array.isArray(Reflect.get(parsed, "args"))
-	)
-		throw new Error(`tool_child_breakaway_failed: ${TOOL_CHILD_REENTRY_ENV} is missing or malformed`);
-	const args: unknown = Reflect.get(parsed, "args");
-	return {
-		command: String(Reflect.get(parsed, "command")),
-		args: Array.isArray(args) ? Array.from(args, String) : [],
-	};
-}
-
-/**
- * Node's `exec` / `execFile` carry a `util.promisify.custom` that resolves `{ stdout, stderr }`; a gated replacement
- * must too, or `promisify(exec)` silently resolves the stdout string alone. It calls the gated function, so the promised
- * form passes the barrier like the callback form, and like Node it rejects with `stdout`/`stderr` on the error and
- * exposes the process as `.child`.
- */
-function withPromisified<F extends (...args: never[]) => ChildProcess>(gated: F): F {
-	const promised = (...args: unknown[]) => {
-		let child: ChildProcess | undefined;
-		const result = new Promise<{ stdout: unknown; stderr: unknown }>((resolve, reject) => {
-			child = Reflect.apply(gated, undefined, [
-				...args,
-				(error: Error | null, stdout: unknown, stderr: unknown) =>
-					error ? reject(Object.assign(error, { stdout, stderr })) : resolve({ stdout, stderr }),
-			]);
-		});
-		return Object.assign(result, { child });
-	};
-	Object.defineProperty(gated, promisify.custom, { value: promised });
-	return gated;
-}
-
 /** A `node:child_process` module object whose launch APIs pass the execution barrier. Non-launch exports pass through. */
 export function createGatedChildProcess(
 	module: ChildProcessApi,
 	client: WorkerLaunchClient,
 	platform: NodeJS.Platform = process.platform,
 	reentry: string | undefined = toolChildReentry(),
+	jobName: string | undefined = toolChildJob(),
 ): ChildProcessApi {
 	// Captured before anyone patches `module` in place: the gated functions must call the originals, never themselves.
 	const real: ChildProcessApi = {
@@ -243,8 +187,17 @@ export function createGatedChildProcess(
 		fork: module.fork,
 	};
 	const posix = platform !== "win32";
-	// Windows: the containment is the job; the server assigns each command whose pid `started` reports (senpi#4230).
+	// Windows: the containment is the job; the server assigns each command whose pid `started` reports, and the job shim
+	// each synchronous one (senpi#4230).
 	const inherited = posix ? "inherited" : "job";
+	const shim: ShimConfig = { reentry, jobName };
+	const syncArgs = (
+		argsOrOptions: readonly string[] | SpawnSyncOptions | undefined,
+		maybeOptions: SpawnSyncOptions | undefined,
+	): { readonly args: readonly string[]; readonly options: SpawnSyncOptions } =>
+		isArgList(argsOrOptions)
+			? { args: argsOrOptions, options: maybeOptions ?? {} }
+			: { args: [], options: argsOrOptions ?? {} };
 	const spawn = (
 		command: string,
 		argsOrOptions?: readonly string[] | SpawnOptions,
@@ -277,28 +230,49 @@ export function createGatedChildProcess(
 		exec: withPromisified(asyncInherited("cp.spawn", real.exec)),
 		execFile: withPromisified(asyncInherited("cp.spawn", real.execFile)),
 		fork: asyncInherited("cp.spawn", real.fork),
-		spawnSync: (...args: Parameters<ChildProcessApi["spawnSync"]>) =>
-			runInherited(
+		spawnSync: (
+			command: string,
+			argsOrOptions?: readonly string[] | SpawnSyncOptions,
+			maybeOptions?: SpawnSyncOptions,
+		) =>
+			runSync(
 				client,
 				"cp.spawnSync",
-				() => real.spawnSync(...args),
+				() => {
+					const { args, options } = syncArgs(argsOrOptions, maybeOptions);
+					return posix
+						? real.spawnSync(command, [...args], options)
+						: jobSpawnSync(real, shim, command, args, options);
+				},
 				(result) => result.status,
 				inherited,
-				(result) => result.pid,
 			),
 		execSync: (...args: Parameters<ChildProcessApi["execSync"]>) =>
-			runInherited(
+			runSync(
 				client,
 				"cp.execFileSync",
-				() => real.execSync(...args),
+				() => {
+					if (posix) return real.execSync(...args);
+					const [command, options = {}] = args;
+					const shell = typeof options.shell === "string" ? options.shell : true;
+					return jobExecSync(real, shim, command, [], { ...options, shell }, command);
+				},
 				() => 0,
 				inherited,
 			),
-		execFileSync: (...args: Parameters<ChildProcessApi["execFileSync"]>) =>
-			runInherited(
+		execFileSync: (
+			file: string,
+			argsOrOptions?: readonly string[] | SpawnSyncOptions,
+			maybeOptions?: SpawnSyncOptions,
+		) =>
+			runSync(
 				client,
 				"cp.execFileSync",
-				() => real.execFileSync(...args),
+				() => {
+					const { args, options } = syncArgs(argsOrOptions, maybeOptions);
+					if (posix) return real.execFileSync(file, [...args], options);
+					return jobExecSync(real, shim, file, args, options, [file, ...args].join(" "));
+				},
 				() => 0,
 				inherited,
 			),

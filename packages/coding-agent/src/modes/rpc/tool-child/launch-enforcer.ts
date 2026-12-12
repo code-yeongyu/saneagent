@@ -19,7 +19,8 @@ export interface BarrierViolation {
 		| "proof_unordered"
 		| "proof_unknown_launch"
 		| "ledger_unwritable"
-		| "breakaway_contradicts_containment";
+		| "breakaway_contradicts_containment"
+		| "membership_unproven";
 	/** `tool_child_containment_violation` when the started command is not where its launch said it would be. */
 	readonly code: "tool_child_barrier_violation" | "tool_child_containment_violation";
 }
@@ -36,10 +37,11 @@ export interface LaunchEnforcerOptions {
 	readonly setTimer?: (fn: () => void, ms: number) => () => void;
 	readonly proofMs?: number;
 	/**
-	 * Windows: assigns a recorded process to the generation's job; throws when it cannot. The job lets processes its
-	 * members start leave silently (senpi#4230), so a recorded command is a member only once it is assigned here.
+	 * Windows: assigns a recorded process to the generation's job. The job lets processes its members start leave
+	 * silently (senpi#4230), so a recorded command is a member only once it is assigned here. `exited` for a confirmed
+	 * exit only; throws when a process that may still run cannot be assigned.
 	 */
-	readonly adoptMember?: (pid: number) => void;
+	readonly adoptMember?: (pid: number) => "assigned" | "exited";
 }
 
 interface Inflight {
@@ -81,8 +83,10 @@ export class LaunchEnforcer {
 		} finally {
 			this.#recordings.delete(recording);
 		}
-		// A launch that names its process before it runs (a held PTY shim) joins the job before the ack releases it.
-		if (frame.pid !== undefined && frame.containment !== "breakaway") this.#adopt(frame.launchId, frame.pid);
+		// A launch that names its process before it runs (a held PTY shim) joins the job before the ack releases it; one
+		// that cannot join is never released.
+		if (frame.pid !== undefined && frame.containment !== "breakaway" && !this.#adopt(frame.launchId, frame.pid))
+			return;
 		await this.#options.holdAck?.(frame.launchId);
 		if (this.#violated || inflight.proven) return;
 		inflight.acked = true;
@@ -168,23 +172,30 @@ export class LaunchEnforcer {
 	}
 
 	/**
-	 * Records the assignment's outcome. A failure is recorded with its cause, not raised as a violation: a short command
-	 * routinely exits before its `command_started` reaches the server.
+	 * Assigns the process and records the outcome. A command that already exited is recorded and tolerated (a short one
+	 * routinely ends before its `command_started` arrives); any other failure leaves a process that may still run outside
+	 * the job, so the generation ends as a containment violation. Returns whether the launch may proceed.
 	 */
-	#adopt(launchId: string, pid: number): void {
+	#adopt(launchId: string, pid: number): boolean {
 		const adopt = this.#options.adoptMember;
-		if (adopt === undefined) return;
+		if (adopt === undefined) return true;
 		const record = { type: "job_membership", launchId, pid, evidence: "assigned" } as const;
+		let outcome: "assigned" | "exited";
 		try {
-			adopt(pid);
-			void this.#options.log.record({ ...record, member: true });
+			outcome = adopt(pid);
 		} catch (error) {
 			void this.#options.log.record({
 				...record,
 				member: false,
 				error: error instanceof Error ? error.message : String(error),
 			});
+			this.#violate(launchId, "membership_unproven", "tool_child_containment_violation");
+			return false;
 		}
+		void this.#options.log.record(
+			outcome === "assigned" ? { ...record, member: true } : { ...record, member: false, exited: true },
+		);
+		return true;
 	}
 
 	onDone(frame: ToolChildMessageOf<"launch_done">): void {

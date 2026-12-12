@@ -1,7 +1,7 @@
 // senpi#3566 todo 4 (Windows half): the breakaway launch hands CreateProcessW the x64 struct layouts and reads the pid
 // and exit code back from the right offsets. The kernel is a recording fake; the win32 suite runs the real call.
 import { describe, expect, it } from "vitest";
-import { BreakawayError, type Kernel32Process, startBreakaway } from "./windows-breakaway.ts";
+import { BreakawayError, type Kernel32Process, startBreakaway, startInJobs } from "./windows-breakaway.ts";
 
 function decodeBlock(block: Uint8Array): string[] {
 	return String.fromCharCode(...new Uint16Array(block.buffer))
@@ -42,6 +42,14 @@ function fakeKernel(created = true) {
 			calls.push(`close:${handle}`);
 			return 1;
 		},
+		ResumeThread: (handle) => {
+			calls.push(`resume:${handle}`);
+			return 1;
+		},
+		TerminateProcess: (handle, code) => {
+			calls.push(`terminate:${handle}:${code}`);
+			return 1;
+		},
 		GetLastError: () => 87,
 	};
 	return { kernel, calls, read: () => ({ commandLine, startup, flags, environment }) };
@@ -71,6 +79,48 @@ describe("startBreakaway", () => {
 	it("fails typed when CreateProcessW refuses", () => {
 		const { kernel } = fakeKernel(false);
 		expect(() => startBreakaway(kernel, "x.exe", {})).toThrow(BreakawayError);
+	});
+
+	// senpi#8555 review P1: a synchronous command joins its jobs before it runs a single instruction.
+	it("starts a command in jobs suspended, assigns it to each in order, then resumes it", () => {
+		const { kernel, calls, read } = fakeKernel();
+		const jobs = ["generation", "own"].map((name) => ({
+			assign: (pid: number) => {
+				calls.push(`assign:${name}:${pid}`);
+				return "assigned" as const;
+			},
+		}));
+		const command = startInJobs(kernel, "x.exe", {}, jobs);
+		const { flags } = read();
+		expect(flags & 0x4).toBe(0x4);
+		expect(flags & 0x0100_0000).toBe(0);
+		expect(command.pid).toBe(5150);
+		expect(calls).toEqual(["assign:generation:5150", "assign:own:5150", "resume:546", "close:546"]);
+	});
+
+	it("ends the suspended command and never resumes it when a job refuses it", () => {
+		for (const refusal of [
+			() => {
+				throw new Error("tool_child_job_assign_failed: AssignProcessToJobObject failed (win32 error 5)");
+			},
+			() => "exited" as const,
+		]) {
+			const { kernel, calls } = fakeKernel();
+			expect(() => startInJobs(kernel, "x.exe", {}, [{ assign: refusal }])).toThrow(/tool_child_job_assign_failed/);
+			expect(calls).toEqual(["terminate:273:1", "close:546", "close:273"]);
+		}
+	});
+
+	it("reports the win32 error of a command that cannot be created", () => {
+		const { kernel } = fakeKernel(false);
+		let caught: unknown;
+		try {
+			startInJobs(kernel, "x.exe", {}, []);
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(BreakawayError);
+		expect(caught).toMatchObject({ win32Error: 87 });
 	});
 
 	it("hands the command an explicit environment with every internal variable removed", () => {

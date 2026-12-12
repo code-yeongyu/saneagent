@@ -2,7 +2,8 @@
  * How a tool child's whole tree is held and ended (senpi#3566, plan todo 4). POSIX: the child leads its own process
  * group, signalled as one. Windows: the child is assigned to its generation's Job Object right after spawn - before it
  * can send `hello` - and membership is confirmed with `IsProcessInJob`; ending the tree terminates the job. The job lets
- * processes its members start leave silently (senpi#4230), so each command the child records is adopted explicitly.
+ * processes its members start leave silently (senpi#4230), so each command the child records is adopted explicitly. The
+ * job carries the generation's name, so the launch shim can place a synchronous command in it before it runs.
  */
 import type { ChildProcess } from "node:child_process";
 import { TOOL_RUNTIME_UNSUPPORTED_HOST } from "../../../cli/tool-runtime.ts";
@@ -14,8 +15,11 @@ export interface ChildContainment {
 	kill(): void;
 	/** Releases the handle; the job's kill-on-close ends any member still running. */
 	close(): void;
-	/** Windows: assigns a recorded command to the job, proven with `IsProcessInJob`; throws when it cannot. */
-	readonly adopt?: (pid: number) => void;
+	/**
+	 * Windows: assigns a recorded command to the job, proven with `IsProcessInJob`. `exited` for a confirmed exit only;
+	 * throws when a process that may still run cannot be assigned.
+	 */
+	readonly adopt?: (pid: number) => "assigned" | "exited";
 }
 
 export interface ContainmentHost {
@@ -34,7 +38,11 @@ export class ChildContainmentError extends Error {
 	}
 }
 
-export function containChild(child: ChildProcess, host: ContainmentHost = DEFAULT_HOST): ChildContainment {
+export function containChild(
+	child: ChildProcess,
+	host: ContainmentHost = DEFAULT_HOST,
+	jobName?: string,
+): ChildContainment {
 	const pid = child.pid;
 	if (pid === undefined) throw new ChildContainmentError("tool_child_bootstrap_failed", "the tool child has no pid");
 	if (host.platform !== "win32") return processGroup(pid);
@@ -44,9 +52,10 @@ export function containChild(child: ChildProcess, host: ContainmentHost = DEFAUL
 			TOOL_RUNTIME_UNSUPPORTED_HOST,
 			"Windows tool children need bun:ffi for their Job Object",
 		);
-	const job = WindowsJob.create(kernel);
+	const job = WindowsJob.create(kernel, jobName);
 	try {
-		job.assign(pid);
+		if (job.assign(pid) === "exited")
+			throw new ChildContainmentError("tool_child_bootstrap_failed", "the tool child exited before its job");
 	} catch (error) {
 		job.terminate();
 		job.close();

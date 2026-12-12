@@ -10,8 +10,10 @@ import { WakeAdmission } from "./flow-control.ts";
 import { ChildHostCalls, type HostCallTarget } from "./host-calls-child.ts";
 import { JobUpdates } from "./job-updates.ts";
 import {
+	rememberToolChildJob,
 	rememberToolChildReentry,
 	scrubToolChildEnv,
+	TOOL_CHILD_JOB_ENV,
 	TOOL_CHILD_LEDGER_ENV,
 	TOOL_CHILD_REENTRY_ENV,
 	TOOL_CHILD_REFS_ROOT_ENV,
@@ -76,6 +78,7 @@ export async function runToolChild(options: ToolChildEntryOptions): Promise<void
 	// Read once; from here no command this child starts may see them (only node:child_process honours a deleted key, so
 	// the gated Bun.spawn passes process.env explicitly).
 	rememberToolChildReentry(env[TOOL_CHILD_REENTRY_ENV]);
+	rememberToolChildJob(env[TOOL_CHILD_JOB_ENV]);
 	if (options.env === undefined) scrubToolChildEnv(process.env);
 	const running = new Map<string, AbortController>();
 	const streams = new Map<string, JobUpdates>();
