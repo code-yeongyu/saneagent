@@ -799,6 +799,26 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 				}
 				return thinkingBlock;
 			};
+			// A signature-only `reasoning_details` delta can trail the tool call it signed: Venice sends it in
+			// the same chunk as the first tool_calls delta. Starting a thinking block there finishes the
+			// active tool call before its argument deltas arrive, which the native lifecycle rejects.
+			const ensureReasoningDetailsBlock = () => {
+				if (thinkingBlock || blocks[blocks.length - 1]?.type !== "toolCall") return ensureThinkingBlock("");
+				for (let index = blocks.length - 2; index >= 0; index -= 1) {
+					const block = blocks[index];
+					if (block.type === "thinking") return block;
+				}
+				return ensureThinkingBlock("");
+			};
+			// A block that already finalized its signature no longer has a map entry; the trailing detail must merge
+			// into the serialized array instead of replacing it with only the late entry.
+			const reasoningDetailsFor = (block: ThinkingContent): OpenAIReasoningDetail[] => {
+				const streamed = streamedReasoningDetails.get(block);
+				if (streamed) return streamed;
+				const restored = parseOpenAIReasoningDetails(block.thinkingSignature) ?? [];
+				streamedReasoningDetails.set(block, restored);
+				return restored;
+			};
 			const ensureToolCallBlock = (toolCall: StreamingToolCallDelta) => {
 				const streamIndex = typeof toolCall.index === "number" ? toolCall.index : undefined;
 				const name = toolCall.function?.name ?? toolCall.custom?.name ?? "";
@@ -1034,13 +1054,10 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 					if (Array.isArray(reasoningDetails)) {
 						for (const detail of reasoningDetails) {
 							if (!isOpenAIReasoningDetail(detail)) continue;
-							const block = ensureThinkingBlock("");
-							let preservedDetails = streamedReasoningDetails.get(block);
-							if (!preservedDetails) {
-								preservedDetails = [];
-								streamedReasoningDetails.set(block, preservedDetails);
-							}
+							const block = ensureReasoningDetailsBlock();
+							const preservedDetails = reasoningDetailsFor(block);
 							appendOpenAIReasoningDetail(preservedDetails, detail);
+							if (block !== thinkingBlock) applyStreamedReasoningDetails(block);
 						}
 					}
 				}

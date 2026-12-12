@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stream as streamOpenAICompletions } from "../src/api/openai-completions.ts";
+import { wrapStreamWithModelRecovery } from "../src/tool-call-middleware/index.ts";
 import type { AssistantMessage, Model, Tool } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 
@@ -101,6 +102,23 @@ async function runOpenAICompletionsStream(messages: AssistantMessage[] = []): Pr
 	return await streamOpenAICompletions(model(), normalizeContext({ messages, tools: [readTool] }), {
 		apiKey: "test",
 	}).result();
+}
+
+function veniceClaudeModel(): Model<"openai-completions"> {
+	return {
+		...model(),
+		id: "claude-opus-5-5",
+		name: "Claude Opus 5.5",
+		provider: "venice",
+		baseUrl: "https://api.venice.ai/api/v1",
+	};
+}
+
+async function runVeniceClaudeRecoveryStream(): Promise<AssistantMessage> {
+	const inner = streamOpenAICompletions(veniceClaudeModel(), normalizeContext({ messages: [], tools: [readTool] }), {
+		apiKey: "test",
+	});
+	return await wrapStreamWithModelRecovery(inner, veniceClaudeModel(), [readTool]).result();
 }
 
 function getAssistantPayload(payload: unknown): { reasoning?: unknown; reasoning_details?: unknown } | undefined {
@@ -255,6 +273,42 @@ describe("openai-completions reasoning_details streaming", () => {
 		const payload = getAssistantPayload(mockState.payloads[1]);
 		expect(payload?.reasoning_details).toEqual(withoutStreamingIndex(expectedReasoningDetails));
 		expect(payload?.reasoning).toBeUndefined();
+	});
+
+	it("keeps a tool call open when its signed reasoning detail trails the call", async () => {
+		const signedDetail = {
+			type: "reasoning.text",
+			format: "anthropic-claude-v1",
+			index: 0,
+			text: "",
+			signature: "venice-tool-call-signature",
+		};
+		const textDetail = { type: "reasoning.text", format: "anthropic-claude-v1", index: 0, text: "Read" };
+		mockState.chunkSets = [
+			[
+				chunk({ reasoning_content: "Read", reasoning_details: [textDetail], content: "" }),
+				chunk({
+					reasoning_details: [signedDetail],
+					tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "read", arguments: "" } }],
+					content: "",
+				}),
+				chunk({ tool_calls: [{ index: 0, function: { arguments: '{"path":"README.md"}' } }] }),
+				chunk({}, "tool_calls"),
+			],
+		];
+
+		const assistantMessage = await runVeniceClaudeRecoveryStream();
+
+		expect(assistantMessage.stopReason).toBe("toolUse");
+		expect(assistantMessage.errorMessage).toBeUndefined();
+		expect(assistantMessage.content).toEqual([
+			{
+				type: "thinking",
+				thinking: "Read",
+				thinkingSignature: JSON.stringify([{ ...signedDetail, text: "Read" }]),
+			},
+			{ type: "toolCall", id: "call_1", name: "read", arguments: { path: "README.md" } },
+		]);
 	});
 
 	it("merges consecutive text and summary reasoning_details deltas before replay", async () => {
