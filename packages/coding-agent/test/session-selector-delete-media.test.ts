@@ -8,6 +8,9 @@ import { persistToolImage } from "../src/modes/rpc/tool-media-store.ts";
 const SESSION_ID = "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001";
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 const runningAsRoot = typeof process.getuid === "function" && process.getuid() === 0;
+// Only a POSIX directory mode can deny removing a child: root ignores it, and Windows has no such
+// permission, so the fixture below cannot produce a failed removal there (senpi#2628).
+const cannotDenyRemoval = runningAsRoot || process.platform === "win32";
 
 let sessionDir: string;
 let sessionFile: string;
@@ -59,7 +62,7 @@ describe("deleting a session from the selector", () => {
 		expect(existsSync(image)).toBe(false);
 	});
 
-	it.skipIf(runningAsRoot)("reports images it could not remove instead of claiming a clean delete", async () => {
+	it.skipIf(cannotDenyRemoval)("reports images it could not remove instead of claiming a clean delete", async () => {
 		await storeImage();
 		mkdirSync(join(sessionDir, "media"), { recursive: true });
 		chmodSync(join(sessionDir, "media"), 0o500);

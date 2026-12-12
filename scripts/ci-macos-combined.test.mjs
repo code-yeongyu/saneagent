@@ -168,6 +168,10 @@ const WINDOWS_PARTS = {
 		"bash-grandchild-console-windows": { suites: [
 			{ id: "bash_console", cap: 2, dir: "packages/coding-agent", shell: "bash", env: {SENPI_CONSOLE_PROBE_RESULTS: "console-probe-results.jsonl"}, run: "node ../../scripts/run-tests.mjs vitest run test/bash-grandchild-console-windows.test.ts --reporter=verbose --reporter=json --outputFile=vitest-console.json" },
 		] },
+		// senpi#2628: the read-only attribute path of tool-image storage and session delete.
+		"tool-media-windows": { suites: [
+			{ id: "tool_media", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/rpc-tool-media-store.test.ts test/session-selector-delete-media.test.ts --reporter=default --reporter=json --outputFile=vitest-tool-media.json\nnode -e '\n  const r = JSON.parse(require(\"fs\").readFileSync(\"vitest-tool-media.json\", \"utf8\"));\n  for (const name of [\"rpc-tool-media-store.test.ts\", \"session-selector-delete-media.test.ts\"]) {\n    const file = r.testResults.find((t) => t.name.replace(/\\\\/g, \"/\").endsWith(\"/\" + name));\n    const passed = file ? file.assertionResults.filter((a) => a.status === \"passed\").length : 0;\n    console.log(name + \" passed=\" + passed);\n    if (passed === 0) process.exit(1);\n  }\n'\n" },
+		] },
 		"terminal-cross-os": { suites: [
 			{ id: "terminal_pty", cap: 2, run: "npm run test --workspace @earendil-works/pi-pty" },
 			{ id: "terminal_extension", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/suite/terminal-extension.test.ts test/suite/terminal-settings-notify.test.ts test/suite/shell-config-kind.test.ts test/suite/regressions/issue-1229-win-fswatch-noncanonical-abort.test.ts" },
