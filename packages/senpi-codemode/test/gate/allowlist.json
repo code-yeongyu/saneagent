@@ -7416,6 +7416,13 @@
 				}
 			]
 		},
+		"senpi#6618": {
+			"additions": [
+				"legacyContracts/test/eval-argument-validator.test.ts/eval argument validator recovers an enabled language from quote and whitespace junk, and treats any other junk as omitted"
+			],
+			"reason": "senpi#6618: the eval argument validator now recovers an enabled run language from quote and whitespace junk before inference, and the new contract pins recovery, omission and disabled-language validation. No prompt, schema, helper or invariant cell moves; the baseline is unchanged.",
+			"changes": []
+		},
 		"senpi#7790": {
 			"additions": [
 				"legacyContracts/test/config.test.ts/codemode settings uses every documented default when no settings file exists",
