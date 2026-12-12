@@ -31,6 +31,17 @@ export function hasGpt62Signal(value: string): boolean {
 	return /(?:^|[/@:._-])gpt[._-]?6(?:[._-]2|2)[._-](?:astra|sol)(?:$|[/@:._-])/.test(normalizeModelId(value));
 }
 
+// GPT-6.3 Astra (senpi#8563) has its own preset, resolved ahead of the 6.2 and family signals: gpt-6.3-astra,
+// gpt-6.3-astra-fast, openai/gpt-6.3-astra, the dotless openai-gpt-63-astra, and the display name
+// "GPT-6.3 Astra". Other 6.3 tiers keep the family preset until they earn their own decision.
+function hasGpt63Signal(value: string): boolean {
+	return /(?:^|[/@:._-])gpt[._-]?6(?:[._-]3|3)[._-]astra(?:$|[/@:._-])/.test(normalizeModelId(value));
+}
+
+export function isGpt63Model(model: ModelWithPromptPresetMetadata): boolean {
+	return hasGpt63Signal(model.id) || (model.name !== undefined && hasGpt63Signal(model.name));
+}
+
 export function isGpt62Model(model: ModelWithPromptPresetMetadata): boolean {
 	return hasGpt62Signal(model.id) || (model.name !== undefined && hasGpt62Signal(model.name));
 }

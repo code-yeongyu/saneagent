@@ -5531,7 +5531,7 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/prompt-preset/deepseek-v4-1-flash.ts#LIST_SECTIONS": {
+		"packages/coding-agent/src/core/extensions/builtin/prompt-preset/deepseek-v4-1-flash.ts#DEEPSEEK_V41_FLASH_TABLE": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
@@ -5623,7 +5623,27 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/prompt-preset/gpt-6.2.ts#LIST_SECTIONS": {
+		"packages/coding-agent/src/core/extensions/builtin/prompt-preset/gpt-6.2.ts#GPT62_TABLE": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/prompt-preset/gpt-6.3-rules.ts#APP_AND_CHAT": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/prompt-preset/gpt-6.3-rules.ts#GPT63_RULES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/prompt-preset/gpt-6.3-rules.ts#TERMINAL": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/prompt-preset/gpt-6.3-rules.ts#TERMINAL_AND_APP": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/prompt-preset/gpt-6.3.ts#GPT63_TABLE": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},

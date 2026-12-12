@@ -17,6 +17,7 @@ import {
 	isGlm53Model,
 	isGpt6FamilyModel,
 	isGpt62Model,
+	isGpt63Model,
 	isGrok45Model,
 	isGrok46Model,
 	isGrok47Model,
@@ -40,7 +41,10 @@ export function resolvePresetName(input: {
 	name?: string;
 }): ResolvedPresetName | undefined {
 	const model: ModelWithPromptPresetMetadata = { id: input.modelID, provider: input.providerID, name: input.name };
-	// The point release must resolve before the GPT-6 family signal, which accepts any point release.
+	// The point releases must resolve before the GPT-6 family signal, which accepts any point release.
+	if (isGpt63Model(model)) {
+		return "gpt-6.3";
+	}
 	if (isGpt62Model(model)) {
 		return "gpt-6.2";
 	}
@@ -152,14 +156,18 @@ export function presetSharedSections(name: ResolvedPresetName | undefined): Shar
 /**
  * The handoff block a preset's prompt defines, so the todo tool's cue can name that block in the
  * prompt's own words instead of the default core's (senpi#6977): the GPT block presets render the
- * outcome-first block, the gpt-6.2 and deepseek-v4-1-flash cores render no handoff block on any
+ * outcome-first block, the gpt-6.3, gpt-6.2 and deepseek-v4-1-flash cores render no handoff block on any
  * surface (senpi#6979, senpi#7100), so a cue there would name a block those prompts do not define, and
  * every other preset (and the default dynamic prompt) renders the Ask / For you / Now / Next block.
  */
 export type HandoffCueKind = "default" | "gpt-block" | "none";
 
 const GPT_BLOCK_HANDOFF_PRESETS: ReadonlySet<ResolvedPresetName> = new Set(["gpt-5.5", "gpt-5.6", "gpt-6-astra"]);
-const NO_HANDOFF_BLOCK_PRESETS: ReadonlySet<ResolvedPresetName> = new Set(["gpt-6.2", "deepseek-v4-1-flash"]);
+const NO_HANDOFF_BLOCK_PRESETS: ReadonlySet<ResolvedPresetName> = new Set([
+	"gpt-6.3",
+	"gpt-6.2",
+	"deepseek-v4-1-flash",
+]);
 
 export function presetHandoffCueKind(name: ResolvedPresetName | undefined): HandoffCueKind {
 	if (name === undefined) return "default";
@@ -176,6 +184,7 @@ export function presetHandoffCueKind(name: ResolvedPresetName | undefined): Hand
  * presets and `force` under every other preset and the default prompt. A value the user set wins.
  */
 const PLAN_AFTER_READING_PRESETS: ReadonlySet<ResolvedPresetName> = new Set<ResolvedPresetName>([
+	"gpt-6.3",
 	"gpt-6.2",
 	"gpt-6-astra",
 	"gpt-5.6",
@@ -196,6 +205,7 @@ export function presetFirstTurnPlanDefault(name: ResolvedPresetName | undefined)
  * shared `Task_Management` block after them: one home per rule (senpi#7101, senpi#7100).
  */
 const TODO_RULE_OWNER_PRESETS: ReadonlySet<ResolvedPresetName> = new Set<ResolvedPresetName>([
+	"gpt-6.3",
 	"gpt-6.2",
 	"deepseek-v4-1-flash",
 ]);
@@ -211,6 +221,7 @@ export type PromptPresetModelCase = {
 };
 
 export const PROMPT_PRESET_MODEL_CASES: readonly PromptPresetModelCase[] = [
+	{ providerID: "openai", modelID: "gpt-6.3-astra", preset: "gpt-6.3" },
 	{ providerID: "openai", modelID: "gpt-6.2-sol", preset: "gpt-6.2" },
 	{ providerID: "openai", modelID: "gpt-6-astra", preset: "gpt-6-astra" },
 	{ providerID: "openai", modelID: "gpt-5.6", preset: "gpt-5.6" },
@@ -250,6 +261,7 @@ export const PROMPT_PRESET_MODEL_CASES: readonly PromptPresetModelCase[] = [
 // buildPreset, no model matcher), so it is intentionally absent here: a model-driven parity check
 // can only cover ids that resolve to a preset, and no real id auto-resolves to bare gpt-5.
 export const AUTO_RESOLVED_PRESET_NAMES: readonly ResolvedPresetName[] = [
+	"gpt-6.3",
 	"gpt-6.2",
 	"gpt-6-astra",
 	"gpt-5.6",
