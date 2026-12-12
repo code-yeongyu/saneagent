@@ -1,5 +1,6 @@
 import type { ExtensionFactory } from "../types.ts";
 import accountExtension from "./account/index.ts";
+import acpExtension from "./acp/index.ts";
 import anthropicBashExtension from "./anthropic-bash/index.ts";
 import anthropicSubscriptionExtension from "./anthropic-subscription/index.ts";
 import anthropicWebSearchExtension from "./anthropic-web-search/index.ts";
@@ -148,6 +149,8 @@ export const builtinExtensions: BuiltinExtensionFactory[] = [
 	{ id: "relocate-session", factory: relocateSessionExtension },
 	{ id: "ttsr", factory: ttsrExtension },
 	{ id: "btw", factory: btwExtension },
+	// Delegation tool beside btw: spawns an external ACP agent per call and returns its answer.
+	{ id: "acp", factory: acpExtension },
 	// Provider-neutral account listing; sits before the provider lanes so their
 	// dedicated commands (claude-account, cursor accounts) keep their own names.
 	{ id: "account", factory: accountExtension },

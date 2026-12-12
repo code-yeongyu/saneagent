@@ -39,6 +39,12 @@ export const TRUST_GATED_PROJECT_CONTENT = Object.freeze({
 		"APPEND_SYSTEM.md",
 	]),
 	directories: Object.freeze(["extensions", "skills", "prompts", "themes"]),
+	/**
+	 * Entries only the current config dir's own loaders discover, so they ask for a trust decision in the
+	 * current folder's config dir alone, never in the legacy config dirs. The ACP loader reads no legacy
+	 * `.pi/acp.json`, so a legacy file alone must not ask for a trust decision (senpi#7954).
+	 */
+	currentConfigDirFiles: Object.freeze(["acp.json"]),
 });
 
 /** The project-root MCP file the agent dir's MCP settings import when `importConfigs` names `"claude"`. */
@@ -203,6 +209,10 @@ function* trustGatedContent(cwd: string, agentDir: string): Walk<string[]> {
 				const path = join(currentDir, configDirName, name);
 				if (yield* exists(path)) found.add(path);
 			}
+		}
+		for (const name of TRUST_GATED_PROJECT_CONTENT.currentConfigDirFiles) {
+			const path = join(currentDir, CONFIG_DIR_NAME, name);
+			if (yield* exists(path)) found.add(path);
 		}
 		const claudeMcp = join(currentDir, CLAUDE_MCP_FILE);
 		if ((yield* exists(claudeMcp)) && (yield* importsClaudeMcpConfig(agentDir))) found.add(claudeMcp);

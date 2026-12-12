@@ -1,0 +1,269 @@
+#!/usr/bin/env node
+
+// A fake ACP agent for tests: speaks JSON-RPC over stdio exactly like the
+// protocol module expects. Behavior is selected with FAKE_ACP_MODE (or --mode):
+//   happy       - answer everything, stream two message chunks and usage
+//   permission  - request permission before finishing; echo the outcome
+//   no-reject   - request permission offering only an allow option
+//   hang        - initialize and create sessions, never answer prompts
+//   no-init     - never answer initialize
+//   die         - exit mid-turn on session/prompt
+//   dead-stdin  - close stdin on session/prompt and never answer
+//   future      - negotiate a protocol version the client must refuse
+//   strict-init - only accept an initialize that advertises no capabilities
+//   garbage     - emit junk lines (non-JSON and non-object) before the happy flow
+//   flood       - stream three 600k-char chunks to exercise the collection cap
+//   stream      - a thought, a tool call that completes, then the reply chunks and usage
+//   stream-hang - the same updates, then never answer the prompt
+//   coalesced   - reply, response and a stray later update in ONE stdout write
+//   long-stream - five 700-character message chunks, then settle
+//   many-tools  - thirty settled tool calls, then a late failure for the first
+// The pid file (FAKE_ACP_PID_FILE or --pid-file) records the process pid plus
+// the child environment's key names, so tests can assert on both.
+
+import { appendFileSync, closeSync, writeFileSync } from "node:fs";
+
+const SESSION_ID = "fake-acp-session-1";
+
+function argValue(flag) {
+	const index = process.argv.indexOf(flag);
+	return index === -1 ? undefined : process.argv[index + 1];
+}
+
+const MODE = process.env.FAKE_ACP_MODE ?? argValue("--mode") ?? "happy";
+const PID_FILE = process.env.FAKE_ACP_PID_FILE ?? argValue("--pid-file");
+const PERMISSION_LOG = process.env.FAKE_ACP_PERMISSION_LOG;
+
+if (PID_FILE !== undefined && PID_FILE !== "") {
+	writeFileSync(PID_FILE, `${process.pid}\n${Object.keys(process.env).sort().join(",")}\n`);
+}
+
+function send(message) {
+	process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+function update(sessionId, updateBody) {
+	send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: updateBody } });
+}
+
+function finishPrompt(request) {
+	const sessionId = request.params.sessionId;
+	if (MODE === "flood") {
+		for (let i = 0; i < 3; i++) {
+			update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: "x".repeat(600_000) } });
+		}
+	} else {
+		update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: "FAKE-ACP-OK " } });
+		update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: request.params.prompt[0].text } });
+	}
+	settlePrompt(request);
+}
+
+function settlePrompt(request) {
+	update(request.params.sessionId, {
+		sessionUpdate: "usage_update",
+		// Standard ACP v1 usage fields plus the _meta token-count vendor extension.
+		used: 53,
+		size: 200,
+		_meta: { promptTokens: 11, completionTokens: 4, totalTokens: 15 },
+	});
+	send({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } });
+}
+
+/** The `stream` and `stream-hang` turns: a thought, a tool call that runs to completion, then the reply. */
+function streamTurn(request) {
+	const sessionId = request.params.sessionId;
+	update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "THINK-1 " } });
+	update(sessionId, { sessionUpdate: "tool_call", toolCallId: "tool-1", title: "Read notes.md", status: "pending" });
+	update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "in_progress" });
+	update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "completed" });
+	update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "FAKE-ACP-OK " } });
+	update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: request.params.prompt[0].text } });
+	if (MODE === "stream") settlePrompt(request);
+}
+
+/**
+ * The `coalesced` turn: the reply, the response and a stray later update, in ONE stdout write,
+ * so the client handles all three lines from a single read of its input.
+ */
+function coalescedTurn(request) {
+	const sessionId = request.params.sessionId;
+	const chunk = (text) => ({
+		jsonrpc: "2.0",
+		method: "session/update",
+		params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } },
+	});
+	const frames = [
+		chunk("answer"),
+		{ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } },
+		chunk("outside-turn"),
+	];
+	process.stdout.write(
+		frames
+			.map((frame) => `${JSON.stringify(frame)}\n`)
+			.join(""),
+	);
+}
+
+/** The `long-stream` turn: five 700-character chunks, more than one live view can hold. */
+function longStreamTurn(request) {
+	for (const letter of "abcde") {
+		update(request.params.sessionId, {
+			sessionUpdate: "agent_message_chunk",
+			content: { type: "text", text: letter.repeat(700) },
+		});
+	}
+	settlePrompt(request);
+}
+
+/** The `many-tools` turn: thirty tool calls that each settle, then the first one fails again. */
+function manyToolsTurn(request) {
+	const sessionId = request.params.sessionId;
+	for (let call = 1; call <= 30; call++) {
+		update(sessionId, {
+			sessionUpdate: "tool_call",
+			toolCallId: `tool-${call}`,
+			title: `Read ${call}.md`,
+			status: "pending",
+		});
+		update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: `tool-${call}`, status: "completed" });
+	}
+	// No title here on purpose: a view that still remembers this call would show it.
+	update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "failed" });
+	settlePrompt(request);
+}
+
+function handleRequest(request) {
+	if (request.method === "initialize") {
+		if (MODE === "no-init") return;
+		if (MODE === "strict-init") {
+			const capabilities = request.params.clientCapabilities ?? {};
+			if (Object.keys(capabilities).length > 0 || request.params.protocolVersion !== 1) {
+				send({
+					jsonrpc: "2.0",
+					id: request.id,
+					error: { code: -32602, message: "strict test agent accepts no client capabilities" },
+				});
+				return;
+			}
+		}
+		send({
+			jsonrpc: "2.0",
+			id: request.id,
+			result: {
+				protocolVersion: MODE === "future" ? 2 : 1,
+				agentCapabilities: {},
+				authMethods: [],
+			},
+		});
+		return;
+	}
+	if (request.method === "session/new") {
+		send({ jsonrpc: "2.0", id: request.id, result: { sessionId: SESSION_ID } });
+		return;
+	}
+	if (request.method === "session/prompt") {
+		if (MODE === "dead-stdin") {
+			// Close the read end's fd for real: stream destroy() leaves the kernel pipe open, so the
+			// client's response to this unsupported request hits EPIPE while a prompt is pending.
+			closeSync(0);
+			send({ jsonrpc: "2.0", id: 901, method: "unsupported" });
+			return;
+		}
+		if (MODE === "die") process.exit(3);
+		if (MODE === "hang") return;
+		if (MODE === "stream" || MODE === "stream-hang") {
+			streamTurn(request);
+			return;
+		}
+		if (MODE === "coalesced") {
+			coalescedTurn(request);
+			return;
+		}
+		if (MODE === "long-stream") {
+			longStreamTurn(request);
+			return;
+		}
+		if (MODE === "many-tools") {
+			manyToolsTurn(request);
+			return;
+		}
+		if (MODE === "permission" || MODE === "no-reject") {
+			const sessionId = request.params.sessionId;
+			const options =
+				MODE === "no-reject"
+					? [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }]
+					: [
+							{ optionId: "allow-once", name: "Allow", kind: "allow_once" },
+							{ optionId: "reject-once", name: "Deny", kind: "reject_once" },
+						];
+			send({
+				jsonrpc: "2.0",
+				id: 900,
+				method: "session/request_permission",
+				params: { sessionId, options },
+			});
+			pendingPermission = request;
+			return;
+		}
+		finishPrompt(request);
+		return;
+	}
+	if (request.method === "session/close") {
+		if (request.id !== undefined) send({ jsonrpc: "2.0", id: request.id, result: {} });
+		process.exit(0);
+		return;
+	}
+	send({ jsonrpc: "2.0", id: request.id, result: {} });
+}
+
+let pendingPermission = undefined;
+
+function handleClientResponse(response) {
+	if (response.id === 900 && PERMISSION_LOG !== undefined) {
+		appendFileSync(PERMISSION_LOG, `${JSON.stringify(response)}\n`);
+	}
+	if (response.id === 900 && pendingPermission !== undefined) {
+		const sessionId = pendingPermission.params.sessionId;
+		let outcome = "none";
+		let optionId = "none";
+		let error = "none";
+		if (response.result?.outcome?.outcome !== undefined) {
+			outcome = response.result.outcome.outcome;
+			optionId = response.result.outcome.optionId ?? "none";
+		} else if (response.error !== undefined) {
+			error = String(response.error.code);
+		}
+		update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: `PERM:${outcome}:${optionId}:${error}:` } });
+		finishPrompt(pendingPermission);
+		pendingPermission = undefined;
+	}
+}
+
+if (MODE === "garbage") {
+	// Junk the client must tolerate without parsing: not JSON at all, then JSON
+	// values that are not objects.
+	process.stdout.write("this line is not json\n");
+	process.stdout.write("null\n");
+	process.stdout.write("42\n");
+	process.stdout.write('"a json string"\n');
+}
+
+// A fixture the test forgot to stop exits with the test process: when the
+// parent dies, stdin reaches EOF and the agent must not linger. Self-destroying
+// (dead-stdin) emits close, not end, so that mode is unaffected.
+process.stdin.on("end", () => process.exit(0));
+
+let buffer = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+	buffer += chunk;
+	const lines = buffer.split("\n");
+	buffer = lines.pop() ?? "";
+	for (const line of lines) {
+		if (line.trim().length === 0) continue;
+		const message = JSON.parse(line);
+		if (message.method !== undefined) handleRequest(message);
+		else handleClientResponse(message);
+	}
+});
