@@ -10,7 +10,7 @@ import "./modes/rpc/internal-bootstrap.ts";
 import "./windows-power-throttling-startup.ts";
 import "./internal-role.ts";
 import { enableStartupCompileCache } from "./compile-cache.ts";
-import { APP_NAME } from "./config.ts";
+import { APP_COMMAND } from "./config.ts";
 import { scrubBrandFromEnvironment } from "./core/brand.ts";
 import { configureHttpDispatcher } from "./core/http-dispatcher.ts";
 import { installStaleExtensionContainment } from "./core/stale-extension-containment.ts";
@@ -36,7 +36,7 @@ installEarlyInspectorVmImportRecovery();
 // A retired extension ctx must never end a print, RPC or host process either (oh-my-openagent#7114).
 installStaleExtensionContainment();
 
-process.title = APP_NAME;
+process.title = APP_COMMAND;
 // The brand has been resolved for this process; nested engine runs must not inherit it.
 scrubBrandFromEnvironment();
 process.env.PI_CODING_AGENT = "true";
