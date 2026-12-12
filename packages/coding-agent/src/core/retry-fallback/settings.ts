@@ -30,7 +30,8 @@ export interface RetrySettings {
 	fallbackRevertPolicy?: FallbackRevertPolicy;
 	/**
 	 * Let a model configuration error (a route that does not serve the model, e.g. a gateway answering `unknown provider
-	 * for model`) hop to the next chain rung when that rung is another provider or model id; default: false, the turn
+	 * for model`) hop to the next chain rung on another provider or model id, skipping the failing model's other thinking
+	 * levels; default: false, the turn
 	 * ends (senpi#4282). A caller that designates every rung itself, such as a task child, turns it on (omo#10832).
 	 */
 	modelConfigFallback?: boolean;

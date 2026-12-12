@@ -407,6 +407,7 @@ export class AgentSessionRuntime {
 					Object.entries(profile.fallbackChains).map(([key, entries]) => [key, Object.freeze([...entries])]),
 				),
 			),
+			...(profile.modelConfigFallback === undefined ? {} : { modelConfigFallback: profile.modelConfigFallback }),
 		});
 		this._launchProfile = Object.freeze({ ...(this._launchProfile ?? { cwd: this.cwd }), retryFallback });
 		applyRetryFallbackProfile(this._session.settingsManager, retryFallback);

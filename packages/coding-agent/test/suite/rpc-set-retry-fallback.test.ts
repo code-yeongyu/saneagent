@@ -22,6 +22,8 @@ import { createRpcConnectionHandler, type RpcConnectionHandler } from "../../src
 const USAGE_LIMIT = "You've hit your session limit · resets 3pm";
 const USER_SETTINGS = { retry: { enabled: true, baseDelayMs: 1, maxRetries: 0 }, defaultThinkingLevel: "off" };
 const CHILD_CHAIN = { modelFallback: true, fallbackChains: { "faux-fallback/primary": ["faux-spare/spare"] } };
+const UNKNOWN_PROVIDER =
+	'400 {"error":{"message":"unknown provider for model primary","type":"invalid_request_error"}}';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -44,11 +46,23 @@ async function singleRpcProcess(options: {
 	firstTurnGate?: Promise<void>;
 	/** Called when the first provider request reaches the gate, i.e. a turn is in flight. */
 	onFirstTurnHeld?: () => void;
+	/** The primary's failure; default: a usage limit. */
+	primaryError?: string;
+	/** The host's own `retry.modelConfigFallback`; omitted leaves it unset. */
+	hostModelConfigFallback?: boolean;
 }): Promise<SingleProcess> {
 	const dir = join(tmpdir(), `senpi-set-retry-fallback-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 	mkdirSync(dir, { recursive: true });
 	const settingsPath = join(dir, "settings.json");
-	writeFileSync(settingsPath, `${JSON.stringify(USER_SETTINGS, null, 2)}\n`);
+	const userSettings =
+		options.hostModelConfigFallback === undefined
+			? USER_SETTINGS
+			: {
+					...USER_SETTINGS,
+					retry: { ...USER_SETTINGS.retry, modelConfigFallback: options.hostModelConfigFallback },
+				};
+	writeFileSync(settingsPath, `${JSON.stringify(userSettings, null, 2)}\n`);
+	const primaryError = options.primaryError ?? USAGE_LIMIT;
 
 	const faux = registerFauxProvider({
 		api: "faux-fallback",
@@ -64,7 +78,7 @@ async function singleRpcProcess(options: {
 			await held;
 		}
 		return model.id === "primary"
-			? fauxAssistantMessage("", { stopReason: "error", errorMessage: USAGE_LIMIT })
+			? fauxAssistantMessage("", { stopReason: "error", errorMessage: primaryError })
 			: fauxAssistantMessage(`answered by ${model.id}`);
 	};
 	faux.setResponses(Array.from({ length: 12 }, () => step));
@@ -228,6 +242,32 @@ it("#given a single-process child told its chain before its first turn #when its
 	expect(child.lastAssistantText()).toBe("answered by spare");
 	expect(readFileSync(child.settingsPath)).toEqual(settingsBefore);
 }, 60_000);
+
+// senpi#8557 review: the profile's `modelConfigFallback` survives the set_retry_fallback copy, both ways.
+it.each([
+	{ profile: true, host: undefined, answer: "answered by spare" },
+	{ profile: false, host: true, answer: "unknown provider for model primary" },
+	{ profile: undefined, host: true, answer: "answered by spare" },
+])(
+	"#given a chain with modelConfigFallback $profile over host $host #when the primary's route does not serve it #then the turn ends with: $answer",
+	async ({ profile, host, answer }) => {
+		// given
+		const child = await singleRpcProcess({
+			retryFallbackCommand: true,
+			primaryError: UNKNOWN_PROVIDER,
+			...(host === undefined ? {} : { hostModelConfigFallback: host }),
+		});
+		const retryFallback = profile === undefined ? CHILD_CHAIN : { ...CHILD_CHAIN, modelConfigFallback: profile };
+		const set = await child.request({ type: "set_retry_fallback", retryFallback });
+		expect(set.success, String(set.error)).toBe(true);
+
+		// when
+		await child.request({ type: "prompt", message: "go" });
+
+		// then
+		expect(child.lastAssistantText()).toContain(answer);
+	},
+);
 
 it("#given a single-process child never told a chain #when its model hits a usage limit #then it fails cleanly with the limit, as before", async () => {
 	// given

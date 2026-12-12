@@ -14972,6 +14972,7 @@ export class AgentSession {
 				switchedFallback = await tryFallback(reason, {
 					errorMessage,
 					...(refusesProvider(message) ? { refusedProvider: message.provider } : {}),
+					...(isModelConfigFailure(message) ? { modelConfig: true } : {}),
 				});
 				if (!switchedFallback) {
 					const exhaustedChainKey = this._retryFallback.exhaustedChainKey;
