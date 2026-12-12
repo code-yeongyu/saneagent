@@ -1,7 +1,8 @@
 /**
  * The `launch-shim` role (senpi#3566, plan todo 4, Windows): started by a tool child for an explicit `detached: true`
  * launch. It starts the command outside the child's Job Object, writes `{"pid":N}` on fd 3 so the child can report
- * `command_started{breakaway:true}`, waits, and exits with the command's exit code. The shim itself stays in the job.
+ * `command_started{breakaway:true}`, waits, and exits with the command's exit code. The shim, a plain child of the tool
+ * child, is outside the job as well (senpi#4230): it only waits on a command that outlives the job by contract.
  */
 import { writeSync } from "node:fs";
 import { optOutChildPowerThrottling } from "../../../core/windows-power-throttling.ts";

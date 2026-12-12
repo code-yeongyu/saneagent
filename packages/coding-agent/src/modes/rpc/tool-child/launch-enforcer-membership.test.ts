@@ -1,5 +1,6 @@
-// senpi#3566 todo 4 (Windows half): creation-time job membership from `command_started`, and a `breakaway` that
-// contradicts the ledgered containment ends the generation as a containment violation (security contract).
+// senpi#3566 todo 4 (Windows half): job membership for the commands senpi records, and a `breakaway` that contradicts
+// the ledgered containment ends the generation as a containment violation (security contract). senpi#4230: the job
+// lets every process its members start leave silently, so a recorded command is a member only once it is assigned.
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ afterEach(async () => {
 	}
 });
 
-async function rig(confirmMember?: (pid: number) => boolean) {
+async function rig(adoptMember?: (pid: number) => void, sendAck: (launchId: string) => void = () => {}) {
 	const root = await mkdtemp(join(tmpdir(), "tlm-"));
 	const log = new LaunchLog(join(root, "launches.jsonl"));
 	roots.push({ root, log });
@@ -25,11 +26,11 @@ async function rig(confirmMember?: (pid: number) => boolean) {
 		generation: 1,
 		ledger: new DescendantsLedger(join(root, "descendants.ledger")),
 		log,
-		sendAck: () => {},
+		sendAck,
 		onViolation: (violation) => violations.push(violation),
 		leaderStart: async () => undefined,
 		setTimer: () => () => {},
-		...(confirmMember === undefined ? {} : { confirmMember }),
+		...(adoptMember === undefined ? {} : { adoptMember }),
 	});
 	const records = async () => {
 		await log.settled();
@@ -41,7 +42,7 @@ async function rig(confirmMember?: (pid: number) => boolean) {
 	return { enforcer, violations, records };
 }
 
-const launch = (launchId: string, containment: LaunchContainment): ToolChildMessageOf<"launch"> => ({
+const launch = (launchId: string, containment: LaunchContainment, pid?: number): ToolChildMessageOf<"launch"> => ({
 	type: "launch",
 	launchId,
 	jobId: "j1",
@@ -49,6 +50,7 @@ const launch = (launchId: string, containment: LaunchContainment): ToolChildMess
 	api: "cp.spawn",
 	containment,
 	lifetime: containment === "breakaway" ? "detached" : "owned",
+	...(pid === undefined ? {} : { pid, pgid: pid }),
 });
 
 const started = (
@@ -63,38 +65,46 @@ const started = (
 });
 
 describe("LaunchEnforcer and command_started", () => {
-	it("records creation-time membership for a job launch and non-membership for a breakaway one", async () => {
-		const { enforcer, violations, records } = await rig();
+	it("assigns a started job command to the job and never a breakaway one", async () => {
+		const adopted: number[] = [];
+		const { enforcer, violations, records } = await rig((pid) => adopted.push(pid));
 		await enforcer.onLaunch(launch("in-job", "job"));
 		await enforcer.onLaunch(launch("away", "breakaway"));
 		enforcer.onCommandStarted(started("in-job", { creatorInJob: true, breakaway: false }));
 		enforcer.onCommandStarted(started("away", { creatorInJob: true, breakaway: true }));
+		expect(adopted).toEqual([7000]);
 		const memberships = (await records()).filter((record) => record.type === "job_membership");
 		expect(memberships).toEqual([
-			expect.objectContaining({ launchId: "in-job", member: true, evidence: "creation" }),
-			expect.objectContaining({ launchId: "away", member: false, evidence: "creation" }),
+			expect.objectContaining({ launchId: "in-job", pid: 7000, member: true, evidence: "assigned" }),
+			expect.objectContaining({ launchId: "away", pid: 7000, member: false, evidence: "breakaway" }),
 		]);
 		expect(violations).toEqual([]);
 	});
 
-	it("adds a live listing as confirmation for a member, and records a missing listing without refuting it", async () => {
-		for (const listed of [true, false]) {
-			const { enforcer, violations, records } = await rig(() => listed);
-			await enforcer.onLaunch(launch("l", "job"));
-			enforcer.onCommandStarted(started("l", { creatorInJob: true, breakaway: false }));
-			expect((await records()).find((record) => record.type === "job_membership")).toMatchObject({
-				member: true,
-				confirmed: listed,
-			});
-			expect(violations).toEqual([]);
-		}
+	it("assigns a launch that names its process before acknowledging it", async () => {
+		const order: string[] = [];
+		const { enforcer, violations } = await rig(
+			(pid) => order.push(`adopt:${pid}`),
+			(launchId) => order.push(`ack:${launchId}`),
+		);
+		await enforcer.onLaunch(launch("pty", "own-group", 4100));
+		await enforcer.onLaunch(launch("away", "breakaway", 4200));
+		expect(order).toEqual(["adopt:4100", "ack:pty", "ack:away"]);
+		expect(violations).toEqual([]);
 	});
 
-	it("never claims membership when the creator itself was outside the job", async () => {
-		const { enforcer, records } = await rig();
+	it("records a failed assignment as non-membership with its cause, without ending the generation", async () => {
+		const { enforcer, violations, records } = await rig(() => {
+			throw new Error("tool_child_job_assign_failed: OpenProcess failed (win32 error 87)");
+		});
 		await enforcer.onLaunch(launch("l", "job"));
-		enforcer.onCommandStarted(started("l", { creatorInJob: false, breakaway: false }));
-		expect((await records()).find((record) => record.type === "job_membership")).toMatchObject({ member: false });
+		enforcer.onCommandStarted(started("l", { creatorInJob: true, breakaway: false }));
+		expect((await records()).find((record) => record.type === "job_membership")).toMatchObject({
+			member: false,
+			evidence: "assigned",
+			error: "tool_child_job_assign_failed: OpenProcess failed (win32 error 87)",
+		});
+		expect(violations).toEqual([]);
 	});
 
 	it("raises tool_child_containment_violation when breakaway contradicts the ledgered containment, both ways", async () => {

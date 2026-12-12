@@ -21,7 +21,7 @@ export function createGenerationBarrier(options: {
 	readonly channel: ToolChildChannel;
 	readonly onViolation: (violation: BarrierViolation) => void;
 	readonly holdAck?: (launchId: string) => Promise<void>;
-	readonly confirmMember?: (pid: number) => boolean;
+	readonly adoptMember?: (pid: number) => void;
 }): GenerationBarrier {
 	const controls = readTestControls(process.env);
 	const holdAck =
@@ -39,7 +39,7 @@ export function createGenerationBarrier(options: {
 		onViolation: options.onViolation,
 		leaderStart: (pid) => defaultGroupProbes.startOf(pid),
 		...(holdAck === undefined ? {} : { holdAck }),
-		...(options.confirmMember === undefined ? {} : { confirmMember: options.confirmMember }),
+		...(options.adoptMember === undefined ? {} : { adoptMember: options.adoptMember }),
 	});
 	// Test-only: with SENPI_TOOL_CHILD_TRACE=1 a control file `query-slot-<launchId>.<n>` asks the child for that launch's
 	// slot counts; the reply (`slot_state`) lands in launches.jsonl beside the launch it describes.

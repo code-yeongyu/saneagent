@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, watch } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -120,7 +120,7 @@ describe.skipIf(reason !== undefined)(`tool child job on kernel32${reason ? ` (s
 			expect(
 				records.find((record) => record.type === "job_membership"),
 				`launches.jsonl: ${JSON.stringify(records)}`,
-			).toMatchObject({ member: true, evidence: "creation" });
+			).toMatchObject({ member: true, evidence: "assigned" });
 			expect(records.some((record) => record.type === "heartbeat")).toBe(false);
 			expect(
 				processAlive(commandPid),
@@ -140,4 +140,56 @@ describe.skipIf(reason !== undefined)(`tool child job on kernel32${reason ? ` (s
 			for (const dir of dirs) await rm(dir, { recursive: true, force: true });
 		}
 	}, 60_000);
+
+	// senpi#4230: a daemon a CLI starts itself (plain CreateProcess, no breakaway) leaves the job silently and outlives the
+	// generation, while the command senpi recorded still ends with it.
+	it("lets a self-started daemon outlive the job while the recorded command ends with it", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "tdw-"));
+		const commandDir = join(dir, "command");
+		await mkdir(commandDir);
+		const client = new ToolChildClient({
+			dir,
+			cwd: dir,
+			command: { command: process.execPath, args: [roleEntry] },
+			env: { ...process.env, [TOOL_CHILD_MODULE_ROOTS_ENV]: JSON.stringify([extensionDir]) },
+		});
+		let daemonPid: number | undefined;
+		let closed = false;
+		try {
+			await client.start();
+			const started = (await client.run("module", {
+				modulePath: join(extensionDir, "win-gated.ts"),
+				export: "startDaemonizing",
+				args: { params: { dir: commandDir }, toolCallId: "t1" },
+			})) as { details: { pid: number } };
+			const commandPid = started.details.pid;
+			const log = join(dir, "launches.jsonl");
+			await fileContains(log, '"job_membership"', 10_000);
+			const pidFile = join(commandDir, "daemon.pid");
+			await writeFile(join(commandDir, "go"), "");
+			await fileContains(pidFile, "", 10_000);
+			daemonPid = Number(readFileSync(pidFile, "utf8"));
+			expect(Number.isSafeInteger(daemonPid) && processAlive(daemonPid), `daemon pid ${daemonPid}`).toBe(true);
+
+			closed = true;
+			await client.close();
+
+			expect(await goneWithin(commandPid, 3_000), `recorded command ${commandPid}`).toBe(true);
+			expect(processAlive(daemonPid), `daemon ${daemonPid} after the job closed`).toBe(true);
+			const records = (await readFile(log, "utf8"))
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as Record<string, unknown>);
+			expect(records.find((record) => record.type === "job_membership")).toMatchObject({
+				pid: commandPid,
+				member: true,
+				evidence: "assigned",
+			});
+		} finally {
+			if (!closed) await client.close();
+			if (daemonPid !== undefined && Number.isSafeInteger(daemonPid))
+				execFileSync("taskkill", ["/F", "/PID", String(daemonPid)], { stdio: "ignore" });
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
 });

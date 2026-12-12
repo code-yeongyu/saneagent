@@ -60,7 +60,9 @@ function recordedKernel(overrides: Partial<Kernel32Job> = {}) {
 }
 
 describe("WindowsJob", () => {
-	it("creates the job with KILL_ON_JOB_CLOSE and BREAKAWAY_OK in the extended limits", () => {
+	// senpi#4230: SILENT_BREAKAWAY_OK lets a daemon a CLI starts itself (plain CreateProcess) leave the job; only the
+	// processes senpi assigns stay members and die with it.
+	it("creates the job with KILL_ON_JOB_CLOSE, BREAKAWAY_OK and SILENT_BREAKAWAY_OK in the extended limits", () => {
 		const { kernel, calls, limits } = recordedKernel();
 		WindowsJob.create(kernel);
 		expect(calls).toEqual([
@@ -69,7 +71,7 @@ describe("WindowsJob", () => {
 		]);
 		const info = limits();
 		expect(info?.byteLength).toBe(144);
-		expect(new DataView((info ?? new Uint8Array(144)).buffer).getUint32(LIMIT_FLAGS_OFFSET, true)).toBe(0x2800);
+		expect(new DataView((info ?? new Uint8Array(144)).buffer).getUint32(LIMIT_FLAGS_OFFSET, true)).toBe(0x3800);
 	});
 
 	it("assigns a pid, proves it with IsProcessInJob, and closes the process handle", () => {

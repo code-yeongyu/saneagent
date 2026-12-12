@@ -1,7 +1,8 @@
 /**
  * How a tool child's whole tree is held and ended (senpi#3566, plan todo 4). POSIX: the child leads its own process
  * group, signalled as one. Windows: the child is assigned to its generation's Job Object right after spawn - before it
- * can send `hello` - and membership is confirmed with `IsProcessInJob`; ending the tree terminates the job.
+ * can send `hello` - and membership is confirmed with `IsProcessInJob`; ending the tree terminates the job. The job lets
+ * processes its members start leave silently (senpi#4230), so each command the child records is adopted explicitly.
  */
 import type { ChildProcess } from "node:child_process";
 import { TOOL_RUNTIME_UNSUPPORTED_HOST } from "../../../cli/tool-runtime.ts";
@@ -13,8 +14,8 @@ export interface ChildContainment {
 	kill(): void;
 	/** Releases the handle; the job's kill-on-close ends any member still running. */
 	close(): void;
-	/** Windows: whether a running pid is listed in the job right now (confirmation only, never a refutation). */
-	readonly isMember?: (pid: number) => boolean;
+	/** Windows: assigns a recorded command to the job, proven with `IsProcessInJob`; throws when it cannot. */
+	readonly adopt?: (pid: number) => void;
 }
 
 export interface ContainmentHost {
@@ -56,7 +57,7 @@ export function containChild(child: ChildProcess, host: ContainmentHost = DEFAUL
 		kind: "job",
 		kill: () => job.terminate(),
 		close: () => job.close(),
-		isMember: (pid) => job.memberPids().includes(pid),
+		adopt: (pid) => job.assign(pid),
 	};
 }
 

@@ -243,7 +243,7 @@ export function createGatedChildProcess(
 		fork: module.fork,
 	};
 	const posix = platform !== "win32";
-	// Windows: every command the child starts inherits its Job Object, so the containment is the job.
+	// Windows: the containment is the job; the server assigns each command whose pid `started` reports (senpi#4230).
 	const inherited = posix ? "inherited" : "job";
 	const spawn = (
 		command: string,

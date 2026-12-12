@@ -2,13 +2,15 @@
  * The Windows containment handle for one tool child generation (senpi#3566, plan todo 4): a Job Object the server
  * creates and keeps, so the child's process tree can be terminated even after the child itself is gone.
  *
- * The job is created with `KILL_ON_JOB_CLOSE | BREAKAWAY_OK`: closing the server's handle ends every member, and a
- * launch that explicitly asked to be detached can leave the job with `CREATE_BREAKAWAY_FROM_JOB`. Membership evidence
- * is creation-time (`command_started`); the process-id listing here only confirms, never refutes. kernel32 is reached
- * through `bun:ffi`, the same boundary `core/process-footprint.ts` uses; a host without it refuses `child` at startup.
+ * The job is created with `KILL_ON_JOB_CLOSE | BREAKAWAY_OK | SILENT_BREAKAWAY_OK`: closing the server's handle ends
+ * every member, a launch that explicitly asked to be detached leaves with `CREATE_BREAKAWAY_FROM_JOB`, and every other
+ * process a member starts is outside the job from creation (senpi#4230), so a daemon a CLI starts itself outlives the
+ * job. The members are exactly the processes the server assigns: the tool child and each command it records. kernel32
+ * is reached through `bun:ffi`, the same boundary `core/process-footprint.ts` uses; a host without it refuses `child`.
  */
 
 const JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0000_0800;
+const JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK = 0x0000_1000;
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x0000_2000;
 export const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9;
 const JOB_OBJECT_BASIC_PROCESS_ID_LIST_CLASS = 3;
@@ -49,7 +51,7 @@ function extendedLimitInformation(): Uint8Array {
 	const info = new Uint8Array(EXTENDED_LIMIT_INFORMATION_BYTES);
 	new DataView(info.buffer).setUint32(
 		LIMIT_FLAGS_OFFSET,
-		JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+		JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
 		true,
 	);
 	return info;

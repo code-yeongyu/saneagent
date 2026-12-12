@@ -70,11 +70,13 @@ export function installGatedBun(bun: BunLaunchGlobals, client: WorkerLaunchClien
 			const launchId = client.acquire({
 				origin: "kernel",
 				api: "bun.spawn",
-				containment: "inherited",
+				containment: posix ? "inherited" : "job",
 				lifetime: "owned",
 			});
 			client.invoke(launchId);
 			const child = real.spawn([...cmd], withCurrentEnv(opts));
+			// Windows: the job lets a member's children leave silently, so the server assigns this one by pid (senpi#4230).
+			if (!posix && child.pid !== undefined) client.started(launchId, child.pid);
 			void child.exited.then((exitCode) => client.done(launchId, { exitCode }));
 			return child;
 		}
