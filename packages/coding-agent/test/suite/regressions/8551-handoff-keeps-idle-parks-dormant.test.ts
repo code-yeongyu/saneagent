@@ -19,7 +19,7 @@ import {
 	trackSupervisor,
 } from "../../helpers/rpc-host-endpoint-scratch.ts";
 import { type OpenedSession, openWithTurn } from "../../helpers/rpc-restart-retained-support.ts";
-import { messageText } from "../../helpers/rpc-socket-host-support.ts";
+import { connectPeer, messageText } from "../../helpers/rpc-socket-host-support.ts";
 
 afterEach(sweepEndpointScratches, 180_000);
 
@@ -30,7 +30,7 @@ interface Row {
 }
 
 const IDLE_SESSIONS = 3;
-const TAKEOVER_WAIT_MS = 120_000;
+const TAKEOVER_WAIT_MS = 20_000;
 
 /** The successor's rows of `sessions`, read once its takeover has settled (no `handover` progress) and lists them all. */
 async function settledRows(socket: string, sessions: readonly OpenedSession[]): Promise<readonly Row[]> {
@@ -56,12 +56,14 @@ describe.skipIf(process.platform === "win32")("a handoff keeps idle retained ses
 		try {
 			const qa = endpointScratch("h8551", model.origin);
 			await realHost(qa, qa.legacy);
-			const opener = await JsonlPeer.connect(qa.legacy);
-			tracked.peers.push(opener);
+			const opener = await connectPeer(qa.legacy);
 			const sessions: OpenedSession[] = [];
-			for (let index = 0; index < IDLE_SESSIONS; index++)
-				sessions.push(await openWithTurn(opener, qa.cwd, `idle-${index}`));
-			opener.destroy();
+			try {
+				for (let index = 0; index < IDLE_SESSIONS; index++)
+					sessions.push(await openWithTurn(opener.peer, qa.cwd, `idle-${index}`));
+			} finally {
+				opener.socket.destroy();
+			}
 
 			const handed = await handoffHost({
 				socket: qa.legacy,
@@ -98,9 +100,12 @@ describe.skipIf(process.platform === "win32")("a handoff keeps idle retained ses
 			expect(holds.map((hold) => hold.key)).not.toContain("host-drain");
 
 			const others = (await settledRows(qa.legacy, sessions)).filter((r) => r.durableSessionId !== target.durableId);
-			expect(others.every((other) => other.dormant === true), "waking one park loaded others").toBe(true);
+			expect(
+				others.every((other) => other.dormant === true),
+				"waking one park loaded others",
+			).toBe(true);
 		} finally {
 			await model.close();
 		}
-	}, 300_000);
+	});
 });
