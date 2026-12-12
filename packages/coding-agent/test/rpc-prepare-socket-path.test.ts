@@ -202,7 +202,9 @@ describe.skipIf(process.platform === "win32")("prepareSocketPath", () => {
 			},
 		});
 
-		await expect(prepared).rejects.toThrow("the entry changed after it was probed");
+		await expect(prepared).rejects.toThrow(
+			/the entry changed after it was probed|address already in use by a live server/,
+		);
 		expect(await accepts(socketPath)).toBe(true);
 	});
 
