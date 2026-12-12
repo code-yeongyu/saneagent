@@ -7,9 +7,9 @@
  * input. It measures its own lateness instead of reading another ticker's ledger, which may not have run yet.
  * Extensions are bounded by count and by a wall-clock ceiling, so a silent peer is always refused.
  */
-export const SERVED_DEADLINE_LATE_MS = 100;
-export const SERVED_DEADLINE_MAX_EXTENSIONS = 3;
-export const SERVED_DEADLINE_CEILING_MS = 30_000;
+const SERVED_DEADLINE_LATE_MS = 100;
+const SERVED_DEADLINE_MAX_EXTENSIONS = 3;
+const SERVED_DEADLINE_CEILING_MS = 30_000;
 
 export function armServedDeadline(
 	sliceMs: number,
