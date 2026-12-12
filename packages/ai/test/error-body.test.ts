@@ -180,6 +180,33 @@ describe("normalizeProviderError", () => {
 
 		expect(norm.messageCarriesBody).toBe(true);
 	});
+
+	it("keeps a 529 overload's Retry-After", () => {
+		// Cloudflare, Anthropic and the ChatGPT Codex backend answer overload with
+		// 529 (not 503) and still carry the wait in Retry-After.
+		const error = Object.assign(new Error("529 overloaded"), {
+			status: 529,
+			headers: new Headers({ "retry-after": "25" }),
+		});
+
+		const norm = normalizeProviderError(error);
+
+		expect(norm.status).toBe(529);
+		expect(norm.retryAfterMs).toBe(25_000);
+		expect(formatProviderError(norm)).toContain("(retry-after-ms: 25000)");
+	});
+
+	it("keeps ignoring Retry-After on statuses that do not mean 'rest until then'", () => {
+		const error = Object.assign(new Error("500 upstream exploded"), {
+			status: 500,
+			headers: new Headers({ "retry-after": "25" }),
+		});
+
+		const norm = normalizeProviderError(error);
+
+		expect(norm.retryAfterMs).toBeUndefined();
+		expect(formatProviderError(norm)).not.toContain("retry-after-ms");
+	});
 });
 
 describe("formatProviderError", () => {

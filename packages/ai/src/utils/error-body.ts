@@ -155,12 +155,14 @@ function withRetryAfterMarker(message: string, retryAfterMs: number | undefined)
 }
 
 /**
- * Only 429 and 503 carry a Retry-After that means "this provider is unavailable
- * until then" (RFC 9110 section 10.2.3); the header on other statuses is not a
- * wait the fallback chain should honour.
+ * 429 and 503 carry a Retry-After that means "this provider is unavailable
+ * until then" (RFC 9110 section 10.2.3); so does 529, the non-standard
+ * overload status Cloudflare, Anthropic and the ChatGPT Codex backend answer
+ * with. The header on any other status is not a wait the fallback chain should
+ * honour.
  */
 function extractRetryAfterMs(error: SdkErrorShape, status: number | undefined): number | undefined {
-	if (status !== 429 && status !== 503) return undefined;
+	if (status !== 429 && status !== 503 && status !== 529) return undefined;
 	const headers = toHeaders(error.headers);
 	if (headers === undefined) return undefined;
 	return extract429RetryAfterMs({ status: 429, headers, bodyText: "" });
