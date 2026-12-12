@@ -4184,10 +4184,10 @@ What the host does enforce are lifecycle windows, and they only ever return memo
   `session_opened`) by `durableSessionId`. A relay that mirrors `list_sessions` (relayd keeps no session store of its
   own) therefore sees the session again unchanged. Work to resume is read from the records on disk without opening
   the session (the last 4 MiB of its session file, its `/loop` state and its pending scheduled prompts): a run the
-  stop cut, a child or background wait, a running or waiting state, the drain's hold or a held notice, a hold the
-  file does not explain, a loop that has not ended, or a scheduled prompt (senpi#7609). Anything those records cannot
-  prove idle counts as work. A session with none (done, failed, cancelled, paused, waiting only on a person's answer,
-  or held only by an unattended open or a close) is left parked instead, exactly as the idle sweep or an unload leaves
+  stop cut, a child or background wait, a running or waiting state, a held notice, a hold the file does not explain,
+  a loop that has not ended, or a scheduled prompt (senpi#7609). Anything those records cannot prove idle counts as
+  work. A session with none (done, failed, cancelled, paused, waiting only on a person's answer, or held only by an
+  unattended open, a close or a handoff drain, which holds every open session: senpi#8551) is left parked instead, exactly as the idle sweep or an unload leaves
   one, and no later generation reopens it by itself. Every such park stays listed: `list_sessions` gives it a
   `dormant: true` row with its `durableSessionId`, `sessionPath`, `retain_on_disconnect`, the name, archived and Done
   flags the host last recorded, `status: "open"`, `attachments: 0`, `activity: "idle"` and a `sessionId` handle of
@@ -4199,8 +4199,8 @@ What the host does enforce are lifecycle windows, and they only ever return memo
   naming its `durableSessionId` with a handle from another generation loads it the same way and answers with the
   session's `sessionId`. The load is an attended open. A session the restore has not reached yet is listed the same
   way from the restarted host's first `list_sessions` on, and the restore's own reopen of it keeps the listed
-  `sessionId`; a command that loads it first continues it as the restore would have (senpi#7020), while a park the
-  restore found without work is no continuation. `senpi host session <ref>` resumes a dormant row like any parked
+  `sessionId`; a command that loads it continues it as the restore would have (senpi#7020), so a park the restore
+  left parked releases the drain's hold when it loads (senpi#8551). `senpi host session <ref>` resumes a dormant row like any parked
   session (retained, unattended), so a read through the CLI loads it as before. A dormant row is not a
   session the host holds: the stop and idle checks count only loaded sessions. Not reopened: an entry whose session file is gone (a session that
   never received a message has none), an explicitly closed or reclaimed session (its entry is removed), and a session

@@ -177,7 +177,6 @@ async function handover(qa: EndpointScratch): Promise<void> {
 	if (after?.instanceId === before?.instanceId) throw new Error("handoff kept the same host instance");
 }
 
-/** Waits until the successor itself has the parked session open again, before any client attaches. */
 function canonicalPath(path: string): string {
 	try {
 		return realpathSync(path);
@@ -186,7 +185,11 @@ function canonicalPath(path: string): string {
 	}
 }
 
-async function waitForSuccessorReopen(qa: EndpointScratch, sessionPath: string): Promise<void> {
+/**
+ * Waits until the successor's takeover settled and lists the session, before any client attaches. An idle parked
+ * session stays dormant there (senpi#8551): the attach is what loads it, with the park's recorded preset.
+ */
+async function waitForSuccessorTakeover(qa: EndpointScratch, sessionPath: string): Promise<void> {
 	// The host lists canonical paths (macOS resolves /var to /private/var), so compare canonically.
 	const canonical = canonicalPath(sessionPath);
 	const deadline = Date.now() + 120_000;
@@ -198,18 +201,11 @@ async function waitForSuccessorReopen(qa: EndpointScratch, sessionPath: string):
 				type: "list_sessions",
 				include_workers: true,
 			})) as WireRecord;
-			const rows =
-				(listed.data as { sessions?: Array<{ sessionPath?: string; status?: string; dormant?: boolean }> })
-					?.sessions ?? [];
+			const data = listed.data as { sessions?: Array<{ sessionPath?: string }>; handover?: unknown } | undefined;
+			const rows = data?.sessions ?? [];
 			if (
-				rows.some(
-					(row) =>
-						row.sessionPath !== undefined &&
-						canonicalPath(row.sessionPath) === canonical &&
-						row.status === "open" &&
-						// A dormant row is listed `open` before the successor loads it (senpi#8013): only a loaded row is reopened.
-						row.dormant !== true,
-				)
+				data?.handover === undefined &&
+				rows.some((row) => row.sessionPath !== undefined && canonicalPath(row.sessionPath) === canonical)
 			)
 				return;
 		} finally {
@@ -217,7 +213,7 @@ async function waitForSuccessorReopen(qa: EndpointScratch, sessionPath: string):
 		}
 		await new Promise((resolve) => setTimeout(resolve, 250));
 	}
-	throw new Error(`the successor never reopened ${sessionPath}`);
+	throw new Error(`the successor never took over ${sessionPath}`);
 }
 
 async function parkSessionAndHandOver(
@@ -235,7 +231,7 @@ async function parkSessionAndHandOver(
 	expect(before.prompts).toBe(permissionPreset === "ask" ? 1 : 0);
 	opener.destroy();
 	await handover(qa);
-	await waitForSuccessorReopen(qa, opened.sessionPath);
+	await waitForSuccessorTakeover(qa, opened.sessionPath);
 	return { qa, sessionPath: opened.sessionPath };
 }
 

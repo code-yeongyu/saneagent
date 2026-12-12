@@ -73,9 +73,9 @@ const RESIDENTS: readonly Resident[] = [
 		],
 	},
 	{
-		name: "drain-held",
+		name: "drain-held-wake",
 		resume: true,
-		records: (id) => [holdAdded("host-drain"), lifecycle(id, 2, { state: "held" })],
+		records: (id) => [holdAdded("host-drain"), notice("n-1"), lifecycle(id, 2, { state: "held" })],
 	},
 	{
 		name: "notice-held",
@@ -89,6 +89,12 @@ const RESIDENTS: readonly Resident[] = [
 		name: "held-unattended",
 		resume: false,
 		records: (id) => [holdAdded("unattended"), lifecycle(id, 2, { state: "held" })],
+	},
+	// senpi#8551: a handoff drain holds every open session, so its hold alone is not work.
+	{
+		name: "drain-held",
+		resume: false,
+		records: (id) => [holdAdded("host-drain"), lifecycle(id, 2, { state: "held" })],
 	},
 	{
 		name: "held-closing",
