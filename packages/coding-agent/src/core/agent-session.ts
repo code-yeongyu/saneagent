@@ -98,6 +98,7 @@ import { isNonRecoverableFixedOverheadOverflow } from "@earendil-works/pi-ai/uti
 import { retryTransientCall } from "@earendil-works/pi-ai/utils/retry";
 import { extract429RetryAfterMs, parseRetryAfterMsMarker } from "@earendil-works/pi-ai/utils/retry-hint";
 import { retryBackoffDelayMs } from "@earendil-works/pi-ai/utils/retry-profile/backoff";
+import { suggestToolNames } from "@earendil-works/pi-ai/utils/tool-name-match";
 import type { ToolRuntimeKind } from "../cli/tool-runtime.ts";
 import { getAgentDir } from "../config.ts";
 import { getThemeByName, theme } from "../modes/interactive/theme/theme.ts";
@@ -2732,6 +2733,13 @@ export class AgentSession {
 			const resolvedName = resolveToolNameAlias(toolName, this._callableToolNames());
 			if (resolvedName === undefined || !this._activateLazyTool(resolvedName)) return undefined;
 			return this.agent.state.tools.find((tool) => tool.name === resolvedName);
+		};
+		this.agent.unknownToolHint = (toolName) => {
+			const suggestions = suggestToolNames(toolName, this._callableToolNames());
+			if (suggestions.length === 0) return undefined;
+			return suggestions.length === 1
+				? `Call ${suggestions[0]} by that exact name.`
+				: `Did you mean one of: ${suggestions.join(", ")}? Call it by its exact name.`;
 		};
 		this._bindToolSearchRemovedHints();
 

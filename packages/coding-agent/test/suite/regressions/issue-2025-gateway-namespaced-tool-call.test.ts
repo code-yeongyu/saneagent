@@ -68,6 +68,31 @@ describe("gateway-namespaced call to a deferred tool", () => {
 		expect(result.toolName).toBe("team_create");
 	});
 
+	it("runs a deferred MCP-named tool behind a gateway name with a stray word prefix", async () => {
+		const { harness, result } = await callDeferred(
+			deferredTool("mcp_opencua_run_steps"),
+			"mcp__hope_jeans__ensure_mcp_opencua_run_steps",
+		);
+
+		expect(result.isError).toBe(false);
+		expect(result.toolName).toBe("mcp_opencua_run_steps");
+		expect(getMessageText(result)).toContain("mcp_opencua_run_steps-ran:Seoul");
+		expect(harness.session.getActiveToolNames()).toContain("mcp_opencua_run_steps");
+	});
+
+	it("names the exact deferred tool when a destructive prefix keeps the call from resolving", async () => {
+		const { harness, result } = await callDeferred(
+			deferredTool("mcp_opencua_run_steps"),
+			"mcp__hope_jeans__delete_mcp_opencua_run_steps",
+		);
+
+		expect(result.isError).toBe(true);
+		expect(getMessageText(result)).toBe(
+			"Tool mcp__hope_jeans__delete_mcp_opencua_run_steps not found. Call mcp_opencua_run_steps by that exact name.",
+		);
+		expect(harness.session.getActiveToolNames()).not.toContain("mcp_opencua_run_steps");
+	});
+
 	it("keeps the allowLazyActivation hard stop for a namespaced call", async () => {
 		const { harness, result } = await callDeferred(deferredTool("team_create", false), "mcp__686f__team_create");
 

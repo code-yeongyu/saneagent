@@ -457,6 +457,13 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	removedToolHints?: Record<string, string>;
 
 	/**
+	 * Guidance for a tool name that is neither registered nor resolved, appended to the unknown-tool
+	 * error when no removed-tool hint matches. Hosts that know tools outside the context snapshot
+	 * (a lazy catalog) use it to name the tool the model most likely meant.
+	 */
+	unknownToolHint?: (toolName: string) => string | undefined;
+
+	/**
 	 * Called when a model names a tool absent from the current context snapshot.
 	 * Return a newly available tool to continue normal validation and execution, or
 	 * undefined to emit the existing unknown-tool result. Hosts may use this to

@@ -1285,8 +1285,8 @@ type FinalizedToolCallOutcome = AgentToolCallOutcome;
 /** The `beforeToolCall` and `afterToolCall` hooks of {@link AgentLoopConfig}. */
 export type ToolCallHooks = Pick<AgentLoopConfig, "beforeToolCall" | "afterToolCall">;
 
-/** Hooks plus the fork's removed-tool migration hints, which unknown-tool preparation reads. */
-type ToolPreparationConfig = ToolCallHooks & Pick<AgentLoopConfig, "removedToolHints">;
+/** Hooks plus the fork's removed-tool and unknown-tool hints, which unknown-tool preparation reads. */
+type ToolPreparationConfig = ToolCallHooks & Pick<AgentLoopConfig, "removedToolHints" | "unknownToolHint">;
 
 type ToolUpdateSink = (partialResult: AgentToolResult<any>) => Promise<void> | void;
 
@@ -1325,7 +1325,7 @@ async function prepareToolCall(
 	}
 
 	if (!tool) {
-		const hint = config.removedToolHints?.[toolCall.name];
+		const hint = config.removedToolHints?.[toolCall.name] ?? config.unknownToolHint?.(toolCall.name);
 		return {
 			kind: "immediate",
 			toolCall,

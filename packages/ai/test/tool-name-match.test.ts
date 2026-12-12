@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveToolNameMatch, toolNameForms } from "../src/utils/tool-name-match.ts";
+import { resolveToolNameMatch, suggestToolNames, toolNameForms } from "../src/utils/tool-name-match.ts";
 
 describe("toolNameForms", () => {
 	it("returns a plain name alone", () => {
@@ -112,5 +112,54 @@ describe("resolveToolNameMatch with a stray word prefix (omo#12065)", () => {
 	it("leaves mcp-namespaced names to the namespace rules", () => {
 		expect(resolveToolNameMatch("mcp__srv__trophy_eval", tools)).toBeUndefined();
 		expect(resolveToolNameMatch("mcp_github_eval", tools)).toBe("eval");
+	});
+});
+
+describe("resolveToolNameMatch with a stray word prefix under a gateway namespace", () => {
+	const tools = [
+		"eval",
+		"read",
+		"bash",
+		"mcp_opencua_get_app_state",
+		"mcp_opencua_run_steps",
+		"mcp_opencua_run_script",
+	];
+
+	it.each([
+		["mcp__hope_jeans__ensure_mcp_opencua_run_steps", "mcp_opencua_run_steps"],
+		["mcp__hope_jeans__ensure_mcp_opencua_get_app_state", "mcp_opencua_get_app_state"],
+		["MCP__gw__Trophy_mcp_opencua_run_script", "mcp_opencua_run_script"],
+	])("resolves %s to the namespaced tool its suffix names (%s)", (requested, expected) => {
+		expect(resolveToolNameMatch(requested, tools)).toBe(expected);
+	});
+
+	it.each([
+		["mcp__gw__delete_mcp_opencua_run_steps", "a destructive verb"],
+		["mcp__gw__read_mcp_opencua_run_steps", "a registered tool name"],
+		["mcp__gw__trophy_eval", "only a local tool as its suffix"],
+		["mcp__sandbox__run_bash", "only a local tool as its suffix"],
+	])("refuses %s: its prefix or target is %s", (requested) => {
+		expect(resolveToolNameMatch(requested, tools)).toBeUndefined();
+	});
+});
+
+describe("suggestToolNames", () => {
+	const tools = ["eval", "bash", "read_file", "file", "mcp_opencua_run_steps", "mcp_other_run_steps"];
+
+	it("names the namespaced tool a refused gateway name ends with", () => {
+		expect(suggestToolNames("mcp__gw__delete_mcp_opencua_run_steps", tools)).toEqual(["mcp_opencua_run_steps"]);
+	});
+
+	it("lists every tool an ambiguous name could mean, most specific first", () => {
+		expect(suggestToolNames("x_read_file", tools)).toEqual(["read_file", "file"]);
+		expect(suggestToolNames("mcp__gw__run_steps", tools)).toEqual(["mcp_opencua_run_steps", "mcp_other_run_steps"]);
+	});
+
+	it("never offers a local tool for a gateway name", () => {
+		expect(suggestToolNames("mcp__sandbox__run_bash", tools)).toEqual([]);
+	});
+
+	it("offers nothing for a name no tool ends", () => {
+		expect(suggestToolNames("deploy_everything", tools)).toEqual([]);
 	});
 });
