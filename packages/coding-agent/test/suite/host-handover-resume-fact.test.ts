@@ -71,13 +71,14 @@ const ROWS: ReadonlyArray<readonly [string, ResumeFacts, boolean]> = [
 	["state running", facts({ state: "running" }), true],
 	["state waiting_children", facts({ state: "waiting_children" }), true],
 	["state waiting_background", facts({ state: "waiting_background" }), true],
-	["a drain hold", facts({ state: "held" }, { holds: new Map([["host-drain", "unattended"]]) }), true],
 	["a notice not consumed", facts({ state: "held" }, { holds: unattended, unconsumedNotices: 1 }), true],
 	["a held record no hold explains", facts({ state: "held" }), true],
 	["a loop not ended", facts({ state: "done" }, { loopActive: true }), true],
 	["a pending scheduled prompt", facts({ state: "done" }, { promptScheduled: true }), true],
 	["held by an unattended open", facts({ state: "held" }, { holds: unattended }), false],
 	["held by a close", facts({ state: "held" }, { holds: new Map([["closing", "unattended"]]) }), false],
+	// senpi#8551: a handoff drain holds every open session, idle ones too.
+	["held by a handoff drain", facts({ state: "held" }, { holds: new Map([["host-drain", "unattended"]]) }), false],
 	[
 		"waiting on a question only",
 		facts({ state: "waiting_human", ...waits({ human: [humanWait(ID, "question")] }) }),

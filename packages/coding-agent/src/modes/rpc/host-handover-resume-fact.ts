@@ -8,7 +8,6 @@ import { open } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { readLoopState } from "../../core/extensions/builtin/loop/store.ts";
 import { listScheduledJobs, scheduleDir } from "../../core/extensions/builtin/schedule/store.ts";
-import { HOST_DRAIN_HOLD_KEY } from "../../core/host-restart-continuation.ts";
 import { type LifecycleRecord, readLifecycleRecord } from "../../core/lifecycle-record.ts";
 import { parseSessionEntryLine } from "../../core/session-entry-file.ts";
 import { isRecord } from "../../core/work-custody-record.ts";
@@ -49,9 +48,10 @@ export function lifecycleNeedsResume(facts: ResumeFacts): boolean {
 	)
 		return true;
 	if (RESUMING_STATES.has(record.state)) return true;
-	if (facts.holds.has(HOST_DRAIN_HOLD_KEY) || facts.unconsumedNotices > 0) return true;
-	// The window can miss an older hold: a `held` it does not explain is doubt. Every unattended-kind key but the
-	// drain's (an unattended open, a close) explains it.
+	// A handoff drain holds every open session (senpi#8551), so its hold is no work by itself: a wake it held is a notice.
+	if (facts.unconsumedNotices > 0) return true;
+	// The window can miss an older hold: a `held` it does not explain is doubt. Every unattended-kind key (an unattended
+	// open, a close, a drain) explains it.
 	if (record.state === "held" && ![...facts.holds.values()].some((kind) => kind === "unattended")) return true;
 	return facts.loopActive || facts.promptScheduled;
 }
