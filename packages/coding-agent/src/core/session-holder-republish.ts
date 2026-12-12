@@ -36,6 +36,11 @@ async function readIfPresent(record: string): Promise<string | undefined> {
 	});
 }
 
+/** The session's write-fence token; empty for a session never taken over, as `readSessionFence` reads it. */
+async function fenceToken(sessionFile: string): Promise<string> {
+	return (await readIfPresent(sessionFenceFile(sessionFile)))?.trim() ?? "";
+}
+
 /** Creates `path` when missing; false when its parent is gone. Never creates the parent. */
 async function ensureDir(path: string): Promise<boolean> {
 	try {
@@ -94,7 +99,7 @@ async function repairOne(record: string, held: HeldRecord): Promise<boolean> {
 		if (content !== held.identity) stopKeepingHolderRecord(record);
 		return false;
 	}
-	if ((await readIfPresent(sessionFenceFile(held.sessionFile)))?.trim() !== (await held.fence)) {
+	if ((await fenceToken(held.sessionFile)) !== (await held.fence)) {
 		stopKeepingHolderRecord(record);
 		return false;
 	}
@@ -141,10 +146,7 @@ function watchPath(path: string, record: string, filter?: (name: string | null) 
 /** Keeps `record` published while this process holds `sessionFile`, with `identity` as its content. */
 export function keepHolderRecordPublished(record: string, identity: string, sessionFile: string): void {
 	const holderDir = dirname(record);
-	const fence = readIfPresent(sessionFenceFile(sessionFile)).then(
-		(token) => token?.trim() ?? "",
-		() => "",
-	);
+	const fence = fenceToken(sessionFile).catch(() => "");
 	heldRecords.set(record, { holderDir, identity, sessionFile, fence });
 	watchPath(holderDir, record);
 	// A removal of the whole `session-holders` tree takes the holder directory's own watch with it.
