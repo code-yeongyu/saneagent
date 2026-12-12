@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 	fsWatch: vi.fn(),
 	rename: vi.fn(),
 	ownerWrites: [] as string[],
+	ownerReadError: undefined as NodeJS.ErrnoException | undefined,
 	delay: vi.fn(),
 	realWatch: undefined as unknown as typeof fs.watch,
 	realRename: undefined as unknown as typeof import("node:fs/promises").rename,
@@ -43,7 +44,19 @@ vi.mock("node:fs", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs")>();
 	mocks.realWatch = actual.watch;
 	mocks.fsWatch.mockImplementation(actual.watch);
-	return { ...actual, watch: mocks.fsWatch };
+	// Fails only the owner-token read, with whatever error the test sets.
+	const failsOwnerRead = (file: unknown) => mocks.ownerReadError !== undefined && String(file).endsWith(".lock.owner");
+	const readFile = ((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+		if (!failsOwnerRead(file)) return (actual.readFile as (...args: unknown[]) => void)(file, ...rest);
+		const error = mocks.ownerReadError;
+		const callback = rest.at(-1) as (error: NodeJS.ErrnoException | undefined) => void;
+		queueMicrotask(() => callback(error));
+	}) as typeof actual.readFile;
+	const readFileSync = ((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+		if (failsOwnerRead(file)) throw mocks.ownerReadError;
+		return (actual.readFileSync as (...args: unknown[]) => unknown)(file, ...rest);
+	}) as typeof actual.readFileSync;
+	return { ...actual, watch: mocks.fsWatch, readFile, readFileSync };
 });
 
 let root: string;
@@ -58,6 +71,7 @@ beforeEach(() => {
 	mocks.rename.mockReset().mockImplementation(mocks.realRename);
 	mocks.delay.mockReset().mockResolvedValue(undefined);
 	mocks.ownerWrites.length = 0;
+	mocks.ownerReadError = undefined;
 	root = fs.mkdtempSync(join(tmpdir(), "senpi-3796-store-"));
 });
 afterEach(() => {
@@ -265,6 +279,53 @@ it("leaves the next writer's lock in place when it was taken over before its rel
 	await addGrant(path, identity, label, ["ODD_DSN"]);
 	expect(fs.statSync(lockDir).isDirectory()).toBe(true);
 	expect(fs.readFileSync(`${lockDir}.owner`, "utf8")).toBe("next-writer");
+});
+
+// A failed owner-token read other than ENOENT proves nothing about who holds the lock, so neither removal path may go
+// ahead on it: release keeps the lock and surfaces the error, and the exit-time removal keeps it too.
+const unreadable = () => Object.assign(new Error("synthetic owner read failure"), { code: "EIO" });
+
+it("keeps the lock and surfaces the error when the owner token cannot be read at release", async () => {
+	const path = resolveGrantsStorePath(root);
+	const lockDir = `${path}.lock`;
+	const error = unreadable();
+	mocks.rename.mockImplementationOnce(async (from: string, to: string) => {
+		mocks.ownerReadError = error;
+		return mocks.realRename(from, to);
+	});
+	await expect(addGrant(path, identity, label, ["ODD_DSN"])).rejects.toBe(error);
+	expect(fs.statSync(lockDir).isDirectory()).toBe(true);
+	expect(fs.existsSync(`${lockDir}.owner`)).toBe(true);
+});
+
+it("keeps the lock when the owner token cannot be read at exit-time removal", async () => {
+	const path = resolveGrantsStorePath(root);
+	const lockDir = `${path}.lock`;
+	const error = unreadable();
+	const realLock = lockfile.lock;
+	let lockFs: typeof fs | undefined;
+	vi.spyOn(lockfile, "lock").mockImplementation(async (file, options) => {
+		lockFs = (options as { fs?: typeof fs } | undefined)?.fs;
+		return realLock(file, options);
+	});
+	let exitRemoval: unknown;
+	// The library's exit handler calls rmdirSync on every lock it holds; run it while this writer holds the lock.
+	mocks.rename.mockImplementationOnce(async (from: string, to: string) => {
+		mocks.ownerReadError = error;
+		try {
+			lockFs?.rmdirSync(lockDir);
+		} catch (thrown) {
+			exitRemoval = thrown;
+		}
+		expect(fs.statSync(lockDir).isDirectory()).toBe(true);
+		expect(fs.existsSync(`${lockDir}.owner`)).toBe(true);
+		mocks.ownerReadError = undefined;
+		return mocks.realRename(from, to);
+	});
+	await addGrant(path, identity, label, ["ODD_DSN"]);
+	expect(lockFs).toBeDefined();
+	expect(exitRemoval).toBe(error);
+	expect(fs.readdirSync(root)).toEqual(["mcp-env-grants.json"]);
 });
 
 it("polls latest state and conservatively invalidates skipped revoke/regrant and recreation", async () => {
