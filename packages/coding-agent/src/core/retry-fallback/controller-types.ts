@@ -38,6 +38,8 @@ export interface FallbackSettings {
 	modelFallback: boolean;
 	chains: Readonly<Record<string, readonly string[]>>;
 	revertPolicy: FallbackRevertPolicy;
+	/** `retry.modelConfigFallback`; absent means off. */
+	modelConfigFallback?: boolean;
 }
 
 export interface RetryFallbackControllerDeps {

@@ -4812,6 +4812,10 @@ export class AgentSession {
 					});
 				}
 			}
+			// Reported whether or not a fallback hop then handled the turn: the route still does not serve the model.
+			if (msg.errorCause?.type === "model_config") {
+				this._modelConfigErrors.report(msg, this.sessionManager.getSessionId());
+			}
 			if (retryOutcome === "continued") {
 				this._abortProvenance.closeAgentEndBoundary();
 				return;
@@ -4851,9 +4855,6 @@ export class AgentSession {
 				retryableFailureAwaitingDrain = msg;
 			}
 
-			if (retryOutcome === "not-handled" && msg.errorCause?.type === "model_config") {
-				this._modelConfigErrors.report(msg, this.sessionManager.getSessionId());
-			}
 			if (retryOutcome === "not-handled" && cursorQuotaRe && msg.errorMessage) {
 				msg.errorMessage = `${msg.errorMessage} (likely provider usage/quota exhaustion: conversation is well below the model context window)`;
 			}
@@ -14667,12 +14668,14 @@ export class AgentSession {
 		);
 	}
 
+	/** A model configuration error hops only when `retry.modelConfigFallback` allows it (senpi#4282, omo#10832). */
 	private _isHardErrorFallbackEligible(message: AssistantMessage): boolean {
 		return (
 			!message.errorMessage?.startsWith(TURN_RETRY_SUPPRESSION_PREFIX) &&
 			!this._isLocalFailure(message) &&
 			!this._isRequiredCompactionError(message) &&
-			!isModelConfigFailure(message) &&
+			(!isModelConfigFailure(message) ||
+				this._retryFallback.canHopModelConfigFailure(refusesProvider(message) ? message.provider : undefined)) &&
 			!this._isClaudeSdkAuthMissError(message) &&
 			!this._isClaudeSdkSameModelRemintError(message) &&
 			message.stopReason === "error" &&

@@ -153,6 +153,18 @@ export class RetryFallbackController {
 	}
 
 	/**
+	 * Whether a model configuration error may hop: only with `retry.modelConfigFallback` on, and only onto a rung that
+	 * is another provider or another model id. The same model at another thinking level would fail the same way.
+	 */
+	canHopModelConfigFailure(refusedProvider?: string): boolean {
+		if (!this.deps.getSettings().modelConfigFallback) return false;
+		const current = this.deps.getCurrentSelector();
+		const candidate = this.nextCandidate(false, false, refusedProvider);
+		if (!current || !candidate) return false;
+		return candidate.model.provider !== current.model.provider || candidate.model.id !== current.model.id;
+	}
+
+	/**
 	 * Whether a chain exists for the current model at all, regardless of whether
 	 * a candidate is usable right now. `canTryFallback()` answers the latter and
 	 * goes false on cooldown or exhaustion, so it cannot tell a UI "you never
