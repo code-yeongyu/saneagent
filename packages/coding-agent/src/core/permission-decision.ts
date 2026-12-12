@@ -3,7 +3,7 @@ import { parsePermissionPresetName } from "./extensions/builtin/permission-syste
 import { registerDecisionPresetOverride } from "./extensions/builtin/permission-system/preset-registry.ts";
 import type { PermissionPresetName } from "./extensions/builtin/permission-system/types.ts";
 import type { SessionManager } from "./session-manager.ts";
-import { decidingTurnIsDelegated } from "./turn-origin.ts";
+import { decidingTurnIsDelegated, recordIsDelegated } from "./turn-origin.ts";
 
 type DecisionSessionManager = Pick<SessionManager, "getHeader" | "getSessionId">;
 
@@ -53,8 +53,11 @@ const decisionSessions = realmRegistry(
 	},
 	(value): value is DecisionSessions => hasFunctions(value, ["bind", "release", "get"]),
 );
-/** The record this copy bound for each session manager, so only this copy's binder releases it. */
-const boundRecords = new WeakMap<DecisionSessionManager, DecisionRecord>();
+/** The record (and its session) this copy bound for each session manager, so only this copy's binder releases it. */
+const boundRecords = new WeakMap<
+	DecisionSessionManager,
+	{ readonly record: DecisionRecord; readonly session: DecisionSession }
+>();
 
 /**
  * Binds the remote approval-mode rule to one live session, evaluated at EACH gated decision:
@@ -71,16 +74,28 @@ export function bindDecisionPreset(session: DecisionSession): void {
 	const record: DecisionRecord = Object.freeze({
 		effectivePreset: (visitedIds: readonly string[]) => effectivePresetOf(session, visitedIds),
 	});
-	boundRecords.set(session.sessionManager, record);
+	boundRecords.set(session.sessionManager, { record, session });
 	decisionSessions.bind(session.sessionManager.getSessionId(), record);
 	registerDecisionPresetOverride(session.sessionManager, () => decisionPreset(session, []));
 }
 
 export function releaseDecisionPreset(sessionManager: DecisionSessionManager): void {
-	const record = boundRecords.get(sessionManager);
-	if (record === undefined) return;
+	const bound = boundRecords.get(sessionManager);
+	if (bound === undefined) return;
 	boundRecords.delete(sessionManager);
-	decisionSessions.release(sessionManager.getSessionId(), record);
+	decisionSessions.release(sessionManager.getSessionId(), bound.record);
+}
+
+/**
+ * The preset the record being handled must be decided on, by rule 2 above for its own origin rather than the session's
+ * current turn: `undefined` when the live preset applies (a local record, a session a client named a mode for, or a
+ * session this copy has not bound or that is no longer the live one under its id).
+ */
+export function recordDecisionPreset(sessionManager: DecisionSessionManager): PermissionPresetName | undefined {
+	if (!recordIsDelegated()) return undefined;
+	const bound = boundRecords.get(sessionManager);
+	if (bound === undefined || decisionSessions.get(sessionManager.getSessionId()) !== bound.record) return undefined;
+	return bound.session.namedPreset() === undefined ? delegatedPreset(bound.session) : undefined;
 }
 
 function decisionPreset(session: DecisionSession, visitedIds: readonly string[]): PermissionPresetName | undefined {

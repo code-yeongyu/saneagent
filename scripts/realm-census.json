@@ -9758,6 +9758,22 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/project-setting-policy.ts#ALLOWLIST": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/project-setting-policy.ts#MARKDOWN_FIELDS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/project-setting-policy.ts#RESERVED_KEYS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/project-setting-policy.ts#thinkingLevel": {
+			"class": "constant",
+			"reason": "value computed or aliased at load; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/session-move-commands.ts#CORE_STEPS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
