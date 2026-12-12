@@ -54,18 +54,35 @@ async function ensureDir(path: string): Promise<boolean> {
 	}
 }
 
+/** Whether a takeover advanced the session's write fence since this hold published its record. */
+async function revoked({ sessionFile, fence }: HeldRecord): Promise<boolean> {
+	return (await fenceToken(sessionFile)) !== (await fence);
+}
+
 /**
  * Writes `record` back. The holder directories are created again when the whole `session-holders` tree went, one level
  * at a time and never the session's own directory: a session whose directory was removed is gone, never this process's
  * to bring back.
  */
-async function putBack(record: string, { holderDir, identity }: HeldRecord): Promise<boolean> {
+async function putBack(record: string, held: HeldRecord): Promise<boolean> {
+	const { holderDir, identity } = held;
 	if (!(await ensureDir(holdersRootOf(holderDir))) || !(await ensureDir(holderDir))) return false;
 	const temp = `${record}.${randomUUID().slice(0, 8)}.tmp`;
 	await writeFile(temp, identity);
 	await rename(temp, record);
 	// Released while this write was in flight: the record must not outlive its hold.
 	if (!heldRecords.has(record)) await unlink(record).catch(() => {});
+	// Revoked while this write was in flight (review of senpi#8520): a takeover that advanced the fence after the check
+	// in `repairOne` may already have finished, so the rename above resurrected a record it removed. A takeover advances
+	// the fence before it removes a record (`liveHolders`), so a fence still unchanged here means any takeover's removal
+	// comes after this rename and takes the record with it; a moved fence means this write is withdrawn.
+	if (await revoked(held)) {
+		stopKeepingHolderRecord(record);
+		await unlink(record).catch((cause: unknown) => {
+			if (errorCode(cause) !== "ENOENT") throw cause;
+		});
+		return false;
+	}
 	return true;
 }
 
@@ -99,7 +116,7 @@ async function repairOne(record: string, held: HeldRecord): Promise<boolean> {
 		if (content !== held.identity) stopKeepingHolderRecord(record);
 		return false;
 	}
-	if ((await fenceToken(held.sessionFile)) !== (await held.fence)) {
+	if (await revoked(held)) {
 		stopKeepingHolderRecord(record);
 		return false;
 	}
