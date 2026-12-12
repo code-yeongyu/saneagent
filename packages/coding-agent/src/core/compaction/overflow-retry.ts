@@ -44,13 +44,14 @@ export function cjkExtraChars(text: string): number {
 
 /**
  * Request-sizing estimate: the shared chars/4 estimate plus a CJK density
- * correction. JSON serialization carries every content field, so CJK runs are
- * counted wherever they appear (text, tool arguments, outputs, summaries).
+ * correction. The serialization carries every content field except image
+ * payloads (base64, which holds no CJK), so CJK runs are counted wherever they
+ * appear (text, tool arguments, outputs, summaries).
  *
- * Cached per message object with the same JSON-text key as `estimateTokens`
- * (senpi#2525): the emergency-prune path estimates the whole context every turn,
- * and an unchanged message must not pay for another CJK scan. The key is the
- * serialization the scan needs anyway, so a miss costs nothing extra.
+ * Cached per message object with the same key as `estimateTokens` (senpi#2525):
+ * the emergency-prune path estimates the whole context every turn, and an
+ * unchanged message must not pay for another CJK scan. The key is derived from
+ * the serialization the scan needs anyway, so a miss costs only its digest.
  */
 function estimateWireTokens(message: AgentMessage): number {
 	const serialized = serializeForEstimate(message);

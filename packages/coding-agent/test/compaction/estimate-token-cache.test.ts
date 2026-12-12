@@ -1,7 +1,13 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+	fauxAssistantMessage,
+	fauxToolCall,
+	type ImageContent,
+	type TextContent,
+	type ToolResultMessage,
+} from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
-import { markTransientMessage } from "../../src/core/compaction/estimate-cache-key.ts";
+import { markTransientMessage, serializeForEstimate } from "../../src/core/compaction/estimate-cache-key.ts";
 import { estimateTokens } from "../../src/core/compaction/index.ts";
 import { estimateTotalTokens } from "../../src/core/compaction/overflow-retry.ts";
 import { ResidentStringStore } from "../../src/core/session-resident-store.ts";
@@ -24,6 +30,31 @@ function firstBlock(message: AgentMessage): { text: string } {
 function cjk(chars: number): string {
 	return "\u6f22\u5b57".repeat(Math.ceil(chars / 2)).slice(0, chars);
 }
+
+function image(payloadChars: number): ImageContent {
+	return { type: "image", mimeType: "image/png", data: "iVBORw0K".repeat(payloadChars / 8) };
+}
+
+function text(value: string): TextContent {
+	return { type: "text", text: value };
+}
+
+function imageResult(content: (TextContent | ImageContent)[]): ToolResultMessage {
+	return { role: "toolResult", toolCallId: "call-img", toolName: "eval", content, isError: false, timestamp: 1 };
+}
+
+type BlockContent = (TextContent | ImageContent)[];
+
+/**
+ * Every message role whose content can carry an image block (`messages.ts`, pi-ai `UserMessage`/`ToolResultMessage`),
+ * with what one image adds to `estimateTokens`: a fixed 4,800 chars, except a configuration update, which counts 0.
+ */
+const imageBearingMessages: [string, number, (content: BlockContent) => AgentMessage][] = [
+	["toolResult", 1200, imageResult],
+	["user", 1200, (content) => ({ role: "user", content, timestamp: 1 })],
+	["custom", 1200, (content) => ({ role: "custom", customType: "probe", content, display: true, timestamp: 1 })],
+	["configurationUpdate", 0, (content) => ({ role: "configurationUpdate", content, effort: "high", timestamp: 1 })],
+];
 
 describe("per-message token estimate cache (senpi#2525)", () => {
 	it("returns the same estimate for an unchanged message, and for a fresh equal copy", () => {
@@ -96,6 +127,58 @@ describe("per-message token estimate cache (senpi#2525)", () => {
 
 		store.materializeInPlace(message);
 		expect(estimateTokens(message)).toBe(baseline);
+	});
+
+	// senpi#8494: keying a screenshot must not serialize and hash its base64 on every estimate pass.
+	it.each(imageBearingMessages)(
+		"keys an image-bearing %s message without its image payload: the key input and both estimates ignore payload size",
+		(_role, imageTokens, build) => {
+			const small = build([text(cjk(400)), image(1024)]);
+			const large = build([text(cjk(400)), image(3_000_000)]);
+			// Without image blocks the message serializes exactly as before the fix: an oracle independent of it.
+			const withoutImage = build([text(cjk(400))]);
+
+			expect(serializeForEstimate(withoutImage)).toBe(JSON.stringify(withoutImage));
+			expect(serializeForEstimate(large)).toBe(serializeForEstimate(small));
+			expect(estimateTokens(large)).toBe(estimateTokens(withoutImage) + imageTokens);
+			expect(estimateTotalTokens([large])).toBe(estimateTotalTokens([withoutImage]) + imageTokens);
+		},
+	);
+
+	// senpi#8494: a message read back from a session file may hold a block that is not an object (here null);
+	// it must key exactly as before, or the wire estimate loses its CJK correction.
+	it("keys a replayed message holding a null content block exactly as JSON.stringify does", () => {
+		const message: AgentMessage = JSON.parse(
+			JSON.stringify({ role: "configurationUpdate", content: [null, text(cjk(2))], effort: "high", timestamp: 1 }),
+		);
+
+		expect(serializeForEstimate(message)).toBe(JSON.stringify(message));
+		expect(estimateTotalTokens([message])).toBeGreaterThan(estimateTokens(message));
+	});
+
+	// senpi#8494: the payload-free key still carries every field the estimators read.
+	it("re-estimates an image-bearing message whose text changes in place", () => {
+		const block = text(prose(4000));
+		const message = imageResult([block, image(4096)]);
+		const before = estimateTokens(message);
+		const beforeWire = estimateTotalTokens([message]);
+
+		block.text = prose(1000);
+
+		expect(estimateTokens(message)).toBe(before - 750);
+		expect(estimateTotalTokens([message])).toBe(beforeWire - 750);
+	});
+
+	// senpi#8494: dropping the payload must not drop the block, which the estimate counts.
+	it("re-estimates when an image block is added in place", () => {
+		const message = imageResult([text(prose(400)), image(4096)]);
+		const before = estimateTokens(message);
+		const beforeWire = estimateTotalTokens([message]);
+
+		message.content.push(image(4096));
+
+		expect(estimateTokens(message)).toBe(before + 1200);
+		expect(estimateTotalTokens([message])).toBe(beforeWire + 1200);
 	});
 
 	it("estimates a per-turn clone correctly, including after an in-place change (the uncached M1 path)", () => {
