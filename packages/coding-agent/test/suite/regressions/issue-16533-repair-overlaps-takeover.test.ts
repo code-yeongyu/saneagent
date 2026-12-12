@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readdirSync, unlinkSync } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { republishLostHolderRecords } from "../../../src/core/session-holder-republish.ts";
 import { holdSessionFile, liveSessionHolders } from "../../../src/core/session-holders.ts";
 import { getDefaultSessionDir } from "../../../src/core/session-manager.ts";
@@ -21,25 +23,29 @@ import {
 // dd9c9c96b2, P1): the put-back read the old fence, then the takeover advanced it and finished reclaiming, then the
 // put-back's rename restored the revoked record. The put-back's temporary-record write pauses on a barrier so the
 // takeover (another process: a holder never judges its own pid unproven) completes between its fence check and rename.
-const publication = vi.hoisted(() => ({
-	record: undefined as string | undefined,
-	reached: Promise.withResolvers<void>(),
-	resume: Promise.withResolvers<void>(),
-}));
-vi.mock("node:fs/promises", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("node:fs/promises")>();
-	const writeFile: typeof actual.writeFile = async (path, ...rest) => {
-		if (publication.record !== undefined && String(path).startsWith(`${publication.record}.`)) {
-			publication.reached.resolve();
-			await publication.resume.promise;
+// The barrier patches the builtin itself, whose ESM bindings the module under test reads, so no module mock replaces
+// the real file system.
+const writeFileOriginal = fsPromises.writeFile;
+function pausePublicationOf(record: string): { readonly reached: Promise<void>; resume(): void } {
+	const reached = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	const paused: typeof writeFileOriginal = async (path, ...rest) => {
+		if (String(path).startsWith(`${record}.`)) {
+			reached.resolve();
+			await resume.promise;
 		}
-		return actual.writeFile(path, ...rest);
+		return writeFileOriginal(path, ...rest);
 	};
-	return { ...actual, default: { ...actual, writeFile }, writeFile };
-});
-
+	fsPromises.writeFile = paused;
+	syncBuiltinESMExports();
+	return { reached: reached.promise, resume: () => resume.resolve() };
+}
 beforeEach(isolateAgentDir);
-afterEach(cleanupIssue2184);
+afterEach(() => {
+	fsPromises.writeFile = writeFileOriginal;
+	syncBuiltinESMExports();
+	cleanupIssue2184();
+});
 
 function nextLine(stream: NodeJS.ReadableStream): Promise<string> {
 	return once(stream, "data", { signal: AbortSignal.timeout(10_000) }).then(([chunk]) => String(chunk).trim());
@@ -68,20 +74,19 @@ it("never restores a record a takeover revoked while the put-back was publishing
 	try {
 		expect(await nextLine(takeover.stdout)).toBe("INSPECTED");
 		unlinkSync(record);
-		publication.record = record;
+		const publication = pausePublicationOf(record);
 		const repair = republishLostHolderRecords();
-		await publication.reached.promise;
+		await publication.reached;
 
 		takeover.stdin.write("go\n");
 		expect(await nextLine(takeover.stdout)).toBe("HOLDERS []");
 		expect(readSessionFence(sessionFile)).not.toBe(fenceBefore);
-		publication.resume.resolve();
+		publication.resume();
 
 		expect(await repair).toBe(0);
 		expect(existsSync(record)).toBe(false);
 		expect(await liveSessionHolders(sessionFile, SESSION_ID)).toEqual([]);
 	} finally {
-		publication.resume.resolve();
 		takeover.kill();
 		await exited;
 		hold.release();
