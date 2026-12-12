@@ -15,6 +15,7 @@ import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { getKeybindings, KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "../src/keybindings.ts";
 import {
+	cropKittyImageLine,
 	encodeKitty,
 	hyperlink,
 	registerKittyImageMetadata,
@@ -23,7 +24,7 @@ import {
 } from "../src/terminal-image.ts";
 import type { TuiMouseEvent } from "../src/tui.ts";
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
-import { stripTerminalSequences, visibleWidth } from "../src/utils.ts";
+import { getOsc8LinkAtColumn, stripTerminalSequences, visibleWidth } from "../src/utils.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
 const OSC133_ZONE_START = "\x1b]133;A\x07";
@@ -1045,6 +1046,325 @@ describe("TuiAltScreen", () => {
 				terminal.events.slice(eventCount).some((event) => event.type === "write" && event.data.includes("\x1b[2J")),
 			);
 			tui.stop();
+		} finally {
+			resetCapabilitiesCache();
+		}
+	});
+
+	// Regression for senpi#6968: covered rows must be written before Kitty placements.
+	it("places Kitty images after writing covered rows", async () => {
+		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+		const terminal = new RecordingTerminal(20, 3);
+		const tui = new TuiAltScreen(terminal);
+		try {
+			const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII=";
+			const image = encodeKitty(png, { columns: 2, rows: 2, imageId: 69681, moveCursor: false });
+			tui.addChild({
+				render: () => [`left ${image}\x1b[31mright\x1b[0m`, "covered", "outside"],
+				invalidate: () => {},
+			});
+			tui.start();
+			tui.renderNow();
+			await terminal.flush();
+			const frame = terminal.events.find((event) => event.type === "write" && event.data.includes("covered"));
+			assert.ok(frame?.type === "write");
+			assert.ok(frame.data.includes("left "));
+			assert.ok(frame.data.includes("\x1b[31mright\x1b[0m"));
+			assert.ok(frame.data.includes("\x1b_Ga=T"));
+			assert.ok(frame.data.includes("C=1"));
+			assert.ok(terminal.getViewport().some((line) => line.includes("left right")));
+			assert.ok(frame.data.indexOf("\x1b_Ga=T") > frame.data.indexOf("covered"));
+			assert.ok(
+				frame.data.indexOf("\x1b_Ga=T") > frame.data.indexOf("right"),
+				"same-row suffix must be written before the stationary Kitty placement",
+			);
+		} finally {
+			tui.stop();
+			resetCapabilitiesCache();
+		}
+	});
+
+	it("places a partial-width composed Image after its row padding and sibling text", async () => {
+		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+		const terminal = new RecordingTerminal(30, 3);
+		const tui = new TuiAltScreen(terminal);
+		const image = new Image(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII=",
+			"image/png",
+			{ fallbackColor: (value) => value },
+			{ imageId: 69691 },
+			{ widthPx: 20, heightPx: 20 },
+		);
+		tui.setLayoutRoot(
+			new VStack([
+				{ component: new Text("header", 0, 0), basis: 1 },
+				{
+					component: new HStack([
+						{ component: image, basis: 10 },
+						{ component: new Text("sibling", 0, 0), basis: 20 },
+					]),
+					basis: 2,
+				},
+			]),
+		);
+		try {
+			tui.start();
+			tui.renderNow();
+			await terminal.flush();
+			const frame = terminal.events.find((event) => event.type === "write" && event.data.includes("sibling"));
+			assert.ok(frame?.type === "write");
+			assert.ok(frame.data.includes("\x1b]8;;\x07"), "layout emits the segment hyperlink reset");
+			assert.ok(frame.data.includes("C=1"));
+			assert.ok(terminal.getViewport().some((line) => line.includes("sibling")));
+			const row = tui.getScreenLines()[1] ?? "";
+			const transfer = /\x1b_G[^\x1b]*\x1b\\/.exec(row);
+			assert.ok(transfer);
+			const rowText = row.slice(0, transfer.index) + row.slice(transfer.index + transfer[0].length);
+			assert.ok(stripTerminalSequences(rowText).endsWith(" "), "the composed row contains trailing padding");
+			assert.ok(frame.data.includes(`\x1b[2;1H${rowText}`), "all row bytes are emitted together before placement");
+			assert.ok(frame.data.indexOf(rowText) < frame.data.indexOf("\x1b_Ga=T"));
+			assert.ok(
+				frame.data.indexOf("\x1b_Ga=T") > frame.data.lastIndexOf("sibling"),
+				"composed row text and padding must precede the image placement",
+			);
+		} finally {
+			tui.stop();
+			resetCapabilitiesCache();
+		}
+	});
+
+	it("preserves composed hyperlinks and clipped chunked Kitty placements on cache reuse", async () => {
+		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+		const terminal = new RecordingTerminal(30, 2);
+		const tui = new TuiAltScreen(terminal);
+		const image = new Image(
+			"A".repeat(9000),
+			"image/png",
+			{ fallbackColor: (value) => value },
+			{ imageId: 69692, maxHeightCells: 8 },
+			{ widthPx: 100, heightPx: 100 },
+		);
+		const header = new Text("header", 0, 0);
+		const bel = "\x1b]8;id=bel;https://example.com/bel\x07";
+		const st = "\x1b]8;id=st;https://example.com/st\x1b\\";
+		const sibling = new Text(`${bel}\x1b[31mBEL\x1b[0m\x1b]8;;\x07 ${st}ST\x1b]8;;\x1b\\ tail`, 0, 0);
+		tui.setLayoutRoot(
+			new VStack([
+				{ component: header, basis: 1 },
+				{
+					component: new HStack([
+						{ component: new Text("\x1b]8;;https://example.com/left\x1b\\left\x1b]8;;\x1b\\", 0, 0), basis: 5 },
+						{ component: image, basis: 10 },
+						{ component: sibling, basis: 15 },
+					]),
+					basis: 1,
+				},
+			]),
+		);
+		const writesSince = (index: number) =>
+			terminal.events
+				.slice(index)
+				.filter((event): event is { type: "write"; data: string } => event.type === "write")
+				.map((event) => event.data)
+				.join("");
+		try {
+			tui.start();
+			tui.renderNow();
+			await terminal.flush();
+			const initial = writesSince(0);
+			const row = tui.getScreenLines()[1] ?? "";
+			const transfer = /(?:\x1b_G[^\x1b]*\x1b\\)+/.exec(row);
+			assert.ok(transfer);
+			const rowText = row.slice(0, transfer.index) + row.slice(transfer.index + transfer[0].length);
+			const plain = stripTerminalSequences(rowText);
+			assert.ok(transfer[0].includes("m=1") && transfer[0].includes("\x1b_Gm=0;"));
+			assert.ok(transfer[0].includes(",r=1"), "the partial-height image is clipped to one row");
+			assert.ok(initial.includes(`\x1b[2;6H${transfer[0]}`), "all clipped chunks retain their image anchor");
+			assert.ok(initial.includes(`\x1b[2;1H${rowText}`), "composed text and OSC bytes remain unchanged");
+			assert.ok(initial.indexOf(rowText) < initial.indexOf(transfer[0]));
+			assert.ok(rowText.includes(bel) && rowText.includes(st));
+			assert.strictEqual(getOsc8LinkAtColumn(rowText, plain.indexOf("left")), "https://example.com/left");
+			assert.strictEqual(getOsc8LinkAtColumn(rowText, plain.indexOf("BEL")), "https://example.com/bel");
+			assert.strictEqual(getOsc8LinkAtColumn(rowText, plain.indexOf("ST")), "https://example.com/st");
+			assert.strictEqual(getOsc8LinkAtColumn(rowText, plain.indexOf("tail")), undefined);
+
+			let index = terminal.events.length;
+			sibling.setText(`${bel}\x1b[31mBEL\x1b[0m\x1b]8;;\x07 ${st}ST\x1b]8;;\x1b\\ edit`);
+			tui.renderNow();
+			await terminal.flush();
+			const redraw = writesSince(index);
+			const placement = redraw.indexOf("\x1b[2;6H\x1b_Ga=p,q=2,");
+			const redrawnRow = tui.getScreenLines()[1] ?? "";
+			const redrawnTransfer = /(?:\x1b_G[^\x1b]*\x1b\\)+/.exec(redrawnRow);
+			assert.ok(redrawnTransfer);
+			const redrawnText =
+				redrawnRow.slice(0, redrawnTransfer.index) +
+				redrawnRow.slice(redrawnTransfer.index + redrawnTransfer[0].length);
+			assert.ok(redraw.includes(`\x1b[2;1H${redrawnText}`), "cached redraw preserves composed text bytes");
+			const redrawnPlain = stripTerminalSequences(redrawnText);
+			assert.strictEqual(getOsc8LinkAtColumn(redrawnText, redrawnPlain.indexOf("ST")), "https://example.com/st");
+			assert.strictEqual(getOsc8LinkAtColumn(redrawnText, redrawnPlain.indexOf("edit")), undefined);
+			assert.ok(placement > redraw.indexOf("edit"), "cached placement follows the entire composed row");
+			assert.ok(redraw.includes(",r=1"));
+			assert.ok(!redraw.includes("\x1b_Ga=T"));
+
+			index = terminal.events.length;
+			header.setText("changed");
+			tui.renderNow();
+			await terminal.flush();
+			const differential = writesSince(index);
+			assert.ok(differential.includes("changed"));
+			assert.ok(!differential.includes("\x1b_G"), "an outside row update does not redraw the image");
+		} finally {
+			tui.stop();
+			resetCapabilitiesCache();
+		}
+	});
+
+	it("keeps chunked stationary Kitty transfers and cached placements anchored after row text", async () => {
+		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+		const terminal = new RecordingTerminal(30, 3);
+		const tui = new TuiAltScreen(terminal);
+		const imageId = 69687;
+		const image = encodeKitty("A".repeat(9000), { columns: 2, rows: 2, imageId, moveCursor: false });
+		registerKittyImageMetadata({ imageId, columns: 2, rows: 2, widthPx: 20, heightPx: 40 });
+		let covered = "covered";
+		let outside = "outside";
+		tui.addChild({
+			render: () => [`\x1b[32mleft \x1b[0m${image}\x1b[31mright\x1b[0m`, covered, outside],
+			invalidate: () => {},
+		});
+		const writesSince = (index: number) =>
+			terminal.events
+				.slice(index)
+				.filter((event): event is { type: "write"; data: string } => event.type === "write")
+				.map((event) => event.data)
+				.join("");
+		try {
+			tui.start();
+			tui.renderNow();
+			await terminal.flush();
+			const initial = writesSince(0);
+			assert.ok(initial.includes(`\x1b[1;6H${image}`), "complete chunked transfer retains its original anchor");
+			assert.ok(initial.indexOf("right") < initial.indexOf("\x1b_Ga=T"));
+			assert.ok(initial.includes("\x1b[32mleft \x1b[0m\x1b[31mright\x1b[0m"));
+			assert.ok(terminal.getViewport().some((line) => line.includes("left right")));
+
+			let index = terminal.events.length;
+			covered = "changed";
+			tui.renderNow();
+			await terminal.flush();
+			const redraw = writesSince(index);
+			assert.ok(redraw.includes("\x1b[1;6H\x1b_Ga=p,q=2,"));
+			assert.ok(redraw.indexOf("right") < redraw.indexOf("\x1b_Ga=p"));
+			assert.ok(redraw.indexOf("changed") < redraw.indexOf("\x1b_Ga=p"));
+			assert.ok(!redraw.includes("\x1b_Ga=T"));
+
+			index = terminal.events.length;
+			outside = "different";
+			tui.renderNow();
+			await terminal.flush();
+			const differential = writesSince(index);
+			assert.ok(differential.includes("different"));
+			assert.ok(!differential.includes("\x1b_G"));
+		} finally {
+			tui.stop();
+			resetCapabilitiesCache();
+		}
+	});
+
+	it("keeps cursor-moving, virtual and cursor-controlled Kitty rows on their original path", async () => {
+		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+		try {
+			for (const image of [
+				encodeKitty("AAAA", { columns: 2, rows: 1, imageId: 69688 }).replace("a=T,", "a=T,C=0,"),
+				encodeKitty("AAAA", { columns: 2, rows: 1, imageId: 69689, virtual: true }),
+				encodeKitty("AAAA", { columns: 2, rows: 1, imageId: 69690, moveCursor: false }),
+			]) {
+				const terminal = new RecordingTerminal(30, 1);
+				const tui = new TuiAltScreen(terminal);
+				const prefix = image.includes("C=1") ? "left\x1b[2C" : "left ";
+				tui.addChild({ render: () => [`${prefix}${image}right`], invalidate: () => {} });
+				try {
+					tui.start();
+					tui.renderNow();
+					await terminal.flush();
+					const frame = terminal.events
+						.filter((event): event is { type: "write"; data: string } => event.type === "write")
+						.map((event) => event.data)
+						.join("");
+					assert.ok(frame.includes(`${prefix}${image}right`), "legacy row bytes and ordering remain intact");
+				} finally {
+					tui.stop();
+				}
+			}
+		} finally {
+			resetCapabilitiesCache();
+		}
+	});
+
+	it("replaces Kitty images when a covered row changes", async () => {
+		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+		try {
+			for (const [imageId, explicitRows, registered, cropped, zeroRows] of [
+				[69682, true, false, false],
+				[69683, true, true, false],
+				[69684, false, true, false],
+				[69685, true, true, true],
+				[69686, true, true, false, true],
+			] as const) {
+				const terminal = new RecordingTerminal(20, 3);
+				const tui = new TuiAltScreen(terminal);
+				let image = encodeKitty("AAAA", {
+					columns: 2,
+					rows: explicitRows ? (cropped ? 3 : 2) : undefined,
+					imageId,
+					moveCursor: false,
+				});
+				if (registered)
+					registerKittyImageMetadata({ imageId, columns: 2, rows: cropped ? 3 : 2, widthPx: 20, heightPx: 60 });
+				if (cropped) image = cropKittyImageLine(image, 1, 2);
+				if (zeroRows) image = image.replace(",r=2", ",r=0");
+				let covered = "before";
+				let outside = "outside";
+				let visible = true;
+				tui.addChild({ render: () => [visible ? image : "removed", covered, outside], invalidate: () => {} });
+				tui.start();
+				try {
+					await terminal.waitForRender();
+					const eventCount = terminal.events.length;
+					covered = "changed";
+					tui.requestRender();
+					await terminal.waitForRender();
+					const frame = terminal.events
+						.slice(eventCount)
+						.filter((event): event is { type: "write"; data: string } => event.type === "write")
+						.map((event) => event.data)
+						.join("");
+					const placement = registered ? "\x1b_Ga=p,q=2" : "\x1b_Ga=T";
+					assert.ok(frame.indexOf(placement) > frame.indexOf("changed"), `image ${imageId} must be replaced`);
+					if (registered) assert.ok(!frame.includes("\x1b_Ga=T"), "cached images must not be retransmitted");
+
+					const nextEvent = terminal.events.length;
+					outside = "different";
+					tui.requestRender();
+					await terminal.waitForRender();
+					const outsideWrites = terminal.events.slice(nextEvent);
+					assert.ok(outsideWrites.every((event) => event.type !== "write" || !event.data.includes("\x1b_G")));
+
+					const removalEvent = terminal.events.length;
+					visible = false;
+					tui.requestRender();
+					await terminal.waitForRender();
+					assert.ok(
+						terminal.events
+							.slice(removalEvent)
+							.some((event) => event.type === "write" && event.data.includes("\x1b_Ga=d,d=a,q=2\x1b\\")),
+					);
+				} finally {
+					tui.stop();
+				}
+			}
 		} finally {
 			resetCapabilitiesCache();
 		}
