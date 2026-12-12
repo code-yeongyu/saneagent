@@ -114,6 +114,13 @@ function selectedBlock(prefix: string, selected: readonly string[]): string[] {
 
 const GATED_NO_ANSWER = "No answer: do not take the action it gates. Keep that action pending and end the turn.";
 
+/**
+ * A partial answer still gates the action on the unanswered question, so its closing line names
+ * that question instead of contradicting the answers above it with "No answer:" (senpi#6283).
+ */
+const PARTIAL_GATED_NO_ANSWER =
+	"The unanswered question still gates the action: do not take the action it gates until it is answered. Keep that action pending and end the turn.";
+
 /** A required question gates an action, so every settlement without an answer refuses that action (senpi#2949). */
 function formatGatedNoAnswer(
 	response: QuestionResponse,
@@ -121,20 +128,41 @@ function formatGatedNoAnswer(
 	words: WordPlacement,
 	cancellationReason?: string,
 ): string {
-	const reason =
-		cancellationReason ??
-		(response.status === "timed_out"
-			? `The user did not answer within ${Math.round((response.autoResolvedAfterMs ?? DEFAULT_ASK_USER_TIMEOUT_MS) / 60_000)} minutes. (사용자가 답변을 안하고 timeout 으로 종료됨)`
-			: response.status === "cancelled"
-				? "The user dismissed the question."
-				: response.status === "orphaned-after-restart"
-					? "The pending question could not be resumed after a restart."
-					: "This session has no user attached (subagent or headless).");
-	const lines = [reason];
+	const partial =
+		(response.status === "answered" || response.status === "comment-submitted") && response.unanswered.length > 0;
+	const comment = response.status === "comment-submitted" ? (response.comment?.trim() ?? "") : "";
+	// Registered before the answered lines so the comment keeps its place ahead of them, exactly
+	// as the non-gated comment-submitted branch renders it.
+	const commentLine = comment.length > 0 ? `The user responded: ${words.comment(comment)}` : undefined;
 	const selected = answeredLines(response, questions, words);
-	if (selected.length > 0)
-		lines.push(...selectedBlock("Before going idle the user had selected (not an answer):", selected));
-	lines.push(GATED_NO_ANSWER);
+	// A comment-only reply still gates: a comment is not an answer to the gating question, so the
+	// action stays pending until the question is actually answered. The reason line says so
+	// accurately instead of claiming a partial answer (senpi#6283).
+	const reason = partial
+		? selected.length > 0
+			? "The user answered only part of the question."
+			: comment.length > 0
+				? "The user left a comment without answering the question."
+				: "The user did not answer the question."
+		: (cancellationReason ??
+			(response.status === "timed_out"
+				? `The user did not answer within ${Math.round((response.autoResolvedAfterMs ?? DEFAULT_ASK_USER_TIMEOUT_MS) / 60_000)} minutes. (사용자가 답변을 안하고 timeout 으로 종료됨)`
+				: response.status === "cancelled"
+					? "The user dismissed the question."
+					: response.status === "orphaned-after-restart"
+						? "The pending question could not be resumed after a restart."
+						: "This session has no user attached (subagent or headless)."));
+	const lines = [reason];
+	if (commentLine !== undefined) lines.push(commentLine);
+	if (selected.length > 0) {
+		// A partial answer's answered lines are real answers, not idle
+		// selections, so they stand on their own; the unanswered questions
+		// are named below and the gated action is refused (senpi#2966).
+		if (partial) lines.push(...selected);
+		else lines.push(...selectedBlock("Before going idle the user had selected (not an answer):", selected));
+	}
+	if (partial) lines.push(...unansweredLine(response, questions));
+	lines.push(partial ? PARTIAL_GATED_NO_ANSWER : GATED_NO_ANSWER);
 	return lines.join("\n");
 }
 
@@ -152,7 +180,15 @@ export function formatGatedCancellation(
 }
 
 function formatBody(response: QuestionResponse, questions: Questions, words: WordPlacement, required = false): string {
-	if (required && response.status !== "answered" && response.status !== "comment-submitted") {
+	// A required call with any unanswered question refuses the gated action,
+	// even when it settled as answered/comment-submitted (senpi#2966). A typed
+	// message answers the whole question (senpi#3774), so it is never gated.
+	const typedAnswer = response.status === "comment-submitted" && response.resolvedBy === TYPED_MESSAGE;
+	if (
+		required &&
+		!typedAnswer &&
+		((response.status !== "answered" && response.status !== "comment-submitted") || response.unanswered.length > 0)
+	) {
 		return formatGatedNoAnswer(response, questions, words);
 	}
 	switch (response.status) {
