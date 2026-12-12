@@ -55,7 +55,10 @@ async function host(): Promise<{ path: string; deadlineArmedAt: Promise<number>;
 }
 
 /** Reads LF-framed replies in arrival order; `next()` resolves on the next record, never by polling. */
-function replies(socket: Socket): { readonly all: Record<string, unknown>[]; next(): Promise<Record<string, unknown>> } {
+function replies(socket: Socket): {
+	readonly all: Record<string, unknown>[];
+	next(): Promise<Record<string, unknown>>;
+} {
 	const all: Record<string, unknown>[] = [];
 	let taken = 0;
 	let waiter: (() => void) | undefined;
