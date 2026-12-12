@@ -948,7 +948,8 @@ export type PromptCachePrefixResult =
 /** Request-local transformations shared by normal and compaction provider calls. */
 export interface ProviderRequestPreparation {
 	messages: AgentMessage[];
-	transformPayload(payload: unknown): Promise<unknown>;
+	/** `model` is the request's model, so a `before_provider_request` policy can judge an auxiliary call too. */
+	transformPayload(payload: unknown, model?: Model<Api>): Promise<unknown>;
 	transformHeaders(headers: ProviderHeaders): Promise<ProviderHeaders>;
 }
 
@@ -1946,7 +1947,10 @@ export interface ContextWithSystemEvent {
 	messages: AgentMessage[];
 }
 
-/** Fired before a provider request is sent. Can replace the payload. */
+/**
+ * Fired before a provider request is sent. Can replace the payload, or refuse the request by throwing a
+ * `ProviderRequestRefusedError`: the request is not sent and the call fails with that error.
+ */
 export interface BeforeProviderRequestEvent {
 	type: "before_provider_request";
 	payload: unknown;

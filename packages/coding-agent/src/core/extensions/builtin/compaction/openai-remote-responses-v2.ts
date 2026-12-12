@@ -18,7 +18,7 @@ import type { OpenAiCompactionItem } from "./openai-remote-schema.ts";
 import { type RemoteCompactionTimeout, runWithRemoteTimeout } from "./openai-remote-timeout.ts";
 
 type ProviderRequestPreparation = {
-	transformPayload(payload: unknown): Promise<unknown>;
+	transformPayload(payload: unknown, model?: OpenAiRemoteCompactionModel): Promise<unknown>;
 };
 
 type RemoteRequest = {
@@ -117,7 +117,7 @@ export async function runOpenAiResponsesV2Compaction(args: {
 					input: [...args.request.body.input, { type: "compaction_trigger" }],
 				};
 				const transformed = args.providerRequest
-					? await args.providerRequest.transformPayload(rewritten)
+					? await args.providerRequest.transformPayload(rewritten, args.model)
 					: rewritten;
 				if (
 					!isRecord(transformed) ||

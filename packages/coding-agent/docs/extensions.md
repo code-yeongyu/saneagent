@@ -1127,6 +1127,18 @@ pi.on("before_provider_request", (event, ctx) => {
 
 This is mainly useful for debugging provider serialization and cache behavior.
 
+`event.model` is the model the request goes to, on the session's own turns and on auxiliary calls made through `ctx.prepareProviderRequest` (compaction, cache keepalive). A handler that must hold every provider call to a policy can refuse one by throwing a `ProviderRequestRefusedError`: the request is not sent and the call fails with that error. Any other throw is reported as an extension error and the request is sent as if the handler had returned nothing.
+
+```typescript
+import { ProviderRequestRefusedError } from "@code-yeongyu/senpi";
+
+pi.on("before_provider_request", (event) => {
+  if (event.model?.provider === "blocked-provider") {
+    throw new ProviderRequestRefusedError("blocked-provider is not allowed here");
+  }
+});
+```
+
 `before_provider_request`, `provider_stream_event` and `after_provider_response` handlers can declare the providers whose requests or streams they read or change:
 
 ```typescript

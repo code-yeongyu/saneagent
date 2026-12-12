@@ -218,7 +218,9 @@ export function createCacheKeepAliveExtension(
 						headers,
 						sessionId: current.sessionManager.getSessionId(),
 						cacheRetention: current.model.cacheRetention,
-						onPayload: preparation ? async (payload) => await preparation.transformPayload(payload) : undefined,
+						onPayload: preparation
+							? async (payload, model) => await preparation.transformPayload(payload, model)
+							: undefined,
 					},
 				);
 				if (pingGeneration !== generation) {
