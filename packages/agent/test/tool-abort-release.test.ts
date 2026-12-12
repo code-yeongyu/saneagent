@@ -192,4 +192,51 @@ describe("tool abort release", () => {
 		expect(outcome.result.content).toEqual([{ type: "text", text: "Tool execution aborted" }]);
 		expect(updates).toEqual(["before"]);
 	});
+
+	// senpi#8535 review: an update the tool queued just before it settled still reaches the sink, as it did when
+	// runToolCall had its own copy of the body; the gate closes only after the race's settlement step.
+	it.each([
+		["resolves", "ok"],
+		["rejects", "boom"],
+		["never settles and is aborted", "Tool execution aborted"],
+	] as const)("delivers an update queued as the tool %s", async (mode, text) => {
+		const controller = new AbortController();
+		const updates: string[] = [];
+		const tool: AgentTool<ReturnType<typeof Type.Object>, Record<string, never>> = {
+			name: "queued",
+			label: "Queued",
+			description: "Queues an update in the same tick it settles",
+			parameters: Type.Object({}),
+			async execute(_id, _args, _signal, onUpdate) {
+				await Promise.resolve();
+				// Two hops past settlement: the step `.finally` gave the race before the gate closed.
+				void Promise.resolve()
+					.then(() => {})
+					.then(() => {})
+					.then(() => onUpdate?.({ content: [{ type: "text", text: "queued" }], details: {} }));
+				if (mode === "rejects") throw new Error("boom");
+				if (mode === "never settles and is aborted") {
+					controller.abort();
+					return await new Promise<never>(() => {});
+				}
+				return { content: [{ type: "text", text: "ok" }], details: {} };
+			},
+		};
+		const outcome = await runToolCall(
+			{ type: "toolCall", id: "tool-1", name: "queued", arguments: {} },
+			{
+				tools: [tool],
+				assistantMessage: createAssistantMessage([], "toolUse"),
+				context: { systemPrompt: "", messages: [], tools: [tool] },
+				signal: controller.signal,
+				onUpdate: (partial) => {
+					const first = partial.content[0];
+					updates.push(first?.type === "text" ? first.text : "");
+				},
+			},
+		);
+		expect(outcome.result.content).toEqual([{ type: "text", text }]);
+		expect(outcome.isError).toBe(mode !== "resolves");
+		expect(updates).toEqual(["queued"]);
+	});
 });

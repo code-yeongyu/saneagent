@@ -60,7 +60,11 @@ export async function runBody(
 						signal.addEventListener("abort", onAbort, { once: true });
 						detachAbort = () => signal.removeEventListener("abort", onAbort);
 					});
-		const settled = aborted ? await Promise.race([execution, aborted]) : await execution;
+		// The listener leaves before accepted updates drain; the `.finally` step is also the delivery boundary the
+		// gate below keeps (senpi#8535 review).
+		const settled = aborted
+			? await Promise.race([execution, aborted]).finally(() => detachAbort?.())
+			: await execution;
 		accepting = false;
 		await Promise.all(updates);
 		if (settled === ABORTED) {
@@ -72,8 +76,6 @@ export async function runBody(
 		accepting = false;
 		await Promise.all(updates);
 		return { result: errorResult(messageOf(error)), isError: true };
-	} finally {
-		detachAbort?.();
 	}
 }
 
