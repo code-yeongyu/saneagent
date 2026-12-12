@@ -17,6 +17,8 @@ import type { Api, Model } from "../src/types.ts";
  *
  * GPT-6.2 Astra and GPT-6.2 Sol (developers.openai.com/api/docs/models/gpt-6.2-astra, gpt-6.2-sol,
  * 2026-11-17) document the same window, input cap and output limit, and like 6.1 Sol reject `none`.
+ * GPT-6.3 Astra (developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra) keeps 6.2 Astra's
+ * window, prices and effort ladder; it has Fast but no Ultrafast service tier.
  *
  * Published list prices per MTok: Sol 2 / 10 (cache read 0.2, write 2.5),
  * 6.1 Sol and 6.2 Sol 2 / 10 (cache read 0.1, write 2.5), 6.2 Astra 8 / 40 (cache read 0.4,
@@ -72,6 +74,18 @@ const EXPECTED = {
 	},
 	"gpt-6.2-astra": {
 		name: "GPT-6.2 Astra",
+		contextWindow: ASTRA_CONTEXT_WINDOW,
+		supportsNone: false,
+		cost: {
+			input: 8,
+			output: 40,
+			cacheRead: 0.4,
+			cacheWrite: 10,
+			tiers: [{ inputTokensAbove: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }],
+		},
+	},
+	"gpt-6.3-astra": {
+		name: "GPT-6.3 Astra",
 		contextWindow: ASTRA_CONTEXT_WINDOW,
 		supportsNone: false,
 		cost: {
@@ -167,6 +181,14 @@ for (const provider of ["openai", "chatgpt-subscription"] as const) {
 		});
 	}
 }
+
+describe("GPT-6.3 Astra Ultrafast", () => {
+	it("ships no ultrafast alias on any provider", () => {
+		for (const provider of ["openai", "chatgpt-subscription"] as const) {
+			expect(getModels(provider).some((model) => model.id === "gpt-6.3-astra-ultrafast")).toBe(false);
+		}
+	});
+});
 
 describe.each(["gpt-6.1-sol", "gpt-6.2-sol"] as const)("ChatGPT Subscription %s Ultrafast", (id) => {
 	it("ships a subscription-only alias with Sol capabilities and unchanged cost metadata", () => {

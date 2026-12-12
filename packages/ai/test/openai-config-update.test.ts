@@ -71,6 +71,8 @@ describe("OpenAI mid-session configuration updates", () => {
 		["openai", "gpt-6.2-sol"],
 		["chatgpt-subscription", "gpt-6.2-astra"],
 		["chatgpt-subscription", "gpt-6.2-sol-ultrafast"],
+		["openai", "gpt-6.3-astra"],
+		["chatgpt-subscription", "gpt-6.3-astra"],
 	] as const)("emits the update for flagged %s/%s", (provider, id) => {
 		expect(convert(catalogModel(provider, id), updateThenUser)).toMatchObject([
 			{ type: "configuration_update", reasoning: { effort: "high" } },
@@ -112,7 +114,7 @@ describe("OpenAI mid-session configuration updates", () => {
 });
 
 // senpi#2094: the direct API accepts the item on the GPT-5.6+ family that prices cache writes;
-// the Codex backend was verified on gpt-6-astra, and gpt-6.1-sol, gpt-6.2-astra and gpt-6.2-sol carry
+// the Codex backend was verified on gpt-6-astra, and gpt-6.1-sol, gpt-6.2-astra, gpt-6.2-sol and gpt-6.3-astra carry
 // codex's own `supports_reasoning_effort_updates` flag (senpi#2390, senpi#6942).
 describe("configuration_update catalog flag", () => {
 	it("flags exactly the openai rows that accept prompt_cache_options", () => {
@@ -122,7 +124,7 @@ describe("configuration_update catalog flag", () => {
 		}
 	});
 
-	it("flags only gpt-6-astra, gpt-6.1-sol, the GPT-6.2 tiers and their tier variants on the ChatGPT subscription", () => {
+	it("flags only gpt-6-astra, gpt-6.1-sol, the GPT-6.2 tiers, GPT-6.3 Astra and their tier variants on the ChatGPT subscription", () => {
 		const flagged = getModels("chatgpt-subscription")
 			.filter((model) => supportsConfigurationUpdate(model))
 			.map((model) => model.id)
@@ -138,6 +140,8 @@ describe("configuration_update catalog flag", () => {
 			"gpt-6.2-sol",
 			"gpt-6.2-sol-fast",
 			"gpt-6.2-sol-ultrafast",
+			"gpt-6.3-astra",
+			"gpt-6.3-astra-fast",
 		]);
 	});
 });
