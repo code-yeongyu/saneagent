@@ -28,6 +28,9 @@ import {
 	createWriteTool,
 } from "../src/index.ts";
 import * as shellModule from "../src/utils/shell.ts";
+import { getToolPath } from "../src/utils/tools-manager.ts";
+
+const hasFd = getToolPath("fd") !== null;
 
 const readTool = createReadTool(process.cwd());
 const writeTool = createWriteTool(process.cwd());
@@ -1011,7 +1014,7 @@ describe("Coding Agent Tools", () => {
 		});
 	});
 
-	describe("find tool", () => {
+	describe.skipIf(!hasFd)("find tool", () => {
 		it("should include hidden files that are not gitignored", async () => {
 			const hiddenDir = join(testDir, ".secret");
 			mkdirSync(hiddenDir);
