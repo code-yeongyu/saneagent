@@ -14,10 +14,6 @@
 		"tui"
 	],
 	"bindings": {
-		"packages/agent/src/agent-loop.ts#ABORTED": {
-			"class": "constant",
-			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
-		},
 		"packages/agent/src/agent-loop.ts#NO_CHANGES": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"

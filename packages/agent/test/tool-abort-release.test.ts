@@ -8,7 +8,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import { agentLoop } from "../src/index.ts";
+import { agentLoop, runToolCall } from "../src/index.ts";
 import type { AgentContext, AgentEvent, AgentLoopConfig, AgentMessage, AgentTool } from "../src/types.ts";
 
 /**
@@ -156,5 +156,87 @@ describe("tool abort release", () => {
 		expect(llmCalls).toBe(1);
 		expect(settled).toBe("settled");
 		expect(events.filter((event) => event.type === "agent_end")).toHaveLength(1);
+	});
+
+	// senpi#8535: runToolCall runs its body through the same runBody as the prepared executor, so its abort release is
+	// pinned here at its own public surface.
+	it("releases runToolCall when an aborted tool ignores its signal and never settles", async () => {
+		const controller = new AbortController();
+		const updates: string[] = [];
+		const stuckTool: AgentTool<ReturnType<typeof Type.Object>, Record<string, never>> = {
+			name: "stuck",
+			label: "Stuck",
+			description: "Never settles and ignores its abort signal",
+			parameters: Type.Object({}),
+			async execute(_id, _args, _signal, onUpdate) {
+				onUpdate?.({ content: [{ type: "text", text: "before" }], details: {} });
+				queueMicrotask(() => controller.abort());
+				await new Promise<never>(() => {});
+				return { content: [], details: {} };
+			},
+		};
+		const outcome = await runToolCall(
+			{ type: "toolCall", id: "tool-1", name: "stuck", arguments: {} },
+			{
+				tools: [stuckTool],
+				assistantMessage: createAssistantMessage([], "toolUse"),
+				context: { systemPrompt: "", messages: [], tools: [stuckTool] },
+				signal: controller.signal,
+				onUpdate: (partial) => {
+					const first = partial.content[0];
+					updates.push(first?.type === "text" ? first.text : "");
+				},
+			},
+		);
+		expect(outcome.isError).toBe(true);
+		expect(outcome.result.content).toEqual([{ type: "text", text: "Tool execution aborted" }]);
+		expect(updates).toEqual(["before"]);
+	});
+
+	// senpi#8535 review: an update the tool queued just before it settled still reaches the sink, as it did when
+	// runToolCall had its own copy of the body; the gate closes only after the race's settlement step.
+	it.each([
+		["resolves", "ok"],
+		["rejects", "boom"],
+		["never settles and is aborted", "Tool execution aborted"],
+	] as const)("delivers an update queued as the tool %s", async (mode, text) => {
+		const controller = new AbortController();
+		const updates: string[] = [];
+		const tool: AgentTool<ReturnType<typeof Type.Object>, Record<string, never>> = {
+			name: "queued",
+			label: "Queued",
+			description: "Queues an update in the same tick it settles",
+			parameters: Type.Object({}),
+			async execute(_id, _args, _signal, onUpdate) {
+				await Promise.resolve();
+				// Two hops past settlement: the step `.finally` gave the race before the gate closed.
+				void Promise.resolve()
+					.then(() => {})
+					.then(() => {})
+					.then(() => onUpdate?.({ content: [{ type: "text", text: "queued" }], details: {} }));
+				if (mode === "rejects") throw new Error("boom");
+				if (mode === "never settles and is aborted") {
+					controller.abort();
+					return await new Promise<never>(() => {});
+				}
+				return { content: [{ type: "text", text: "ok" }], details: {} };
+			},
+		};
+		const outcome = await runToolCall(
+			{ type: "toolCall", id: "tool-1", name: "queued", arguments: {} },
+			{
+				tools: [tool],
+				assistantMessage: createAssistantMessage([], "toolUse"),
+				context: { systemPrompt: "", messages: [], tools: [tool] },
+				signal: controller.signal,
+				onUpdate: (partial) => {
+					const first = partial.content[0];
+					updates.push(first?.type === "text" ? first.text : "");
+				},
+			},
+		);
+		expect(outcome.result.content).toEqual([{ type: "text", text }]);
+		expect(outcome.isError).toBe(mode !== "resolves");
+		expect(updates).toEqual(["queued"]);
 	});
 });
