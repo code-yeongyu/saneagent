@@ -55,7 +55,6 @@ import {
 } from "fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve, win32 } from "path";
-import lockfile from "proper-lockfile";
 import { getAgentDir } from "../config.ts";
 import { raceWithAbortSignal } from "../utils/abort.ts";
 import { getFileContentRevision, normalizePath } from "../utils/paths.ts";
@@ -87,7 +86,7 @@ import {
 	KIND_LABEL,
 	SeenCredentialNotices,
 } from "./auth-notices.ts";
-import { lockWithLossHandling } from "./file-lock.ts";
+import { lockSyncOwnerChecked, lockWithLossHandling } from "./file-lock.ts";
 import { isLinkedSignInStore, LinkedSignInError } from "./linked-sign-in.ts";
 import {
 	CredentialStoreBusyError,
@@ -327,7 +326,7 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		let attempt = 0;
 		while (true) {
 			try {
-				return lockfile.lockSync(path, { ...FILE_STORAGE_LOCK_OPTIONS, retries: 0 });
+				return lockSyncOwnerChecked(path, { ...FILE_STORAGE_LOCK_OPTIONS, retries: 0 });
 			} catch (error) {
 				if (!isLockError(error)) throw error;
 				if (localAsyncAuthLocks.has(resolve(path))) throw new LocalCredentialStoreBusyError(path, error);

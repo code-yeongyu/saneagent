@@ -1,7 +1,7 @@
 /**
- * The entry point for async proper-lockfile locks (test/proper-lockfile-reference-guard.test.ts
- * rejects any other proper-lockfile reference under packages/<name>/src except listed lockSync users
- * and listed vendored self-contained files, whose every lock call passes its own onCompromised).
+ * The entry point for proper-lockfile locks, async and sync (test/proper-lockfile-reference-guard.test.ts
+ * rejects any other proper-lockfile reference under packages/<name>/src except listed vendored
+ * self-contained files, whose every lock call passes its own onCompromised).
  *
  * proper-lockfile 4.1.2 refreshes a held lock from a timer: it `stat`s the lock directory, then
  * `utimes` it. Only the `utimes` callback checks `lock.released`. An unlock that lands while the
@@ -217,4 +217,39 @@ export async function lockWithLossHandling(path: string, options: FileLockOption
 			if (lostError !== undefined) throw new FileLockLostError(path, lostError);
 		},
 	};
+}
+
+/**
+ * The synchronous lock for callers that cannot await (auth storage, settings and the two trust stores), with the same
+ * owner-checked removal as lockWithLossHandling (senpi#6431). A sync holder cannot refresh, so another caller takes
+ * its lock over only when the holder's whole process stalls past the stale bound inside its critical section (the
+ * machine suspends); on release that holder then leaves the new holder's lock in place instead of removing it by path.
+ * proper-lockfile's sync adapter runs every fs call through the `Sync` variant, so the owner check is `rmdirSync`.
+ */
+export function lockSyncOwnerChecked(path: string, options: lockfile.LockOptions = {}): () => void {
+	let ownerToken: string | undefined;
+	const baseFs = (options as { fs?: LockFs }).fs ?? nodeFs;
+	const release = lockfile.lockSync(path, {
+		...options,
+		fs: ownerCheckedFs(
+			baseFs,
+			() => ownerToken,
+			(lockDir) =>
+				logLockEvent("file lock found taken over at release", {
+					event: "file_lock_lost_at_release",
+					...lockLogFields(lockDir),
+				}),
+		),
+	});
+	try {
+		// The same directory the library locked, canonicalised as lockWithLossHandling does.
+		const canonical = { realpath: true, ...options }.realpath;
+		const lockDir = options.lockfilePath ?? `${canonical ? nodeFs.realpathSync(path) : resolve(path)}.lock`;
+		const token = randomBytes(16).toString("hex");
+		nodeFs.writeFileSync(`${lockDir}.owner`, token, { mode: 0o600 });
+		ownerToken = token;
+	} catch {
+		// No token: release falls back to the library's plain removal, never worse than before.
+	}
+	return release;
 }
