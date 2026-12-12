@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { shouldWarnHighReasoning } from "../../src/core/high-reasoning-warning.ts";
 
-const ASTRA_MODEL_IDS = [
+const WARNED_ASTRA_IDS = [
 	"gpt-6-astra",
 	"gpt-6-astra-fast",
 	"gpt-6-astra-pro",
@@ -9,11 +9,16 @@ const ASTRA_MODEL_IDS = [
 	"openai.gpt-6-astra",
 	"openrouter/openai/gpt-6-astra-fast",
 	"GPT-6-ASTRA",
+	"gpt-6.0-astra",
+	"gpt-6.1-astra",
+	"openai-gpt-61-astra",
+	"chatgpt-subscription/gpt-6.2-astra-ultrafast",
+	"openai-gpt-62-astra-fast",
 ] as const;
 
 const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
-describe.each(ASTRA_MODEL_IDS)("Astra warning policy for %s", (id) => {
+describe.each(WARNED_ASTRA_IDS)("Astra warning policy for %s", (id) => {
 	it.each(EFFORTS)("warns only above high when effort is %s", (effort) => {
 		// Given an Astra model variant and a selected effort.
 		const model = { id };
@@ -25,6 +30,17 @@ describe.each(ASTRA_MODEL_IDS)("Astra warning policy for %s", (id) => {
 });
 
 describe("Astra warning negative controls", () => {
+	it.each([
+		"gpt-6.3-astra",
+		"openai/gpt-6.3-astra-fast",
+		"chatgpt-subscription/gpt-6.3-astra-ultrafast",
+		"openai-gpt-63-astra",
+		"gpt-6.10-astra",
+	])("does not extend the warning to later Astra versions: %s", (id) => {
+		expect(shouldWarnHighReasoning({ id }, "xhigh")).toBe(false);
+		expect(shouldWarnHighReasoning({ id }, "max")).toBe(false);
+	});
+
 	it.each(["gpt-6-astral", "gpt-6-astrafoo", "gpt-6", "gpt-6-luna", "gpt-5.6-astra", "upstage/solar-pro-3"])(
 		"does not warn for unrelated model %s",
 		(id) => {

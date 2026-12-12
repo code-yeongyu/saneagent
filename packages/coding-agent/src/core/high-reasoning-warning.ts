@@ -1,10 +1,9 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 
-// Matches GPT-5.x Sol, GPT-6.x Sol (gpt-6-sol, gpt-6.1-sol, gpt-6.2-sol, Venice's dotless gpt-61-sol) and
-// GPT-6.x Astra (gpt-6-astra, gpt-6.2-astra) variants, including provider-prefixed forms. The trailing lookahead excludes
-// unrelated ids that continue with letters.
-const SENSITIVE_MODEL_ID_PATTERN = /(?:gpt-5(?:\.\d+)?-sol|gpt-6(?:\.\d+|\d)?-sol|gpt-6(?:\.\d+|\d)?-astra)(?![a-z])/i;
+// Sol covers GPT-5.x and GPT-6.x. Keep Astra explicit through 6.2 so new versions don't inherit the warning.
+// Accept provider prefixes and dotless aliases (gpt-62-astra), but exclude continuations like "astral".
+const SENSITIVE_MODEL_ID_PATTERN = /(?:gpt-5(?:\.\d+)?-sol|gpt-6(?:\.\d+|\d)?-sol|gpt-6(?:\.?[0-2])?-astra)(?![a-z])/i;
 
 export function isSensitiveHighReasoningModel(model: Pick<Model<Api>, "id">): boolean {
 	return SENSITIVE_MODEL_ID_PATTERN.test(model.id);
