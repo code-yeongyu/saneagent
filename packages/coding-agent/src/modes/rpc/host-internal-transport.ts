@@ -84,7 +84,8 @@ export function internalHostTransport(
 						process.stderr.write(
 							`senpi rpc host: internal connection refused: ${cause instanceof Error ? cause.message : "unknown"}\n`,
 						);
-						socket.destroy();
+						// A host_busy refusal is still flushing its frame and closes the socket itself (senpi#7168).
+						if (!socket.writableEnded) socket.destroy();
 					});
 			} else if (secret) authenticateSocket(socket, secret, () => accept(undefined, "proven"));
 			else if (publicEndpoint) accept(new PublicRpcConnection(socket, publicEndpoint).stream, "in_band");

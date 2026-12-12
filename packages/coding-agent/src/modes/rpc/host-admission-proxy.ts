@@ -2,7 +2,9 @@ import type { Socket } from "node:net";
 import type { Duplex, Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import {
+	type HopFailure,
 	type HostAdmission,
+	hostBusyResponse,
 	hostStoppingResponse,
 	hostUnavailableResponse,
 	hostUnresponsiveResponse,
@@ -31,7 +33,7 @@ export function proxyWithAdmission(
 	/** The client proved the launch credential at admission (the Windows public secret): say so to the host first. */
 	launchProven = false,
 	/** Why there is no hop to the host although it is not stopping: every request is refused with it. */
-	hopFailure?: string,
+	hopFailure?: HopFailure,
 ): void {
 	const reply = (chunk: string | Buffer): Promise<void> =>
 		write(client, auth ? auth.response(chunk.toString()) : chunk);
@@ -105,7 +107,12 @@ export function proxyWithAdmission(
 					}),
 				);
 			} else if (!internal && hopFailure !== undefined) {
-				await reply(serializeJsonLine(hostUnavailableResponse(request?.id, String(request?.type ?? "parse"), hopFailure)));
+				const command = String(request?.type ?? "parse");
+				const refusal =
+					hopFailure.retryAfterMs === undefined
+						? hostUnavailableResponse(request?.id, command, hopFailure.detail)
+						: hostBusyResponse(request?.id, command, hopFailure.detail, hopFailure.retryAfterMs);
+				await reply(serializeJsonLine(refusal));
 			} else if (!internal && !admission.stopping && request?.type === "get_protocol_info") {
 				// No hop because the child stopped answering (oh-my-openagent#14659): the supervisor describes it.
 				await reply(
