@@ -5,8 +5,15 @@ export const TOOL_CHILD_REFS_ROOT_ENV = "SENPI_TOOL_CHILD_REFS_ROOT";
 export const TOOL_CHILD_LEDGER_ENV = "SENPI_TOOL_CHILD_LEDGER";
 /** How to re-enter this engine (set by the server when it starts the tool child); the launch shim is started the same way. */
 export const TOOL_CHILD_REENTRY_ENV = "SENPI_TOOL_CHILD_REENTRY";
-/** The Windows command line a `launch-shim` starts outside the tool child's Job Object. */
+/** The Windows command line a `launch-shim` starts (outside the tool child's Job Object, or inside it in job mode). */
 export const LAUNCH_SHIM_COMMAND_LINE_ENV = "SENPI_LAUNCH_SHIM_COMMAND_LINE";
+/**
+ * Windows: the name of this generation's Job Object (set by the server). A `launch-shim` given it runs in job mode: it
+ * opens the job and starts its command inside it, for a synchronous launch whose pid arrives only after it ended.
+ */
+export const TOOL_CHILD_JOB_ENV = "SENPI_TOOL_CHILD_JOB";
+/** Where a job-mode `launch-shim` writes what it started (`{"pid":N}`) or why it started nothing. */
+export const LAUNCH_SHIM_REPORT_ENV = "SENPI_LAUNCH_SHIM_REPORT";
 
 /**
  * Every variable the server sets only for the tool child itself. The child scrubs them from its own environment once it
@@ -22,10 +29,11 @@ export const TOOL_CHILD_INTERNAL_ENV = [
 	"SENPI_TOOL_CHILD_MODULE_ROOTS",
 	TOOL_CHILD_REFS_ROOT_ENV,
 	TOOL_CHILD_REENTRY_ENV,
+	TOOL_CHILD_JOB_ENV,
 ] as const;
 
 /** Every internal variable: the server's, and the ones the tool child sets for its own launch shim. */
-const INTERNAL_ENV = [...TOOL_CHILD_INTERNAL_ENV, LAUNCH_SHIM_COMMAND_LINE_ENV] as const;
+const INTERNAL_ENV = [...TOOL_CHILD_INTERNAL_ENV, LAUNCH_SHIM_COMMAND_LINE_ENV, LAUNCH_SHIM_REPORT_ENV] as const;
 
 /**
  * The one sanitizer for the environment of a command a user (or user code) asked for: none of the internal variables,
@@ -56,4 +64,15 @@ export function rememberToolChildReentry(raw: string | undefined): void {
 
 export function toolChildReentry(): string | undefined {
 	return reentry;
+}
+
+let jobName: string | undefined;
+
+/** Read once with the re-entry command, before the scrub; job workers get it through their worker data. */
+export function rememberToolChildJob(raw: string | undefined): void {
+	jobName = raw;
+}
+
+export function toolChildJob(): string | undefined {
+	return jobName;
 }

@@ -14,6 +14,8 @@ function fakeKernel(options: { assign?: boolean; inJob?: boolean } = {}) {
 			calls.push("create");
 			return 1;
 		},
+		OpenJobObjectW: () => 1,
+		WaitForSingleObject: () => 258,
 		SetInformationJobObject: () => 1,
 		QueryInformationJobObject: () => 0,
 		OpenProcess: (_access, _inherit, pid) => {

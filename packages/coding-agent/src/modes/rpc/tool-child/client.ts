@@ -27,6 +27,7 @@ import { recordGenerationChild, sweepStaleGenerations } from "./orphan-sweep.ts"
 import { PayloadRefReader, PayloadRefWriter } from "./payload-ref.ts";
 import { unpackPayload } from "./payload-wire.ts";
 import { TOOL_CHILD_LIMITS, type ToolChildMessage, type ToolChildMessageOf } from "./protocol.ts";
+import { newWindowsJobName } from "./windows-job.ts";
 
 export type ToolChildState = "none" | "spawning" | "live" | "retiring" | "dead";
 
@@ -186,6 +187,9 @@ export class ToolChildClient {
 		await this.#lastEnded;
 		await sweepStaleGenerations(this.#options.dir);
 		const listener = await openChannelListener({ dir: this.#options.dir, generation });
+		// Windows: the job is named before the child starts, so its launch shim can open it (senpi#4230).
+		const jobName =
+			(this.#options.containmentHost?.platform ?? process.platform) === "win32" ? newWindowsJobName() : undefined;
 		const child = spawnToolChild({
 			generation,
 			channelEnv: listener.env,
@@ -198,6 +202,7 @@ export class ToolChildClient {
 			cwd: this.#options.cwd,
 			refsRoot: this.#refsRoot,
 			ledgerPath: generationLedgerPath(this.#options.dir, generation),
+			...(jobName === undefined ? {} : { jobName }),
 		});
 		let spawnError: Error | undefined;
 		child.once("error", (error) => {
@@ -210,7 +215,7 @@ export class ToolChildClient {
 		);
 		let containment: ChildContainment;
 		try {
-			containment = containChild(child, this.#options.containmentHost);
+			containment = containChild(child, this.#options.containmentHost, jobName);
 		} catch (error) {
 			// A spawn that failed has no pid and no process to stop. Node 26 turns `kill()` on such a child into a
 			// signal to the caller's own process group, so it is only sent to a child that really started.
@@ -259,7 +264,7 @@ export class ToolChildClient {
 			dir: this.#options.dir,
 			generation,
 			channel,
-			...(containment.isMember === undefined ? {} : { confirmMember: containment.isMember }),
+			...(containment.adopt === undefined ? {} : { adoptMember: containment.adopt }),
 			onViolation: (violation) => {
 				const failure = new ToolChildError(violation.code, `${violation.launchId}: ${violation.reason}`);
 				if (violation.jobId !== undefined) settle({ pending }, violation.jobId, (p) => p.reject(failure));

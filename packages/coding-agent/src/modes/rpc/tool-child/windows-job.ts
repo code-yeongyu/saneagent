@@ -2,13 +2,19 @@
  * The Windows containment handle for one tool child generation (senpi#3566, plan todo 4): a Job Object the server
  * creates and keeps, so the child's process tree can be terminated even after the child itself is gone.
  *
- * The job is created with `KILL_ON_JOB_CLOSE | BREAKAWAY_OK`: closing the server's handle ends every member, and a
- * launch that explicitly asked to be detached can leave the job with `CREATE_BREAKAWAY_FROM_JOB`. Membership evidence
- * is creation-time (`command_started`); the process-id listing here only confirms, never refutes. kernel32 is reached
- * through `bun:ffi`, the same boundary `core/process-footprint.ts` uses; a host without it refuses `child` at startup.
+ * The job is created with `KILL_ON_JOB_CLOSE | BREAKAWAY_OK | SILENT_BREAKAWAY_OK`: closing the server's handle ends
+ * every member, a launch that explicitly asked to be detached leaves with `CREATE_BREAKAWAY_FROM_JOB`, and every other
+ * process a member starts is outside the job from creation (senpi#4230), so a daemon a CLI starts itself outlives the
+ * job. The members are exactly the processes assigned to it: the tool child and each command it records - by the
+ * server, or (a synchronous command, whose pid arrives only after it ended) by the launch shim, which opens the job by
+ * its per-generation name and assigns the command before it runs. kernel32 is reached through `bun:ffi`, the same
+ * boundary `core/process-footprint.ts` uses; a host without it refuses `child`.
  */
+import { randomUUID } from "node:crypto";
+import { utf16z } from "./windows-breakaway.ts";
 
 const JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0000_0800;
+const JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK = 0x0000_1000;
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x0000_2000;
 export const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9;
 const JOB_OBJECT_BASIC_PROCESS_ID_LIST_CLASS = 3;
@@ -21,9 +27,22 @@ const PROCESS_ID_LIST_BYTES = 8 + PROCESS_ID_LIST_CAPACITY * 8;
 const PROCESS_TERMINATE = 0x0001;
 const PROCESS_SET_QUOTA = 0x0100;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const SYNCHRONIZE = 0x0010_0000;
+const JOB_OBJECT_ASSIGN_PROCESS = 0x0001;
+const JOB_OBJECT_QUERY = 0x0004;
+const ERROR_INVALID_PARAMETER = 87;
+const ERROR_ALREADY_EXISTS = 183;
+const WAIT_OBJECT_0 = 0;
+
+/** A fresh name for one generation's job, in this logon session's namespace. */
+export function newWindowsJobName(): string {
+	return `Local\\senpi-tool-child-${randomUUID()}`;
+}
 
 export interface Kernel32Job {
-	CreateJobObjectW(attributes: null, name: null): unknown;
+	CreateJobObjectW(attributes: null, name: Uint8Array | null): unknown;
+	OpenJobObjectW(access: number, inherit: number, name: Uint8Array): unknown;
+	WaitForSingleObject(handle: unknown, ms: number): number;
 	SetInformationJobObject(job: unknown, infoClass: number, info: Uint8Array, length: number): number;
 	QueryInformationJobObject(job: unknown, infoClass: number, info: Uint8Array, length: number, returned: null): number;
 	OpenProcess(access: number, inherit: number, pid: number): unknown;
@@ -49,7 +68,7 @@ function extendedLimitInformation(): Uint8Array {
 	const info = new Uint8Array(EXTENDED_LIMIT_INFORMATION_BYTES);
 	new DataView(info.buffer).setUint32(
 		LIMIT_FLAGS_OFFSET,
-		JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+		JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
 		true,
 	);
 	return info;
@@ -66,9 +85,14 @@ export class WindowsJob {
 		this.handle = handle;
 	}
 
-	static create(kernel: Kernel32Job): WindowsJob {
-		const handle = kernel.CreateJobObjectW(null, null);
+	/** A name another process could already hold is refused: the job must be one this server created. */
+	static create(kernel: Kernel32Job, name?: string): WindowsJob {
+		const handle = kernel.CreateJobObjectW(null, name === undefined ? null : utf16z(name));
 		if (!handle) throw new WindowsJobError("CreateJobObjectW", kernel.GetLastError());
+		if (name !== undefined && kernel.GetLastError() === ERROR_ALREADY_EXISTS) {
+			kernel.CloseHandle(handle);
+			throw new WindowsJobError("CreateJobObjectW", ERROR_ALREADY_EXISTS);
+		}
 		const info = extendedLimitInformation();
 		if (
 			kernel.SetInformationJobObject(handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS, info, info.byteLength) ===
@@ -81,25 +105,47 @@ export class WindowsJob {
 		return new WindowsJob(kernel, handle);
 	}
 
-	assign(pid: number): void {
+	/** Opens an existing job by name with just the rights an assignment needs (the launch shim's view of the job). */
+	static open(kernel: Kernel32Job, name: string): WindowsJob {
+		const handle = kernel.OpenJobObjectW(JOB_OBJECT_ASSIGN_PROCESS | JOB_OBJECT_QUERY, 0, utf16z(name));
+		if (!handle) throw new WindowsJobError("OpenJobObjectW", kernel.GetLastError());
+		return new WindowsJob(kernel, handle);
+	}
+
+	/**
+	 * Assigns `pid` and proves it with `IsProcessInJob`. `exited` only for a confirmed exit: the pid names no process, or
+	 * the process it names has ended. Any other failure throws, since the process may still be running outside the job.
+	 */
+	assign(pid: number): "assigned" | "exited" {
 		const process = this.kernel.OpenProcess(
-			PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+			PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
 			0,
 			pid,
 		);
-		if (!process) throw new WindowsJobError("OpenProcess", this.kernel.GetLastError());
+		if (!process) {
+			const error = this.kernel.GetLastError();
+			if (error === ERROR_INVALID_PARAMETER) return "exited";
+			throw new WindowsJobError("OpenProcess", error);
+		}
 		try {
 			if (this.kernel.AssignProcessToJobObject(this.handle, process) === 0)
-				throw new WindowsJobError("AssignProcessToJobObject", this.kernel.GetLastError());
+				return this.exitedOr(process, "AssignProcessToJobObject");
 			const inJob = new Uint8Array(4);
 			if (
 				this.kernel.IsProcessInJob(process, this.handle, inJob) === 0 ||
 				new DataView(inJob.buffer).getInt32(0, true) === 0
 			)
-				throw new WindowsJobError("IsProcessInJob", this.kernel.GetLastError());
+				return this.exitedOr(process, "IsProcessInJob");
+			return "assigned";
 		} finally {
 			this.kernel.CloseHandle(process);
 		}
+	}
+
+	private exitedOr(process: unknown, step: string): "exited" {
+		const error = this.kernel.GetLastError();
+		if (this.kernel.WaitForSingleObject(process, 0) === WAIT_OBJECT_0) return "exited";
+		throw new WindowsJobError(step, error);
 	}
 
 	/** Confirmation only: a running pid listed here is a member; absence never proves a creation-time member left. */
@@ -145,6 +191,8 @@ export function loadKernel32Job(): Kernel32Job | undefined {
 	if (ffi === undefined) return undefined;
 	const lib = ffi.dlopen("kernel32.dll", {
 		CreateJobObjectW: { args: ["ptr", "ptr"], returns: "ptr" },
+		OpenJobObjectW: { args: ["u32", "i32", "ptr"], returns: "ptr" },
+		WaitForSingleObject: { args: ["ptr", "u32"], returns: "u32" },
 		SetInformationJobObject: { args: ["ptr", "i32", "ptr", "u32"], returns: "i32" },
 		QueryInformationJobObject: { args: ["ptr", "i32", "ptr", "u32", "ptr"], returns: "i32" },
 		OpenProcess: { args: ["u32", "i32", "u32"], returns: "ptr" },
@@ -161,7 +209,9 @@ export function loadKernel32Job(): Kernel32Job | undefined {
 		return fn(...args.map((arg) => (arg instanceof Uint8Array ? ffi.ptr(arg) : arg)));
 	};
 	return {
-		CreateJobObjectW: () => call("CreateJobObjectW", null, null),
+		CreateJobObjectW: (_attributes, name) => call("CreateJobObjectW", null, name),
+		OpenJobObjectW: (access, inherit, name) => call("OpenJobObjectW", access, inherit, name),
+		WaitForSingleObject: (handle, ms) => Number(call("WaitForSingleObject", handle, ms)),
 		SetInformationJobObject: (job, infoClass, info, length) =>
 			Number(call("SetInformationJobObject", job, infoClass, info, length)),
 		QueryInformationJobObject: (job, infoClass, info, length) =>

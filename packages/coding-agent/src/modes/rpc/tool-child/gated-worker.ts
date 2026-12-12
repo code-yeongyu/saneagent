@@ -12,7 +12,7 @@ import realWorkerThreads, { parentPort, Worker, type WorkerOptions } from "node:
 import { type BunGateBypass, type BunLaunchGlobals, installGatedBun } from "./gated-bun.ts";
 import { createGatedChildProcess } from "./gated-child-process.ts";
 import { CHILD_PROCESS_LAUNCH_FUNCTIONS, installChildProcessModule, RefusedWorker } from "./gated-modules.ts";
-import { toolChildReentry } from "./launch-env-names.ts";
+import { toolChildJob, toolChildReentry } from "./launch-env-names.ts";
 import type { LaunchGate } from "./launch-gate.ts";
 import { readTestControls } from "./test-controls.ts";
 import { WorkerLaunchClient, type WorkerLaunchMessage } from "./worker-launch.ts";
@@ -22,6 +22,8 @@ export interface GatedWorkerData {
 	readonly jobId: string;
 	/** The tool child's re-entry command: scrubbed from every environment, so it travels in the worker data. */
 	readonly reentry?: string | undefined;
+	/** Windows: the generation's job name, for the launch shim's job mode; scrubbed likewise. */
+	readonly jobName?: string | undefined;
 }
 
 function isLaunchMessage(value: unknown): value is WorkerLaunchMessage {
@@ -44,6 +46,7 @@ export function startGatedWorker(
 		barrierClock: gate.clock.buffer,
 		jobId,
 		reentry: toolChildReentry(),
+		jobName: toolChildJob(),
 	};
 	const worker = new Worker(file, { ...options, workerData });
 	worker.on("message", (message: unknown) => {
@@ -63,12 +66,15 @@ export function installWorkerBarrier(data: GatedWorkerData, env: NodeJS.ProcessE
 	});
 	// The Bun gate goes first: the gated child_process makes its real calls inside its bypass (one gate per launch).
 	const bun: unknown = Reflect.get(globalThis, "Bun");
-	const bypass: BunGateBypass = isBunLaunchGlobals(bun) ? installGatedBun(bun, client) : (fn) => fn();
+	const bypass: BunGateBypass = isBunLaunchGlobals(bun)
+		? installGatedBun(bun, client, { reentry: data.reentry, jobName: data.jobName })
+		: (fn) => fn();
 	const gated = createGatedChildProcess(
 		bypassingBunGate(realChildProcess, bypass),
 		client,
 		process.platform,
 		data.reentry,
+		data.jobName,
 	);
 	installChildProcessModule(gated);
 	for (const name of CHILD_PROCESS_LAUNCH_FUNCTIONS) {

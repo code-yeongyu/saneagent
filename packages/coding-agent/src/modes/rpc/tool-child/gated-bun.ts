@@ -3,9 +3,16 @@
  * todo 4; DESIGN PART 1 per-API table). `Bun.spawn` without `detached` and with `detached: true` leads its own group
  * through the POSIX shim; `Bun.spawnSync` and `Bun.$` stay in the child's ledgered group. The worker blocks until the
  * ack in every case, so the real call and every stdin write happen only after the server recorded the launch.
+ *
+ * Windows (senpi#4230): the tool job lets every process its members start leave silently, so a recorded command must
+ * be assigned to it. `Bun.spawn` reports its pid for the server to assign; `Bun.spawnSync` runs through the job-mode
+ * launch shim, which assigns the command before it runs; `Bun.$` starts commands whose pids nobody learns, so it is
+ * refused.
  */
 import { writeSync } from "node:fs";
 import { controlFd, goShimScript, withControlPipe } from "./go-shim.ts";
+import { prepareJobShim, type ShimConfig, ShimLaunchError } from "./shim-launch.ts";
+import { windowsCommandLine } from "./windows-command-line.ts";
 import type { WorkerLaunchClient } from "./worker-launch.ts";
 
 interface BunSubprocess {
@@ -51,9 +58,14 @@ export type BunGateBypass = <T>(fn: () => T) => T;
  * `node:child_process` launches through `Bun.spawn`, and that launch is already gated (ack, proof, record, shim) by
  * the outer call - gating it again would record it twice and wrap the command in a second go-line shim.
  */
-export function installGatedBun(bun: BunLaunchGlobals, client: WorkerLaunchClient): BunGateBypass {
+export function installGatedBun(
+	bun: BunLaunchGlobals,
+	client: WorkerLaunchClient,
+	windows: Partial<ShimConfig> & { readonly platform?: NodeJS.Platform } = {},
+): BunGateBypass {
 	const real = { spawn: bun.spawn.bind(bun), spawnSync: bun.spawnSync.bind(bun), $: bun.$ };
-	const posix = process.platform !== "win32";
+	const posix = (windows.platform ?? process.platform) !== "win32";
+	const shim: ShimConfig = { reentry: windows.reentry, jobName: windows.jobName };
 	let bypassDepth = 0;
 	const bypass: BunGateBypass = (fn) => {
 		bypassDepth += 1;
@@ -70,11 +82,13 @@ export function installGatedBun(bun: BunLaunchGlobals, client: WorkerLaunchClien
 			const launchId = client.acquire({
 				origin: "kernel",
 				api: "bun.spawn",
-				containment: "inherited",
+				containment: posix ? "inherited" : "job",
 				lifetime: "owned",
 			});
 			client.invoke(launchId);
 			const child = real.spawn([...cmd], withCurrentEnv(opts));
+			// Windows: the job lets a member's children leave silently, so the server assigns this one by pid (senpi#4230).
+			if (!posix && child.pid !== undefined) client.started(launchId, child.pid);
 			void child.exited.then((exitCode) => client.done(launchId, { exitCode }));
 			return child;
 		}
@@ -116,17 +130,29 @@ export function installGatedBun(bun: BunLaunchGlobals, client: WorkerLaunchClien
 		const launchId = client.acquire({
 			origin: "kernel",
 			api: "bun.spawnSync",
-			containment: "inherited",
+			containment: posix ? "inherited" : "job",
 			lifetime: "owned",
 		});
 		client.invoke(launchId);
 		const { cmd, opts } = splitArgs(commandOrOptions, options);
-		const result = real.spawnSync([...cmd], withCurrentEnv(opts));
-		client.done(launchId, { exitCode: result.exitCode });
-		return result;
+		let exitCode: number | null = 1;
+		try {
+			const result = posix
+				? real.spawnSync([...cmd], withCurrentEnv(opts))
+				: jobShimSpawnSync(real.spawnSync, shim, cmd, opts);
+			exitCode = result.exitCode;
+			return result;
+		} finally {
+			client.done(launchId, { exitCode });
+		}
 	};
 	bun.$ = (strings, ...values) => {
 		if (bypassDepth > 0) return real.$(strings, ...values);
+		if (!posix)
+			throw new ShimLaunchError(
+				"tool_child_launch_unsupported",
+				"Bun.$ cannot keep its commands in the Windows tool job; use Bun.spawn or node:child_process",
+			);
 		const launchId = client.acquire({
 			origin: "kernel",
 			api: "bun.shell",
@@ -155,6 +181,28 @@ function bunStdio(opts: BunSpawnOptions): unknown[] {
 	const stdio: unknown = opts.stdio;
 	if (Array.isArray(stdio)) return [...stdio];
 	return [opts.stdin ?? "ignore", Reflect.get(opts, "stdout") ?? "pipe", Reflect.get(opts, "stderr") ?? "inherit"];
+}
+
+/** Windows `Bun.spawnSync`: the job shim starts the command inside the tool job and exits with its exit code. */
+function jobShimSpawnSync(
+	spawnSync: BunLaunchGlobals["spawnSync"],
+	shim: ShimConfig,
+	cmd: readonly string[],
+	opts: BunSpawnOptions,
+): { readonly exitCode: number | null } {
+	const env: NodeJS.ProcessEnv = opts.env === undefined ? process.env : { ...Object(opts.env) };
+	const launch = prepareJobShim(shim, windowsCommandLine(cmd), env);
+	try {
+		const result = spawnSync([launch.command, ...launch.args], { ...opts, env: launch.env, windowsHide: true });
+		const report = launch.report();
+		if (report !== undefined && !("pid" in report)) {
+			if (report.code === "ENOENT") throw bunEnoentError(cmd[0] ?? "");
+			throw Object.assign(new Error(report.message), { code: report.code });
+		}
+		return result;
+	} finally {
+		launch.dispose();
+	}
 }
 
 /** The error an ungated Bun.spawn throws for a program it cannot find. */

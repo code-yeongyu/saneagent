@@ -260,7 +260,7 @@
       // pre-existing when test fixtures became knip entries (senpi#4550): exports a test or job runner reaches by name, not by import
       "packages/coding-agent/test/fixtures/module-job-ext/offload.ts": ["whoAmI", "notAFunction", "sleepFor", "dieOnce", "dieAlways", "launchTrue", "askHost", "fanOut", "sinkLarge", "blobLarge", "waitForCancel", "ownedSleepThenHang", "startNestedWorker", "appendWhenGated", "appendLocked", "writeIfAllowed", "sinkMany", "digestArgs"],
       // pre-existing when test fixtures became knip entries (senpi#4550): exports a test or job runner reaches by name, not by import
-      "packages/coding-agent/test/fixtures/module-job-ext/win-gated.ts": ["startGated", "sleepFor"],
+      "packages/coding-agent/test/fixtures/module-job-ext/win-gated.ts": ["startGated", "holdSync", "startDaemonizing", "sleepFor"],
       // pre-existing when test fixtures became knip entries (senpi#4550): default export of an extension loaded by path (`-e <file>`)
       "packages/coding-agent/test/fixtures/private-fd-extension.ts": ["default"],
       // pre-existing when test fixtures became knip entries (senpi#4550): default export of an extension loaded by path (`-e <file>`)
