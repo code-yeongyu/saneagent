@@ -30,7 +30,7 @@ function blockLoopUntil(deadline: number): void {
 	}
 }
 
-type HopOutcome = { readonly stream?: Duplex; readonly error?: Error };
+type HopOutcome = { readonly stream?: Duplex; readonly error?: Error; readonly hostSocket: Socket };
 
 async function host(): Promise<{ path: string; deadlineArmedAt: Promise<number>; hop: Promise<HopOutcome> }> {
 	const root = mkdtempSync("/tmp/rpc-7168-");
@@ -44,8 +44,8 @@ async function host(): Promise<{ path: string; deadlineArmedAt: Promise<number>;
 		sockets.push(socket);
 		armed(performance.now());
 		acceptInternalConnection(socket, key).then(
-			(stream) => settle({ stream }),
-			(error: Error) => settle({ error }),
+			(stream) => settle({ stream, hostSocket: socket }),
+			(error: Error) => settle({ error, hostSocket: socket }),
 		);
 	});
 	servers.push(server);
@@ -94,7 +94,22 @@ describe.skipIf(process.platform === "win32")("senpi#7168 host pre-auth deadline
 		sockets.push(stream);
 		expect(served.error).toBeUndefined();
 		expect(served.stream?.destroyed).toBe(false);
-	}, 15_000);
+	});
+
+	it("extends a deadline that fired late because the loop could not run, before any frame arrived", async () => {
+		const { path, deadlineArmedAt, hop } = await host();
+		const socket = dial(path);
+		await once(socket, "connect");
+		const armedAt = await deadlineArmedAt;
+		// Nothing is buffered when the stalled timer fires: only its own lateness can tell a stall from a silent peer.
+		const client = new Promise<Duplex>((resolve, reject) => {
+			setTimeout(() => connectInternalConnection(socket, key).then(resolve, reject), BUDGET_MS + 600);
+		});
+		blockLoopUntil(armedAt + BUDGET_MS + 500);
+		const [served, stream] = await Promise.all([hop, client]);
+		sockets.push(stream);
+		expect(served.error).toBeUndefined();
+	});
 
 	it("honours an authenticate already buffered when the deadline fires on time", async () => {
 		const { path, deadlineArmedAt, hop } = await host();
@@ -114,7 +129,20 @@ describe.skipIf(process.platform === "win32")("senpi#7168 host pre-auth deadline
 		const served = await hop;
 		expect(served.error).toBeUndefined();
 		expect(await next()).toMatchObject({ id: "a", command: "authenticate", success: true });
-	}, 15_000);
+	});
+
+	it("extends a deadline whose yield read a first frame, so the authenticate round trip can finish", async () => {
+		const { path, deadlineArmedAt, hop } = await host();
+		const socket = dial(path);
+		await once(socket, "connect");
+		const armedAt = await deadlineArmedAt;
+		const client = connectInternalConnection(socket, key);
+		// get_protocol_info is buffered when the on-time deadline fires; authenticate needs one more round trip after it.
+		blockLoopUntil(armedAt + BUDGET_MS + 30);
+		const [served, stream] = await Promise.all([hop, client]);
+		sockets.push(stream);
+		expect(served.error).toBeUndefined();
+	});
 
 	it("refuses a genuinely silent peer with a host_busy frame carrying retry_after_ms", async () => {
 		const { path, hop } = await host();
@@ -123,6 +151,10 @@ describe.skipIf(process.platform === "win32")("senpi#7168 host pre-auth deadline
 		const closed = once(socket, "close");
 		await once(socket, "connect");
 		const refused = await hop;
+		// PR #8553 review P1: the handshake has rejected but its refusal is still closing; a transport error now must end
+		// this hop, not reach the process as an unhandled 'error' event.
+		expect(refused.hostSocket.destroyed).toBe(false);
+		expect(() => refused.hostSocket.emit("error", new Error("write EPIPE"))).not.toThrow();
 		await closed;
 		expect(refused.error?.message).toBe("internal_auth_timeout");
 		expect(received.all).toEqual([
@@ -134,7 +166,7 @@ describe.skipIf(process.platform === "win32")("senpi#7168 host pre-auth deadline
 				errorData: { reason: "internal_auth_timeout", retry_after_ms: BUDGET_MS },
 			},
 		]);
-	}, 15_000);
+	});
 
 	it("surfaces a host_busy answer to the supervisor as a typed retryable error", async () => {
 		const root = mkdtempSync("/tmp/rpc-7168-busy-");

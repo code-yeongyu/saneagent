@@ -87,6 +87,11 @@ async function handshake<T>(
 		if (!budget.served || timeoutMs === undefined) return fail(new Error("internal_auth_timeout"));
 		if (!socket.writable) return fail(new Error("internal_auth_timeout: peer unwritable, closed without an answer"));
 		ended = true;
+		// The handshake's own error handler goes in `finally`, before this refusal finishes flushing: the refusal owns
+		// the socket's errors until it closes, so a transport error now ends this hop instead of the process.
+		const refusalError = (): void => void socket.destroy();
+		socket.on("error", refusalError);
+		socket.once("close", () => socket.off("error", refusalError));
 		rejectPending?.(new Error("internal_auth_timeout"));
 		socket.end(`${JSON.stringify(busyRefusal(timeoutMs))}\n`, () => socket.destroy());
 	};
