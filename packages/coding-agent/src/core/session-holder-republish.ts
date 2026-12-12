@@ -3,6 +3,7 @@ import { type FSWatcher, watch } from "node:fs";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { errorCode } from "./extensions/builtin/terminal/lease-file.ts";
+import { sessionFenceFile } from "./session-write-fence.ts";
 
 // omo#16533: a record is published once when a session is opened, but another process can remove it while this one
 // still holds the session (a second host that opened the same session unloads it and takes the emptied directory with
@@ -13,6 +14,9 @@ import { errorCode } from "./extensions/builtin/terminal/lease-file.ts";
 interface HeldRecord {
 	readonly holderDir: string;
 	readonly identity: string;
+	readonly sessionFile: string;
+	/** The session file's write-fence token when the record was published; a takeover replaces it (senpi#3652). */
+	readonly fence: Promise<string>;
 }
 
 const heldRecords = new Map<string, HeldRecord>();
@@ -32,6 +36,11 @@ async function readIfPresent(record: string): Promise<string | undefined> {
 	});
 }
 
+/** The session's write-fence token; empty for a session never taken over, as `readSessionFence` reads it. */
+async function fenceToken(sessionFile: string): Promise<string> {
+	return (await readIfPresent(sessionFenceFile(sessionFile)))?.trim() ?? "";
+}
+
 /** Creates `path` when missing; false when its parent is gone. Never creates the parent. */
 async function ensureDir(path: string): Promise<boolean> {
 	try {
@@ -45,18 +54,35 @@ async function ensureDir(path: string): Promise<boolean> {
 	}
 }
 
+/** Whether a takeover advanced the session's write fence since this hold published its record. */
+async function revoked({ sessionFile, fence }: HeldRecord): Promise<boolean> {
+	return (await fenceToken(sessionFile)) !== (await fence);
+}
+
 /**
  * Writes `record` back. The holder directories are created again when the whole `session-holders` tree went, one level
  * at a time and never the session's own directory: a session whose directory was removed is gone, never this process's
  * to bring back.
  */
-async function putBack(record: string, { holderDir, identity }: HeldRecord): Promise<boolean> {
+async function putBack(record: string, held: HeldRecord): Promise<boolean> {
+	const { holderDir, identity } = held;
 	if (!(await ensureDir(holdersRootOf(holderDir))) || !(await ensureDir(holderDir))) return false;
 	const temp = `${record}.${randomUUID().slice(0, 8)}.tmp`;
 	await writeFile(temp, identity);
 	await rename(temp, record);
 	// Released while this write was in flight: the record must not outlive its hold.
 	if (!heldRecords.has(record)) await unlink(record).catch(() => {});
+	// Revoked while this write was in flight (review of senpi#8520): a takeover that advanced the fence after the check
+	// in `repairOne` may already have finished, so the rename above resurrected a record it removed. A takeover advances
+	// the fence before it removes a record (`liveHolders`), so a fence still unchanged here means any takeover's removal
+	// comes after this rename and takes the record with it; a moved fence means this write is withdrawn.
+	if (await revoked(held)) {
+		stopKeepingHolderRecord(record);
+		await unlink(record).catch((cause: unknown) => {
+			if (errorCode(cause) !== "ENOENT") throw cause;
+		});
+		return false;
+	}
 	return true;
 }
 
@@ -78,11 +104,20 @@ export async function republishLostHolderRecords(): Promise<number> {
 	return restored;
 }
 
-/** Puts `record` back when it is missing; true when it was restored. */
+/**
+ * Puts `record` back when it is missing; true when it was restored. A record removed by a takeover is not lost but
+ * revoked: `liveHolders()` advances the session's write fence before it removes a holder it judged gone (senpi#3658).
+ * A holder whose fence token changed since it published stops guarding the record for good, so a frozen process that
+ * resumes never reclaims a session another generation took over.
+ */
 async function repairOne(record: string, held: HeldRecord): Promise<boolean> {
 	const content = await readIfPresent(record);
 	if (content !== undefined) {
 		if (content !== held.identity) stopKeepingHolderRecord(record);
+		return false;
+	}
+	if (await revoked(held)) {
+		stopKeepingHolderRecord(record);
 		return false;
 	}
 	if (!heldRecords.has(record) || !(await putBack(record, held))) return false;
@@ -125,10 +160,11 @@ function watchPath(path: string, record: string, filter?: (name: string | null) 
 	watches.set(path, { watcher, records: new Set([record]) });
 }
 
-/** Keeps `record` published while this process holds it, with `identity` as its content. */
-export function keepHolderRecordPublished(record: string, identity: string): void {
+/** Keeps `record` published while this process holds `sessionFile`, with `identity` as its content. */
+export function keepHolderRecordPublished(record: string, identity: string, sessionFile: string): void {
 	const holderDir = dirname(record);
-	heldRecords.set(record, { holderDir, identity });
+	const fence = fenceToken(sessionFile).catch(() => "");
+	heldRecords.set(record, { holderDir, identity, sessionFile, fence });
 	watchPath(holderDir, record);
 	// A removal of the whole `session-holders` tree takes the holder directory's own watch with it.
 	watchPath(sessionDirOf(holderDir), record, (name) => name === null || name === "session-holders");

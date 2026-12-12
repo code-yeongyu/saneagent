@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { republishLostHolderRecords } from "../../../src/core/session-holder-republish.ts";
 import { holdSessionFile, liveSessionHolders } from "../../../src/core/session-holders.ts";
 import { getDefaultSessionDir } from "../../../src/core/session-manager.ts";
+import { advanceSessionFence } from "../../../src/core/session-write-fence.ts";
 import {
 	cleanupIssue2184,
 	isolateAgentDir,
@@ -93,6 +94,22 @@ describe("issue 16533: a live holder re-publishes a record another process remov
 		rmSync(blockedRoot, { force: true });
 		blocked.release();
 		healthy.release();
+	});
+
+	it("never puts back a record a takeover revoked by advancing the session's write fence", async () => {
+		const { cwd, sessionFile } = heldSession();
+		const hold = await holdSessionFile(sessionFile, SESSION_ID, { cwd, expectExisting: true });
+		const holdersRoot = join(dirname(sessionFile), "session-holders");
+		const [sessionDir = ""] = readdirSync(holdersRoot);
+		const record = join(holdersRoot, sessionDir, `${process.pid}.json`);
+		await advanceSessionFence(sessionFile);
+		unlinkSync(record);
+
+		expect(await republishLostHolderRecords()).toBe(0);
+
+		expect(existsSync(record)).toBe(false);
+		expect(await liveSessionHolders(sessionFile, SESSION_ID)).toEqual([]);
+		hold.release();
 	});
 
 	it("never re-publishes a record after its hold is released", async () => {
