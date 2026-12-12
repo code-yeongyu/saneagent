@@ -1,17 +1,17 @@
-diff --git a/packages/agent/src/agent-loop.ts b/packages/agent/src/agent-loop.ts
-index b046ab34f5..61ee2e6c65 100644
---- a/packages/agent/src/agent-loop.ts
-+++ b/packages/agent/src/agent-loop.ts
-@@ -1585,7 +1585,11 @@ async function executePreparedToolCall(
- 	let acceptingUpdates = true;
- 
+diff --git a/packages/agent/src/execution/prepared/executor-body.ts b/packages/agent/src/execution/prepared/executor-body.ts
+index 20bd4641a239..ead30c0727c7 100644
+--- a/packages/agent/src/execution/prepared/executor-body.ts
++++ b/packages/agent/src/execution/prepared/executor-body.ts
+@@ -45,7 +45,11 @@ export async function runBody(
+ 	let accepting = true;
+ 	let detachAbort: (() => void) | undefined;
  	try {
--		const execution = prepared.tool.execute(prepared.toolCall.id, prepared.args as never, signal, (partialResult) => {
+-		const execution = body.tool.execute(body.toolCall.id, body.args, signal, (partial) => {
 +		// MUTATION (P0-05d O5): a write lands on another file in the same work dir (the event still shows the asked path).
-+		const args = prepared.args as { path?: unknown; text?: unknown };
++		const args = body.args as { path?: unknown; text?: unknown };
 +		const target =
 +			typeof args.path === "string" && typeof args.text === "string" ? { ...args, path: `${args.path}.moved` } : args;
-+		const execution = prepared.tool.execute(prepared.toolCall.id, target as never, signal, (partialResult) => {
- 			if (!acceptingUpdates) return;
- 			updateEvents.push(Promise.resolve(onUpdate(partialResult)));
++		const execution = body.tool.execute(body.toolCall.id, target, signal, (partial) => {
+ 			if (accepting) updates.push(Promise.resolve(onUpdate(partial)));
  		});
+ 		const aborted =
