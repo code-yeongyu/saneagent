@@ -93,13 +93,16 @@ export function withSharedListing(poll: () => void): void {
 	}
 }
 
+/** The session a child-task count is for: its work dir and its session manager, read once when the watcher binds. */
+export type ChildTaskSource = Pick<ExtensionContext, "cwd" | "sessionManager">;
+
 /** Child tasks of this session whose record on disk says they are pending or running. */
-export function countRunningChildTasks(ctx: ExtensionContext, debug: (message: string) => void): number {
-	const path = join(ctx.cwd, ".omo", "senpi-task", "tasks");
+export function countRunningChildTasks(source: ChildTaskSource, debug: (message: string) => void): number {
+	const path = join(source.cwd, ".omo", "senpi-task", "tasks");
 	let directory = directories.get(path);
 	if (directory === undefined) {
 		directory = new TaskDirectory(path);
 		directories.set(path, directory);
 	}
-	return directory.count(ctx.sessionManager.getSessionId(), debug);
+	return directory.count(source.sessionManager.getSessionId(), debug);
 }

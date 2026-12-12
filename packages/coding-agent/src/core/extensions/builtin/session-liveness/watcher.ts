@@ -6,7 +6,7 @@ import {
 	TERMINAL_MONITOR_STATE_EVENT,
 	WAKE_SOURCE_STATE_EVENT,
 } from "../monitor-state-event.ts";
-import { countRunningChildTasks, withSharedListing } from "./child-tasks.ts";
+import { type ChildTaskSource, countRunningChildTasks, withSharedListing } from "./child-tasks.ts";
 import { SESSION_LIVENESS_CONNECT_EVENT, type SessionLiveness, type SessionLivenessReply } from "./connect.ts";
 import {
 	type HerdrState,
@@ -70,38 +70,43 @@ export function createSessionLivenessWatcher(
 ): void {
 	const debug = deps.debug ?? debuglog("senpi:session-liveness");
 	const schedulePoll = deps.schedulePoll ?? scheduleSharedInterval;
-	let bound: ExtensionContext | undefined;
+	/**
+	 * What the bound session's reads need, taken once at `session_start`: the poll outlives any one event's ctx, and a
+	 * ctx read after its runner retired throws `StaleExtensionContextError` from a timer (senpi#8561).
+	 */
+	let bound: ChildTaskSource | undefined;
 	let state: HerdrState = initialHerdrState();
 	let teardown: Array<() => void> = [];
 	let stopPoll: (() => void) | undefined;
 	const listeners = new Set<(state: HerdrState) => unknown>();
 	const owns = (ctx: ExtensionContext) => bound !== undefined && bound.sessionManager === ctx.sessionManager;
+	const currentChildren = (): HerdrStateEvent | undefined => (bound === undefined ? undefined : children(bound));
 	const fold = async (...events: HerdrStateEvent[]): Promise<void> => {
 		for (const event of events) state = reduceHerdrState(state, event);
 		await Promise.all([...listeners].map((listener) => listener(state)));
 	};
-	const children = (ctx: ExtensionContext): HerdrStateEvent => ({
+	const children = (source: ChildTaskSource): HerdrStateEvent => ({
 		type: "children",
-		count: countRunningChildTasks(ctx, debug),
+		count: countRunningChildTasks(source, debug),
 	});
 	const stopPolling = (): void => {
 		stopPoll?.();
 		stopPoll = undefined;
 	};
 	/** A new consumer reads a current child count; the ones already subscribed hear a change it brings. */
-	const refreshFor = (ctx: ExtensionContext): void => {
+	const refreshFor = (source: ChildTaskSource): void => {
 		const before = state.childCount;
-		state = reduceHerdrState(state, children(ctx));
+		state = reduceHerdrState(state, children(source));
 		if (state.childCount !== before) void Promise.all([...listeners].map((listener) => listener(state)));
 	};
 	const liveness: SessionLiveness = {
 		state: () => state,
 		working: () => selectHerdrReport(state).state === "working",
 		subscribe: (listener) => {
-			const ctx = bound;
-			if (ctx) refreshFor(ctx);
+			const source = bound;
+			if (source) refreshFor(source);
 			listeners.add(listener);
-			if (ctx && !stopPoll) stopPoll = schedulePoll(() => void fold(children(ctx)), CHILD_TASK_POLL_MS);
+			if (source && !stopPoll) stopPoll = schedulePoll(() => void fold(children(source)), CHILD_TASK_POLL_MS);
 			return () => {
 				if (listeners.delete(listener) && listeners.size === 0) stopPolling();
 			};
@@ -112,7 +117,7 @@ export function createSessionLivenessWatcher(
 		"session_start",
 		(_event, ctx) => {
 			if (bound) return;
-			bound = ctx;
+			bound = { cwd: ctx.cwd, sessionManager: ctx.sessionManager };
 			state = reduceHerdrState(initialHerdrState(), { type: "turn", active: !ctx.isIdle() });
 			teardown = [
 				pi.events.on(SESSION_LIVENESS_CONNECT_EVENT, (reply) => {
@@ -145,7 +150,8 @@ export function createSessionLivenessWatcher(
 		(_event, ctx) => {
 			if (!owns(ctx)) return;
 			const turn: HerdrStateEvent = { type: "turn", active: !ctx.isIdle() };
-			return listeners.size > 0 ? fold(turn, children(ctx)) : fold(turn);
+			const counted = listeners.size > 0 ? currentChildren() : undefined;
+			return counted ? fold(turn, counted) : fold(turn);
 		},
 		LOOP,
 	);
