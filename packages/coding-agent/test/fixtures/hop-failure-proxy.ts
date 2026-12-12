@@ -10,12 +10,24 @@ import { ClientOccupancy } from "../../src/modes/rpc/host-client-occupancy.ts";
 import { createPublicProxy, listen } from "../../src/modes/rpc/host-lifecycle-proxy.ts";
 import { attachJsonlLineReader } from "../../src/modes/rpc/jsonl.ts";
 
-const keyed = process.argv[2] === "keyed";
+const mode = process.argv[2];
+// senpi#7168: a busy host answers its hop with the typed host_busy frame instead of authenticating it.
+const busy = mode === "busy";
+const keyed = mode === "keyed" || busy;
+const busyFrame = {
+	type: "response",
+	success: false,
+	error: "host_busy",
+	errorCode: "host_busy",
+	errorData: { reason: "internal_auth_timeout", retry_after_ms: 2000 },
+};
 const dir = await mkdtemp(join(tmpdir(), "hop-fail-"));
 const internalPath = join(dir, "i.sock");
 const publicPath = join(dir, "p.sock");
 // With a key, the host accepts and then drops the hop before its handshake; without one, nothing listens.
-const internal = keyed ? createServer((peer) => peer.destroy()) : undefined;
+const internal = keyed
+	? createServer((peer) => (busy ? peer.end(`${JSON.stringify(busyFrame)}\n`, () => peer.destroy()) : peer.destroy()))
+	: undefined;
 if (internal) await listen(internal, internalPath);
 const clients = new ClientOccupancy(() => {});
 const server = createPublicProxy({

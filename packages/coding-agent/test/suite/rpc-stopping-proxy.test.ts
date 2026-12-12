@@ -8,6 +8,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostAdmission, type HostSessionCensus } from "../../src/modes/rpc/host-admission.ts";
 import { ClientOccupancy } from "../../src/modes/rpc/host-client-occupancy.ts";
 import { closeServer, createPublicProxy, listen } from "../../src/modes/rpc/host-lifecycle-proxy.ts";
+import { HOST_EXIT_REFUSED } from "../../src/modes/rpc/host-outcome.ts";
+import { mapError } from "../../src/modes/rpc/host-session-errors.ts";
+import { RpcCommandError } from "../../src/modes/rpc/rpc-command-error.ts";
 import { attachJsonlLineReader, MAX_RPC_LINE_CHARACTERS } from "../../src/modes/rpc/jsonl.ts";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -322,6 +325,33 @@ describe.skipIf(process.platform === "win32")("a failed connection to the host",
 		const lines = stderr.split("\n").filter((line) => line.startsWith("senpi rpc host supervisor:"));
 		expect(lines).toHaveLength(1);
 		expect(lines[0]).toContain("connection to the host failed");
+	});
+
+	// senpi#7168: a host that is alive but answered its hop host_busy must not read as gone to the public client.
+	it("refuses every client with a retryable host_busy when the host answers its hop busy", async () => {
+		const child = spawn(process.execPath, [fixture, "busy"], { stdio: ["ignore", "pipe", "pipe"] });
+		let stdout = "";
+		child.stdout.on("data", (chunk) => (stdout += chunk));
+		const [code] = await once(child, "close");
+
+		expect(code).toBe(0);
+		const replies = stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(replies).toMatchObject(
+			["open-1", "open-2"].map((id) => ({
+				id,
+				success: false,
+				errorCode: "host_busy",
+				errorData: { reason: "internal_connection_busy", retry_after_ms: 2000 },
+			})),
+		);
+		const reply = replies[0];
+		expect(mapError(new RpcCommandError(reply.error, reply.errorCode, reply.errorData), "s")).toMatchObject({
+			exitCode: HOST_EXIT_REFUSED,
+			payload: { action: "refuse", reason: "host_busy", data: { retry_after_ms: 2000 } },
+		});
 	});
 });
 

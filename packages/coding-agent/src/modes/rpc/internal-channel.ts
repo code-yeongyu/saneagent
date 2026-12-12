@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { createInternalRecordStream } from "./internal-record-stream.ts";
 import { MAX_RPC_LINE_CHARACTERS } from "./jsonl.ts";
 import { RPC_AUTH_HEX, rpcAuthProof, rpcProofMatches } from "./rpc-auth-proof.ts";
+import { armServedDeadline } from "./served-deadline.ts";
 
 type Frame = Record<string, unknown>;
 const INTERNAL_LAUNCH_ID = "internal";
@@ -33,12 +34,44 @@ function nonce(value: unknown): string {
  * its deadline is the caller's: the readiness probe and the activity observer pass one (a child that accepts and never
  * answers must fail, senpi#3816 review), while the proxy forwarding a public connection passes none, so a host whose
  * event loop stalls still serves the connections made meanwhile, as raw connections were.
+ *
+ * The host's 2 s is charged only for time its loop could run (`served-deadline.ts`, senpi#7168): frames the supervisor
+ * sent during a stall are read before the deadline is judged. A peer that stays silent is answered `host_busy` with
+ * `retry_after_ms` as a frame, so the supervisor can tell a busy host from a dead one. Widening the 2 s would only move
+ * the stall that trips it.
  */
-const HOST_PRE_AUTH_BUDGET = { maxBytes: 8192, timeoutMs: 2000 } as const;
+const HOST_PRE_AUTH_BUDGET = { maxBytes: 8192, timeoutMs: 2000, served: true } as const;
+
+/** The host answered the hop `host_busy` before authenticating it (senpi#7168): retry after `retryAfterMs`. */
+export class InternalHopBusyError extends Error {
+	readonly retryAfterMs: number;
+	constructor(retryAfterMs: number) {
+		super("the host answered its connection busy before authenticating it");
+		this.name = "InternalHopBusyError";
+		this.retryAfterMs = retryAfterMs;
+	}
+}
+
+function busyRefusal(retryAfterMs: number): Frame {
+	return {
+		type: "response",
+		success: false,
+		error: "host_busy",
+		errorCode: "host_busy",
+		errorData: { reason: "internal_auth_timeout", retry_after_ms: retryAfterMs },
+	};
+}
+
+/** A frame is the host's typed busy refusal; anything else is left to the caller's checks. */
+function throwIfBusy(frame: Frame): Frame {
+	if (frame.errorCode !== "host_busy") return frame;
+	const data = isObject(frame.errorData) ? frame.errorData.retry_after_ms : undefined;
+	throw new InternalHopBusyError(typeof data === "number" && Number.isFinite(data) && data >= 0 ? data : 0);
+}
 
 async function handshake<T>(
 	socket: Socket,
-	budget: { readonly maxBytes: number; readonly timeoutMs: number | undefined },
+	budget: { readonly maxBytes: number; readonly timeoutMs: number | undefined; readonly served?: boolean },
 	run: (read: () => Promise<Frame>, send: (frame: Frame) => Promise<void>) => Promise<T>,
 ): Promise<T> {
 	let readBytes = 0;
@@ -49,11 +82,25 @@ async function handshake<T>(
 		rejectPending?.(error);
 		socket.destroy();
 	};
-	const timer =
-		budget.timeoutMs === undefined
+	const timeoutMs = budget.timeoutMs;
+	const expire = (): void => {
+		if (!budget.served || timeoutMs === undefined) return fail(new Error("internal_auth_timeout"));
+		if (!socket.writable) return fail(new Error("internal_auth_timeout: peer unwritable, closed without an answer"));
+		ended = true;
+		// The handshake's own error handler goes in `finally`, before this refusal finishes flushing: the refusal owns
+		// the socket's errors until it closes, so a transport error now ends this hop instead of the process.
+		const refusalError = (): void => void socket.destroy();
+		socket.on("error", refusalError);
+		socket.once("close", () => socket.off("error", refusalError));
+		rejectPending?.(new Error("internal_auth_timeout"));
+		socket.end(`${JSON.stringify(busyRefusal(timeoutMs))}\n`, () => socket.destroy());
+	};
+	const disarm =
+		timeoutMs === undefined
 			? undefined
-			: setTimeout(() => fail(new Error("internal_auth_timeout")), budget.timeoutMs);
-	timer?.unref();
+			: budget.served
+				? armServedDeadline(timeoutMs, () => readBytes + socket.readableLength, expire)
+				: wallClockDeadline(timeoutMs, expire);
 	const onError = (error: Error) => fail(error);
 	const onClose = () => fail(new Error("internal_hop_lost"));
 	socket.on("error", onError);
@@ -95,13 +142,19 @@ async function handshake<T>(
 				}),
 		);
 	} catch (cause) {
-		socket.destroy();
+		if (!ended) socket.destroy();
 		throw cause;
 	} finally {
-		if (timer) clearTimeout(timer);
+		disarm?.();
 		socket.off("error", onError);
 		socket.off("close", onClose);
 	}
+}
+
+function wallClockDeadline(timeoutMs: number, expire: () => void): () => void {
+	const timer = setTimeout(expire, timeoutMs);
+	timer.unref();
+	return () => clearTimeout(timer);
 }
 
 /**
@@ -117,7 +170,7 @@ export function connectInternalConnection(
 	return handshake(socket, { maxBytes: MAX_RPC_LINE_CHARACTERS, timeoutMs: options.timeoutMs }, async (read, send) => {
 		const clientNonce = randomBytes(32).toString("hex");
 		const [response] = await Promise.all([
-			read(),
+			read().then(throwIfBusy),
 			send({
 				id: "internal-protocol",
 				type: "get_protocol_info",
@@ -138,7 +191,7 @@ export function connectInternalConnection(
 		)
 			throw new Error("host_identity_unproven");
 		const [result] = await Promise.all([
-			read(),
+			read().then(throwIfBusy),
 			send({
 				id: "internal-auth",
 				type: "authenticate",

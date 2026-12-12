@@ -136,6 +136,25 @@ export function hostUnresponsiveResponse(id: unknown, command: string, admission
 	};
 }
 
+/** Why a connection has no hop to the host; `retryAfterMs` when the host answered that it is busy (senpi#7168). */
+export type HopFailure = { readonly detail: string; readonly retryAfterMs?: number };
+
+/**
+ * The host is alive but could not take this connection in its pre-auth budget (senpi#7168): the request was never
+ * delivered, and the same request may be retried after `retry_after_ms`.
+ */
+export function hostBusyResponse(id: unknown, command: string, detail: string, retryAfterMs: number): object {
+	return {
+		...(typeof id === "string" ? { id } : {}),
+		type: "response",
+		command,
+		success: false,
+		error: `host_busy: ${detail}`,
+		errorCode: "host_busy",
+		errorData: { reason: "internal_connection_busy", detail, retry_after_ms: retryAfterMs },
+	};
+}
+
 /** The supervisor could not reach its host for this connection (senpi#7388): the request was never delivered. */
 export function hostUnavailableResponse(id: unknown, command: string, detail: string): object {
 	return {
